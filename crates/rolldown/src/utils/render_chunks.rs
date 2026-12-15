@@ -8,7 +8,7 @@ use rolldown_common::{
   SharedNormalizedBundlerOptions,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult};
-use rolldown_plugin::{HookRenderChunkArgs, SharedPluginDriver};
+use rolldown_plugin::{HookRenderChunkArgs, RenderBundleChunk, SharedPluginDriver};
 use rolldown_sourcemap::{SourceMap, collapse_sourcemaps};
 use rolldown_utils::indexmap::FxIndexMap;
 
@@ -17,12 +17,11 @@ use crate::{
 };
 
 #[tracing::instrument(level = "debug", skip_all)]
-/// Calls `renderChunk` for every chunk, then minifies each chunk when `minifier` is given.
+/// Calls `renderChunk` for every chunk, followed by any `renderBundle` hooks and minification.
 ///
-/// A chunk's minification starts on the rayon pool as soon as its own `renderChunk` hooks
-/// return, so it overlaps the hooks of the other chunks, which run one at a time on the main
-/// thread when they are JavaScript hooks. The results are taken only after every chunk's hooks
-/// have returned, so an error from a hook is reported before an error from minification.
+/// Without `renderBundle` hooks, a chunk starts minifying on the rayon pool as soon as its own
+/// `renderChunk` hooks return, overlapping the hooks of the other chunks. The results are taken
+/// only after every chunk's hooks return, so hook errors take precedence over minification errors.
 pub async fn render_chunks(
   plugin_driver: &SharedPluginDriver,
   assets: &mut IndexInstantiatedChunks,
@@ -59,10 +58,10 @@ pub async fn render_chunks(
       Reverse(if len > share { len } else { 0 })
     });
   }
-  let mut rendered = try_join_all(order.into_iter().map(|(index, asset)| {
+  let render = order.into_iter().map(|(index, asset)| {
     let chunks = Arc::clone(&chunks);
     async move {
-      let (code, sourcemaps, chunk_warnings) = plugin_driver
+      let (code, sourcemaps, warnings) = plugin_driver
         .render_chunk(HookRenderChunkArgs {
           code: Arc::new(std::mem::take(&mut asset.content).try_into_inner_string()?),
           chunk: Arc::clone(
@@ -76,37 +75,70 @@ pub async fn render_chunks(
         })
         .await?;
 
-      let minified = match minifier {
-        Some(minifier) if ChunkMinifier::should_minify(asset) => {
-          let job = MinifyJob {
-            code,
-            map: asset.map.take(),
-            sourcemaps,
-            filename: asset.preliminary_filename.to_string(),
-            keep_imports: has_external_phase_import(
-              &chunk_table[asset.originate_from],
-              module_table,
-              options,
-            ),
-          };
-          let minifier = Arc::clone(minifier);
-          Some(spawn_on_rayon(move || job.run(&minifier)))
-        }
-        _ => {
-          asset.content = code.into();
-          if let Some(map) = chain_render_chunk_sourcemaps(asset.map.as_ref(), &sourcemaps) {
-            asset.map = Some(map);
-          }
-          None
-        }
-      };
-      Ok::<_, anyhow::Error>((index, chunk_warnings, minified))
+      Ok::<_, anyhow::Error>(RenderedChunk { index, asset, code, sourcemaps, warnings })
     }
-  }))
-  .await?;
+  });
 
-  // Taken in chunk order, so warnings keep their order.
-  rendered.sort_unstable_by_key(|(index, ..)| *index);
+  let finish = |RenderedChunk { index, asset, code, sourcemaps, warnings }| {
+    let minified = match minifier {
+      Some(minifier) if ChunkMinifier::should_minify(asset) => {
+        let job = MinifyJob {
+          code,
+          map: asset.map.take(),
+          sourcemaps,
+          filename: asset.preliminary_filename.to_string(),
+          keep_imports: has_external_phase_import(
+            &chunk_table[asset.originate_from],
+            module_table,
+            options,
+          ),
+        };
+        let minifier = Arc::clone(minifier);
+        Some(spawn_on_rayon(move || job.run(&minifier)))
+      }
+      _ => {
+        asset.content = code.into();
+        asset.map = chain_chunk_sourcemaps(asset.map.take(), sourcemaps);
+        None
+      }
+    };
+    (index, warnings, minified)
+  };
+
+  let mut bundle_warnings = vec![];
+  let rendered = if plugin_driver.has_render_bundle_hooks() {
+    // The whole bundle must be available before minification. See internal-docs/chunk-hash/implementation.md.
+    let mut rendered = try_join_all(render).await?;
+    rendered.sort_unstable_by_key(|chunk| chunk.index);
+    let mut bundle = rendered
+      .iter_mut()
+      .map(|rendered| RenderBundleChunk {
+        chunk: Arc::clone(&rendered.asset.ecma_meta.rendered_chunk),
+        code: Arc::new(std::mem::take(&mut rendered.code)),
+        sourcemaps: std::mem::take(&mut rendered.sourcemaps),
+      })
+      .collect();
+    bundle_warnings =
+      plugin_driver.render_bundle(options, chunk_table, module_table, &mut bundle).await?;
+    rendered
+      .into_iter()
+      .zip(bundle)
+      .map(|(mut rendered, edited)| {
+        rendered.code = Arc::unwrap_or_clone(edited.code);
+        rendered.sourcemaps = edited.sourcemaps;
+        finish(rendered)
+      })
+      .collect::<Vec<_>>()
+  } else {
+    let mut rendered = try_join_all(
+      render.map(|render| async move { Ok::<_, anyhow::Error>(finish(render.await?)) }),
+    )
+    .await?;
+    // Taken in chunk order, so warnings keep their order.
+    rendered.sort_unstable_by_key(|(index, ..)| *index);
+    rendered
+  };
+
   let mut warnings = vec![];
   for (index, chunk_warnings, minified) in rendered {
     if let Some(minified) = minified {
@@ -117,22 +149,33 @@ pub async fn render_chunks(
     }
     warnings.extend(chunk_warnings);
   }
+  warnings.extend(bundle_warnings);
   Ok(warnings)
 }
 
-/// The chunk's map with the maps returned by its `renderChunk` hooks chained on, or `None` when
-/// there is nothing to chain.
-fn chain_render_chunk_sourcemaps(
-  asset_map: Option<&SourceMap>,
-  sourcemaps: &[SourceMap],
+struct RenderedChunk<'a> {
+  index: usize,
+  asset: &'a mut InstantiatedChunk,
+  code: String,
+  sourcemaps: Vec<SourceMap>,
+  warnings: Vec<BuildDiagnostic>,
+}
+
+/// Chains render hook maps onto the chunk's map. If the chunk began without a map, the
+/// first hook map supplies the original source.
+fn chain_chunk_sourcemaps(
+  asset_map: Option<SourceMap>,
+  mut sourcemaps: Vec<SourceMap>,
 ) -> Option<SourceMap> {
-  let asset_map = asset_map?;
   if sourcemaps.is_empty() {
-    return None;
+    return asset_map;
+  }
+  if asset_map.is_none() && sourcemaps.len() == 1 {
+    return sourcemaps.pop();
   }
   let mut sourcemap_chain = Vec::with_capacity(sourcemaps.len() + 1);
-  sourcemap_chain.push(asset_map);
-  sourcemap_chain.extend(sourcemaps.iter());
+  sourcemap_chain.extend(asset_map.as_ref());
+  sourcemap_chain.extend(&sourcemaps);
   Some(collapse_sourcemaps(&sourcemap_chain))
 }
 
@@ -159,7 +202,7 @@ fn has_external_phase_import(
   })
 }
 
-/// One chunk after its `renderChunk` hooks: its code, its map, and the hooks' maps.
+/// One chunk after its render hooks: its code, its map, and the hooks' maps.
 struct MinifyJob {
   code: String,
   map: Option<SourceMap>,
@@ -172,11 +215,7 @@ struct MinifyJob {
 impl MinifyJob {
   fn run(self, minifier: &ChunkMinifier) -> BuildResult<(String, Option<SourceMap>)> {
     let Self { code, map, sourcemaps, filename, keep_imports } = self;
-    let map = match chain_render_chunk_sourcemaps(map.as_ref(), &sourcemaps) {
-      Some(chained) => Some(chained),
-      None => map,
-    };
-    drop(sourcemaps);
+    let map = chain_chunk_sourcemaps(map, sourcemaps);
     minifier.minify(code, map, &filename, keep_imports)
   }
 }

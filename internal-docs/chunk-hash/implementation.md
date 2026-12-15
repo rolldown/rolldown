@@ -17,7 +17,7 @@ These three pull in opposite directions, and the design described here is essent
 Hash computation lives in `crates/rolldown/src/utils/chunk/finalize_chunks.rs::finalize_assets`. By the time it runs, every chunk has already been rendered into a string, and every chunk has been assigned a **preliminary filename** like `entries/main-!~{001}~.js` — the `!~{001}~` is a hash placeholder, see below.
 
 ```
-[render chunks]
+[renderChunk hooks → renderBundle hooks → minification]
   ↓ chunk.content (string) + chunk.preliminary_filename (with placeholder)
 [finalize_assets]
   ├─ prepare sourcemaps with preliminary chunk names
@@ -114,6 +114,8 @@ In practice the collision case is rare because `experimental.attachDebugInfo` (d
 
 ## Sourcemap File Hashes
 
+`render_chunks` composes render hook maps in hook order before minification. When the renderer has no map for a chunk, the first hook map supplies its original sources. Hook maps are collected when output sourcemaps are enabled.
+
 `output.sourcemapFileNames` has its own `[hash]` placeholder. It is resolved after chunk hashes because the final sourcemap contains the final chunk file name in its `file` field.
 
 The sourcemap sequence is:
@@ -131,15 +133,17 @@ Null source slots retain their indices through preparation and placeholder subst
 
 ## Chunk Import Map
 
-`experimental.chunkImportMap` gives a chunk a **stable name**. It is the preliminary file name with the hash placeholder filled by a hash of the chunk's identity (facade module id or chunk name), not its content. `builtin:chunk-import-map` (`crates/rolldown_plugin_chunk_import_map`) computes the stable names in its `renderChunk` hook, which is pinned last, and writes them over the placeholders of mapped chunks in every chunk's code. After that a reference to a mapped chunk is plain bytes, so it is not a hash dependency and a content change in the mapped chunk does not rename its importers. The emitted import map points each stable name at the final file name.
+`experimental.chunkImportMap` gives a chunk a **stable name**. It is the preliminary file name with the hash placeholder filled by a hash of the chunk's identity (facade module id or chunk name), not its content. `builtin:chunk-import-map` (`crates/rolldown_plugin_chunk_import_map`) computes the stable names in its `renderBundle` hook, which is pinned last, and writes them over the placeholders of mapped chunks in every chunk's code. After that a reference to a mapped chunk is plain bytes, so it is not a hash dependency and a content change in the mapped chunk does not rename its importers. The emitted import map points each stable name at the final file name.
 
 The identity leaves out the place where a package is installed (`StableModuleId::without_install_path`). pnpm puts the versions of a package and of its peers there, so a stable name with that path would change on every upgrade. Several installed versions of a package then have the same identity, so all but the first one fall back to the full id.
 
-`renderStart` gives each output its own `OnceLock` in the plugin context because the plugin instance can outlive the build. The first `renderChunk` call fills it from the complete chunk list. Later calls and `generateBundle` read the same immutable map.
+The import map iterates the actual chunks, including chunks that share an explicit file name. It replaces placeholders in place with aliases of the same length, which preserves sourcemap positions without cloning the chunk code. The JavaScript binding uses the same chunk as the `renderChunk` graph for each filename key.
+
+The plugin instance can outlive the build. `renderBundle` stores the stable names in the output's plugin context so `generateBundle` reads the map for the current output.
 
 `chunkImportMap.include` limits the mapped chunks by chunk name. A chunk outside the map keeps its placeholder, so it stays a normal hash dependency.
 
-Hashing needs nothing else, as long as every file name is in the code before hashing. A tool that lists chunk file names in another chunk, like Vite does for the files a dynamic import loads, has to write them in `renderChunk` by their preliminary file names. Their placeholders are then handled like the ones in import statements. A file name written in `generateBundle` is not covered by the hash. `include` makes this visible, because a mapped chunk on the import path cuts the chain of hash dependencies.
+Vite lists the files a dynamic import loads by writing their preliminary file names into the importer during `renderBundle`. This hook runs after every chunk finishes `renderChunk`, so the plugin can inspect every chunk's code. The import map and hash calculation then process those placeholders like the ones in import statements. A file name written in `generateBundle` is not covered by the hash. `include` makes this visible, because a mapped chunk on the import path cuts the chain of hash dependencies.
 
 ### Stable Export Names
 

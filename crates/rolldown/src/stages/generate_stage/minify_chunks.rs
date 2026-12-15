@@ -17,7 +17,7 @@ use crate::type_alias::IndexInstantiatedChunks;
 use super::GenerateStage;
 
 /// Everything needed to minify ECMAScript chunks, computed once per build. It owns its options,
-/// so `render_chunks` can hand each chunk to the rayon pool as soon as its `renderChunk` hooks
+/// so `render_chunks` can hand each chunk to the rayon pool as soon as its rendering hooks
 /// return.
 pub struct ChunkMinifier {
   compress: bool,

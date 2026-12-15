@@ -6,14 +6,15 @@ use rolldown_common::{ModuleInfo, NormalModule, RollupRenderedChunk, WatcherChan
 use super::plugin_context::PluginContext;
 pub use crate::plugin::{
   HookAugmentChunkHashReturn, HookHotUpdateReturn, HookLoadReturn, HookNoopReturn,
-  HookRenderChunkReturn, HookResolveFileUrlReturn, HookResolveIdReturn, HookTransformAstReturn,
-  HookTransformReturn,
+  HookRenderBundleReturn, HookRenderChunkReturn, HookResolveFileUrlReturn, HookResolveIdReturn,
+  HookTransformAstReturn, HookTransformReturn,
 };
 use crate::{
   HookAddonArgs, HookBuildEndArgs, HookBuildStartArgs, HookCloseBundleArgs, HookFilterArgs,
-  HookGenerateBundleArgs, HookInjectionOutputReturn, HookLoadArgs, HookRenderChunkArgs,
-  HookRenderStartArgs, HookResolveFileUrlArgs, HookResolveIdArgs, HookTransformArgs, HookUsage,
-  Plugin, PluginHookMeta, SharedLoadPluginContext, SharedTransformPluginContext,
+  HookGenerateBundleArgs, HookInjectionOutputReturn, HookLoadArgs, HookRenderBundleArgs,
+  HookRenderChunkArgs, HookRenderStartArgs, HookResolveFileUrlArgs, HookResolveIdArgs,
+  HookTransformArgs, HookUsage, Plugin, PluginHookMeta, SharedLoadPluginContext,
+  SharedTransformPluginContext,
   types::{
     hook_hot_update_args::HookHotUpdateArgs, hook_render_error::HookRenderErrorArgs,
     hook_transform_ast_args::HookTransformAstArgs, hook_write_bundle_args::HookWriteBundleArgs,
@@ -258,6 +259,15 @@ define_hooks! {
     args: (ctx: &'a PluginContext, args: &'a HookRenderChunkArgs<'a>),
     output: HookRenderChunkReturn,
   }
+  render_bundle: RenderBundleFn {
+    usage: RenderBundle,
+    call: call_render_bundle,
+    call_meta: call_render_bundle_meta,
+    meta: render_bundle_meta,
+    default: default_render_bundle,
+    args: (ctx: &'a PluginContext, args: HookRenderBundleArgs<'a>),
+    output: HookRenderBundleReturn,
+  }
   augment_chunk_hash: AugmentChunkHashFn {
     usage: AugmentChunkHash,
     call: call_augment_chunk_hash,
@@ -496,6 +506,12 @@ default_hook!(
     ctx: &'a PluginContext,
     args: &'a HookRenderChunkArgs<'a>
   ) -> HookRenderChunkReturn = default_optional()
+);
+default_hook!(
+  default_render_bundle(
+    ctx: &'a PluginContext,
+    args: HookRenderBundleArgs<'a>
+  ) -> HookRenderBundleReturn = default_optional()
 );
 default_hook!(
   default_augment_chunk_hash(

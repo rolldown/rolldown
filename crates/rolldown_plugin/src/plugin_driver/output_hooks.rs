@@ -5,11 +5,14 @@ use crate::types::hook_close_bundle_args::HookCloseBundleArgs;
 use crate::types::hook_render_error::HookRenderErrorArgs;
 use crate::{HookAddonArgs, HookResolveFileUrlArgs, HookResolveFileUrlOutput, PluginDriver};
 use crate::{
-  HookAugmentChunkHashReturn, HookFilterArgs, HookNoopReturn, HookRenderChunkArgs,
-  HookTransformOutputMap,
+  HookAugmentChunkHashReturn, HookFilterArgs, HookNoopReturn, HookRenderBundleArgs,
+  HookRenderChunkArgs, HookTransformOutputMap, RenderBundleChunk,
 };
 use anyhow::{Context, Ok, Result};
-use rolldown_common::{Output, RollupRenderedChunk, SharedNormalizedBundlerOptions};
+use oxc_index::IndexVec;
+use rolldown_common::{
+  ChunkTable, InsChunkIdx, ModuleTable, Output, RollupRenderedChunk, SharedNormalizedBundlerOptions,
+};
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
 use rolldown_error::{BuildDiagnostic, CausedPlugin};
 use rolldown_sourcemap::SourceMap;
@@ -212,6 +215,50 @@ impl PluginDriver {
       .await?;
     }
     Ok((args.into_code(), sourcemap_chain, warnings))
+  }
+
+  pub fn has_render_bundle_hooks(&self) -> bool {
+    !self.order_by_render_bundle_meta.is_empty()
+  }
+
+  #[tracing::instrument(level = "trace", skip_all)]
+  pub async fn render_bundle(
+    &self,
+    options: &SharedNormalizedBundlerOptions,
+    chunk_table: &ChunkTable,
+    module_table: &ModuleTable,
+    chunks: &mut IndexVec<InsChunkIdx, RenderBundleChunk>,
+  ) -> Result<Vec<BuildDiagnostic>> {
+    let mut warnings = vec![];
+    let sourcemap_enabled = options.is_sourcemap_enabled();
+    for (_, plugin, ctx) in
+      self.iter_plugin_with_context_by_order(&self.order_by_render_bundle_meta)
+    {
+      let args = HookRenderBundleArgs { options, chunk_table, module_table, chunks };
+      let result = plugin.call_render_bundle(ctx, args).await;
+      let Some(edits) = result.with_context(|| CausedPlugin::new(plugin.call_name()))? else {
+        continue;
+      };
+      for (index, edit) in edits {
+        let chunk = chunks
+          .get_mut(index)
+          .with_context(|| {
+            format!("renderBundle returned an edit for an unknown chunk index: {index:?}")
+          })
+          .with_context(|| CausedPlugin::new(plugin.call_name()))?;
+        if matches!(edit.map, HookTransformOutputMap::Omitted) && sourcemap_enabled {
+          warnings.push(
+            BuildDiagnostic::sourcemap_broken(plugin.call_name().to_string(), None)
+              .with_severity_warning(),
+          );
+        }
+        chunk.code = Arc::new(edit.code);
+        if sourcemap_enabled && let Some(map) = edit.map.into_sourcemap() {
+          chunk.sourcemaps.push(map);
+        }
+      }
+    }
+    Ok(warnings)
   }
 
   #[tracing::instrument(

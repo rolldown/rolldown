@@ -27,6 +27,7 @@ bitflags! {
     const Outro = 1 << 19;
     const ResolveFileUrl = 1 << 20;
     const HotUpdate = 1 << 21;
-    const TransformAst = 1 << 22;
+    const RenderBundle = 1 << 22;
+    const TransformAst = 1 << 23;
   }
 }

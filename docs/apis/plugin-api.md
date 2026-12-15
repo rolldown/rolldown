@@ -168,6 +168,8 @@ The first hook of the output generation phase is [`renderStart`](/reference/Inte
 
 Additionally, [`closeBundle`](/reference/Interface.Plugin#closebundle) can be called as the very last hook, but it is the responsibility of the User to manually call [`bundle.close()`](/reference/Interface.RolldownBuild#close) to trigger this. The CLI will always make sure this is the case.
 
+`renderBundle` runs once per output, after `renderChunk` has finished for every chunk.
+
 ```dot+hooks-graph
 # config
 margin=150,0
@@ -189,7 +191,8 @@ banner(/reference/Interface.Plugin#banner): sequential, sync
 footer(/reference/Interface.Plugin#footer): sequential, sync
 intro(/reference/Interface.Plugin#intro): sequential, sync
 outro(/reference/Interface.Plugin#outro): sequential, sync
-renderChunk(/reference/Interface.Plugin#renderchunk): sequential, sync
+renderChunk(/reference/Interface.Plugin#renderchunk): sequential, async
+renderBundle(/reference/Interface.Plugin#renderbundle): sequential, async
 minify: internal
 postBanner: option, sync
 postFooter: option, sync
@@ -203,14 +206,14 @@ beforeAddons: invisible
 afterAddons: invisible
 
 # groups
-generateChunks: beforeAddons, banner, footer, intro, outro, afterAddons
+Render each chunk: beforeAddons, banner, footer, intro, outro, afterAddons, renderChunk
+Finalize each chunk: minify, augmentChunkHash, postBanner, postFooter
 
 # edges
-renderStart -> beforeImportMeta: each chunk
-beforeImportMeta -> resolveFileUrl: each import.meta.ROLLDOWN_FILE_URL_*
+renderStart -> beforeImportMeta
+beforeImportMeta -> resolveFileUrl: per file URL reference
 resolveFileUrl -> beforeImportMeta
 beforeImportMeta -> beforeAddons
-augmentChunkHash -> generateBundle
 generateBundle -> writeBundle
 writeBundle .-> closeBundle
 beforeAddons -> banner
@@ -221,14 +224,14 @@ banner -> afterAddons
 footer -> afterAddons
 intro -> afterAddons
 outro -> afterAddons
-afterAddons .-> beforeImportMeta: next chunk, constraint=false
-afterAddons -> renderChunk: each chunk
-renderChunk -> minify
-minify -> postBanner
-minify -> postFooter
-postBanner -> augmentChunkHash
-postFooter -> augmentChunkHash
-augmentChunkHash .-> renderChunk: next chunk, constraint=false
+afterAddons -> renderChunk
+renderChunk -> renderBundle: after all chunks
+renderBundle -> minify
+minify -> augmentChunkHash
+augmentChunkHash -> postBanner
+augmentChunkHash -> postFooter
+postBanner -> generateBundle
+postFooter -> generateBundle
 renderError .-> closeBundle
 ```
 

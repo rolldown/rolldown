@@ -176,7 +176,9 @@ impl LinkStage<'_> {
       marked
     };
     let node = |idx: ModuleIdx| NodeIndex::new(idx.index());
-    // Dominators in the import graph, rooted at the input and emitted entries.
+    // Dominators in the import graph, rooted at the input and emitted entries, and the positions
+    // a depth-first walk of the dominator tree gives each module and the modules it dominates:
+    // `z` dominates `idx` when the start of `idx`'s range is in `z`'s range.
     let dominators = LazyCell::new(|| {
       let mut graph = DiGraph::<(), ()>::with_capacity(modules.len() + 1, 0);
       modules.iter().for_each(|_| _ = graph.add_node(()));
@@ -191,7 +193,28 @@ impl LinkStage<'_> {
           graph.add_edge(root, node(idx), ());
         }
       }
-      simple_fast(&graph, root)
+      let dominators = simple_fast(&graph, root);
+      let mut children = vec![vec![]; graph.node_count()];
+      for n in graph.node_indices() {
+        if let Some(parent) = dominators.immediate_dominator(n) {
+          children[parent.index()].push(n);
+        }
+      }
+      // A module the entries do not reach keeps `usize::MAX`, which is in no range.
+      let mut ranges = vec![usize::MAX..usize::MAX; graph.node_count()];
+      let mut position = 0;
+      let mut stack = vec![(root, true)];
+      while let Some((n, enter)) = stack.pop() {
+        if enter {
+          ranges[n.index()].start = position;
+          position += 1;
+          stack.push((n, false));
+          stack.extend(children[n.index()].iter().map(|&child| (child, true)));
+        } else {
+          ranges[n.index()].end = position;
+        }
+      }
+      (dominators, ranges)
     });
     let mut evaluated = IndexBitSet::new(modules.len());
     for &idx in &order {
@@ -202,6 +225,7 @@ impl LinkStage<'_> {
       let mut pending = static_reach(x, &mut evaluated);
       // Only an entry among them can be walked before `x`: build the dominator tree only then.
       if pending.iter().any(|&idx| idx != x && self.entries.contains_key(&idx)) {
+        let (dominators, ranges) = &*dominators;
         let loaders = dominators.strict_dominators(node(x)).into_iter().flatten();
         // Outermost first, as they run.
         for z in loaders.collect::<Vec<_>>().into_iter().rev().map(|n| ModuleIdx::new(n.index())) {
@@ -220,10 +244,7 @@ impl LinkStage<'_> {
             }
           }
           let exclusive = rest.iter().all(|&entry| {
-            !importers.has_bit(entry)
-              || dominators
-                .dominators(node(entry))
-                .is_some_and(|mut chain| chain.any(|n| n == node(z)))
+            !importers.has_bit(entry) || ranges[z.index()].contains(&ranges[entry.index()].start)
           });
           let mut loaded = IndexBitSet::new(modules.len());
           let ordered = static_reach(z, &mut loaded).into_iter().all(|idx| match &modules[idx] {

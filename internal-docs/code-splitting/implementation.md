@@ -604,9 +604,9 @@ Uses the immutable link-stage `wrap_kind()` from `LinkingMetadata`.
 
 **Step 4 — Determine modules to check.** Collects all unwrapped modules that have wrapped dependencies, plus the wrapped modules they depend on (up to the maximum dependency count). If this set is empty, no reordering is needed and the function returns early.
 
-**Step 5 — Find first init position.** Walks chunk modules in order, scanning import records. For each module in the check set, records the first `(importer, import_record_idx)` that imports it. For a CommonJS import, a tree-shaken namespace declaration has no initializer to move, so the scan skips it. Stops early once all positions are found.
+**Step 5 — Find first init position.** Walks chunk modules in order, scanning import records. For each module in the check set, records the first `(importer, import_record_idx)` that imports it. Tree shaking can remove the statement that declares the namespace of a CommonJS import. Such a record has no `require_*()` call to move, so the scan skips it. Stops early once all positions are found.
 
-When the build keeps a deferral of `import defer`, Step 3 uses `eager_import_order`. It also skips the deferred records, and it returns the record that starts each module. Step 5 then takes only that start record for a wrapped module, and only in an importer with no wrapper. See `internal-docs/import-defer/implementation.md` ("Init order").
+When the build keeps a deferral of `import defer`, the walk of Step 3 also skips the deferred records. Step 5 then takes only the start record of a wrapped module (see the helper below), and only in an importer with no wrapper. See `internal-docs/import-defer/implementation.md` ("Init order").
 
 **Step 6 — Build transfer maps.** Sorts init positions by execution order, then iterates:
 
@@ -617,9 +617,15 @@ When the build keeps a deferral of `import defer`, Step 3 uses `eager_import_ord
 
 A guard prevents transferring init calls from a lower-exec-order module to a higher one, which would incorrectly reorder execution.
 
+Tree shaking can remove the start record of a CommonJS module. The source runs the module at that record, so its init call goes to the importer of the record (the site) instead, when the site has no wrapper and runs no later than the unwrapped module. The init call goes to the start of the site. The init calls of the earlier imports of the site move there too, so they still run before it. The loop handles the modules in execution order, but a `require()` can give a later import of the site a lower execution order. So the calls for a site join `insert_map` after the loop, sorted by their records in the site, after the calls that the site gets as an unwrapped module. Step 3 still follows the removed record for this reason: a later module can read the binding through a cycle. Without the site, the init runs after the body of the site, so it reads a state that the source does not see.
+
+The site is the start record, not the first import in chunk order: an importer runs after the modules of its later imports, but it starts its first import before them. When the entry imports the CommonJS module first, a removed import in a later module is not the site. All three cases are in `crates/rolldown/tests/rolldown/issues/12222` (`order.mjs`).
+
+Some sites cannot take the init. A site with a wrapper runs its body in its own init call. For an earlier `export *` record, the finalizer writes the init call (`init_x()`, or `__reExport(..., require_x())`) in place, so that call cannot move with the init. For these sites, the pass keeps the result that it gives without the tree-shaken filter of Step 5: when a tree-shaken record comes first in the scan, the init does not move (that record moved nothing), and otherwise the init moves to the unwrapped module (`star.mjs` in the same fixture). A site that runs after the unwrapped module is a module that the source runs the CommonJS module before, so the init moves to the unwrapped module.
+
 ### Helper: `js_import_order()`
 
-Iterative DFS from the chunk's roots. Only follows `ImportKind::Import` edges — `require()` and `import()` are inherently lazy so they don't contribute to eager initialization order. Returns modules in DFS visit order.
+Iterative DFS from the chunk's roots. Only follows `ImportKind::Import` edges — `require()` and `import()` are inherently lazy so they don't contribute to eager initialization order. With the deferral of `import defer` kept, it also skips the deferred records. Returns modules in DFS visit order, and the start record of each module that is not a root: the record through which the walk first reaches the module, as the native evaluation does.
 
 ### Output: `insert_map` and `remove_map`
 

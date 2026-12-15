@@ -495,9 +495,9 @@ These fixtures assert structural invariants in `_test.mjs`, so runtime-placement
 
 When a CommonJS chunk's `require()` result doubles as an ESM namespace, `Object.keys()` exposes property creation order. This happens for lowered `import()` and for static namespace imports and re-exports that reuse the chunk object under `preserveModules` (`native_chunk_namespace`). Sort the flattened names by UTF-16 code units on these paths so aliases of the same binding can interleave with other namespace keys.
 
-In ESM output, keep the `var` initializers that snapshot CommonJS properties in their previous alphabetical order by exported name. A getter can mutate a property read by a later initializer. The export specifiers themselves do not evaluate getters and stay in assignment order.
+CommonJS property reads can run getters that mutate later reads. Preserve the old renderer's evaluation order: group reads by symbol, sort each symbol's aliases, then order groups by their smallest alias. For `export { a, b, a as z }`, read `a, a, b`, not `a, b, a`. In ESM output only the `var` initializers need this ordering; the export specifiers stay in assignment order.
 
-In CJS, IIFE and UMD entries, the export assignments themselves can read CommonJS properties eagerly, for example with tree shaking disabled. Keep the previous alphabetical order when multiple such reads occur. Live getters defer those reads and do not require sorting.
+In CJS, IIFE and UMD entries, the export assignments themselves can read CommonJS properties eagerly, for example with tree shaking disabled. Apply the same grouping when multiple such reads occur. If a CJS namespace needs a different key order, create the necessary prefix of keys in UTF-16 order before evaluating the assignments. Live getters defer reads and need no grouping.
 
 ## Chunk Import Order
 

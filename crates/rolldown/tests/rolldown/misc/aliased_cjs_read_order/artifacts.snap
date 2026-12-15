@@ -1,0 +1,107 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## lazy.js
+
+```js
+import { __commonJSMin } from "./rolldown-runtime.js";
+// lazy.js
+var import_lazy = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	let flag = false;
+	Object.defineProperties(exports, {
+		a: { get: () => flag },
+		b: { get: () => flag = true }
+	});
+})))();
+var a = import_lazy.a;
+var a = import_lazy.a;
+var b = import_lazy.b;
+export { a, a as z, b };
+
+```
+
+## main.js
+
+```js
+import { __commonJSMin } from "./rolldown-runtime.js";
+// main.js
+var import_dep = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	let flag = false;
+	Object.defineProperties(exports, {
+		a: { get: () => flag },
+		b: { get: () => flag = true }
+	});
+})))();
+const load = () => import("./lazy.js");
+var a = import_dep.a;
+var a = import_dep.a;
+var b = import_dep.b;
+export { a, a as z, b, load };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __commonJSMin };
+
+```
+
+# Variant: cjs: [format: Cjs]
+
+## Assets
+
+### lazy.js
+
+```js
+// lazy.js
+var import_lazy = (/* @__PURE__ */ require("./rolldown-runtime.js").__commonJSMin(((exports) => {
+	let flag = false;
+	Object.defineProperties(exports, {
+		a: { get: () => flag },
+		b: { get: () => flag = true }
+	});
+})))();
+exports.a = void 0;
+exports.b = void 0;
+exports.a = import_lazy.a;
+exports.z = import_lazy.a;
+exports.b = import_lazy.b;
+
+```
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// main.js
+var import_dep = (/* @__PURE__ */ require("./rolldown-runtime.js").__commonJSMin(((exports) => {
+	let flag = false;
+	Object.defineProperties(exports, {
+		a: { get: () => flag },
+		b: { get: () => flag = true }
+	});
+})))();
+const load = () => Promise.resolve().then(() => require("./lazy.js"));
+exports.a = import_dep.a;
+exports.z = import_dep.a;
+exports.b = import_dep.b;
+exports.load = load;
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__commonJSMin", {
+	enumerable: true,
+	get: function() {
+		return __commonJSMin;
+	}
+});
+
+```

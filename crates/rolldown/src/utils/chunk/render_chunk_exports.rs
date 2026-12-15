@@ -261,7 +261,7 @@ pub fn render_chunk_exports(
           if let Some(ns_alias) = &symbol.namespace_alias
             && !declared_by_finalizer()
           {
-            namespace_reads.push((exported_name.as_str(), canonical_name, ns_alias));
+            namespace_reads.push((exported_name.as_str(), export_ref, canonical_name, ns_alias));
           }
 
           if canonical_name == exported_name.as_str() {
@@ -276,8 +276,8 @@ pub fn render_chunk_exports(
         })
         .collect::<Vec<_>>();
       let mut s = String::new();
-      namespace_reads.sort_unstable_by_key(|read| read.0);
-      for (_, canonical_name, ns_alias) in namespace_reads {
+      sort_snapshot_reads(&mut namespace_reads, |read| (read.0, read.1));
+      for (_, _, canonical_name, ns_alias) in namespace_reads {
         let canonical_ns_name = link_output
           .symbol_db
           .canonical_name_for_or_original(ns_alias.namespace_ref, &chunk.canonical_names);
@@ -325,17 +325,20 @@ pub fn render_chunk_exports(
             ctx.chunk_graph.lazy_dynamic_defer_host(module.idx, &link_output.metas[module.idx])
               == Some(ctx.chunk_idx);
           if !wrapper_exports_default && !export_items.is_empty() {
-            if matches!(options.format, OutputFormat::Cjs)
+            let is_namespace = matches!(options.format, OutputFormat::Cjs)
               && matches!(module.exports_kind, ExportsKind::Esm)
-              && (chunk.is_async_entry() || link_output.metas[module.idx].native_chunk_namespace)
-            {
-              export_items
-                .sort_unstable_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
-            } else if !is_lazy_defer_host
+              && (chunk.is_async_entry() || link_output.metas[module.idx].native_chunk_namespace);
+            if !is_lazy_defer_host
               && matches!(export_mode, Some(OutputExports::Named))
               && has_multiple_eager_namespace_reads(ctx, &export_items)
             {
-              export_items.sort_unstable_by_key(|item| item.0.as_str());
+              sort_snapshot_reads(&mut export_items, |item| (item.0.as_str(), item.1));
+              if is_namespace {
+                reserve_namespace_keys(&mut s, &export_items, ascii_only);
+              }
+            } else if is_namespace {
+              export_items
+                .sort_unstable_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
             }
             let rendered_items = export_items
               .into_iter()
@@ -602,6 +605,41 @@ pub fn get_chunk_export_names(chunk: &Chunk, graph: &LinkStageOutput) -> Vec<Com
   }
 
   chunk.exports_to_other_chunks.values().flatten().cloned().collect()
+}
+
+fn sort_snapshot_reads<'a, T: Copy>(items: &mut Vec<T>, key: impl Fn(&T) -> (&'a str, SymbolRef)) {
+  if !items.windows(2).any(|pair| key(&pair[0]).1 == key(&pair[1]).1) {
+    items.sort_unstable_by_key(|item| key(item).0);
+    return;
+  }
+  let mut groups =
+    items.chunk_by_mut(|left, right| key(left).1 == key(right).1).collect::<Vec<_>>();
+  for group in &mut groups {
+    group.sort_unstable_by_key(|item| key(item).0);
+  }
+  groups.sort_unstable_by_key(|group| key(&group[0]).0);
+  *items = groups.concat();
+}
+
+fn reserve_namespace_keys(s: &mut String, items: &[(&CompactStr, SymbolRef)], ascii_only: bool) {
+  if items.is_sorted_by(|left, right| left.0.encode_utf16().le(right.0.encode_utf16())) {
+    return;
+  }
+  let mut names = items.iter().map(|item| item.0.as_str()).collect::<Vec<_>>();
+  names.sort_unstable_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
+  let last_mismatch = names
+    .iter()
+    .zip(items)
+    .rposition(|(name, (actual, _))| *name != actual.as_str())
+    .expect("unsorted namespace keys");
+  for &name in &names[..last_mismatch] {
+    if name == "__proto__" {
+      s.push_str("Object.defineProperty(exports, \"__proto__\", { configurable: true });\n");
+    } else {
+      s.push_str(&property_access_str_with_ascii("exports", name, ascii_only));
+      s.push_str(" = void 0;\n");
+    }
+  }
 }
 
 fn has_multiple_eager_namespace_reads(

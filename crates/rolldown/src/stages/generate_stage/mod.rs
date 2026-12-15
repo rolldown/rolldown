@@ -6,7 +6,7 @@ use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use render_chunk_to_assets::set_emitted_chunk_preliminary_filenames;
 use rolldown_common::{
-  Chunk, ChunkIdx, ChunkKind, ModuleIdx, NormalModule, OutputExports, PackageJson,
+  Chunk, ChunkIdx, ChunkKind, ModuleIdx, NormalModule, OutputExports, OutputFormat, PackageJson,
   PathsOutputOption, StaticImport, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
@@ -17,8 +17,9 @@ use rolldown_std_utils::{
   strip_path_prefix_to_slash,
 };
 use rolldown_utils::{
-  dashmap::FxDashMap, hash_placeholder::HashPlaceholderGenerator, index_vec_ext::IndexVecExt as _,
-  indexmap::FxIndexSet, node_style_absolute, rayon::ParallelIterator as _, url::clean_url,
+  BitSet, dashmap::FxDashMap, hash_placeholder::HashPlaceholderGenerator,
+  index_vec_ext::IndexVecExt as _, indexmap::FxIndexSet, node_style_absolute,
+  rayon::ParallelIterator as _, url::clean_url,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use sugar_path::SugarPath as _;
@@ -241,6 +242,18 @@ impl<'a> GenerateStage<'a> {
     self.merge_cjs_namespace(&mut chunk_graph, &order_state);
     self.merge_deferred_cjs_namespaces(&mut chunk_graph);
 
+    // Pre-resolve external paths upfront (#7280) so aggregator deduplication can inspect them.
+    if let Some(paths) = &self.options.paths {
+      let ids = self
+        .link_output
+        .module_table
+        .modules
+        .iter()
+        .filter_map(|m| m.as_external().map(|e| e.id.raw_id()));
+      self.resolved_paths = Some(paths.resolve_all(ids).await);
+    }
+    self.create_external_star_aggregator_chunks(&mut chunk_graph);
+
     // With `import defer`, the trace comes after the plan below, so that it lists the init chunks.
     let import_defer = self.options.experimental.is_import_defer_enabled();
     if !import_defer {
@@ -310,18 +323,6 @@ impl<'a> GenerateStage<'a> {
       }
     });
 
-    // Pre-resolve paths for external modules to avoid sync JS callbacks during rendering.
-    // This eliminates the need for `invoke_sync` which can cause deadlocks (see #7280).
-    if let Some(paths) = &self.options.paths {
-      let ids = self
-        .link_output
-        .module_table
-        .modules
-        .iter()
-        .filter_map(|m| m.as_external().map(|e| e.id.raw_id()));
-      self.resolved_paths = Some(paths.resolve_all(ids).await);
-    }
-
     let resolved_file_urls = self.resolve_file_urls(&chunk_graph).await?;
     let defer_placements = self.plan_defer_declarations(&mut chunk_graph, &order_state);
     self.group_deferred_modules(&mut chunk_graph, &final_esm_init_metadata);
@@ -348,6 +349,92 @@ impl<'a> GenerateStage<'a> {
     self
       .render_chunk_to_assets(&chunk_graph, printed_modules, &used_symbol_refs, &order_state)
       .await
+  }
+
+  /// Routes modules merging 2+ external `export *` sources through a pure-reexport ESM chunk
+  /// so native ESM resolves ambiguous bindings (e.g. `then`) before `__reExport`.
+  fn create_external_star_aggregator_chunks(&self, chunk_graph: &mut ChunkGraph) {
+    if !matches!(self.options.format, OutputFormat::Esm)
+      || self.options.code_splitting.is_disabled()
+      || self.options.file.is_some()
+      || self.options.preserve_modules
+    {
+      return;
+    }
+    let mut requests = Vec::new();
+    for &chunk_idx in &chunk_graph.sorted_chunk_idx_vec {
+      if chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx) {
+        continue;
+      }
+      for &module_idx in &chunk_graph.chunk_table[chunk_idx].modules {
+        let meta = &self.link_output.metas[module_idx];
+        if !meta.namespace_included || meta.star_exports_from_external_modules.len() < 2 {
+          continue;
+        }
+        let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+          continue;
+        };
+        let mut externals = Vec::new();
+        for &rec_idx in &meta.star_exports_from_external_modules {
+          let rec = &module.import_records[rec_idx];
+          if !meta.ns_star_external_re_export_emitted(
+            chunk_graph.is_entry_level_star_record(module_idx, rec_idx),
+            self.options.format,
+          ) {
+            continue;
+          }
+          if let Some(ext_idx) = rec.resolved_module
+            && self.link_output.module_table[ext_idx].is_external()
+            && !externals.contains(&ext_idx)
+          {
+            externals.push(ext_idx);
+          }
+        }
+        if externals.len() > 1 {
+          requests.push((chunk_idx, module_idx, externals));
+        }
+      }
+    }
+    // Key by requesting chunk only when a resolved external specifier is relative.
+    let mut aggregator_by_key: FxHashMap<(Vec<ModuleIdx>, Option<ChunkIdx>), ChunkIdx> =
+      FxHashMap::default();
+    for (chunk_idx, module_idx, externals) in requests {
+      let has_chunk_relative_external = externals.iter().any(|&ext_idx| {
+        self.link_output.module_table[ext_idx].as_external().is_some_and(|ext| {
+          !ext.need_renormalize_render_path
+            && crate::utils::chunk::is_relative_external_specifier(
+              ext.get_file_name(self.resolved_paths.as_ref()).as_str(),
+            )
+        })
+      });
+      let key = (externals.clone(), has_chunk_relative_external.then_some(chunk_idx));
+      let agg_chunk_idx = *aggregator_by_key.entry(key).or_insert_with(|| {
+        let input_base = chunk_graph.chunk_table[chunk_idx].input_base.clone();
+        let mut chunk = Chunk::new(
+          Some(arcstr::literal!("external-star")),
+          None,
+          BitSet::default(),
+          Vec::new(),
+          ChunkKind::Common,
+          input_base,
+          None,
+        );
+        chunk.static_imports = externals.iter().copied().map(StaticImport::External).collect();
+        chunk.entry_level_external_module_idx = externals;
+        let idx = chunk_graph.add_chunk(chunk);
+        chunk_graph.sorted_chunk_idx_vec.push(idx);
+        if has_chunk_relative_external {
+          chunk_graph.external_star_aggregator_origins.insert(idx, chunk_idx);
+        }
+        idx
+      });
+      chunk_graph.external_star_aggregator_chunks.insert(module_idx, agg_chunk_idx);
+      let import = StaticImport::Chunk(agg_chunk_idx);
+      let static_imports = &mut chunk_graph.chunk_table[chunk_idx].static_imports;
+      if !static_imports.contains(&import) {
+        static_imports.push(import);
+      }
+    }
   }
 
   /// Notices:

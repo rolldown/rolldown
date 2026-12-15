@@ -23,7 +23,10 @@ use crate::{
   hmr::module_graph_delta::RowsSession,
   types::generator::GenerateContext,
   utils::{
-    chunk::render_chunk_exports::{render_chunk_exports, render_wrapped_entry_chunk},
+    chunk::{
+      aggregator_external_import_path,
+      render_chunk_exports::{render_chunk_exports, render_wrapped_entry_chunk},
+    },
     render_ecma_module::module_debug_comment,
   },
 };
@@ -85,15 +88,18 @@ pub fn render_esm<'code>(
   // Register inline common chunk records and initialize their bridges before this file's module bodies run.
   render_inline_records(ctx, &mut source_joiner, carried_sources);
 
-  if let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table) {
-    if matches!(entry_module.exports_kind, ExportsKind::Esm) {
-      for importee_idx in ctx.chunk.entry_level_external_module_idx.iter().copied() {
-        if ctx.chunk_graph.hoisted_entry_external_imports.contains(&(ctx.chunk_idx, importee_idx)) {
-          continue;
-        }
-        if let Some(stmt) = render_esm_entry_star_reexport(ctx, importee_idx, false) {
-          source_joiner.append_source(stmt);
-        }
+  if !ctx.chunk.entry_level_external_module_idx.is_empty()
+    && ctx
+      .chunk
+      .entry_module(&ctx.link_output.module_table)
+      .is_none_or(|entry_module| matches!(entry_module.exports_kind, ExportsKind::Esm))
+  {
+    for importee_idx in ctx.chunk.entry_level_external_module_idx.iter().copied() {
+      if ctx.chunk_graph.hoisted_entry_external_imports.contains(&(ctx.chunk_idx, importee_idx)) {
+        continue;
+      }
+      if let Some(stmt) = render_esm_entry_star_reexport(ctx, importee_idx, false) {
+        source_joiner.append_source(stmt);
       }
     }
   }
@@ -491,11 +497,9 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
         continue;
       }
     };
-    let items = ctx
-      .chunk
-      .imports_from_other_chunks
-      .get(&exporter_id)
-      .expect("every chunk of `static_imports` is in `imports_from_other_chunks`");
+    let Some(items) = ctx.chunk.imports_from_other_chunks.get(&exporter_id) else {
+      continue;
+    };
     let importee_chunk = &ctx.chunk_graph.chunk_table[exporter_id];
     let import_path = ctx.chunk.import_path_for(importee_chunk);
     let mut namespace_imported = false;
@@ -569,7 +573,9 @@ fn render_esm_entry_star_reexport(
   semicolon: bool,
 ) -> Option<String> {
   let m = ctx.link_output.module_table[importee_idx].as_external()?;
-  let ext_name = m.get_import_path(ctx.chunk, ctx.resolved_paths);
+  let ext_name =
+    aggregator_external_import_path(ctx.chunk_graph, ctx.chunk_idx, m, ctx.resolved_paths)
+      .unwrap_or_else(|| m.get_import_path(ctx.chunk, ctx.resolved_paths));
   let ascii_only = ctx.options.charset.is_ascii();
   // The attributes are part of the external module in both modes, so every import and re-export of
   // it carries them.

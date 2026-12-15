@@ -1,12 +1,19 @@
+use std::path::Path;
+
 use self::render_chunk_exports::get_chunk_export_names;
 use arcstr::ArcStr;
 use rolldown_common::{
-  Chunk, ChunkKind, ChunkMeta, ModuleId, ModuleIdx, PreserveEntrySignatures, RenderedModule,
-  RollupPreRenderedChunk, RollupRenderedChunk, SharedNormalizedBundlerOptions, StaticImport,
+  Chunk, ChunkIdx, ChunkKind, ChunkMeta, ExternalModule, ModuleId, ModuleIdx, PathsOutputOption,
+  PreserveEntrySignatures, RenderedModule, RollupPreRenderedChunk, RollupRenderedChunk,
+  SharedNormalizedBundlerOptions, StaticImport,
 };
+use rolldown_std_utils::relative_path_as_js_specifier;
+use rolldown_utils::concat_string;
 use rustc_hash::FxHashMap;
 
-use crate::{stages::link_stage::LinkStageOutput, types::generator::GenerateContext};
+use crate::{
+  chunk_graph::ChunkGraph, stages::link_stage::LinkStageOutput, types::generator::GenerateContext,
+};
 
 pub mod conflict_resolver;
 pub mod deconflict_chunk_symbols;
@@ -73,10 +80,13 @@ pub fn generate_rendered_chunk(
           .as_deref()
           .expect("should have preliminary_filename")
           .clone(),
-        StaticImport::External(module_idx) => link_output.module_table[module_idx]
-          .as_external()
-          .expect("a static import that is not a chunk should be an external module")
-          .get_file_name(*resolved_paths),
+        StaticImport::External(module_idx) => {
+          let external = link_output.module_table[module_idx]
+            .as_external()
+            .expect("a static import that is not a chunk should be an external module");
+          aggregator_external_import_path(chunk_graph, *chunk_idx, external, *resolved_paths)
+            .unwrap_or_else(|| external.get_file_name(*resolved_paths))
+        }
       })
       .collect(),
     dynamic_imports: chunk
@@ -108,4 +118,53 @@ pub fn normalize_preserve_entry_signature(
     .get(&module_idx)
     .copied()
     .unwrap_or(options.preserve_entry_signatures)
+}
+
+/// Whether an external specifier is chunk-relative (`.`, `..`, `./...`, `../...`).
+pub fn is_relative_external_specifier(specifier: &str) -> bool {
+  let path_part = specifier.find(['?', '#']).map_or(specifier, |idx| &specifier[..idx]);
+  path_part == "."
+    || path_part == ".."
+    || path_part.starts_with("./")
+    || path_part.starts_with("../")
+}
+
+/// Rebases a chunk-relative external specifier for an aggregator chunk by prepending the
+/// directory prefix without normalizing the specifier (preserving `%2e`, queries, and hashes).
+pub fn aggregator_external_import_path(
+  chunk_graph: &ChunkGraph,
+  chunk_idx: ChunkIdx,
+  external: &ExternalModule,
+  resolved_paths: Option<&PathsOutputOption>,
+) -> Option<ArcStr> {
+  let origin_idx = *chunk_graph.external_star_aggregator_origins.get(&chunk_idx)?;
+  if external.need_renormalize_render_path {
+    return None;
+  }
+  let raw = external.get_file_name(resolved_paths);
+  if !is_relative_external_specifier(raw.as_str()) {
+    return Some(raw);
+  }
+  let origin_dir = Path::new(
+    chunk_graph.chunk_table[origin_idx]
+      .absolute_preliminary_filename
+      .as_deref()
+      .expect("origin chunk should have absolute_preliminary_filename"),
+  )
+  .parent()
+  .expect("origin chunk filename should have a parent");
+  let agg_dir = Path::new(
+    chunk_graph.chunk_table[chunk_idx]
+      .absolute_preliminary_filename
+      .as_deref()
+      .expect("chunk should have absolute_preliminary_filename"),
+  )
+  .parent()
+  .expect("chunk filename should have a parent");
+  if origin_dir == agg_dir {
+    return Some(raw);
+  }
+  let prefix = relative_path_as_js_specifier(origin_dir, agg_dir);
+  let rest = raw.strip_prefix("./").unwrap_or(raw.as_str());
+  Some(concat_string!(prefix, "/", rest).into())
 }

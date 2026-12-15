@@ -7,4 +7,8 @@ export const loadExternal = () => import('./seg_external.js');
 export const loadExternalNamed = () => import('./seg_external_named.js');
 export const loadNamespace = () => import('./seg_namespace.js');
 export const loadNamed = () => import('./seg_named.js');
+export const loadMixedStar = () => import('./seg_mixed_star.js');
+export const loadExtOrder = () => import('./seg_ext_order.js');
+export const loadAmbiguousThen = () => import('./seg_ambiguous_then.js');
+export const loadSingleThen = () => import('./seg_single_then.js');
 export const loadCommonjs = () => import('./seg_commonjs.cjs');

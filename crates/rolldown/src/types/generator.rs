@@ -82,6 +82,7 @@ impl GenerateContext<'_> {
       let ns_canonical = symbol_db.canonical_ref_for(namespace_ref);
       let canonical_ns_name = if self.order_wrap_state.is_order_cjs_carrier_namespace(namespace_ref)
         || self.inline_bridge_pattern(namespace_ref, cur_chunk_idx).is_some()
+        || self.imports_symbol_from_other_chunk(namespace_ref, cur_chunk_idx)
         || (matches!(self.options.format, rolldown_common::OutputFormat::Cjs)
           && self.link_output.module_table[namespace_ref.owner].namespace_object_ref()
             == Some(namespace_ref)
@@ -161,7 +162,13 @@ impl GenerateContext<'_> {
           }
 
           let exporter_chunk = &self.chunk_graph.chunk_table[chunk_idx_of_canonical_symbol];
-          let exported_name = &exporter_chunk.exports_to_other_chunks[&canonical_ref][0];
+          // `merge_cjs_namespace` may re-link after cross-chunk linking; fall back to `symbol_ref`.
+          let exported_name = exporter_chunk
+            .exports_to_other_chunks
+            .get(&canonical_ref)
+            .or_else(|| exporter_chunk.exports_to_other_chunks.get(&symbol_ref))
+            .expect("symbol imported from other chunk should be exported")[0]
+            .as_str();
           if exported_name == "default" {
             // Use the exporter chunk's actual `output_exports`, not the user-level
             // `options.exports`. Each chunk decides its own export mode (e.g. under
@@ -170,9 +177,7 @@ impl GenerateContext<'_> {
             // exporter actually renders.
             match exporter_chunk.output_exports {
               OutputExports::Default => require_binding.clone(),
-              OutputExports::Named => {
-                rolldown_utils::ecmascript::property_access_str(require_binding, exported_name)
-              }
+              OutputExports::Named => property_access_str(require_binding, exported_name),
               // `Auto` is always resolved away by `determine_export_mode`. `None`
               // is unreachable here because we just indexed
               // `exports_to_other_chunks[canonical_ref]` successfully — a non-empty
@@ -182,7 +187,7 @@ impl GenerateContext<'_> {
               OutputExports::Auto | OutputExports::None => unreachable!(),
             }
           } else {
-            rolldown_utils::ecmascript::property_access_str(require_binding, exported_name)
+            property_access_str(require_binding, exported_name)
           }
         } else {
           self.canonical_name_for(canonical_names, canonical_ref).to_string()
@@ -190,6 +195,28 @@ impl GenerateContext<'_> {
       }
       _ => self.canonical_name_for(canonical_names, canonical_ref).to_string(),
     }
+  }
+
+  /// Whether `cur_chunk_idx` imports `symbol_ref` from another chunk via CJS `require()`.
+  fn imports_symbol_from_other_chunk(
+    &self,
+    symbol_ref: SymbolRef,
+    cur_chunk_idx: ChunkIdx,
+  ) -> bool {
+    let canonical_ref = self.link_output.symbol_db.canonical_ref_for(symbol_ref);
+    let Some(chunk_idx) = self.link_output.symbol_db.get(canonical_ref).chunk_idx else {
+      return false;
+    };
+    chunk_idx != cur_chunk_idx
+      && self.chunk_graph.chunk_table[cur_chunk_idx]
+        .require_binding_names_for_other_chunks
+        .contains_key(&chunk_idx)
+      && (self.chunk_graph.chunk_table[chunk_idx]
+        .exports_to_other_chunks
+        .contains_key(&canonical_ref)
+        || self.chunk_graph.chunk_table[chunk_idx]
+          .exports_to_other_chunks
+          .contains_key(&symbol_ref))
   }
 
   /// `bridge.name` when `canonical_ref` is owned by an inline common chunk record that

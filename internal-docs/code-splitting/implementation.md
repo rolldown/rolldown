@@ -493,7 +493,7 @@ These fixtures assert structural invariants in `_test.mjs`, so runtime-placement
 
 `deconflict_exported_names` records aliases in `exports_to_other_chunks` in assignment order, grouping aliases of each symbol together. ESM imports use the first alias. Chunk metadata and rendering reuse this map without a global alphabetical sort, which would scatter nearby mangled names that often compress well together. When merged emitted modules contribute preserved names, visit them by stable module ID rather than hash-set order.
 
-One rendering exception is an ESM dynamic entry emitted as CommonJS. Lowered `import()` returns the `require()` result directly, so property creation order is observable through `Object.keys()`. Sort the flattened names by UTF-16 code units on this path only, so aliases of the same binding can interleave with other namespace keys.
+When a CommonJS chunk's `require()` result doubles as an ESM namespace, `Object.keys()` exposes property creation order. This happens for lowered `import()` and for static namespace imports and re-exports that reuse the chunk object under `preserveModules` (`native_chunk_namespace`). Sort the flattened names by UTF-16 code units on these paths so aliases of the same binding can interleave with other namespace keys.
 
 ## Chunk Import Order
 

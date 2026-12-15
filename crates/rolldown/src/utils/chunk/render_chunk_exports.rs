@@ -229,7 +229,7 @@ pub fn render_chunk_exports(
       if export_items.is_empty() && !matches!(ctx.options.platform, Platform::Node) {
         return None;
       }
-      let mut s = String::new();
+      let mut namespace_reads = Vec::new();
       let rendered_items = export_items
         .into_iter()
         .map(|(exported_name, export_ref)| {
@@ -261,19 +261,7 @@ pub fn render_chunk_exports(
           if let Some(ns_alias) = &symbol.namespace_alias
             && !declared_by_finalizer()
           {
-            let canonical_ns_name = link_output
-              .symbol_db
-              .canonical_name_for_or_original(ns_alias.namespace_ref, &chunk.canonical_names);
-            let property_name = &ns_alias.property_name;
-            s.push_str("var ");
-            s.push_str(&rendered_canonical_name);
-            s.push_str(" = ");
-            s.push_str(&property_access_str_with_ascii(
-              &escape_non_ascii(canonical_ns_name, ascii_only),
-              property_name,
-              ascii_only,
-            ));
-            s.push_str(";\n");
+            namespace_reads.push((exported_name.as_str(), canonical_name, ns_alias));
           }
 
           if canonical_name == exported_name.as_str() {
@@ -287,6 +275,22 @@ pub fn render_chunk_exports(
           }
         })
         .collect::<Vec<_>>();
+      let mut s = String::new();
+      namespace_reads.sort_unstable_by_key(|read| read.0);
+      for (_, canonical_name, ns_alias) in namespace_reads {
+        let canonical_ns_name = link_output
+          .symbol_db
+          .canonical_name_for_or_original(ns_alias.namespace_ref, &chunk.canonical_names);
+        s.push_str("var ");
+        s.push_str(&escape_non_ascii(canonical_name, ascii_only));
+        s.push_str(" = ");
+        s.push_str(&property_access_str_with_ascii(
+          &escape_non_ascii(canonical_ns_name, ascii_only),
+          &ns_alias.property_name,
+          ascii_only,
+        ));
+        s.push_str(";\n");
+      }
       s.push_str("export { ");
       for (i, item) in rendered_items.iter().enumerate() {
         if i > 0 {

@@ -495,6 +495,8 @@ These fixtures assert structural invariants in `_test.mjs`, so runtime-placement
 
 When a CommonJS chunk's `require()` result doubles as an ESM namespace, `Object.keys()` exposes property creation order. This happens for lowered `import()` and for static namespace imports and re-exports that reuse the chunk object under `preserveModules` (`native_chunk_namespace`). Sort the flattened names by UTF-16 code units on these paths so aliases of the same binding can interleave with other namespace keys.
 
+In ESM output, keep the `var` initializers that snapshot CommonJS properties in their previous alphabetical order by exported name. A getter can mutate a property read by a later initializer. The export specifiers themselves do not evaluate getters and stay in assignment order.
+
 ## Chunk Import Order
 
 A chunk loads its importee chunks with `import` statements (ESM) or `require()` calls (CJS) at the top of the chunk. These run before the body of the chunk, in the order in which they appear. `commit_cross_chunk_links` sets this order in `imports_from_other_chunks` and `cross_chunk_imports`. Both lists get the same order, because `inline_common_chunks` builds its import order from `cross_chunk_imports`.

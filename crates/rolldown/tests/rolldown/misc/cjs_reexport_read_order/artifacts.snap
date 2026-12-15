@@ -1,0 +1,23 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// api.js
+var import_dep = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.api = null;
+	exports.loaded = false;
+	Object.defineProperty(exports, "api", { get() {
+		exports.loaded = true;
+		return 42;
+	} });
+})))();
+var api = import_dep.api;
+var loaded = import_dep.loaded;
+export { loaded, api };
+
+```

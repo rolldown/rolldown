@@ -308,6 +308,9 @@ pub fn render_chunk_exports(
               let canonical_ref = link_output.symbol_db.canonical_ref_for(*export_ref);
               canonical_ref.owner != module.idx
             });
+          } else if matches!(options.format, OutputFormat::Cjs) && chunk.is_async_entry() {
+            export_items
+              .sort_unstable_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
           }
           let wrapper_exports_default = matches!(options.format, OutputFormat::Cjs)
             && matches!(export_mode, Some(OutputExports::Default))

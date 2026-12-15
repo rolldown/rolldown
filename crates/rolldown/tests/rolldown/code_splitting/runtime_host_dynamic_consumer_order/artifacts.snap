@@ -32,7 +32,7 @@ globalThis.order.push(`c ${typeof lib_exports}`);
 // lib.js
 var lib_exports = /* @__PURE__ */ __exportAll({});
 (globalThis.order ??= []).push("lib");
-export { __exportAll as n, lib_exports as t };
+export { lib_exports as t, __exportAll as n };
 
 ```
 

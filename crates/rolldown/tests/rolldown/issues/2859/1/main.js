@@ -1,5 +1,6 @@
 import assert from 'assert';
-import('./lib.js').then((exports) =>
+import('./lib.js').then((exports) => {
+  assert.deepStrictEqual(Object.keys(exports), ['bar', 'default', 'foo']);
   assert.deepStrictEqual(
     { ...exports },
     {
@@ -7,5 +8,5 @@ import('./lib.js').then((exports) =>
       bar: 'bar',
       default: 'default',
     },
-  ),
-);
+  );
+});

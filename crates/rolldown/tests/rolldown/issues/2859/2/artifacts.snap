@@ -60,7 +60,7 @@ Object.defineProperty(exports, "bar", {
 		return bar;
 	}
 });
-exports.foo = foo;
 exports.default = main_default;
+exports.foo = foo;
 
 ```

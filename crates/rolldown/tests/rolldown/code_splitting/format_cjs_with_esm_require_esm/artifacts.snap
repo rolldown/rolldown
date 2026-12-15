@@ -6,38 +6,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main1.js
 
 ```js
-require("./rolldown-runtime.js");
 
 ```
 
 ## main2.js
 
 ```js
-require("./rolldown-runtime.js").__esmMin((() => {}));
-
-```
-
-## rolldown-runtime.js
-
-```js
 // HIDDEN [\0rolldown/runtime.js]
-Object.defineProperty(exports, "__esmMin", {
-	enumerable: true,
-	get: function() {
-		return __esmMin;
-	}
-});
-Object.defineProperty(exports, "__exportAll", {
-	enumerable: true,
-	get: function() {
-		return __exportAll;
-	}
-});
-Object.defineProperty(exports, "__toESM", {
-	enumerable: true,
-	get: function() {
-		return __toESM;
-	}
-});
 
 ```

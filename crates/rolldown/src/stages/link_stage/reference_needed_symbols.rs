@@ -190,10 +190,6 @@ impl LinkStage<'_> {
                         OutputFormat::Cjs | OutputFormat::Iife | OutputFormat::Umd
                       ) {
                         stmt_info.eval_flags = true.into();
-                        // Only reference __toESM if this import needs interop (namespace or default import)
-                        if import_record_needs_interop(importer, *rec_id) {
-                          depended_runtime_helper_map.push(RuntimeHelper::ToEsm, stmt_info_idx);
-                        }
                       }
                     }
                   }

@@ -6,9 +6,10 @@ use std::{
 };
 
 use crate::{
-  ChunkIdx, ChunkKind, FilenameTemplate, ImportRecordIdx, ModuleIdx, ModuleTable, NamedImport,
-  NormalModule, NormalizedBundlerOptions, OutputExports, PreserveEntrySignatures,
-  RenderedConcatenatedModuleParts, RollupPreRenderedChunk, RuntimeHelper, SymbolRef,
+  ChunkIdx, ChunkKind, ExternalInteropUse, FilenameTemplate, ImportRecordIdx, ModuleIdx,
+  ModuleTable, NamedImport, NormalModule, NormalizedBundlerOptions, OutputExports,
+  PreserveEntrySignatures, RenderedConcatenatedModuleParts, RollupPreRenderedChunk, RuntimeHelper,
+  SymbolRef,
   chunk::types::{
     chunk_debug_info::ChunkDebugInfo, chunk_reason_type::ChunkReasonType, module_group::ModuleGroup,
   },
@@ -105,6 +106,8 @@ pub struct Chunk {
   /// Used for cjs, umd, iife
   /// The module directly imported symbol actually came from external modules.
   pub import_symbol_from_external_modules: FxIndexSet<ModuleIdx>,
+  /// External modules that need `__toESM` interop in this chunk, mapped to `(modes, reads_node_esm)`.
+  pub external_interop: FxHashMap<ModuleIdx, (ExternalInteropUse, bool)>,
   pub exports_to_other_chunks: FxHashMap<SymbolRef, Vec<CompactStr>>,
   pub input_base: ArcStr,
   pub debug_info: Vec<ChunkDebugInfo>,

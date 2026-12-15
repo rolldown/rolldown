@@ -1,8 +1,8 @@
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkIdx, InstantiatedChunk, ModuleIdx, NormalizedBundlerOptions, OutputExports,
-  PathsOutputOption, SymbolRef, UsedSymbolRefs,
+  Chunk, ChunkIdx, InstantiatedChunk, ModuleIdx, NormalModule, NormalizedBundlerOptions,
+  OutputExports, PathsOutputOption, SymbolRef, UsedSymbolRefs,
 };
 use rolldown_error::BuildDiagnostic;
 use rolldown_plugin::SharedPluginDriver;
@@ -19,6 +19,7 @@ use crate::{
     },
     link_stage::LinkStageOutput,
   },
+  utils::external_import_interop::external_namespace_import_origin,
 };
 
 pub struct GenerateContext<'a> {
@@ -78,6 +79,7 @@ impl GenerateContext<'_> {
       // A module namespace in another CommonJS chunk uses the owning chunk's require binding.
       // A namespace in an inline record uses the consumer's bridge.
       let namespace_ref = ns_alias.namespace_ref;
+      let ns_canonical = symbol_db.canonical_ref_for(namespace_ref);
       let canonical_ns_name = if self.order_wrap_state.is_order_cjs_carrier_namespace(namespace_ref)
         || self.inline_bridge_pattern(namespace_ref, cur_chunk_idx).is_some()
         || (matches!(self.options.format, rolldown_common::OutputFormat::Cjs)
@@ -86,6 +88,21 @@ impl GenerateContext<'_> {
           && symbol_db.get(namespace_ref).chunk_idx.is_some_and(|owner| owner != cur_chunk_idx))
       {
         self.finalized_string_pattern_for_symbol_ref(namespace_ref, cur_chunk_idx, canonical_names)
+      } else if self.link_output.module_table[ns_canonical.owner].is_external() {
+        // Pick the external wrapper using the alias holder's own import mode, not the exporting
+        // entry's format, so a re-exported default matches the source module's binding.
+        let alias_holder_is_node_esm = self.link_output.module_table[canonical_ref.owner]
+          .as_normal()
+          .is_some_and(NormalModule::should_consider_node_esm_spec_for_static_import);
+        if alias_holder_is_node_esm
+          && let Some(node_mode_name) = self.chunk_graph.chunk_table[cur_chunk_idx]
+            .node_mode_external_ns_names
+            .get(&ns_canonical)
+        {
+          node_mode_name.to_string()
+        } else {
+          symbol_db.canonical_name_for_or_original(namespace_ref, canonical_names).to_string()
+        }
       } else {
         symbol_db.canonical_name_for_or_original(namespace_ref, canonical_names).to_string()
       };
@@ -94,6 +111,20 @@ impl GenerateContext<'_> {
     }
 
     if self.link_output.module_table[canonical_ref.owner].is_external() {
+      let chunk = &self.chunk_graph.chunk_table[cur_chunk_idx];
+      let origin_is_node_esm = external_namespace_import_origin(
+        &self.link_output.module_table.modules,
+        &self.link_output.metas,
+        symbol_ref,
+        canonical_ref.owner,
+      )
+      .and_then(|origin| self.link_output.module_table[origin].as_normal())
+      .is_some_and(NormalModule::should_consider_node_esm_spec_for_static_import);
+      if origin_is_node_esm
+        && let Some(node_mode_name) = chunk.node_mode_external_ns_names.get(&canonical_ref)
+      {
+        return node_mode_name.to_string();
+      }
       let namespace = symbol_db.canonical_name_for_or_original(canonical_ref, canonical_names);
       return namespace.to_string();
     }

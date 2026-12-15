@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use arcstr::ArcStr;
 use itertools::Itertools;
 use oxc::span::Span;
@@ -97,6 +99,8 @@ pub struct LinkStageOutput {
   /// True if any module has enum member values to inline. Computed once to avoid
   /// repeated full module table scans.
   pub has_enum_inlining: bool,
+  /// Lazily computed entries whose public exports need `__toESM` for an external module.
+  pub entry_export_external_interop: OnceLock<FxHashSet<ModuleIdx>>,
 }
 
 #[derive(Debug)]
@@ -377,6 +381,7 @@ impl<'a> LinkStage<'a> {
         inlined_constant_folded_owners: self.inlined_constant_folded_owners,
         user_defined_entry_modules: self.user_defined_entry_modules,
         has_enum_inlining: self.has_enum_inlining,
+        entry_export_external_interop: OnceLock::new(),
       },
       self.ast_table,
       self.used_symbol_refs_builder,

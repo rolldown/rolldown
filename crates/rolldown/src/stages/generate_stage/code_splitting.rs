@@ -1918,6 +1918,7 @@ impl GenerateStage<'_> {
           && !record.is_defer_phase()
           && !record.is_source_phase()
           && let Some(importee_idx) = record.resolved_module
+          && self.link_output.metas[importee_idx].is_included
           && modules[importee_idx].is_normal()
         {
           let tags = &mut index_splitting_info[importee_idx].tags_bit_set;

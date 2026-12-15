@@ -1,0 +1,9 @@
+{
+  "config": {
+    "codeSplitting": {
+      "groups": [{ "name": "initial-deps", "tags": ["$initial"] }]
+    }
+  },
+  "extendedTests": false,
+  "snapshot": false
+}

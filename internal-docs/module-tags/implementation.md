@@ -52,7 +52,7 @@ Tag names are mapped to bit indices at build time via a registry (`$initial` →
 
 ### Incremental build
 
-The code splitting stage recomputes tags on each build. Entry reachability marks modules that the linked entry loads. When a group requests `$initial`, the splitter also follows the original eager ESM import records from those modules. The walk can pass through a tree-shaken re-export to reach a module that still appears in the output. It only updates tag bits. Chunk placement uses its own entry reachability bits and share counts.
+The code splitting stage recomputes tags on each build. Entry reachability marks modules that the linked entry loads, including the owners of bindings used through tree-shaken re-exports. When a group requests `$initial`, the splitter also follows original eager ESM import records to modules that survive tree shaking. This keeps re-exports from a removed barrel from marking modules used only by lazy chunks. The walk only updates tag bits. Chunk placement uses its own entry reachability bits and share counts.
 
 ### Implementation priority
 

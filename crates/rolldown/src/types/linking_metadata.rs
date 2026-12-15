@@ -106,6 +106,10 @@ pub struct LinkingMetadata {
   // The unknown export name will be resolved at runtime.
   // esbuild add it to `ExportKind`, but the linker shouldn't mutate the module.
   pub has_dynamic_exports: bool,
+  /// A user-defined entry in CommonJS output whose `export *` chain reaches a bundled CommonJS
+  /// module. Its chunk copies the namespace object onto `exports`. See
+  /// `create_exports_for_ecma_modules` for the cases that are left out.
+  pub entry_copies_namespace_to_exports: bool,
   pub shimmed_missing_exports: FxHashMap<CompactStr, SymbolRef>,
 
   // Entry chunks need to generate code that doesn't belong to any module. This is the list of symbols are referenced by the

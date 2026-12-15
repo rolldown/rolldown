@@ -1,0 +1,57 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// a.cjs
+var require_a = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.x = 1;
+	exports.w = 1;
+}));
+// b.cjs
+var require_b = /* @__PURE__ */ __commonJSMin(((exports) => {}));
+// c.cjs
+var require_c = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.y = 1;
+}));
+// d.cjs
+var require_d = /* @__PURE__ */ __commonJSMin(((exports) => {}));
+// barrel.js
+var barrel_exports = /* @__PURE__ */ __exportAll({}, 2);
+__reExport(barrel_exports, /* @__PURE__ */ __toESM(require_c()));
+__reExport(barrel_exports, /* @__PURE__ */ __toESM(require_d()));
+// leaf1.cjs
+var require_leaf1 = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.z = 1;
+}));
+// index1.cjs
+var require_index1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_leaf1();
+}));
+// leaf2.cjs
+var require_leaf2 = /* @__PURE__ */ __commonJSMin(((exports) => {}));
+// index2.cjs
+var require_index2 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_leaf2();
+}));
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({}, 2);
+__reExport(main_exports, /* @__PURE__ */ __toESM(require_a()));
+__reExport(main_exports, /* @__PURE__ */ __toESM(require_b()));
+__reExport(main_exports, barrel_exports);
+__reExport(main_exports, /* @__PURE__ */ __toESM(require_index1()));
+__reExport(main_exports, /* @__PURE__ */ __toESM(require_index2()));
+Object.keys(main_exports).forEach(function(k) {
+	if (k !== "default" && k !== "x" && k !== "y" && k !== "z" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return main_exports[k];
+		}
+	});
+});
+
+```

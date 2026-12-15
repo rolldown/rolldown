@@ -1,0 +1,35 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// prod.cjs
+var require_prod = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = "prod";
+}));
+// dev.cjs
+var require_dev = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = "dev";
+}));
+// index.cjs
+var require_entry_export_star_from_cjs_conditional_reexport = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	if (process.env.NODE_ENV === "production") module.exports = require_prod();
+	else module.exports = require_dev();
+}));
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({}, 2);
+__reExport(main_exports, /* @__PURE__ */ __toESM(require_entry_export_star_from_cjs_conditional_reexport()));
+Object.keys(main_exports).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return main_exports[k];
+		}
+	});
+});
+
+```

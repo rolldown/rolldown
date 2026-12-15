@@ -2,16 +2,17 @@ use std::collections::hash_map::Entry;
 
 use rolldown_common::{
   DeclaredSymbols, EntryPoint, ExportsKind, ImportKind, ImportRecordMeta, Module, ModuleIdx,
-  OutputFormat, PreserveEntrySignatures, SharedNormalizedBundlerOptions, StmtInfo, StmtInfoMeta,
-  SymbolRef, SymbolRefFlags, TaggedSymbolRef, WrapKind,
-  dynamic_import_usage::DynamicImportExportsUsage, side_effects::DeterminedSideEffects,
+  ModuleTable, OutputExports, OutputFormat, PreserveEntrySignatures,
+  SharedNormalizedBundlerOptions, StmtInfo, StmtInfoMeta, SymbolRef, SymbolRefFlags,
+  TaggedSymbolRef, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
+  side_effects::DeterminedSideEffects,
 };
 use rolldown_utils::IndexBitSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::smallvec;
 
 use crate::{
-  types::linking_metadata::{InlinedDynamicNamespace, LinkingMetadata},
+  types::linking_metadata::{InlinedDynamicNamespace, LinkingMetadata, LinkingMetadataVec},
   utils::chunk::normalize_preserve_entry_signature,
 };
 
@@ -64,9 +65,47 @@ fn init_entry_point_stmt_info(
       referenced_symbols.push((resolved_export.symbol_ref, resolved_export.came_from_commonjs));
     }
   }
+  if meta.entry_copies_namespace_to_exports {
+    referenced_symbols.push((namespace_object_ref, false));
+  }
   // Entry chunk need to generate exports, so we need reference to all exports to make sure they are included in tree-shaking.
 
   meta.referenced_symbols_by_entry_point_chunk.extend(referenced_symbols);
+}
+
+/// Returns `true` when `entry_idx` is an ES module whose chain of `export *` reaches a CommonJS
+/// module in the bundle, and no other user-defined entry is on that chain. The namespace object
+/// of such an entry would be exported from the chunk of that other entry.
+fn star_export_chain_reaches_commonjs(
+  module_table: &ModuleTable,
+  metas: &LinkingMetadataVec,
+  user_entries: &FxHashSet<ModuleIdx>,
+  entry_idx: ModuleIdx,
+) -> bool {
+  let Some(entry) = module_table[entry_idx].as_normal() else { return false };
+  if !matches!(entry.exports_kind, ExportsKind::Esm) || !metas[entry_idx].has_dynamic_exports {
+    return false;
+  }
+  let mut reaches_commonjs = false;
+  let mut visited = FxHashSet::from_iter([entry_idx]);
+  let mut stack = vec![entry];
+  while let Some(module) = stack.pop() {
+    for importee_idx in module.star_export_module_ids() {
+      if !metas[importee_idx].has_dynamic_exports || !visited.insert(importee_idx) {
+        continue;
+      }
+      if user_entries.contains(&importee_idx) {
+        return false;
+      }
+      let Some(importee) = module_table[importee_idx].as_normal() else { continue };
+      if matches!(importee.exports_kind, ExportsKind::CommonJs) {
+        reaches_commonjs = true;
+      } else {
+        stack.push(importee);
+      }
+    }
+  }
+  reaches_commonjs
 }
 
 impl LinkStage<'_> {
@@ -156,6 +195,42 @@ impl LinkStage<'_> {
             .insert(importee, DynamicImportExportsUsage::Complete);
           record.meta.remove(ImportRecordMeta::PureDynamicImport);
         }
+      }
+    }
+
+    // See internal-docs/linking/reference-needed-symbols/implementation.md.
+    if matches!(self.options.format, OutputFormat::Cjs)
+      && matches!(self.options.exports, OutputExports::Auto | OutputExports::Named)
+      && !self.options.preserve_modules
+    {
+      for &idx in &self.user_defined_entry_modules {
+        let meta = &self.metas[idx];
+        if !meta.has_dynamic_exports {
+          continue;
+        }
+        let names = &meta.sorted_and_non_ambiguous_resolved_exports;
+        // `exports: 'auto'` turns an entry that only exports `default` into `module.exports = ...`.
+        let default_mode = matches!(self.options.exports, OutputExports::Auto)
+          && names.len() == 1
+          && names.contains_key("default");
+        if default_mode
+          || matches!(
+            normalize_preserve_entry_signature(
+              &self.overrode_preserve_entry_signature_map,
+              self.options,
+              idx,
+            ),
+            PreserveEntrySignatures::False
+          )
+        {
+          continue;
+        }
+        self.metas[idx].entry_copies_namespace_to_exports = star_export_chain_reaches_commonjs(
+          &self.module_table,
+          &self.metas,
+          &self.user_defined_entry_modules,
+          idx,
+        );
       }
     }
 

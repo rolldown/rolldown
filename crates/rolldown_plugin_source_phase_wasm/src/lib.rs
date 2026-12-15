@@ -21,7 +21,7 @@ use rolldown_plugin::{
   PluginHookMeta, PluginOrder, SharedLoadPluginContext,
 };
 use rolldown_plugin_utils::{emit_asset_bytes, read_asset, rewrite_emitted_asset_references};
-use rolldown_utils::url::clean_url;
+use rolldown_utils::{concat_string, url::clean_url};
 
 /// The external id of the emitted `.wasm` asset. `render_chunk` replaces it with the path of the
 /// asset, relative to the chunk.
@@ -146,18 +146,20 @@ impl Plugin for SourcePhaseWasmPlugin {
       // `response.arrayBuffer()` and `WebAssembly.compile()`. Check `response.ok` first so non-2xx
       // responses reject with a `TypeError` instead of compiling an error body.
       // See internal-docs/source-phase-imports/design.md, principle 3.
-      WasmSourcePhase::Fetch => format!(
-        "export default await fetch(import.meta.ROLLDOWN_FILE_URL_{reference_id}).then((response) => {{\n\
-        \tif (!response.ok) throw new TypeError(`WebAssembly response has status code ${{response.status}}`);\n\
+      WasmSourcePhase::Fetch => concat_string!(
+        "export default await fetch(import.meta.ROLLDOWN_FILE_URL_",
+        reference_id,
+        ").then((response) => {\n\
+        \tif (!response.ok) throw new TypeError(`WebAssembly response has status code ${response.status}`);\n\
         \tconst compile = () => response.arrayBuffer().then((bytes) => WebAssembly.compile(bytes));\n\
-        \tif (typeof WebAssembly.compileStreaming === \"function\" && response.headers.get(\"content-type\")?.toLowerCase() === \"application/wasm\") {{\n\
-        \t\treturn WebAssembly.compileStreaming(response).catch((error) => {{\n\
+        \tif (typeof WebAssembly.compileStreaming === \"function\" && response.headers.get(\"content-type\")?.toLowerCase() === \"application/wasm\") {\n\
+        \t\treturn WebAssembly.compileStreaming(response).catch((error) => {\n\
         \t\t\tif (error instanceof TypeError && !response.bodyUsed && !response.body?.locked) return compile();\n\
         \t\t\tthrow error;\n\
-        \t\t}});\n\
-        \t}}\n\
+        \t\t});\n\
+        \t}\n\
         \treturn compile();\n\
-        }});\n"
+        });\n"
       ),
       WasmSourcePhase::Fs => format!(
         "import {{ readFileSync }} from \"node:fs\";\nexport default new WebAssembly.Module(readFileSync(new URL(import.meta.ROLLDOWN_FILE_URL_{reference_id})));\n"

@@ -312,11 +312,6 @@ pub fn render_chunk_exports(
               let canonical_ref = link_output.symbol_db.canonical_ref_for(*export_ref);
               canonical_ref.owner != module.idx
             });
-          } else if matches!(options.format, OutputFormat::Cjs)
-            && (chunk.is_async_entry() || link_output.metas[module.idx].native_chunk_namespace)
-          {
-            export_items
-              .sort_unstable_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
           }
           let wrapper_exports_default = matches!(options.format, OutputFormat::Cjs)
             && matches!(export_mode, Some(OutputExports::Default))
@@ -330,6 +325,18 @@ pub fn render_chunk_exports(
             ctx.chunk_graph.lazy_dynamic_defer_host(module.idx, &link_output.metas[module.idx])
               == Some(ctx.chunk_idx);
           if !wrapper_exports_default && !export_items.is_empty() {
+            if matches!(options.format, OutputFormat::Cjs)
+              && matches!(module.exports_kind, ExportsKind::Esm)
+              && (chunk.is_async_entry() || link_output.metas[module.idx].native_chunk_namespace)
+            {
+              export_items
+                .sort_unstable_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
+            } else if !is_lazy_defer_host
+              && matches!(export_mode, Some(OutputExports::Named))
+              && has_multiple_eager_namespace_reads(ctx, &export_items)
+            {
+              export_items.sort_unstable_by_key(|item| item.0.as_str());
+            }
             let rendered_items = export_items
               .into_iter()
               .map(|(exported_name, export_ref)| {
@@ -355,7 +362,7 @@ pub fn render_chunk_exports(
                     let is_order_wrapper_ref =
                       ctx.order_wrap_state.is_execution_order_wrapper_ref(canonical_ref);
                     let keep_live_binding = must_keep_live_binding(
-                      export_ref,
+                      canonical_ref,
                       &link_output.symbol_db,
                       options,
                       &link_output.module_table.modules,
@@ -597,14 +604,37 @@ pub fn get_chunk_export_names(chunk: &Chunk, graph: &LinkStageOutput) -> Vec<Com
   chunk.exports_to_other_chunks.values().flatten().cloned().collect()
 }
 
+fn has_multiple_eager_namespace_reads(
+  ctx: &GenerateContext<'_>,
+  export_items: &[(&CompactStr, SymbolRef)],
+) -> bool {
+  let symbol_db = &ctx.link_output.symbol_db;
+  let mut found_read = false;
+  for &(_, export_ref) in export_items {
+    let canonical_ref = symbol_db.canonical_ref_for(export_ref);
+    if symbol_db.get(canonical_ref).namespace_alias.is_some()
+      && !must_keep_live_binding(
+        canonical_ref,
+        symbol_db,
+        ctx.options,
+        &ctx.link_output.module_table.modules,
+      )
+    {
+      if found_read {
+        return true;
+      }
+      found_read = true;
+    }
+  }
+  false
+}
+
 fn must_keep_live_binding(
-  export_ref: SymbolRef,
+  canonical_ref: SymbolRef,
   symbol_db: &SymbolRefDb,
   options: &NormalizedBundlerOptions,
   modules: &IndexModules,
 ) -> bool {
-  let canonical_ref = symbol_db.canonical_ref_for(export_ref);
-
   // Local write analysis cannot prove an external export is immutable.
   if canonical_ref.is_created_by_import_stmt_that_target_external(symbol_db, modules) {
     return options.external_live_bindings;

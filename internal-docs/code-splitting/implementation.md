@@ -497,6 +497,8 @@ When a CommonJS chunk's `require()` result doubles as an ESM namespace, `Object.
 
 In ESM output, keep the `var` initializers that snapshot CommonJS properties in their previous alphabetical order by exported name. A getter can mutate a property read by a later initializer. The export specifiers themselves do not evaluate getters and stay in assignment order.
 
+In CJS, IIFE and UMD entries, the export assignments themselves can read CommonJS properties eagerly, for example with tree shaking disabled. Keep the previous alphabetical order when multiple such reads occur. Live getters defer those reads and do not require sorting.
+
 ## Chunk Import Order
 
 A chunk loads its importee chunks with `import` statements (ESM) or `require()` calls (CJS) at the top of the chunk. These run before the body of the chunk, in the order in which they appear. `commit_cross_chunk_links` sets this order in `imports_from_other_chunks` and `cross_chunk_imports`. Both lists get the same order, because `inline_common_chunks` builds its import order from `cross_chunk_imports`.

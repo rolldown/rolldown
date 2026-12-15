@@ -12,14 +12,16 @@
 
 3. **The output gets the source in the way that its runtime supports.** The `experimental.wasmSourcePhase` option selects the strategy:
 
-   | Strategy         | Output                                           | For                                                                             |
-   | ---------------- | ------------------------------------------------ | ------------------------------------------------------------------------------- |
-   | `preserve`       | `import source x from './assets/a-[hash].wasm'`  | runtimes with native support: Node.js 24.12 and 26 (tested), Cloudflare Workers |
-   | `default-import` | `import x from './assets/a-[hash].wasm'`         | runtimes and tools that support only a default import of a `.wasm` file         |
-   | `fetch`          | `await WebAssembly.compileStreaming(fetch(url))` | browsers                                                                        |
-   | `fs`             | `new WebAssembly.Module(readFileSync(url))`      | Node.js versions without native support                                         |
+   | Strategy         | Output                                                                              | For                                                                             |
+   | ---------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+   | `preserve`       | `import source x from './assets/a-[hash].wasm'`                                     | runtimes with native support: Node.js 24.12 and 26 (tested), Cloudflare Workers |
+   | `default-import` | `import x from './assets/a-[hash].wasm'`                                            | runtimes and tools that support only a default import of a `.wasm` file         |
+   | `fetch`          | `fetch(url)` with `WebAssembly.compileStreaming` and `WebAssembly.compile` fallback | browsers                                                                        |
+   | `fs`             | `new WebAssembly.Module(readFileSync(url))`                                         | Node.js versions without native support                                         |
 
    The default comes from `platform`: `browser` → `fetch`, `node` → `fs`, `neutral` → `preserve`. Not all supported Node.js versions have source phase imports (`engines` allows Node.js 20), so `node` does not default to `preserve`. Outside the `esm` format, `fetch` does not work, because it needs top-level await, and the other two need an `import` declaration. `fs` works in every format. Its default file URL needs `import.meta.url`, which Rolldown polyfills only in `cjs` with `platform: 'node'`, but a `resolveFileUrl` hook can give the URL in the other formats. Without such a hook, Rolldown warns with `EMPTY_IMPORT_META`, as for other file URLs. These limits apply to the builtin loader only (see principle 7).
+
+   The `fetch` strategy checks `response.ok` first and rejects non-2xx responses with a `TypeError`, matching `WebAssembly.compileStreaming` rather than trying to compile an error page. It streams with `WebAssembly.compileStreaming(response)` when the function exists and `response.headers.get("content-type")?.toLowerCase() === "application/wasm"` (matching the WebAssembly Web API's case-insensitive, unparameterized MIME check so browsers stream mixed-case values such as `Application/Wasm` and `APPLICATION/WASM`, while routing MIME parameters such as `application/wasm; charset=utf-8` and other MIME types directly to `response.arrayBuffer()` and `WebAssembly.compile(bytes)`). If `WebAssembly.compileStreaming(response)` rejects with a `TypeError` while the response body is still unread and unlocked (`!response.bodyUsed && !response.body?.locked`) — as Node.js 24 does for mixed-case `APPLICATION/WASM` — it falls back to `response.arrayBuffer()` and `WebAssembly.compile(bytes)`, while letting genuine `WebAssembly.CompileError`s and mid-stream read errors propagate. Checking the header before consuming the body avoids `response.clone()` buffering on the streaming path and avoids a second `fetch()`. The code stays inline in the derived module instead of importing a virtual helper so the module graph stays unchanged and `SourcePhaseWasmPlugin` does not need a `ResolveId` hook for `fetch`.
 
    The conversion is in Rolldown, not in a plugin outside it. The reasons are in [Rejected alternatives](#rejected-alternatives).
 

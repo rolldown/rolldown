@@ -1,0 +1,76 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main1.js
+
+```js
+import { n as v } from "./shared~main1~main2.js";
+// main1.js
+const result = v;
+export { result };
+
+```
+
+## main2.js
+
+```js
+import { t as v } from "./shared~main1~main2.js";
+// main2.js
+const result = v;
+export { result };
+
+```
+
+## main3.js
+
+```js
+import { t as v } from "./x.js";
+import { t as v$1 } from "./shared~main2~main32.js";
+// main3.js
+const result = `${v} ${v$1}`;
+export { result };
+
+```
+
+## shared~main1~main2.js
+
+```js
+import { t as v$2 } from "./x.js";
+// shared/a.js
+const v$1 = "af";
+// shared/c.js
+const v = "c" + v$2;
+export { v$1 as n, v as t };
+
+```
+
+## shared~main2~main3.js
+
+```js
+// shared/b.js
+const v = "bf";
+export { v as t };
+
+```
+
+## shared~main2~main32.js
+
+```js
+import { t as v$3 } from "./shared~main2~main3.js";
+// shared/e.js
+const v = "e" + ("d" + ("g" + v$3));
+export { v as t };
+
+```
+
+## x.js
+
+```js
+import { t as v$1 } from "./shared~main2~main3.js";
+// lib/x.js
+const v = "x" + v$1;
+export { v as t };
+
+```

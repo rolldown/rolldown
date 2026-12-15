@@ -683,8 +683,8 @@ test.each(['group size', 'global size', 'entries-aware merge'])(
       'main',
     ]);
     if (merged) {
-      expect(run('fpage')).toEqual(['deferrer 1']);
-      expect(run('tpage')).toEqual(['extra', '1']);
+      expect(run('fpage')).toEqual(['deferrer 1', 'reporter deferrer']);
+      expect(run('tpage')).toEqual(['deferrer 1', 'reporter deferrer', 'extra', '1']);
     }
   },
 );

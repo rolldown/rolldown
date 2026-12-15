@@ -1,0 +1,19 @@
+{
+  "config": {
+    "input": [
+      { "name": "e1", "import": "./e1.js" },
+      { "name": "e2", "import": "./e2.js" },
+      { "name": "e3", "import": "./e3.js" }
+    ],
+    "codeSplitting": {
+      "groups": [
+        {
+          "name": "shared",
+          "test": "[\\\\/][a-d]\\.js$",
+          "entriesAware": true,
+          "entriesAwareMergeThreshold": 150
+        }
+      ]
+    }
+  }
+}

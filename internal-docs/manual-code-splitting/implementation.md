@@ -83,8 +83,6 @@ Inflated sizes break `entriesAwareMergeThreshold` — subgroups that should merg
 
 #### `entriesAwareMergeThreshold`
 
-For groups containing deferred modules, the splitter checks the load dependencies between the merged subgroups. If they form a cycle, it keeps the original entry sets. Otherwise an entry can load one of its own importers, which reads an uninitialized binding even when the runtime helpers are in a separate chunk.
-
 Splitting by bitset can produce many tiny subgroups. `entriesAwareMergeThreshold` merges subgroups below a size threshold into their nearest neighbor (by bitset similarity):
 
 ```
@@ -100,7 +98,13 @@ After merge:
   {A, B}  → [lib-a, lib-b, shared-dep]  size: 160
 ```
 
-The merge algorithm uses a min-heap to process smallest subgroups first. For each candidate, it finds the best target by minimizing **symmetric difference** of bitsets (prefer similar entry-point patterns), with size as tiebreaker. Both candidate and target ties are finally resolved by subgroup key. When merging is enabled, the group's modules are sorted by execution order before assigning subgroup keys, so module loading order cannot affect merge decisions. Sorting is limited to the group's modules and skipped when the merge threshold is disabled.
+The merge algorithm uses a min-heap to process smallest subgroups first. For each candidate, it finds the best target by minimizing **symmetric difference** of bitsets (prefer similar entry-point patterns), with size as tiebreaker, while skipping targets whose merge would introduce a chunk import cycle — i.e., when a `load_dependencies` path between the two subgroups passes through another subgroup or a module outside the group. Collapsing a preexisting direct 2-cycle (mutual direct edges with no indirect path through another subgroup or outside module) is allowed because it removes that cycle rather than creating a new one; deferred candidates are retried after a 2-cycle collapse.
+
+Both candidate and target ties are finally resolved by subgroup key. When merging is enabled, the group's modules are sorted by execution order before assigning subgroup keys, so module loading order cannot affect merge decisions. Sorting is limited to the group's modules and skipped when the merge threshold is disabled.
+
+#### Oversized `entriesAware` groups under `maxSize`
+
+When an `entriesAware` subgroup exceeds `maxSize`, `try_split_oversized_group` first attempts the standard lexical (`stable_id`) relevance split as a fast path. If that split has no bidirectional `load_dependencies` cycle between the two halves (directly or through outside/sibling modules), it is kept as-is with zero reordering. Otherwise, the splitter builds the linear bridge graph `G* = V ∪ O_bridge` (pruned to outside modules that can route paths back into `V`), contracts it into strongly connected components via iterative Tarjan SCC, orders the group SCCs bottom-up (`importee -> importer`) using `BTreeSet` immediate-neighbor `stable_id_similarity` selection (`O(S log S)`), and iteratively bisects strictly along that fixed SCC topological order so splitting does not introduce new chunk cycles (preexisting source or cross-group SCCs remain atomic rather than being split apart, while any preexisting cycles with outside modules inherently remain). If the group collapses into a single SCC or no SCC boundary satisfies `minSize`, splitting stops and the group is emitted intact.
 
 ## Related
 

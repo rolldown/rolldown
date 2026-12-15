@@ -1,0 +1,59 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e1.js
+
+```js
+import { n as a, t as d } from "./shared~e1~e2~e32.js";
+// e1.js
+const result = `${a()} ${d()}`;
+export { result };
+
+```
+
+## e2.js
+
+```js
+import { r as b } from "./shared~e1~e2~e32.js";
+// e2.js
+const result = b();
+export { result };
+
+```
+
+## e3.js
+
+```js
+import { t as c } from "./shared~e1~e2~e3.js";
+import { t as d } from "./shared~e1~e2~e32.js";
+// e3.js
+const result = `${c()} ${d()}`;
+export { result };
+
+```
+
+## shared~e1~e2~e3.js
+
+```js
+// c.js
+const c = () => "c";
+export { c as t };
+
+```
+
+## shared~e1~e2~e32.js
+
+```js
+import { t as c } from "./shared~e1~e2~e3.js";
+// b.js
+const b = () => "b" + c();
+c();
+// a.js
+const a = () => "a" + b();
+// d.js
+const d = () => "d";
+export { a as n, b as r, d as t };
+
+```

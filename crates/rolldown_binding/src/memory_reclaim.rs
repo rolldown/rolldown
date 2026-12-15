@@ -130,7 +130,8 @@ mod imp {
   /// until the build ends. After a large build, the purge takes a few hundred ms.
   fn purge_after_asts_dropped() {
     if crate::ast_heap::take_freed_bytes() >= AST_PURGE_MIN_FREED {
-      let _ = std::thread::Builder::new().name("rolldown-purge".to_string()).spawn(purge_arenas);
+      let _ =
+        std::thread::Builder::new().name("rolldown-purge".to_string()).spawn(purge_in_background);
     }
   }
 
@@ -227,7 +228,7 @@ mod imp {
     );
     // This purge returns the AST memory freed so far, so the next build does not count it.
     let _ = crate::ast_heap::take_freed_bytes();
-    purge_arenas();
+    purge_in_background();
     // mimalloc skips a purge while another thread purges. Each JS thread purges its own pages, so it
     // is called only after this purge ends.
     JS_THREADS
@@ -235,6 +236,14 @@ mod imp {
       .unwrap_or_else(PoisonError::into_inner)
       .retain(|callback| callback.call((), ThreadsafeFunctionCallMode::NonBlocking) == Status::Ok);
     workers_reached && readers_reached
+  }
+
+  // mimalloc skips overlapping purges. Serialize the background calls so that an AST purge
+  // cannot suppress the idle round. JS callbacks call purge_arenas directly to avoid waiting.
+  fn purge_in_background() {
+    static PURGE_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = PURGE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    purge_arenas();
   }
 
   fn purge_arenas() {

@@ -58,7 +58,9 @@ Prefer running the build on the builder's native architecture when possible. A s
 
 #### Memory after a build
 
-When Rolldown is idle, it gives the memory it no longer uses back to the operating system. This happens 0.5 seconds after the last build ends or the last output is collected. A build that frees at least 1 GiB of module ASTs also gives that memory back while it runs, right after it frees them. The next build takes that memory back from the operating system, which costs some CPU time.
+When Rolldown is idle, it gives the memory it no longer uses back to the operating system. This happens 0.5 seconds after the last build ends or the last output is collected. The next build takes that memory back from the operating system, which costs some CPU time.
+
+After a build drops its module ASTs, Rolldown checks how much AST memory the entire process has freed since the previous check or idle cleanup. If the total is at least 1 GiB, Rolldown tries to return unused memory to the operating system immediately. Concurrent builds share this counter.
 
 `ROLLDOWN_MEMORY_RECLAIM_DELAY` changes this. A number sets the idle time in milliseconds, 500 by default. `off` turns off both kinds of cleanup.
 

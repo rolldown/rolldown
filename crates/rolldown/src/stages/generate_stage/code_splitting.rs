@@ -353,6 +353,7 @@ impl GenerateStage<'_> {
     }
   }
 
+  #[expect(clippy::too_many_lines)]
   pub fn ensure_lazy_module_initialization_order(&self, chunk_graph: &mut ChunkGraph) {
     if self.options.is_strict_execution_order_enabled() {
       // If `strict_execution_order` is enabled, the lazy module initialization order is already
@@ -366,26 +367,24 @@ impl GenerateStage<'_> {
     let keeps_deferral = self.options.experimental.is_import_defer_enabled()
       && self.link_output.metas.iter().any(|meta| meta.wrapped_by_import_defer);
     chunk_graph.chunk_table.iter_mut().for_each(|chunk| {
-      // Determine DFS roots based on chunk kind.
-      // For entry chunks, the root is the entry module.
-      // For common chunks, roots are modules not imported by any other module in the chunk.
       let roots: Vec<ModuleIdx> = match &chunk.kind {
         ChunkKind::EntryPoint { module, .. } => vec![*module],
         ChunkKind::Common => {
-          let chunk_modules_set: FxHashSet<ModuleIdx> = chunk.modules.iter().copied().collect();
-          let imported_in_chunk: FxHashSet<ModuleIdx> = chunk
-            .modules
-            .iter()
-            .filter_map(|&idx| self.link_output.module_table[idx].as_normal())
-            .flat_map(|normal| &normal.import_records)
-            .filter_map(|rec| {
-              let resolved_module = rec.resolved_module?;
-              (rec.kind == ImportKind::Import && chunk_modules_set.contains(&resolved_module))
-                .then_some(resolved_module)
-            })
-            .collect();
-          let mut roots: Vec<ModuleIdx> =
-            chunk.modules.iter().filter(|idx| !imported_in_chunk.contains(idx)).copied().collect();
+          let mut roots: FxHashSet<ModuleIdx> = chunk.modules.iter().copied().collect();
+          for &idx in &chunk.modules {
+            let Some(importer) = self.link_output.module_table[idx].as_normal() else { continue };
+            for rec in &importer.import_records {
+              // A back edge revisits a module already being evaluated. Counting it as a
+              // parent would remove the entry into a cycle from the chunk's roots.
+              if rec.kind == ImportKind::Import
+                && let Some(target) = rec.resolved_module
+                && self.link_output.module_table[target].exec_order() < importer.exec_order
+              {
+                roots.remove(&target);
+              }
+            }
+          }
+          let mut roots = roots.into_iter().collect_vec();
           roots.sort_unstable_by_key(|idx| self.link_output.module_table[*idx].exec_order());
           roots
         }
@@ -606,6 +605,23 @@ impl GenerateStage<'_> {
         inserts.sort_unstable_by_key(|&(rec_idx, _)| rec_idx);
         insert_map.entry(site).or_default().extend(inserts.into_iter().map(|(_, init)| init));
       }
+      if keeps_deferral {
+        // Placement order includes deferred requests, so multiple calls moved to the same
+        // recipient can arrive out of eager order. Sort them by each target's first visit in
+        // `js_import_order` (its index in `start_records`).
+        for calls in insert_map.values_mut() {
+          if calls.len() > 1 {
+            calls.sort_by_key(|&(importer_idx, rec_idx)| {
+              let rank = self.link_output.module_table[importer_idx]
+                .as_normal()
+                .and_then(|module| module.import_records[rec_idx].resolved_module)
+                .and_then(|target| start_records.get_index_of(&target));
+              debug_assert!(rank.is_some());
+              rank.unwrap_or(usize::MAX)
+            });
+          }
+        }
+      }
       chunk.insert_map = insert_map;
       chunk.remove_map = remove_map;
     });
@@ -628,12 +644,12 @@ impl GenerateStage<'_> {
     roots: &[ModuleIdx],
     chunk_modules_map: &FxHashMap<ModuleIdx, u32>,
     skips_deferred: bool,
-  ) -> (Vec<ModuleIdx>, FxHashMap<ModuleIdx, (ModuleIdx, ImportRecordIdx)>) {
+  ) -> (Vec<ModuleIdx>, FxIndexMap<ModuleIdx, (ModuleIdx, ImportRecordIdx)>) {
     let mut stack: Vec<(ModuleIdx, Option<(ModuleIdx, ImportRecordIdx)>)> =
       roots.iter().rev().map(|&idx| (idx, None)).collect();
     let mut visited = FxHashSet::default();
     let mut order = vec![];
-    let mut start_records = FxHashMap::default();
+    let mut start_records = FxIndexMap::default();
     while let Some((module_idx, start_record)) = stack.pop() {
       if !visited.insert(module_idx) {
         continue;

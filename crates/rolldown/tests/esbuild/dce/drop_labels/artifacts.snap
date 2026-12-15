@@ -37,7 +37,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 // entry.js
 keep_1: require("foo1");
 exports.bar = function() {
-	if (x);
+	x;
 	if (y) keep_2: require("bar2");
 };
 

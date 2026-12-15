@@ -214,7 +214,7 @@ pub enum CoordinatorMsg {
   BundleCompleted {                          // a BundlingTask finished
     error_stage: Option<ErrorStage>,         // None on success; see §10
     has_generated_bundle_output: bool,
-    hmr_stage_watch_files: Option<Arc<FxDashSet<ArcStr>>>, // see §10 `rebuild`
+    hmr_stage_watch_files: Option<Arc<WatchFiles>>, // see §10 `rebuild`
   },
   ScheduleBuildIfStale { reply: … },         // ask coordinator to drain its queue
   GetState { reply: … },                     // snapshot of coordinator state
@@ -222,7 +222,7 @@ pub enum CoordinatorMsg {
   TriggerFullBuild,                           // unconditional full build (fire-and-forget)
   GetWatchedFiles { reply: … },              // list of watched paths
   LazyCompiled {                             // a lazy pull merged a scan, or saw a lost update
-    watch_files: Arc<FxDashSet<ArcStr>>,     // the lazy scan's watch list; see §15
+    watch_files: Arc<WatchFiles>,            // the lazy scan's watch list; see §15
     recover_lost_update: bool,               // a lost HMR update is pending, so queue a build
     reply: …,                                // answered once the files are watched; see §15
   },

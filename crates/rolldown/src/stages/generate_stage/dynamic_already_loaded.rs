@@ -120,7 +120,8 @@ impl ReducedEntriesAction {
 }
 
 /// A reduction that the pass accepted but did not apply in its first loop: the cycle check rejected
-/// the move, or the move waits for `keep_inlinable_dynamic_entry_atoms_shared`.
+/// the move, the move waits for `keep_inlinable_dynamic_entry_atoms_shared`, or
+/// `prefers_shared_placement` holds it back.
 struct RejectedMove {
   atom_idx: usize,
   reduced: BitSet,
@@ -180,6 +181,8 @@ impl GenerateStage<'_> {
     );
     let mut changed = false;
     let mut rejected_moves = vec![];
+    // Moves that `prefers_shared_placement` holds back until every other move has settled.
+    let mut preferring_moves = vec![];
     // With manual groups, a rejected move is not retried (`issues/9225`).
     let retries = !self.options.has_manual_code_splitting_groups();
     // A move that can cost a facade file waits for `keep_inlinable_dynamic_entry_atoms_shared`.
@@ -209,6 +212,11 @@ impl GenerateStage<'_> {
       );
       if matches!(action, ReducedEntriesAction::Avoid) {
         atom.dependent_entries = original_dependent_entries;
+      } else if self.prefers_shared_placement(&atom.modules, &atom.dependent_entries) {
+        let reduced = std::mem::replace(&mut atom.dependent_entries, original_dependent_entries);
+        if retries {
+          preferring_moves.push(RejectedMove { atom_idx, reduced, action });
+        }
       } else if !waits_for_facade_check(atom)
         && reduced_chunk_graph.try_move(atom_idx, &atom.dependent_entries)
       {
@@ -239,6 +247,24 @@ impl GenerateStage<'_> {
         chunk_graph,
         dynamic_entry_merge_targets,
       );
+      self.keep_preferring_moves_into_split_entries(
+        &mut preferring_moves,
+        &rejected_moves,
+        &atoms,
+        &module_to_atom_idx,
+        &dynamic_entry_modules_by_entry,
+      );
+      if !preferring_moves.is_empty() {
+        rejected_moves.append(&mut preferring_moves);
+        changed |= Self::retry_rejected_moves(
+          &mut atoms,
+          &mut reduced_chunk_graph,
+          &mut rejected_moves,
+          &mut namespace_extractions,
+          chunk_graph,
+          dynamic_entry_merge_targets,
+        );
+      }
     }
 
     // While the graph has a cycle, a move succeeds only if it leaves the graph acyclic. So a graph
@@ -367,11 +393,6 @@ impl GenerateStage<'_> {
     let Some(chunk) = chunk_graph.chunk_table.get(entry_chunk_idx) else {
       return ReducedEntriesAction::Avoid;
     };
-
-    // See internal-docs/inline-common-chunks/design.md#keeping-shared-code-available-for-inlining.
-    if self.prefers_inline_common_chunk(&atom.modules) {
-      return ReducedEntriesAction::Avoid;
-    }
 
     let can_merge_without_changing_entry_signature =
       self.can_merge_without_changing_entry_signature(chunk, &atom.modules);
@@ -529,11 +550,6 @@ impl GenerateStage<'_> {
       return;
     }
     let importer_atoms = self.live_importer_atoms(atoms, module_to_atom_idx);
-    let targets_dynamic_entry = |reduced: &BitSet| {
-      reduced.index_of_one().next().is_some_and(|entry_bit| {
-        dynamic_entry_modules_by_entry.get(entry_bit as usize).copied().flatten().is_some()
-      })
-    };
     let mut pending_moves = rejected_moves
       .iter()
       .map(|rejected_move| (rejected_move.atom_idx, rejected_move.reduced.clone()))
@@ -545,7 +561,7 @@ impl GenerateStage<'_> {
         .filter(|rejected_move| {
           candidates.contains(&rejected_move.atom_idx)
             && pending_moves.contains_key(&rejected_move.atom_idx)
-            && (targets_dynamic_entry(&rejected_move.reduced)
+            && (Self::targets_dynamic_entry(dynamic_entry_modules_by_entry, &rejected_move.reduced)
               || Self::imported_from_outside_entry_chunk(
                 atoms,
                 &importer_atoms,
@@ -569,20 +585,88 @@ impl GenerateStage<'_> {
     rejected_moves.retain(|rejected_move| {
       let reduced = &rejected_move.reduced;
       pending_moves.contains_key(&rejected_move.atom_idx)
-        || (!targets_dynamic_entry(reduced)
-          && *facade_entries.entry(reduced.clone()).or_insert_with(|| {
-            (0..atoms.len()).any(|idx| {
-              Self::ends_in_entry_chunk(atoms, &pending_moves, idx, reduced)
-                && Self::imported_from_outside_entry_chunk(
-                  atoms,
-                  &importer_atoms,
-                  &pending_moves,
-                  idx,
-                  reduced,
-                )
-            })
-          }))
+        || *facade_entries.entry(reduced.clone()).or_insert_with(|| {
+          Self::static_entry_chunk_imported_from_outside(
+            atoms,
+            &importer_atoms,
+            &pending_moves,
+            dynamic_entry_modules_by_entry,
+            reduced,
+          )
+        })
     });
+  }
+
+  /// Whether the move puts an atom that final selection could make a record into one entry's
+  /// chunk. See internal-docs/inline-common-chunks/design.md#keeping-shared-code-available-for-inlining.
+  fn prefers_shared_placement(&self, modules: &[ModuleIdx], reduced: &BitSet) -> bool {
+    reduced.bit_count() == 1 && self.prefers_inline_common_chunk(modules)
+  }
+
+  /// Keeps a move of `prefers_shared_placement` only when another move into the same static entry is
+  /// still rejected and, on the bits the other moves gave, another chunk already loads that entry's
+  /// chunk. See internal-docs/inline-common-chunks/design.md#keeping-shared-code-available-for-inlining.
+  fn keep_preferring_moves_into_split_entries(
+    &self,
+    preferring_moves: &mut Vec<RejectedMove>,
+    rejected_moves: &[RejectedMove],
+    atoms: &[ChunkAtom],
+    module_to_atom_idx: &IndexVec<ModuleIdx, Option<usize>>,
+    dynamic_entry_modules_by_entry: &[Option<ModuleIdx>],
+  ) {
+    let rejected_entries =
+      rejected_moves.iter().map(|rejected_move| &rejected_move.reduced).collect::<FxHashSet<_>>();
+    preferring_moves.retain(|preferring_move| rejected_entries.contains(&preferring_move.reduced));
+    if preferring_moves.is_empty() {
+      return;
+    }
+    let importer_atoms = self.live_importer_atoms(atoms, module_to_atom_idx);
+    let no_pending_moves = FxHashMap::default();
+    let mut split_entries = FxHashMap::default();
+    preferring_moves.retain(|preferring_move| {
+      let reduced = &preferring_move.reduced;
+      *split_entries.entry(reduced.clone()).or_insert_with(|| {
+        Self::static_entry_chunk_imported_from_outside(
+          atoms,
+          &importer_atoms,
+          &no_pending_moves,
+          dynamic_entry_modules_by_entry,
+          reduced,
+        )
+      })
+    });
+  }
+
+  /// Whether `reduced`'s single entry is a module that only `import()` makes an entry.
+  fn targets_dynamic_entry(
+    dynamic_entry_modules_by_entry: &[Option<ModuleIdx>],
+    reduced: &BitSet,
+  ) -> bool {
+    reduced.index_of_one().next().is_some_and(|entry_bit| {
+      dynamic_entry_modules_by_entry.get(entry_bit as usize).copied().flatten().is_some()
+    })
+  }
+
+  /// Whether `reduced`'s single entry is a static entry and an atom that ends in its chunk is loaded
+  /// from outside that chunk.
+  fn static_entry_chunk_imported_from_outside(
+    atoms: &[ChunkAtom],
+    importer_atoms: &[FxHashSet<usize>],
+    pending_moves: &FxHashMap<usize, BitSet>,
+    dynamic_entry_modules_by_entry: &[Option<ModuleIdx>],
+    reduced: &BitSet,
+  ) -> bool {
+    !Self::targets_dynamic_entry(dynamic_entry_modules_by_entry, reduced)
+      && (0..atoms.len()).any(|idx| {
+        Self::ends_in_entry_chunk(atoms, pending_moves, idx, reduced)
+          && Self::imported_from_outside_entry_chunk(
+            atoms,
+            importer_atoms,
+            pending_moves,
+            idx,
+            reduced,
+          )
+      })
   }
 
   /// Whether the atom ends in the chunk of `reduced`'s single entry: it has those bits, or
@@ -1338,7 +1422,9 @@ impl GenerateStage<'_> {
         chunk_graph,
         &prepared.dynamic_entry_modules_by_entry,
       );
-      if matches!(action, ReducedEntriesAction::Avoid) {
+      if matches!(action, ReducedEntriesAction::Avoid)
+        || self.prefers_shared_placement(&atom.modules, reduced)
+      {
         prepared.reduced_bits_by_atom[atom_idx] = None;
         continue;
       }

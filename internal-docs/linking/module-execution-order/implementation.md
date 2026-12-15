@@ -31,6 +31,8 @@ Cross-module optimization checks binding initialization before it removes a call
 
 The caller can start before a static import finishes if it is in a cycle. This applies even when it reads a binding from an exporter outside its own component. For example, `main.js` can import `a.js` and re-export `fn` from `b.js`. If `a.js` imports `fn` from `main.js`, loading `main.js` can evaluate `a.js` before `b.js`. An external module can complete a cycle through an emitted module. The initialization check treats all static paths to an external module as unknown.
 
+With `preserveModules` and ESM output, a CommonJS chunk exports the result of its wrapper call as its default. When a cycle can call back into a Node-style importer, the linker can bind the default import of a CommonJS dependency outside that cycle directly to its chunk's default export. A hoisted function can then read `module.exports` before the importer's body runs. Strict execution order uses its own initialization wrappers (fixture `issues/12220`).
+
 The linker checks binding reads in the entire statement, including arguments, before it relaxes the statement's side-effect flags. It also checks whether the result can run code, for example through coercion or destructuring. It keeps `while` and `do ... while` statements unless it can prove the test is false. The finalizer does not add a pure annotation for these calls, since the minifier does not have the linker's proof.
 
 ## Algorithm

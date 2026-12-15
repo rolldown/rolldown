@@ -24,7 +24,6 @@ use rolldown_fs::{FileSystem, OsFileSystem};
 use rolldown_plugin::{
   HookBuildEndArgs, HookCloseBundleArgs, HookRenderErrorArgs, SharedPluginDriver,
 };
-use rolldown_utils::dashmap::FxDashSet;
 use rolldown_utils::rustc_hash::FxHashSetExt as _;
 use rustc_hash::FxHashSet;
 use std::{
@@ -321,7 +320,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     &self.options
   }
 
-  pub fn get_watch_files(&self) -> &Arc<FxDashSet<ArcStr>> {
+  pub fn get_watch_files(&self) -> &Arc<rolldown_plugin::WatchFiles> {
     &self.plugin_driver.watch_files
   }
 
@@ -331,6 +330,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       plugin_driver: Arc::clone(&self.plugin_driver),
       closed: Arc::default(),
       close_hooks_completed: Arc::clone(&self.close_hooks_completed),
+      superseded: Arc::default(),
     }
   }
 

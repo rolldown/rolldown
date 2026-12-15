@@ -240,7 +240,7 @@ The pass then runs against the cycle graph of the plan, starting from the atoms,
 
 The plan is decided only when the pass has work (dynamic entries and groups); otherwise `apply_manual_code_splitting` decides it after the pass, as before. In both cases `test` and `name` run once per group, in `stable_id` order, and the runtime module, the only module placed before the groups, is left out.
 
-When `inlineChunks` is enabled, module groups below its size threshold that pass its module-level checks keep their common placement instead of being reduced or merged into a single entry. The final inline selector still validates the completed graph. This lets a shared module be copied into its main and lazy consumers instead of forcing an entry-trigger facade; see `../inline-common-chunks/design.md#keeping-shared-code-available-for-inlining`.
+When `inlineChunks` is enabled, see `../inline-common-chunks/design.md#keeping-shared-code-available-for-inlining` for when this pass keeps a small shared group out of an entry.
 
 Runtime may participate in this bit reduction, but only as placement metadata. It is extracted into a standalone runtime chunk before manual and normal chunk materialization, so this pass does not assign runtime code to user chunks. Only the cycle graph against the planned group chunks gives it a node of its own (see above).
 
@@ -589,7 +589,7 @@ When `strict_execution_order` **is** enabled, the order plan wraps the eager car
 
 The function iterates over every chunk in the `ChunkGraph` and performs six steps:
 
-**Step 1 — Find DFS roots.** Entry chunks use the entry module as root. Common chunks have no single entry module, so roots are computed as modules not imported (via `ImportKind::Import`) by any other module _within the same chunk_ — i.e., the "top" of the chunk-local import graph. These are the modules that would execute first when the chunk loads, making them the correct starting points for the DFS that determines eager initialization order. Roots are sorted by execution order to ensure deterministic traversal.
+**Step 1 — Find DFS roots.** Entry chunks use the entry module. In a common chunk, a static `ImportKind::Import` edge removes its target from the roots if the target has a lower execution order than its importer. A back edge revisits a module already on the evaluation stack, so the module that started a cycle can still be a root. Roots are sorted by execution order for deterministic traversal.
 
 **Step 2 — Build execution order map.** Collects execution order for all modules in the chunk, plus any wrapped modules from other chunks whose symbols are imported. This cross-chunk awareness is needed because a wrapped module in another chunk still requires its init call to run before dependents in this chunk.
 

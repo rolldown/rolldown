@@ -1,0 +1,8 @@
+{
+  "_comment": "Like `11171_cjs_star_global_write_between`, but the first `import` of `cjs.cjs` has no bindings, so nothing else uses its namespace. The synthesized exports are read from that namespace, so this `import` declares it although it has no bindings.",
+  "config": {
+    "input": [{ "name": "entry", "import": "./entry.js" }],
+    "platform": "node"
+  },
+  "snapshot": false
+}

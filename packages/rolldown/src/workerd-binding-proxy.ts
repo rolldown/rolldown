@@ -10,7 +10,6 @@ type BindingExports = Record<string, unknown>;
 
 let activeExports: BindingExports | undefined;
 let activeOperations = 0;
-const enumObjects = new Map<string, object>();
 
 /** Route the pipeline's binding calls to `exports` until the matching `exitBinding()`. */
 export function enterBinding(exports: BindingExports): void {
@@ -44,29 +43,13 @@ function binding(name: string): any {
  * A stand-in for binding export `name` that forwards every use to the active instance. One shape
  * serves functions, classes and enum objects: the `function` target makes both `apply` and
  * `construct` reachable, and its writable `prototype` lets the `get` trap return the real one, so
- * `instanceof` works while a build is active.
+ * `instanceof` works.
  */
 export function lazyExport(name: string): any {
-  const target = function () {};
-  Object.defineProperty(target, 'name', { value: name });
-  return new Proxy(target, {
+  return new Proxy(function () {}, {
     apply: (_target, _thisArg, args) => Reflect.apply(binding(name), undefined, args),
     construct: (_target, args) => Reflect.construct(binding(name), args),
-    get: (target, property) => {
-      let enumObject = enumObjects.get(name);
-      if (enumObject === undefined) {
-        // `name`, and `prototype` for `instanceof`, stay readable while no instance is active.
-        if (activeExports === undefined && (property === 'name' || property === 'prototype')) {
-          return Reflect.get(target, property);
-        }
-        const value = binding(name);
-        if (typeof value !== 'object') return Reflect.get(value, property);
-        // An enum object holds the same constants in every instance: keep the first one.
-        enumObject = value as object;
-        enumObjects.set(name, enumObject);
-      }
-      return Reflect.get(enumObject, property);
-    },
+    get: (_target, property) => Reflect.get(binding(name), property),
     has: (_target, property) => Reflect.has(binding(name), property),
   });
 }

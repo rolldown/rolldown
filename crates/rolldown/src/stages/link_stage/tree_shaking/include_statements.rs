@@ -735,15 +735,26 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
   // `import source x from 'ext'`, which needs its binding. A bundled source also keeps the code of
   // its derived module, which `LinkingMetadata::dependencies` includes.
   // See internal-docs/source-phase-imports/design.md, principle 6.
+  //
+  // An unused `import defer * as ns from 'ext'` in `esm` output also stays when the external has
+  // side effects (or without tree shaking), so the runtime still runs its top-level `await`.
+  // See internal-docs/import-defer/implementation.md ("External modules").
+  let is_esm = ctx.options.format.is_esm();
   module.named_imports.iter().for_each(|(symbol, named_import)| {
     let rec = &module.import_records[named_import.record_idx];
-    if rec.is_source_phase()
+    let keep_source = rec.is_source_phase()
       && (!ctx.tree_shaking
         || rec.resolved_module.is_some_and(|idx| {
           let importee = &ctx.modules[idx];
           importee.is_external() && importee.side_effects().has_side_effects()
-        }))
-    {
+        }));
+    let keep_external_defer = is_esm
+      && rec.is_defer_phase()
+      && rec.resolved_module.is_some_and(|idx| {
+        let importee = &ctx.modules[idx];
+        importee.is_external() && (!ctx.tree_shaking || importee.side_effects().has_side_effects())
+      });
+    if keep_source || keep_external_defer {
       push_symbol_and_check_cjs_bailout(ctx, *symbol, SymbolIncludeReason::Normal);
     }
   });

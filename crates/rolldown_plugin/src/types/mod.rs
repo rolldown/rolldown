@@ -26,3 +26,4 @@ pub mod module_cache_recorder;
 pub mod module_meta_store;
 pub mod plugin_context_resolve_options;
 pub mod plugin_hook_meta;
+pub mod watch_files;

@@ -23,12 +23,14 @@ Rolldown supports source phase imports of:
 
 When you import a `.wasm` file in the source phase, Rolldown emits the file as an asset (named with [`output.assetFileNames`](/reference/OutputOptions.assetFileNames)) and generates code that gives you the `WebAssembly.Module`. How that code gets the module depends on what the target runtime supports, and is controlled by [`experimental.wasmSourcePhase`](/reference/InputOptions.experimental#wasmsourcephase):
 
-| Value            | Output                                                     | Use it for                                                                                                  |
-| ---------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `preserve`       | `import source addModule from './assets/add-[hash].wasm'`  | Runtimes that support source phase imports natively, such as recent Node.js versions and Cloudflare Workers |
-| `default-import` | `import addModule from './assets/add-[hash].wasm'`         | Runtimes and tools that support only a default import of a `.wasm` file                                     |
-| `fetch`          | `await WebAssembly.compileStreaming(fetch(url))`           | Browsers                                                                                                    |
-| `fs`             | `new WebAssembly.Module(readFileSync(url))` with `node:fs` | Node.js versions without native support                                                                     |
+| Value            | Output                                                                              | Use it for                                                                                                  |
+| ---------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `preserve`       | `import source addModule from './assets/add-[hash].wasm'`                           | Runtimes that support source phase imports natively, such as recent Node.js versions and Cloudflare Workers |
+| `default-import` | `import addModule from './assets/add-[hash].wasm'`                                  | Runtimes and tools that support only a default import of a `.wasm` file                                     |
+| `fetch`          | `fetch(url)` with `WebAssembly.compileStreaming` and `WebAssembly.compile` fallback | Browsers                                                                                                    |
+| `fs`             | `new WebAssembly.Module(readFileSync(url), compileOptions)` with `node:fs`          | Node.js versions without native support                                                                     |
+
+Both `fetch` and `fs` pass `{ builtins: ['js-string'], importedStringConstants: 'wasm:js/string-constants' }` as compile options to enable [JS string builtins](https://github.com/WebAssembly/js-string-builtins) and imported string constants, matching native `import source`. Runtimes that do not support compile options ignore the extra argument.
 
 The default depends on [`platform`](/reference/InputOptions.platform): `fetch` for `browser`, `fs` for `node`, and `preserve` for `neutral`.
 
@@ -52,7 +54,7 @@ Some things to keep in mind:
 
 - Outside the `esm` output format, `fetch` does not work, because it uses top-level await. `preserve` and `default-import` do not work either, because they need an `import` declaration. For these combinations, Rolldown reports a `SOURCE_PHASE_FORMAT_UNSUPPORTED` error. A [plugin](#plugins) that loads the source itself does not have these limits.
 - `fs` works in every output format, but its default [file URL](/apis/plugin-api/file-urls) needs `import.meta.url`, which Rolldown can replace only in CommonJS output for Node.js. In other formats, give the URL with a [`resolveFileUrl`](/reference/Interface.Plugin#resolvefileurl) hook. Without such a hook, Rolldown warns with `EMPTY_IMPORT_META`, and the output fails at runtime.
-- `fetch` uses `WebAssembly.compileStreaming`, so the server must send `.wasm` files with the `application/wasm` MIME type.
+- `fetch` uses `WebAssembly.compileStreaming` when the runtime supports it and the server sends the `application/wasm` MIME type. Otherwise, it falls back to `response.arrayBuffer()` and `WebAssembly.compile`. Serving `.wasm` files with `Content-Type: application/wasm` is still recommended so browsers can compile while downloading.
 - A source phase import of a bundled file has no side effects. If nothing reads the imported source, Rolldown removes the generated code, also when a [plugin](#plugins) loads the source without `moduleSideEffects: false`. The `.wasm` asset is still emitted. With `treeshake: false`, an unused source phase import stays, also a bare `import.source()` call.
 - Rolldown checks that each bundled `.wasm` file starts with the header of a WebAssembly module: the magic number `\0asm` and the version 1. A wrong header is a build error, also when tree shaking removes the import, because a native source phase import compiles the file before any module runs. Rolldown does not validate the rest of the file, so an unused file with a correct header and a broken body gives no error. A [plugin](#plugins) that loads the source itself skips this check.
 - A source phase import and a regular import of the same file are different modules. Internally, the module that holds the source has the id `<path>?phase=source`. With [`experimental.importAttributes`](/reference/InputOptions.experimental#importattributes), the attributes come after it (`<path>?phase=source&attributes=...`). See [Plugins](#plugins) for what plugins see.

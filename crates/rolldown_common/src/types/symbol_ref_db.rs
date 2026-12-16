@@ -71,6 +71,9 @@ bitflags::bitflags! {
     /// Calling this function only binds and returns a parameter. Its result can expose an
     /// argument to later code, for example a callback containing a dynamic import.
     const ReturnsParameter = 1 << 10;
+    /// A CommonJS export assigned a function that never reads `this`. Only after checking
+    /// that no importer can replace it does the linker copy this flag to named imports.
+    const CjsFunctionNeverReadsThis = 1 << 11;
   }
 }
 

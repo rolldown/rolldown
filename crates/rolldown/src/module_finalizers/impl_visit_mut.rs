@@ -1421,8 +1421,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         }
       }
       ast::Expression::TaggedTemplateExpression(tagged) => {
-        // A tag is called like a callee: a bridge member tag keeps `this === undefined`.
-        if let Some(new_tag) = self.try_rewrite_bridge_callee(&tagged.tag) {
+        if let Some(new_tag) = self.try_rewrite_member_callee(&tagged.tag) {
           tagged.tag = new_tag;
         }
       }
@@ -1509,9 +1508,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         // import.meta.hot?.accept()
         if let ast::ChainElement::CallExpression(call_expr) = &mut chain_expr.expression {
           self.rewrite_hot_accept_call_deps(call_expr);
-          // `f?.()` / `ns.f?.()` of a bridge member: the optional callee needs the same `this`
-          // guard as a plain call.
-          if let Some(new_callee) = self.try_rewrite_bridge_callee(&call_expr.callee) {
+          if let Some(new_callee) = self.try_rewrite_member_callee(&call_expr.callee) {
             call_expr.callee = new_callee;
           }
         }

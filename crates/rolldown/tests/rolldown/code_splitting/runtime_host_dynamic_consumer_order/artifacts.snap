@@ -1,0 +1,71 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+import { n as __exportAll } from "./lib.js";
+import "./setup.js";
+import "./shared2.js";
+// a.js
+var a_exports = /* @__PURE__ */ __exportAll({});
+globalThis.order.push(`a ${typeof a_exports}`);
+
+```
+
+## c.js
+
+```js
+import "./setup.js";
+import { t as lib_exports } from "./lib.js";
+// c.js
+globalThis.order.push(`c ${typeof lib_exports}`);
+
+```
+
+## lib.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// lib.js
+var lib_exports = /* @__PURE__ */ __exportAll({});
+(globalThis.order ??= []).push("lib");
+export { __exportAll as n, lib_exports as t };
+
+```
+
+## setup.js
+
+```js
+// setup.js
+(globalThis.order ??= []).push("setup");
+
+```
+
+## shared.js
+
+```js
+import "./shared2.js";
+
+```
+
+## shared2.js
+
+```js
+import "./lib.js";
+// shared.js
+globalThis.order.push("shared");
+
+```
+
+## x.js
+
+```js
+import "./lib.js";
+// x.js
+globalThis.order.push("x");
+await import("./a.js");
+
+```

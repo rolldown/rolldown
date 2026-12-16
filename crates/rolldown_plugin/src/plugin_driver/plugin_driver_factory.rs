@@ -7,7 +7,6 @@ use rolldown_common::{
   SharedModuleSideEffectsOverrides, SharedNormalizedBundlerOptions, WatchPath,
 };
 use rolldown_resolver::Resolver;
-use rolldown_utils::dashmap::FxDashSet;
 use rustc_hash::FxHashSet;
 
 use crate::{
@@ -16,7 +15,9 @@ use crate::{
   plugin_context::{NativePluginContextImpl, PluginContextMeta},
   plugin_driver::{ContextLoadCompletionManager, hook_orders::PluginHookOrders},
   type_aliases::{IndexPluginContext, IndexPluginable},
-  types::{build_timings::BuildTimings, module_meta_store::SharedModuleMetaStore},
+  types::{
+    build_timings::BuildTimings, module_meta_store::SharedModuleMetaStore, watch_files::WatchFiles,
+  },
 };
 
 pub struct PluginDriverFactory {
@@ -42,7 +43,7 @@ impl PluginDriverFactory {
     module_meta: SharedModuleMetaStore,
   ) -> Arc<crate::plugin_driver::PluginDriver> {
     let module_meta_build = module_meta.start_build();
-    let watch_files = Arc::new(FxDashSet::default());
+    let watch_files = Arc::new(WatchFiles::new(self.resolver.fs().clone()));
     let meta = Arc::new(PluginContextMeta::default());
     let tx = Arc::new(std::sync::Mutex::new(None));
     let log_hook_tasks = crate::plugin_driver::SharedLogHookTasks::default();

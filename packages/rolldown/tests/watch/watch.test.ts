@@ -120,6 +120,50 @@ test.concurrent(
 );
 
 test.concurrent(
+  'watch refreshes the chunk import map when the chunk graph changes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, output, dir, outputDir } = createTestInputAndOutput(
+      'watch-chunk-import-map',
+      retryCount,
+      'import("./first.js").then(console.log);',
+    );
+    fs.writeFileSync(path.join(dir, 'first.js'), 'export default 1;');
+    fs.writeFileSync(path.join(dir, 'second.js'), 'export default 2;');
+    const watcher = watch({
+      input,
+      experimental: { chunkImportMap: true },
+      output: { dir: outputDir, chunkFileNames: '[name]-[hash].js' },
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    function expectChunkImport(name: string) {
+      const { imports } = JSON.parse(
+        fs.readFileSync(path.join(outputDir, 'importmap.json'), 'utf-8'),
+      );
+      expect(Object.keys(imports)).toEqual([expect.stringMatching(new RegExp(`^/${name}-`))]);
+      const [alias] = Object.keys(imports);
+      expect(fs.readFileSync(output, 'utf-8')).toContain(`.${alias}`);
+      expect(fs.existsSync(path.join(outputDir, imports[alias]))).toBe(true);
+    }
+
+    await waitBuildFinished(watcher);
+    expectChunkImport('first');
+
+    const rebuilt = waitBuildFinished(watcher);
+    await editFile(input, 'import("./second.js").then(console.log);');
+    await rebuilt;
+    expectChunkImport('second');
+  },
+);
+
+test.concurrent(
   'watch files after scan stage',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
   async ({ task, expect, onTestFinished }) => {

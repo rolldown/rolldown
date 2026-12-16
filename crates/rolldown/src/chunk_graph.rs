@@ -85,6 +85,11 @@ pub struct ChunkGraph {
   /// (CJS), because a later static import or body external load in the chunk would otherwise run
   /// another external ahead of them.
   pub hoisted_entry_external_imports: FxHashSet<(ChunkIdx, ModuleIdx)>,
+  /// Eliminated dynamic source-phase entries whose live dynamic importers are all same-chunk
+  /// `import.source()` calls reading the module's local `default` export directly without a
+  /// simulated facade namespace object. Maps each module to its canonical `default` binding so
+  /// chunk optimization, symbol deconfliction, and finalization share one decision.
+  pub direct_same_chunk_source_phase_defaults: FxHashMap<ModuleIdx, SymbolRef>,
 }
 
 /// An eager importer of a deferred module that runs when its chunk loads. The host of the module
@@ -184,6 +189,7 @@ impl ChunkGraph {
       entry_level_star_records: FxHashSet::default(),
       entry_level_star_records_needing_chunk_import: FxHashSet::default(),
       hoisted_entry_external_imports: FxHashSet::default(),
+      direct_same_chunk_source_phase_defaults: FxHashMap::default(),
     }
   }
 

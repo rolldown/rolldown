@@ -21,7 +21,10 @@ use rustc_hash::FxHashMap;
 
 use crate::{
   SharedOptions, SharedResolver,
-  persistent_cache::saved_result::{SavedResolve, SavedResolvedId},
+  persistent_cache::{
+    ScanCacheSession,
+    saved_result::{SavedResolve, SavedResolvedId},
+  },
 };
 
 #[tracing::instrument(skip_all, fields(CONTEXT_hook_resolve_id_trigger = "automatic"))]
@@ -102,29 +105,55 @@ pub fn refresh_package_json<Fs: FileSystem>(
   resolved_id.package_json = package_json;
 }
 
-/// Saved resolve results, filled in again, by (specifier, kind, attributes). `None` stands for
-/// `ResolveError::NotFound`.
-pub type RestoredResolveMap = FxHashMap<(String, ImportKind, ImportAttributes), Option<ResolvedId>>;
+/// Saved resolve results, filled in again, indexed by specifier for allocation-free lookup.
+pub struct RestoredResolveMap {
+  by_specifier: FxHashMap<String, Vec<(ImportKind, ImportAttributes, Option<ResolvedId>)>>,
+}
+
+enum RestoredResolve<'a> {
+  Found(&'a ResolvedId),
+  NotFound,
+}
+
+impl RestoredResolveMap {
+  fn get(
+    &self,
+    specifier: &str,
+    kind: ImportKind,
+    attributes: &ImportAttributes,
+  ) -> Option<RestoredResolve<'_>> {
+    self
+      .by_specifier
+      .get(specifier)?
+      .iter()
+      .find(|(k, attrs, _)| *k == kind && attrs == attributes)
+      .map(|(_, _, resolved)| match resolved {
+        Some(resolved_id) => RestoredResolve::Found(resolved_id),
+        None => RestoredResolve::NotFound,
+      })
+  }
+}
 
 /// How `resolve_dependencies` works with the persistent cache.
 pub enum DependencyCache<'a> {
   Off,
   /// Runs the hooks and returns their results, so they can be saved.
-  Record(&'a SharedModuleCacheRecorder),
+  Record(&'a SharedModuleCacheRecorder, &'a ScanCacheSession),
   /// Takes the results from a saved result instead of running the hooks.
   Reuse(&'a RestoredResolveMap),
 }
 
 impl<'a> DependencyCache<'a> {
   /// Saved resolve results win over a recorder: a module that reuses its saved result records
-  /// nothing.
+  /// nothing. A recorder always comes with a session.
   pub fn new(
     saved: Option<&'a RestoredResolveMap>,
     recorder: Option<&'a SharedModuleCacheRecorder>,
+    session: Option<&'a ScanCacheSession>,
   ) -> Self {
-    match (saved, recorder) {
+    match (saved, recorder.zip(session)) {
       (Some(saved), _) => Self::Reuse(saved),
-      (None, Some(recorder)) => Self::Record(recorder),
+      (None, Some((recorder, session))) => Self::Record(recorder, session),
       (None, None) => Self::Off,
     }
   }
@@ -137,25 +166,31 @@ pub fn restore_resolved_ids<Fs: FileSystem>(
   saved: Vec<SavedResolve>,
   resolver: &Resolver<Fs>,
   fs: &Fs,
+  session: &ScanCacheSession,
 ) -> Option<RestoredResolveMap> {
-  saved
-    .into_iter()
-    .map(|saved| {
-      let resolved_id = match saved.resolved {
-        Some(resolved) => Some(restore_resolved_id(resolved, resolver, fs)?),
-        None => None,
-      };
-      Some(((saved.specifier, saved.kind, saved.attributes), resolved_id))
-    })
-    .collect()
+  let mut by_specifier: FxHashMap<String, Vec<(ImportKind, ImportAttributes, Option<ResolvedId>)>> =
+    FxHashMap::with_capacity_and_hasher(saved.len(), rustc_hash::FxBuildHasher);
+  for saved in saved {
+    let resolved_id = match saved.resolved {
+      Some(resolved) => Some(restore_resolved_id(resolved, resolver, fs, session)?),
+      None => None,
+    };
+    by_specifier.entry(saved.specifier).or_default().push((
+      saved.kind,
+      saved.attributes,
+      resolved_id,
+    ));
+  }
+  Some(RestoredResolveMap { by_specifier })
 }
 
 fn restore_resolved_id<Fs: FileSystem>(
   saved: SavedResolvedId,
   resolver: &Resolver<Fs>,
   fs: &Fs,
+  session: &ScanCacheSession,
 ) -> Option<ResolvedId> {
-  if saved.is_file && !saved.target_is_file(fs) {
+  if saved.is_file && !saved.target_is_file(|path| session.is_file(fs, path)) {
     return None;
   }
   let package_json = match &saved.package_json_path {
@@ -199,16 +234,19 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
     let item = &dependencies[idx];
     let specifier = &item.module_request;
     if let DependencyCache::Reuse(saved) = cache {
-      let key = (specifier.to_string(), item.kind, item.attributes.clone());
-      match saved.get(&key) {
-        Some(None) => return Ok((idx, Err(ResolveError::NotFound(specifier.to_string())), None)),
-        Some(Some(resolved_id)) => return Ok((idx, Ok(resolved_id.clone()), None)),
+      match saved.get(specifier.as_str(), item.kind, &item.attributes) {
+        Some(RestoredResolve::NotFound) => {
+          return Ok((idx, Err(ResolveError::NotFound(specifier.to_string())), None));
+        }
+        Some(RestoredResolve::Found(resolved_id)) => {
+          return Ok((idx, Ok(resolved_id.clone()), None));
+        }
         // The runtime module, which is resolved without hooks and never saved.
         None => {}
       }
     }
     let cache_recorder = match cache {
-      DependencyCache::Record(recorder) => Some(*recorder),
+      DependencyCache::Record(recorder, _) => Some(*recorder),
       _ => None,
     };
     let resolved = resolve_id(
@@ -223,11 +261,12 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
     )
     .await?;
     // A module that cannot be cached any more saves nothing, so it needs no `is_file` check.
-    let saved = match (&resolved, cache_recorder) {
-      (Ok(resolved_id), Some(recorder))
+    let saved = match (&resolved, cache) {
+      (Ok(resolved_id), DependencyCache::Record(recorder, session))
         if recorder.is_cacheable() && specifier.as_str() != RUNTIME_MODULE_KEY =>
       {
-        Some(SavedResolvedId::from_resolved_id(resolved_id, resolver.fs()))
+        let fs = resolver.fs();
+        Some(SavedResolvedId::from_resolved_id(resolved_id, |path| session.is_file(fs, path)))
       }
       _ => None,
     };
@@ -244,7 +283,7 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
   }
 
   let mut saved_resolves = vec![];
-  if let DependencyCache::Record(_) = cache {
+  if let DependencyCache::Record(..) = cache {
     for &idx in dedup_map.values() {
       let item = &dependencies[idx];
       // The runtime module is resolved without hooks, and with a format that the saved fields

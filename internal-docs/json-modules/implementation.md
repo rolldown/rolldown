@@ -14,7 +14,7 @@ Before semantic analysis, the fallback normalizes object properties to JSON sema
 
 The core JSON lazy-export pass handles the resulting expression as usual. Keys containing lone surrogates remain on the default export, since such keys cannot be ECMAScript export names.
 
-The builtin Vite JSON plugin uses the same fallback for its ESM conversion. It emits named bindings only when `namedExports` is enabled and reuses each binding on the default object, keeping object identity intact. In stringify mode it validates the exceptional input and keeps its raw JSON text for the runtime `JSON.parse`, including when minification was requested.
+The builtin Vite JSON plugin uses the same fallback for its ESM conversion. It emits named bindings only when `namedExports` is enabled and the module has no `type: 'json'` attribute and reuses each binding on the default object, keeping object identity intact. In stringify mode it validates the exceptional input and keeps its raw JSON text for the runtime `JSON.parse`, including when minification was requested.
 
 ## Files
 

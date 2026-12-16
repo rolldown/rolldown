@@ -183,6 +183,11 @@ pub struct AstScanner<'me, 'ast> {
   last_nested_this_stmt_idx: Option<StmtInfoIdx>,
   /// Used in commonjs module it self
   cjs_named_exports_usage: FxHashMap<CompactStr, CommonjsExportSymbolUsage>,
+  /// `exports.f = function ...` or `exports.f = local`, with the local's symbol in the latter case.
+  /// A function declaration can follow the assignment, so check its flags after the scan.
+  cjs_function_exports: Vec<(SymbolRef, Option<SymbolId>)>,
+  /// Root bindings that a block function can overwrite in a non-strict CommonJS wrapper.
+  annex_b_writes: Vec<SymbolId>,
   /// Set when `exports` is reassigned or `module.exports` is replaced. In either
   /// case, `exports.xxx` writes may no longer target the exported object.
   has_cjs_exports_reassignment: bool,
@@ -342,6 +347,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         "__esModule".into(),
         CommonjsExportSymbolUsage { read: 0, write: 0, bailout: true },
       )]),
+      cjs_function_exports: Vec::new(),
+      annex_b_writes: Vec::new(),
       has_cjs_exports_reassignment: false,
       is_top_level: false,
       current_comment_idx: 0,
@@ -479,6 +486,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       .iter()
       .filter_map(|node_id| self.result.imports.get(node_id).copied())
       .collect();
+
+    if exports_kind.is_commonjs() {
+      self.record_cjs_function_exports(program);
+    }
 
     // If some commonjs module facade exports was used locally, we need to explicitly mark them as
     // has side effects, so that they should not be removed in linking stage.
@@ -920,6 +931,19 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   }
 
   fn visit_function_decl(&mut self, it: &ast::Function<'ast>, flags: oxc::semantic::ScopeFlags) {
+    // Annex B block functions can assign to an outer `var` or function without a write
+    // reference. The wrapper can omit even an explicit module-level 'use strict'.
+    // See internal-docs/linking/commonjs-import-calls/implementation.md.
+    if !self.is_root_scope()
+      && self.is_valid_tla_scope()
+      && !it.r#async
+      && !it.generator
+      && let Some(id) = &it.id
+      && let Some(root) = self.get_root_binding(id.name.as_str())
+      && !self.result.symbol_ref_db.scoping().symbol_flags(root).is_block_scoped()
+    {
+      self.annex_b_writes.push(root);
+    }
     self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
     walk_js::walk_function(self, it, flags);
   }

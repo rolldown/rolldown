@@ -286,6 +286,14 @@ impl<'a> GenerateStage<'a> {
       .polyfill_require_for_esm_format_with_node_platform()
       .then(|| self.link_output.runtime.resolve_symbol("__require"));
     debug_span!("deconflict_chunk_symbols").in_scope(|| {
+      // Resolve each recorded default binding to its current canonical symbol after per-chunk
+      // external source import merging (`merge_external_import_symbols`), so the renamer protects
+      // the merged root binding from nested-scope shadowing too.
+      let direct_same_chunk_source_phase_defaults = chunk_graph
+        .direct_same_chunk_source_phase_defaults
+        .values()
+        .map(|&default_ref| self.link_output.symbol_db.canonical_ref_for(default_ref))
+        .collect::<FxHashSet<_>>();
       // Borrow the chunk table mutably alongside the assignment tables it does not touch, so
       // deconflicting can attribute recorded external interop to the chunk it belongs to.
       let ChunkGraph {
@@ -312,6 +320,7 @@ impl<'a> GenerateStage<'a> {
             &index_chunk_id_to_name,
             chunk_assignments,
             finalized_cjs_ns_map_idx_vec,
+            &direct_same_chunk_source_phase_defaults,
             inline_naming_inputs.get(&chunk_idx),
           )?;
           Some((chunk_idx, names))

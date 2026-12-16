@@ -8,11 +8,11 @@ use oxc_str::CompactStr;
 // TODO: The current implementation for matching imports is enough so far but incomplete. It needs to be refactored
 // if we want more enhancements related to exports.
 use rolldown_common::{
-  EcmaModuleAstUsage, ExportsKind, ImportRecordIdx, ImportRecordMeta, IndexModules, LocalExport,
-  MemberExprObjectReferencedType, MemberExprRef, MemberExprRefResolution, MemberExprWriteKind,
-  Module, ModuleIdx, ModuleType, NamedImport, NamespaceAlias, NormalModule, OutputFormat,
-  ResolvedExport, ResolvedImportRecord, Specifier, StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef,
-  SymbolRef, SymbolRefDb, SymbolRefFlags,
+  EcmaModuleAstUsage, ExportsKind, ImportKind, ImportRecordIdx, ImportRecordMeta, IndexModules,
+  LocalExport, MemberExprObjectReferencedType, MemberExprRef, MemberExprRefResolution,
+  MemberExprWriteKind, Module, ModuleIdx, ModuleType, NamedImport, NamespaceAlias, NormalModule,
+  OutputFormat, ResolvedExport, ResolvedImportRecord, Specifier, StmtInfoIdx, StmtInfos,
+  StrictMode, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, SymbolRefFlags,
 };
 use rolldown_error::{
   AmbiguousExternalNamespaceModule, BuildDiagnostic, Diagnostics, EventKindSwitcher,
@@ -21,6 +21,7 @@ use rolldown_error::{
 #[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::{
+  IndexBitSet,
   ecmascript::{
     is_validate_identifier_name, legitimize_identifier_name,
     none_preserved_keyword_or_global_object_ext,
@@ -38,6 +39,7 @@ use crate::{
     linking_metadata::{DeferredAccess, LinkingMetadata, LinkingMetadataVec},
     member_read_star_reexport_path::MemberReadStarReexportPath,
   },
+  utils::external_import_interop::specifier_needs_interop,
 };
 
 use super::{LinkStage, refine_stmt_side_effects::ImportCycles};
@@ -431,7 +433,7 @@ impl LinkStage<'_> {
     self.lazy_barrel_uncertain_bindings = binding_ctx.lazy_barrel_uncertain_bindings;
 
     self.external_import_namespace_merger = binding_ctx.external_import_namespace_merger;
-    let external_import_source_merger = binding_ctx.external_import_source_merger;
+    self.external_import_source_merger = binding_ctx.external_import_source_merger;
 
     for (module_idx, map) in &binding_ctx.external_import_binding_merger {
       // `map` is a `FxHashMap` with randomized iteration order. Facade symbols must be created
@@ -472,24 +474,6 @@ impl LinkStage<'_> {
         for symbol_ref in symbol_set {
           self.symbols.link(*symbol_ref, target_symbol);
         }
-      }
-    }
-
-    // Like a `default` import, a source has no intrinsic name. Use the local name with the
-    // smallest `(exec_order, name)`, so the name is stable across builds.
-    for (module_idx, symbol_set) in &external_import_source_merger {
-      let Some(name) = symbol_set
-        .iter()
-        .min_by_key(|&&symbol_ref| {
-          (self.module_table.modules[symbol_ref.owner].exec_order(), symbol_ref.name(&self.symbols))
-        })
-        .map(|sym_ref| sym_ref.name(&self.symbols).to_string())
-      else {
-        continue;
-      };
-      let target_symbol = self.symbols.create_facade_root_symbol_ref(*module_idx, &name);
-      for symbol_ref in symbol_set {
-        self.symbols.link(*symbol_ref, target_symbol);
       }
     }
 
@@ -707,13 +691,93 @@ impl LinkStage<'_> {
         (!named_import_to_cjs_module.is_empty() || !import_record_ns_to_cjs_module.is_empty()).then_some((idx, (named_import_to_cjs_module, import_record_ns_to_cjs_module)))
       })
       .collect::<FxHashMap<ModuleIdx, (FxHashMap<SymbolRef, ModuleIdx>, FxHashMap<SymbolRef, ModuleIdx>)>>();
+    // Preserved files expose the exports object to consumers outside the graph. HMR
+    // can replace the function without rebuilding its callers.
+    let exposed = (!self.options.preserve_modules
+      && !self.options.is_dev_mode_enabled()
+      && !idx_to_symbol_ref_to_module_idx_map.is_empty())
+    .then(|| self.exposed_cjs_exports(idx_to_symbol_ref_to_module_idx_map.keys().copied()));
     for (k, (named_import_to_cjs_module, import_record_ns_to_cjs_module)) in
       idx_to_symbol_ref_to_module_idx_map
     {
       let meta = &mut self.metas[k];
       meta.named_import_to_cjs_module = named_import_to_cjs_module;
       meta.import_record_ns_to_cjs_module = import_record_ns_to_cjs_module;
+
+      if let Some(exposed) = &exposed {
+        self.mark_cjs_functions_never_reading_this(k, exposed);
+      }
     }
+  }
+
+  /// Check once per binding, even if a JSX transform emits thousands of calls to it.
+  /// See internal-docs/linking/commonjs-import-calls/implementation.md.
+  fn mark_cjs_functions_never_reading_this(
+    &mut self,
+    importer: ModuleIdx,
+    exposed: &IndexBitSet<ModuleIdx>,
+  ) {
+    let meta = &self.metas[importer];
+    for (&binding, &target) in &meta.named_import_to_cjs_module {
+      if let Some(alias) = &self.symbols.get(binding).namespace_alias
+        && meta.import_record_ns_to_cjs_module.get(&alias.namespace_ref) == Some(&target)
+        && let Some(export) = self.metas[target].resolved_exports.get(&alias.property_name)
+        && export.came_from_commonjs
+        && export.cjs_conflicting_symbol_refs.is_none()
+        && !exposed.has_bit(export.symbol_ref.owner)
+        && export
+          .symbol_ref
+          .flags(&self.symbols)
+          .is_some_and(|flags| flags.contains(SymbolRefFlags::CjsFunctionNeverReadsThis))
+      {
+        binding.flags_mut(&mut self.symbols).insert(SymbolRefFlags::CjsFunctionNeverReadsThis);
+      }
+    }
+  }
+
+  /// Named imports only read properties. Other consumers can replace a function on the
+  /// exports object, even through an alias of a module that forwards the same object.
+  fn exposed_cjs_exports(
+    &self,
+    importers: impl Iterator<Item = ModuleIdx>,
+  ) -> IndexBitSet<ModuleIdx> {
+    let mut exposed = IndexBitSet::new(self.module_table.modules.len());
+    let mut expose = |mut idx: ModuleIdx| {
+      while exposed.set_bit(idx) {
+        let Some(module) = self.module_table[idx].as_normal() else { break };
+        if !module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+          break;
+        }
+        let [record] = module.cjs_reexport_import_record_ids.as_slice() else { break };
+        let Some(target) = module.import_records[*record].resolved_module else { break };
+        idx = target;
+      }
+    };
+    for &idx in self.entries.keys() {
+      expose(idx);
+    }
+    for idx in importers {
+      let Some(module) = self.module_table[idx].as_normal() else { continue };
+      if module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+        continue;
+      }
+      for record in &module.import_records {
+        if (record.kind != ImportKind::Import
+          || record.meta.contains(ImportRecordMeta::IsExportStar))
+          && let Some(target) = record.resolved_module
+        {
+          expose(target);
+        }
+      }
+      for import in module.named_imports.values() {
+        if specifier_needs_interop(&import.imported)
+          && let Some(target) = module.import_records[import.record_idx].resolved_module
+        {
+          expose(target);
+        }
+      }
+    }
+    exposed
   }
 
   fn add_exports_for_export_star(
@@ -1054,9 +1118,28 @@ impl LinkStage<'_> {
           let mut written_cjs_exports: Vec<SymbolRef> = vec![];
           let mut star_reexport_consumptions: Vec<MemberReadConsumption> = vec![];
           let mut deferred_access_targets = FxHashMap::default();
+          let mut deferred_namespace_writes = FxHashMap::default();
           let deferred_cjs_namespace_imports =
             &self.metas[module.idx].deferred_cjs_namespace_imports;
           let import_defer = self.options.experimental.is_import_defer_enabled();
+          let enforce_deferred_namespace_writes = import_defer
+            && !self.options.format.is_esm()
+            && !matches!(self.options.strict, StrictMode::Always);
+          // See internal-docs/import-defer/implementation.md.
+          let mut record_deferred_write =
+            |member_expr_ref: &MemberExprRef, prop_idx: usize, forwarded: Option<SymbolRef>| {
+              if enforce_deferred_namespace_writes
+                && prop_idx + 1 == member_expr_ref.prop_and_span_list.len()
+                && let Some(write_kind) = member_expr_ref.write_target
+                && forwarded.is_none_or(|sym| {
+                  let meta = &self.metas[sym.owner];
+                  meta.deferred_namespace_ref == Some(sym)
+                    || meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == sym)
+                })
+              {
+                deferred_namespace_writes.insert(member_expr_ref.node_id, write_kind);
+              }
+            };
           stmt_infos.iter_enumerated().for_each(|(stmt_info_idx, stmt_info)| {
             stmt_info.referenced_symbols.iter().for_each(|symbol_ref| {
               // `depended_refs` is used to store necessary symbols that must be included once the resolved symbol gets included
@@ -1081,6 +1164,7 @@ impl LinkStage<'_> {
                   // cannot assign `import_x` of the other module.
                   if meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == canonical_ref)
                   {
+                    record_deferred_write(member_expr_ref, 0, None);
                     return;
                   }
                   (meta.deferred_namespace_ref == Some(canonical_ref))
@@ -1100,6 +1184,7 @@ impl LinkStage<'_> {
                   // too: a write target cannot hold the load of `import_x`, and a write to
                   // `import_x` skips the traps.
                   if member_expr_ref.is_write {
+                    record_deferred_write(member_expr_ref, 0, None);
                     return;
                   }
                   // The key `then` of a deferred namespace is always absent, and reading it
@@ -1299,6 +1384,9 @@ impl LinkStage<'_> {
                   cursor += 1;
                   is_namespace_ref = canonical_ref_owner.namespace_object_ref == canonical_ref;
                 }
+                if cursor > 0 {
+                  record_deferred_write(member_expr_ref, cursor, Some(canonical_ref));
+                }
                 let mut target_commonjs_exported_symbol = None;
                 // Although the last one may not be a namespace ref, but it may reference a cjs
                 // import record namespace, which may reference a export in commonjs module.
@@ -1491,11 +1579,18 @@ impl LinkStage<'_> {
             written_cjs_exports,
             star_reexport_consumptions,
             deferred_access_targets,
+            deferred_namespace_writes,
           )
         }
-        Module::External(_) => {
-          (FxHashMap::default(), FxHashMap::default(), vec![], vec![], vec![], FxHashMap::default())
-        }
+        Module::External(_) => (
+          FxHashMap::default(),
+          FxHashMap::default(),
+          vec![],
+          vec![],
+          vec![],
+          FxHashMap::default(),
+          FxHashMap::default(),
+        ),
       })
       .collect::<Vec<_>>();
 
@@ -1508,7 +1603,7 @@ impl LinkStage<'_> {
     // `cjs[name] = value`, or writes through `ns.default`), bail out all CJS exports of the
     // target module since we can't determine which specific property is affected.
     let mut written_cjs_export_symbols: Vec<SymbolRef> = Vec::new();
-    for (meta, (_, _, _, written_cjs_exports, _, _)) in
+    for (meta, (_, _, _, written_cjs_exports, _, _, _)) in
       self.metas.iter().zip(resolved_meta_data.iter())
     {
       written_cjs_export_symbols.extend(written_cjs_exports);
@@ -1539,7 +1634,7 @@ impl LinkStage<'_> {
     // retains each recorded path while its reading statement is included.
     if strict_execution_order {
       let mut recorded = FxHashSet::default();
-      for (module, (_, _, _, _, star_reexport_consumptions, _)) in
+      for (module, (_, _, _, _, star_reexport_consumptions, _, _)) in
         self.module_table.modules.iter().zip(&resolved_meta_data)
       {
         for (stmt_info_idx, resolved, steps) in star_reexport_consumptions {
@@ -1580,11 +1675,13 @@ impl LinkStage<'_> {
           _,
           _,
           deferred_access_targets,
+          deferred_namespace_writes,
         ),
       )| {
         meta.resolved_member_expr_refs = resolved_map;
         meta.folded_namespace_in_checks = folded_namespace_in_checks;
         meta.deferred_access_targets = deferred_access_targets;
+        meta.deferred_namespace_writes = deferred_namespace_writes;
         meta.dependencies.extend(side_effects_dependency);
       },
     );
@@ -1712,7 +1809,7 @@ struct BindImportsAndExportsContext<'a> {
     FxHashMap<ModuleIdx, FxHashMap<CompactStr, IndexSet<SymbolRef>>>,
   pub external_import_namespace_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   /// The source phase imports of each external module: `import source x from 'ext'`.
-  pub external_import_source_merger: FxHashMap<ModuleIdx, IndexSet<SymbolRef>>,
+  pub external_import_source_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   pub side_effects_modules: &'a FxHashSet<ModuleIdx>,
   pub normal_symbol_exports_chain_map: &'a mut FxHashMap<SymbolRef, Vec<SymbolRef>>,
   pub star_reexport_records_by_imported_symbol:
@@ -1765,22 +1862,17 @@ impl BindImportsAndExportsContext<'_> {
           // `import defer` (ESM) or as a lazy namespace (CommonJS), never merged with an eager one.
           Specifier::Star if rec.is_defer_phase() => {}
           // A source phase import binds the source of the external, not its `default` export,
-          // so it is merged apart from the `default` imports of the same external.
+          // so it is merged apart from the `default` imports of the same external. Re-exported
+          // and local bindings are merged per chunk in `merge_external_import_symbols`, so
+          // cross-chunk references keep flowing through normal chunk exports.
           // See internal-docs/source-phase-imports/implementation.md.
-          Specifier::Literal(_)
-            if rec.is_source_phase()
-              && self.metas[module_idx]
-                .resolved_exports
-                .iter()
-                .all(|(_, resolved_export)| resolved_export.symbol_ref != *imported_as_ref) =>
-          {
+          Specifier::Literal(_) if rec.is_source_phase() => {
             self
               .external_import_source_merger
               .entry(resolved_module_idx)
               .or_default()
               .insert(*imported_as_ref);
           }
-          Specifier::Literal(_) if rec.is_source_phase() => {}
           Specifier::Star => {
             self
               .external_import_namespace_merger

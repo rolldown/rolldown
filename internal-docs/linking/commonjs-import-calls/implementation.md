@@ -1,0 +1,12 @@
+# Calls to named CommonJS imports
+
+When `import { f } from './lib.cjs'` becomes a property read, `f()` normally becomes `(0, import_lib.f)()`. The comma keeps the call unbound. Calling `import_lib.f()` instead saves four minified bytes but passes the exports object as `this`. The shorter form still reads the property at the call site, so it needs no extra binding or early property read. See [#12296](https://github.com/rolldown/rolldown/issues/12296).
+
+Two checks let the finalizer drop the comma.
+
+1. **The assigned function cannot observe the receiver.** The scanner recognizes unconditional `exports.f = function …`, arrow functions and references to local functions. It checks local bindings after the scan so a hoisted declaration can follow the assignment. It reuses the [`NeverReadsThis` analysis](../../code-splitting/implementation.md) for locals. Direct `eval`, top-level `this`, a reference to `module`, a prototype change or any reference to `exports` outside the recorded static writes prevents the optimization. The module view retains only names assigned once.
+2. **No other module can replace that property.** In `update_cjs_module_meta`, entry points, default and namespace imports, star exports, dynamic imports and ordinary `require()` calls expose the object. A file consisting solely of `module.exports = require('./impl')` forwards the same object. Exposure follows these links to the defining module, including when one path imports the implementation directly. This is why the linker checks the owner of the resolved export. Conditional or modified re-exports use the ordinary `require()` rule. Preserved modules and HMR keep the guard.
+
+In a non-strict CommonJS wrapper, an Annex B block function can overwrite a same-named top-level `var` or function. The block has its own symbol, so the outer binding has no write reference for that assignment. The scanner invalidates `NeverReadsThis` for these bindings after visiting all declarations, even when the source has a `'use strict'` directive that the wrapper may omit.
+
+The scanner sets `CjsFunctionNeverReadsThis` on the export symbol. The linker copies it to the named import only after the second check. The finalizer reads it there before following the namespace alias. Ordinary calls, optional calls and tagged templates use the same rule. [Inline common chunk bridges](../../inline-common-chunks/implementation.md) retain their own guard.

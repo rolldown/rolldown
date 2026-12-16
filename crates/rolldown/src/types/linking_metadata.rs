@@ -1,12 +1,13 @@
 use crate::stages::link_stage::{ModuleInclusionVec, ModuleNamespaceReasonVec, StmtInclusionVec};
-use oxc::semantic::NodeId;
+use oxc::semantic::{NodeId, ReferenceId};
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
   ConcatenateWrappedModuleKind, EntryPointKind, ImportRecordIdx, IndexModules,
-  MemberExprRefResolutionMap, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
-  NormalModule, OutputFormat, ResolvedExport, RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef,
-  SymbolRef, SymbolRefDb, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
+  MemberExprRefResolutionMap, MemberExprWriteKind, Module, ModuleIdx,
+  ModuleNamespaceIncludedReason, ModuleType, NormalModule, OutputFormat, ResolvedExport,
+  RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, WrapKind,
+  dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_utils::IndexBitSet;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -59,6 +60,15 @@ pub struct InlinedDynamicNamespace {
   /// This link-time alias resolves to the ordinary namespace binding in the output.
   pub alias: SymbolRef,
   pub referenced_symbols: Vec<SymbolOrMemberExprRef>,
+}
+
+/// Reads replaced by literals that must still participate in chunk placement.
+/// Named references are shared by all reads of a binding in a statement. A member
+/// expression has its own reference ID, even when several reads share a namespace.
+#[derive(Debug, Default)]
+pub struct SmartInlinedReads {
+  pub symbols: FxHashSet<(StmtInfoIdx, SymbolRef)>,
+  pub members: FxHashSet<ReferenceId>,
 }
 
 /// Module metadata about linking
@@ -184,6 +194,9 @@ pub struct LinkingMetadata {
   /// module first. The keys are the node ids of `resolved_member_expr_refs` and
   /// `folded_namespace_in_checks`.
   pub deferred_access_targets: FxHashMap<NodeId, DeferredAccess>,
+  /// Direct deferred namespace writes/deletes needing a local `TypeError` fallback in non-ESM
+  /// output when `strict` is not `Always`. See internal-docs/import-defer/implementation.md.
+  pub deferred_namespace_writes: FxHashMap<NodeId, MemberExprWriteKind>,
   pub star_exports_from_external_modules: Vec<ImportRecordIdx>,
   pub is_tla_or_contains_tla_dependency: bool,
   /// The place of the module in a deferred group (`GenerateStage::group_deferred_modules`).
@@ -221,6 +234,7 @@ pub struct LinkingMetadata {
   /// Known branch decisions shared by dependency pruning and AST finalization.
   /// `if`/ternary: whether the consequent executes; logical expression: whether the RHS executes.
   pub constant_branches: FxHashMap<NodeId, bool>,
+  pub smart_inlined_reads: Option<Box<SmartInlinedReads>>,
   /// Tracks whether the module is included after tree-shaking.
   pub is_included: bool,
 }

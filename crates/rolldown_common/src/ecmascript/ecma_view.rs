@@ -45,7 +45,7 @@ pub struct DeferredNamespaceWrite {
 
 bitflags! {
     #[derive(Debug, Default, Clone, Copy)]
-    pub struct EcmaViewMeta: u8 {
+    pub struct EcmaViewMeta: u16 {
         const Eval = 1;
         const HasLazyExport = 1 << 1;
         const HasStarExport = 1 << 2;
@@ -59,6 +59,8 @@ bitflags! {
         const TopLevelImportRead = 1 << 6;
         /// Local initialization creates data and functions without observing outside state.
         const IndependentInitialization = 1 << 7;
+        /// A plugin set `moduleSideEffects: false` for this module, including via `getModuleInfo`.
+        const PluginSetModuleSideEffectsFalse = 1 << 8;
     }
 }
 
@@ -292,6 +294,8 @@ bitflags! {
         const TopLevelReturn = 1 << 8;
         /// `import.meta.hot.acceptExports(...)` is called somewhere in the module
         const HmrAcceptExports = 1 << 9;
+        /// The entire module is `module.exports = require(...)`.
+        const DirectCjsReexport = 1 << 10;
         const ModuleOrExports = Self::ModuleRef.bits() | Self::ExportsRef.bits();
     }
 }

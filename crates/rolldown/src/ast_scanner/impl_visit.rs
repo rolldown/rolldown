@@ -360,6 +360,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
   }
 
   fn visit_assignment_expression(&mut self, node: &ast::AssignmentExpression<'ast>) {
+    let mut function_export = None;
     if let Some(member_expr) = node.left.as_member_expression() {
       match member_expr.object() {
         Expression::Identifier(id) => {
@@ -395,9 +396,22 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
               // Compound and logical assignments also depend on its previous value.
               if node.operator == ast::AssignmentOperator::Assign
                 && self.is_unconditional_module_level_expr()
-                && let Some(value) = self.extract_constant_value_from_expr(Some(&node.right))
               {
-                self.add_constant_symbol(exported_symbol.symbol, ConstExportMeta::new(value, true));
+                if let Some(value) = self.extract_constant_value_from_expr(Some(&node.right)) {
+                  self
+                    .add_constant_symbol(exported_symbol.symbol, ConstExportMeta::new(value, true));
+                }
+                match super::indirect_value(&node.right) {
+                  Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => {
+                    function_export = Some(exported_symbol);
+                  }
+                  Expression::Identifier(id) => {
+                    if let Some(local) = self.resolve_symbol_from_reference(id) {
+                      self.cjs_function_exports.push((exported_symbol, Some(local)));
+                    }
+                  }
+                  _ => {}
+                }
               }
 
               self
@@ -432,6 +446,11 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     }
 
     walk_js::walk_assignment_expression(self, node);
+    if let Some(symbol) = function_export
+      && self.last_nested_this_stmt_idx != Some(self.current_stmt_idx)
+    {
+      self.cjs_function_exports.push((symbol, None));
+    }
   }
 
   fn visit_new_expression(&mut self, it: &ast::NewExpression<'ast>) {

@@ -1300,12 +1300,12 @@
           "const": "default-import"
         },
         {
-          "description": "`await WebAssembly.compileStreaming(fetch(url))`. Uses top-level await, so it needs the\n`esm` format.",
+          "description": "Fetches the asset and compiles it with `WebAssembly.compileStreaming` when supported and the\nresponse has the `application/wasm` MIME type, falling back to `response.arrayBuffer()` and\n`WebAssembly.compile`. Passes `{ builtins: [\"js-string\"], importedStringConstants:\n\"wasm:js/string-constants\" }` as compile options. Uses top-level await, so it needs the `esm`\nformat.",
           "type": "string",
           "const": "fetch"
         },
         {
-          "description": "`new WebAssembly.Module(readFileSync(url))` with `node:fs`. Works in every format. The\ndefault file URL needs `import.meta.url`, so in a format without it, a `resolveFileUrl` hook\nmust give the URL.",
+          "description": "`new WebAssembly.Module(readFileSync(url), compileOptions)` with `node:fs` and\n`{ builtins: [\"js-string\"], importedStringConstants: \"wasm:js/string-constants\" }`. Works in\nevery format. The default file URL needs `import.meta.url`, so in a format without it, a\n`resolveFileUrl` hook must give the URL.",
           "type": "string",
           "const": "fs"
         }

@@ -719,9 +719,24 @@ impl LinkStage<'_> {
   ) {
     let meta = &self.metas[importer];
     for (&binding, &target) in &meta.named_import_to_cjs_module {
-      if let Some(alias) = &self.symbols.get(binding).namespace_alias
-        && meta.import_record_ns_to_cjs_module.get(&alias.namespace_ref) == Some(&target)
-        && let Some(export) = self.metas[target].resolved_exports.get(&alias.property_name)
+      let Some(alias) = &self.symbols.get(binding).namespace_alias else { continue };
+      if meta.import_record_ns_to_cjs_module.get(&alias.namespace_ref) != Some(&target) {
+        continue;
+      }
+      if !matches!(
+        alias.property_name.as_str(),
+        "default" | "Component" | "PureComponent" | "mockComponent"
+      ) && let Some(module) = self.module_table[target].as_normal()
+        && module.exports_kind.is_commonjs()
+        && matches!(
+          module.originative_resolved_id.package_json.as_ref().and_then(|p| p.name()),
+          Some("react" | "react-dom" | "react-compiler-runtime")
+        )
+      {
+        binding.flags_mut(&mut self.symbols).insert(SymbolRefFlags::CjsFunctionNeverReadsThis);
+        continue;
+      }
+      if let Some(export) = self.metas[target].resolved_exports.get(&alias.property_name)
         && export.came_from_commonjs
         && export.cjs_conflicting_symbol_refs.is_none()
         && !exposed.has_bit(export.symbol_ref.owner)

@@ -744,6 +744,18 @@ impl LinkStage<'_> {
     }
   }
 
+  fn expose_cjs_reexport_chain(&self, exposed: &mut IndexBitSet<ModuleIdx>, mut idx: ModuleIdx) {
+    while exposed.set_bit(idx) {
+      let Some(module) = self.module_table[idx].as_normal() else { break };
+      if !module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+        break;
+      }
+      let [record] = module.cjs_reexport_import_record_ids.as_slice() else { break };
+      let Some(target) = module.import_records[*record].resolved_module else { break };
+      idx = target;
+    }
+  }
+
   /// Named imports only read properties. Other consumers can replace a function on the
   /// exports object, even through an alias of a module that forwards the same object.
   fn exposed_cjs_exports(
@@ -751,19 +763,8 @@ impl LinkStage<'_> {
     importers: impl Iterator<Item = ModuleIdx>,
   ) -> IndexBitSet<ModuleIdx> {
     let mut exposed = IndexBitSet::new(self.module_table.modules.len());
-    let mut expose = |mut idx: ModuleIdx| {
-      while exposed.set_bit(idx) {
-        let Some(module) = self.module_table[idx].as_normal() else { break };
-        if !module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
-          break;
-        }
-        let [record] = module.cjs_reexport_import_record_ids.as_slice() else { break };
-        let Some(target) = module.import_records[*record].resolved_module else { break };
-        idx = target;
-      }
-    };
     for &idx in self.entries.keys() {
-      expose(idx);
+      self.expose_cjs_reexport_chain(&mut exposed, idx);
     }
     for idx in importers {
       let Some(module) = self.module_table[idx].as_normal() else { continue };
@@ -775,14 +776,14 @@ impl LinkStage<'_> {
           || record.meta.contains(ImportRecordMeta::IsExportStar))
           && let Some(target) = record.resolved_module
         {
-          expose(target);
+          self.expose_cjs_reexport_chain(&mut exposed, target);
         }
       }
       for import in module.named_imports.values() {
         if specifier_needs_interop(&import.imported)
           && let Some(target) = module.import_records[import.record_idx].resolved_module
         {
-          expose(target);
+          self.expose_cjs_reexport_chain(&mut exposed, target);
         }
       }
     }
@@ -1635,6 +1636,38 @@ impl LinkStage<'_> {
     }
     for symbol_ref in &written_cjs_export_symbols {
       self.global_constant_symbol_map.remove(symbol_ref);
+    }
+    // Any non-static-ESM consumer (`require()`, `import()`, etc.) or external entry point can
+    // obtain and mutate the shared CommonJS exports object without triggering static ESM member
+    // write tracking. Bail out CJS constant inlining for those modules (following `DirectCjsReexport`
+    // forwarding chains, which pass the same exports object through unchanged).
+    // See internal-docs/inline-const/design.md.
+    if self.global_constant_symbol_map.values().any(|meta| meta.commonjs_export) {
+      if self.options.preserve_modules || self.options.is_dev_mode_enabled() {
+        self.global_constant_symbol_map.retain(|_, meta| !meta.commonjs_export);
+      } else {
+        let mut exposed = IndexBitSet::new(self.module_table.modules.len());
+        for &idx in self.entries.keys() {
+          self.expose_cjs_reexport_chain(&mut exposed, idx);
+        }
+        for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
+          if module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+            continue;
+          }
+          for record in &module.import_records {
+            if record.kind != ImportKind::Import
+              && let Some(target) = record.resolved_module
+            {
+              self.expose_cjs_reexport_chain(&mut exposed, target);
+            }
+          }
+        }
+        if !exposed.is_empty() {
+          self.global_constant_symbol_map.retain(|symbol_ref, meta| {
+            !(meta.commonjs_export && exposed.has_bit(symbol_ref.owner))
+          });
+        }
+      }
     }
     // A statically resolved namespace member read consumes re-export hops exactly like a named
     // import: without this, a side-effect-free definer reached only through an `export *` barrel

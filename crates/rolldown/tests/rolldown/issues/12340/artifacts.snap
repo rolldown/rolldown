@@ -1,0 +1,57 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+// HIDDEN [\0rolldown/runtime.js]
+// config.cjs
+var require_config = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.apiUrl = "http://localhost:3000";
+	exports.debug = false;
+}));
+// forwarded.cjs
+var require_forwarded = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.apiUrl = "http://localhost:4000";
+}));
+// barrel.cjs
+var require_barrel = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_forwarded();
+}));
+// setup.cjs
+var require_setup = /* @__PURE__ */ __commonJSMin((() => {
+	const config = require_config();
+	config.apiUrl = "https://api.example.com";
+	config.debug = true;
+	const forwarded = require_barrel();
+	forwarded.apiUrl = "https://forwarded.example.com";
+}));
+// unchanged.cjs
+var require_unchanged = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.apiUrl = "http://static.example.com";
+}));
+// pure_barrel.cjs
+var require_pure_barrel = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_unchanged();
+}));
+require_setup();
+var import_config = /* @__PURE__ */ __toESM(require_config(), 1);
+var import_forwarded = /* @__PURE__ */ __toESM(require_forwarded(), 1);
+var import_barrel = /* @__PURE__ */ __toESM(require_barrel(), 1);
+require_unchanged();
+require_pure_barrel();
+assert.equal(import_config.apiUrl, "https://api.example.com");
+assert.equal(import_config.debug, true);
+assert.equal(import_config.apiUrl, "https://api.example.com");
+assert.equal(import_config.debug, true);
+assert.equal(import_config.apiUrl, "https://api.example.com");
+assert.equal(import_config.default.apiUrl, "https://api.example.com");
+assert.equal(import_forwarded.apiUrl, "https://forwarded.example.com");
+assert.equal(import_barrel.apiUrl, "https://forwarded.example.com");
+assert.equal("http://static.example.com", "http://static.example.com");
+assert.equal("http://static.example.com", "http://static.example.com");
+
+```

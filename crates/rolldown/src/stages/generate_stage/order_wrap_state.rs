@@ -42,9 +42,27 @@ pub struct OrderWrapState {
   runtime_symbols: FxHashSet<SymbolRef>,
   nested_reexport_records: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
   consumed_reexport_facades: FxHashSet<SymbolRef>,
+  /// Off-strict: per eager forwarder, the modules its run initializes (cached per forwarder for
+  /// each pass).
+  eager_forwarder_inits:
+    std::sync::Mutex<FxHashMap<ModuleIdx, std::sync::Arc<FxHashSet<ModuleIdx>>>>,
 }
 
 impl OrderWrapState {
+  pub(crate) fn eager_forwarder_inits(
+    &self,
+    forwarder: ModuleIdx,
+    compute: impl FnOnce() -> FxHashSet<ModuleIdx>,
+  ) -> std::sync::Arc<FxHashSet<ModuleIdx>> {
+    if let Some(inits) = self.eager_forwarder_inits.lock().unwrap().get(&forwarder) {
+      return std::sync::Arc::clone(inits);
+    }
+    let inits = std::sync::Arc::new(compute());
+    std::sync::Arc::clone(
+      self.eager_forwarder_inits.lock().unwrap().entry(forwarder).or_insert(inits),
+    )
+  }
+
   pub(crate) fn has_order_wrappers(&self) -> bool {
     !self.modules.is_empty()
   }

@@ -344,7 +344,8 @@ pub struct WrappedEsmInitTargetContext<'a> {
   pub constant_value_map: &'a FxHashMap<SymbolRef, ConstExportMeta>,
   pub inline_const_mode: Option<InlineConstMode>,
   pub order_wrap_state: &'a OrderWrapState,
-  /// Strict-gates the forwarder discharge check so flag-off output stays byte-identical to main.
+  /// Selects how a consumer delegates to an eager forwarder: the strict per-obligation discharge
+  /// check, or the off-strict walk for inits the forwarder never runs.
   pub strict_execution_order: bool,
 }
 
@@ -381,7 +382,8 @@ enum OrderInitTraversalItem {
 /// discharges ([`forwarder_discharged_targets`]), owning only the difference — instead of the
 /// module-wide all-or-nothing an earlier boolean forced (one unrelated excluded hop made the caller
 /// re-own every binding). Full delegation is still an early-out when the forwarder discharges *all*
-/// its hops or off-strict (flag-off parity with main).
+/// its hops. Off-strict, the caller keeps the targets whose owners the forwarder's run does not
+/// initialize ([`modules_initialized_by_eager_forwarder`]).
 pub fn collect_wrapped_esm_init_targets_for_import_record(
   ctx: &WrappedEsmInitTargetContext<'_>,
   rec_idx: ImportRecordIdx,
@@ -486,12 +488,11 @@ fn collect_esm_init_targets_for_record(
       && importee_meta.is_included
       && forwarding_module_owns_initialization(importee_idx);
 
-  // Full delegation: off-strict keeps main's behavior (the forwarder owns everything); on-strict
-  // this early-out fires only when the forwarder discharges *every* one of its hops, in which case
-  // the per-obligation subtraction below would remove all targets anyway.
+  // Full delegation: on-strict this early-out fires only when the forwarder discharges *every* one
+  // of its hops, in which case the per-obligation subtraction below would remove all targets anyway.
   if importee_is_eager_forwarder
-    && (!ctx.strict_execution_order
-      || eager_forwarder_discharges_own_hops(ctx, importee_idx, importee_meta))
+    && ctx.strict_execution_order
+    && eager_forwarder_discharges_own_hops(ctx, importee_idx, importee_meta)
   {
     return targets;
   }
@@ -523,9 +524,11 @@ fn collect_esm_init_targets_for_record(
   let mut visited_symbols = FxHashSet::default();
   if record.meta.contains(ImportRecordMeta::IsExportStar) {
     for export_name in importee_meta.sorted_and_non_ambiguous_resolved_exports.keys() {
-      // A star record initializes only names visible through that record in the importer's
-      // namespace. Other consumers can keep a shadowed or ambiguous export's wrapper live.
-      if ctx.strict_execution_order
+      // On-strict, a star record initializes only names visible through that record in the
+      // importer's namespace. Other consumers can keep a shadowed or ambiguous export's wrapper live.
+      // Off-strict, `star_export_record_by_name` is empty, so a star record into an eager forwarder
+      // initializes no name, as on main, and any other star record initializes every name.
+      if (ctx.strict_execution_order || importee_is_eager_forwarder)
         && (ctx.importer_meta.star_export_record_by_name.get(export_name) != Some(&rec_idx)
           || !ctx.importer_meta.sorted_and_non_ambiguous_resolved_exports.contains_key(export_name))
       {
@@ -599,8 +602,9 @@ fn collect_esm_init_targets_for_record(
 
   // Strict-mode per-obligation delegation to a *partial* forwarder: reaching here with an eager
   // forwarder means it does not discharge all its hops, so subtract exactly the targets it does
-  // discharge and keep the rest.
-  if importee_is_eager_forwarder {
+  // discharge and keep the rest. Off-strict, keep only the targets running the forwarder leaves
+  // uninitialized.
+  if importee_is_eager_forwarder && ctx.strict_execution_order {
     let discharged = forwarder_discharged_targets(
       ctx,
       importee_idx,
@@ -610,6 +614,11 @@ fn collect_esm_init_targets_for_record(
       visited_forwarders,
     );
     targets.retain(|target| !discharged.contains(target));
+  } else if importee_is_eager_forwarder && !targets.is_empty() {
+    let initialized = ctx.order_wrap_state.eager_forwarder_inits(importee_idx, || {
+      modules_initialized_by_eager_forwarder(ctx, importee_idx)
+    });
+    targets.retain(|target| !initialized.contains(&target.owner()));
   }
 
   if route_through_transparent_wrapper || routes_reexport_records {
@@ -1083,6 +1092,44 @@ fn wrapped_esm_target_is_reachable(
     .is_some_and(|target| wrapper_is_reachable(target.wrapper_ref))
     && meta.is_included
     && !matches!(meta.concatenated_wrapped_module_kind, ConcatenateWrappedModuleKind::Inner)
+}
+
+/// Off-strict, an included unwrapped forwarder owns the inits of what it forwards, but emits them
+/// only at its included statements: a binding forwarded through an excluded statement into a module
+/// tree shaking removed reaches no `init_*()` (#10294). Return the modules running the forwarder
+/// initializes. What it runs is over-approximated, so the consumer never repeats an init the
+/// forwarder's run makes: only an excluded statement of plain included code into a removed module
+/// breaks the walk, and everything behind a wrapped module, a removed one, or an included statement
+/// counts.
+fn modules_initialized_by_eager_forwarder(
+  ctx: &WrappedEsmInitTargetContext<'_>,
+  forwarder_idx: ModuleIdx,
+) -> FxHashSet<ModuleIdx> {
+  let mut seen = FxHashSet::default();
+  let mut stack = vec![(forwarder_idx, false)];
+  while let Some((module_idx, owned)) = stack.pop() {
+    if !seen.insert((module_idx, owned)) {
+      continue;
+    }
+    let Some(module) = ctx.modules[module_idx].as_normal() else { continue };
+    for (stmt_idx, stmt_info) in ctx.stmt_infos[module_idx].iter_enumerated() {
+      let stmt_included = ctx.metas[module_idx].stmt_info_included.has_bit(stmt_idx);
+      for rec in stmt_info.import_records.iter().map(|rec_idx| &module.import_records[*rec_idx]) {
+        let Some(importee_idx) = rec.resolved_module else { continue };
+        let importee_meta = &ctx.metas[importee_idx];
+        if !rec.kind.is_static()
+          || rec.is_defer_phase()
+          || (!owned && !stmt_included && !importee_meta.is_included)
+        {
+          continue;
+        }
+        let plain =
+          importee_meta.is_included && matches!(importee_meta.wrap_kind(), WrapKind::None);
+        stack.push((importee_idx, owned || stmt_included || !plain));
+      }
+    }
+  }
+  seen.into_iter().map(|(module_idx, _)| module_idx).collect()
 }
 
 /// Whether an included, unwrapped forwarder discharges every static-import obligation.

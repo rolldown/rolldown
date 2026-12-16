@@ -1,0 +1,32 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## entry.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+function init_def() {
+	return (init_def = __esmSync((() => {
+		globalThis.defRan = true;
+	})))();
+}
+// dyn.cjs
+var require_dyn = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.cjsVal = "CJS";
+}));
+// shared.mjs
+var shared_exports = /* @__PURE__ */ __exportAll({ foo: () => "def" }, 2);
+__reExport(shared_exports, /* @__PURE__ */ __toESM(require_dyn(), 1));
+__reExport(/* @__PURE__ */ __exportAll({ foo: () => foo }, 2), shared_exports);
+const foo = "local";
+// entry.mjs
+globalThis.result = [
+	foo,
+	"CJS",
+	globalThis.defRan || false
+];
+globalThis.deferredResult = [(init_def(true), "def"), globalThis.defRan];
+
+```

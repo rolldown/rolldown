@@ -1,0 +1,9 @@
+{
+  "config": {
+    "input": [{ "name": "entry", "import": "./entry.mjs" }]
+  },
+  "configVariants": [
+    { "_configName": "cjs", "format": "cjs", "_snapshot": false },
+    { "_configName": "umd", "format": "umd", "codeSplitting": false, "_snapshot": false }
+  ]
+}

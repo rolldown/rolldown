@@ -1,0 +1,35 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## entry.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// dyn.cjs
+var require_dyn = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.cjsVal = "CJS";
+}));
+// pkg/shadowed.mjs
+var shadowed_exports = /* @__PURE__ */ __exportAll({ foo: () => foo$1 });
+var foo$1;
+var init_shadowed = __esmMin((() => {
+	globalThis.shadowedRan = true;
+	foo$1 = "shadowed";
+}));
+// shared.mjs
+var shared_exports = /* @__PURE__ */ __exportAll({ foo: () => foo$1 }, 2);
+__reExport(shared_exports, /* @__PURE__ */ __toESM(require_dyn(), 1));
+__reExport(/* @__PURE__ */ __exportAll({ foo: () => foo }, 2), shared_exports);
+const foo = "local";
+// entry.mjs
+globalThis.result = [
+	foo,
+	"CJS",
+	globalThis.shadowedRan || false
+];
+const load = () => Promise.resolve().then(() => (init_shadowed(), shadowed_exports));
+export { load };
+
+```

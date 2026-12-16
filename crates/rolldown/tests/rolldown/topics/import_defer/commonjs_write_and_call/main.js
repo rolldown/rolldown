@@ -3,40 +3,22 @@ import defer * as ns from './t.cjs';
 
 const key = 'foo';
 const missingKey = 'missing';
+const throws = (fn) => {
+  try {
+    fn();
+  } catch (e) {
+    return e instanceof TypeError;
+  }
+  return false;
+};
 
 // `set` returns false and evaluates nothing (spec: [[Set]] of a module namespace).
-let setError;
-try {
-  ns.foo = 'bar';
-} catch (e) {
-  setError = e;
-}
-let dynamicSetError;
-try {
-  ns[key] = 'bar';
-} catch (e) {
-  dynamicSetError = e;
-}
-export const setThrows = setError instanceof TypeError && dynamicSetError instanceof TypeError;
+export const setThrows = throws(() => (ns.foo = 'bar')) && throws(() => (ns[key] = 'bar'));
 export const afterSet = [...log];
 
 // `delete` evaluates the module, and then returns false for an export.
-let deleteError;
-try {
-  delete ns.foo;
-} catch (e) {
-  deleteError = e;
-}
-let dynamicDeleteError;
-try {
-  delete ns[key];
-} catch (e) {
-  dynamicDeleteError = e;
-}
 export const deleteThrows =
-  deleteError instanceof TypeError &&
-  dynamicDeleteError instanceof TypeError &&
-  delete ns[missingKey];
+  throws(() => delete ns.foo) && throws(() => delete ns[key]) && delete ns[missingKey];
 export const afterDelete = [...log];
 
 // A write to a property of an export reads the export first.

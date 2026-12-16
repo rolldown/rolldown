@@ -28,33 +28,17 @@ var import_log = /* @__PURE__ */ __toESM(require_log());
 var import_t, t_deferred = /* @__PURE__ */ __deferNs(() => import_t || (import_t = /* @__PURE__ */ __toESM(require_t())));
 const key = "foo";
 const missingKey = "missing";
-let setError;
-try {
-	t_deferred.foo = "bar";
-} catch (e) {
-	setError = e;
-}
-let dynamicSetError;
-try {
-	t_deferred[key] = "bar";
-} catch (e) {
-	dynamicSetError = e;
-}
-const setThrows = setError instanceof TypeError && dynamicSetError instanceof TypeError;
+const throws = (fn) => {
+	try {
+		fn();
+	} catch (e) {
+		return e instanceof TypeError;
+	}
+	return false;
+};
+const setThrows = throws(() => t_deferred.foo = "bar") && throws(() => t_deferred[key] = "bar");
 const afterSet = [...import_log.default];
-let deleteError;
-try {
-	delete t_deferred.foo;
-} catch (e) {
-	deleteError = e;
-}
-let dynamicDeleteError;
-try {
-	delete t_deferred[key];
-} catch (e) {
-	dynamicDeleteError = e;
-}
-const deleteThrows = deleteError instanceof TypeError && dynamicDeleteError instanceof TypeError && delete t_deferred[missingKey];
+const deleteThrows = throws(() => delete t_deferred.foo) && throws(() => delete t_deferred[key]) && delete t_deferred[missingKey];
 const afterDelete = [...import_log.default];
 t_deferred.obj.value = 2;
 const objValue = (import_t || (import_t = /* @__PURE__ */ __toESM(require_t()))).obj.value;

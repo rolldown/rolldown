@@ -1,6 +1,8 @@
 #![expect(clippy::inherent_to_string)]
 
 use napi::bindgen_prelude::{Array, Either, This, Undefined};
+#[cfg(not(target_family = "wasm"))]
+use napi::bindgen_prelude::{Function, JsObjectValue, Object, Unknown};
 use napi::{Env, JsString};
 use napi_derive::napi;
 use oxc_napi::JsRegExp;
@@ -413,6 +415,27 @@ impl BindingDecodedMap {
   pub fn x_google_ignore_list(&self) -> Either<Vec<u32>, Undefined> {
     self.json.ignore_list.clone().map_or(Either::B(()), Either::A)
   }
+}
+
+/// Installs rolldown's JS wrappers on `BindingMagicString` (content type checks, and the RegExp
+/// and replacer-function forms of `replace` / `replaceAll`) when the addon loads.
+///
+/// The `rolldown` package is evaluated in every realm (VM context) that loads it, while this
+/// addon and its classes are shared by all of them, so functions the package assigned to the
+/// prototype would keep the realm that assigned them alive until the process exits. Run here,
+/// the wrappers belong to the addon's own context instead. WASI builds skip this, as
+/// `run_script` is `eval` there, which a page's Content Security Policy can block; the
+/// `rolldown` package installs the same file for them.
+#[cfg(not(target_family = "wasm"))]
+#[napi(module_exports)]
+pub fn install_binding_magic_string_wrappers(exports: Object, env: Env) -> napi::Result<()> {
+  const SCRIPT: &str = concat!(
+    "(function (module) {\n",
+    include_str!("../../../../packages/rolldown/src/binding-magic-string-install.cjs"),
+    "\nreturn module.exports.installRolldownMagicString;\n})({ exports: {} })"
+  );
+  let install = env.run_script::<_, Function<Unknown, ()>>(SCRIPT)?;
+  install.call(exports.get_named_property::<Unknown>("BindingMagicString")?)
 }
 
 #[napi]

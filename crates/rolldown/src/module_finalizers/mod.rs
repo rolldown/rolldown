@@ -203,6 +203,9 @@ pub struct ScopeHoistingFinalizer<'me, 'ast: 'me> {
   /// `import()`. The flag is `true` when the call has a second argument, and `false` when
   /// `output.dynamicImportInCjs` keeps the native `import()`.
   pub lowered_external_dynamic_defer_imports: Vec<(Span, bool)>,
+  /// Member target currently lowered by an enclosing assignment/update, skipped in
+  /// `visit_simple_assignment_target`.
+  pub skip_deferred_write_target: Option<NodeId>,
 }
 
 impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
@@ -1158,15 +1161,15 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     Some((bridge.as_str(), export_name.as_str()))
   }
 
-  /// Whether `ident_ref` resolves to a symbol read through an inline common chunk bridge. Such a
-  /// callee or template tag must render as `(0, bridge.f)` so the call sees `this === undefined`,
-  /// like a namespace member callee.
-  fn identifier_is_bridge_member(&self, ident_ref: &ast::IdentifierReference<'ast>) -> bool {
+  /// Optional calls and tagged templates need the same receiver check as ordinary calls
+  /// when an identifier becomes a namespace or inline common chunk bridge member.
+  fn identifier_becomes_member(&self, ident_ref: &ast::IdentifierReference<'ast>) -> bool {
     let Some(reference_id) = ident_ref.reference_id.get() else { return false };
     let Some(symbol_id) = self.scope.symbol_id_for(reference_id) else { return false };
     let symbol_ref: SymbolRef = (self.ctx.idx, symbol_id).into();
-    let canonical_ref = self.ctx.symbol_db.canonical_ref_resolving_namespace(symbol_ref);
-    self.inline_bridge_member(canonical_ref).is_some()
+    let canonical_ref = self.ctx.symbol_db.canonical_ref_for(symbol_ref);
+    self.ctx.symbol_db.get(canonical_ref).namespace_alias.is_some()
+      || self.inline_bridge_member(canonical_ref).is_some()
   }
 
   /// A member expression that resolves to exactly a bridge member (`ns.f` where `f` is owned by a
@@ -1910,10 +1913,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     true
   }
 
-  /// The callee of a plain call: an identifier callee is renamed with the callee flag set (a
-  /// namespace member or inline common chunk bridge member becomes `(0, ns.f)`), a call to a
-  /// side-effect-free function is marked pure, and any other callee that resolves to a bridge
-  /// member gets the same `this` guard.
+  /// Mark calls to side-effect-free functions pure. Pass the callee flag when rewriting
+  /// identifiers so a new member access gets a `this` guard whenever the receiver can matter.
   fn rewrite_call_callee(&self, call_expr: &mut ast::CallExpression<'ast>) {
     if let Some(ident_ref) = call_expr.callee.as_identifier_mut() {
       let is_pure_function = ident_ref
@@ -1939,18 +1940,16 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       if let Some(new_expr) = self.try_rewrite_identifier_reference_expr(ident_ref, true) {
         call_expr.callee = new_expr;
       }
-    } else if let Some(new_callee) = self.try_rewrite_bridge_callee(&call_expr.callee) {
+    } else if let Some(new_callee) = self.try_rewrite_member_callee(&call_expr.callee) {
       call_expr.callee = new_callee;
     }
   }
 
-  /// A callee or template tag that resolves to an inline common chunk bridge member (an
-  /// identifier, a member expression, or a parenthesized optional member such as `(ns?.f)`, which
-  /// still passes the bridge object as `this`), rewritten as `(0, bridge.f)`. Anything else is
-  /// left to the ordinary walk.
-  fn try_rewrite_bridge_callee(&self, callee: &ast::Expression<'ast>) -> Option<Expression<'ast>> {
+  /// A bare identifier can become a member during linking. An existing member expression
+  /// keeps its receiver unless it resolves to a bridge member, including `(ns?.f)`.
+  fn try_rewrite_member_callee(&self, callee: &ast::Expression<'ast>) -> Option<Expression<'ast>> {
     match callee {
-      ast::Expression::Identifier(ident_ref) if self.identifier_is_bridge_member(ident_ref) => {
+      ast::Expression::Identifier(ident_ref) if self.identifier_becomes_member(ident_ref) => {
         self.try_rewrite_identifier_reference_expr(ident_ref, true)
       }
       ast::Expression::ChainExpression(chain) => chain
@@ -1990,10 +1989,17 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let mut canonical_ref = self.ctx.symbol_db.canonical_ref_for(symbol_ref);
     let mut canonical_symbol = self.ctx.symbol_db.get(canonical_ref);
     let namespace_alias = canonical_symbol.namespace_alias.as_ref();
+    let mut needs_this_guard = false;
     if let Some(ns_alias) = namespace_alias {
       if let Some(expr) = self.try_inline_constant_from_namespace_alias(symbol_ref, ns_alias) {
         return expr;
       }
+      // A direct call is shorter and keeps the property read live. Check the import
+      // binding before following its alias, as each export has its own receiver semantics.
+      needs_this_guard = preserve_this_semantic_if_needed
+        && !canonical_ref
+          .flags(self.ctx.symbol_db)
+          .is_some_and(|flags| flags.contains(SymbolRefFlags::CjsFunctionNeverReadsThis));
       canonical_ref = ns_alias.namespace_ref;
       canonical_symbol = self.ctx.symbol_db.get(canonical_ref);
     }
@@ -2008,9 +2014,6 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       }
     }
     let mut hint = FinalizedExprProcessHint::empty();
-    // A property read of a bridge or a namespace binds `this` when called, so a callee is wrapped
-    // as `(0, expr)`.
-    let mut needs_this_guard = false;
     let mut expr = if self.ctx.modules[canonical_ref.owner].is_external() {
       // For mixed-mode externals, ESM importers use the node-mode binding name
       if self.ctx.module.should_consider_node_esm_spec_for_static_import() {
@@ -2024,7 +2027,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         Expression::new_id_ref_expr(SPAN, self.canonical_name_for(canonical_ref), self)
       }
     } else if let Some((bridge, export_name)) = self.inline_bridge_member(canonical_ref) {
-      needs_this_guard = true;
+      needs_this_guard = preserve_this_semantic_if_needed;
       Expression::new_member_access_expr(bridge, export_name, self)
     } else {
       match self.ctx.options.format {
@@ -2057,19 +2060,18 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       }
     };
 
-    if let Some(ns_alias) = namespace_alias {
-      if !optimize_namespace_alias_transform {
-        expr = Expression::new_member_expr_or_ident_ref(
-          expr,
-          &[MemberExprProp { name: ns_alias.property_name.clone(), span: SPAN, optional: false }],
-          SPAN,
-          self,
-        );
-      }
-      needs_this_guard = true;
+    if let Some(ns_alias) = namespace_alias
+      && !optimize_namespace_alias_transform
+    {
+      expr = Expression::new_member_expr_or_ident_ref(
+        expr,
+        &[MemberExprProp { name: ns_alias.property_name.clone(), span: SPAN, optional: false }],
+        SPAN,
+        self,
+      );
     }
 
-    if needs_this_guard && preserve_this_semantic_if_needed {
+    if needs_this_guard {
       expr = Expression::new_seq_in_parens(
         ast::Expression::new_numeric_literal(SPAN, 0.0, Some("0".into()), self),
         expr,

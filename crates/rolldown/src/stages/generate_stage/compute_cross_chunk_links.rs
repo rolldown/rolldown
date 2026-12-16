@@ -2,8 +2,8 @@ use super::{FinalEsmInitMetadata, GenerateStage, Sealed};
 use crate::chunk_graph::ChunkGraph;
 use crate::esm_init_obligations::{
   ObligationPurpose, WrappedEsmInitTarget, WrappedEsmInitTargetContext,
-  collect_entry_reexported_wrapper_inits, collect_wrapped_esm_init_targets_for_import_record,
-  for_each_init_obligation_record,
+  canonical_ref_resolving_namespace_before_external_merge, collect_entry_reexported_wrapper_inits,
+  collect_wrapped_esm_init_targets_for_import_record, for_each_init_obligation_record,
 };
 use crate::utils::chunk::conflict_resolver::{ConflictResolver, deconflict_order_key};
 use crate::utils::chunk::determine_export_mode::classify_export_mode;
@@ -28,7 +28,13 @@ use rolldown_utils::rayon::{
   IntoParallelRefMutIterator, ParallelBridge, ParallelIterator, ParallelSlice,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::hash::Hash;
+use std::{
+  hash::Hash,
+  sync::{
+    OnceLock,
+    atomic::{AtomicBool, Ordering},
+  },
+};
 
 type IndexChunkDependedSymbols = IndexVec<ChunkIdx, FxIndexSet<SymbolRef>>;
 type IndexChunkImportsFromExternalModules =
@@ -45,8 +51,10 @@ type IndexImportsFromOtherChunks =
 /// it imports, in one sequence (`GenerateStage::chunk_import_ranks`).
 #[derive(Default)]
 pub(super) struct ChunkImportRanks {
-  pub(super) chunks: FxHashMap<ChunkIdx, u32>,
+  chunks: FxHashMap<ChunkIdx, u32>,
   pub(super) externals: FxHashMap<ModuleIdx, u32>,
+  /// The earliest kept barrel that loads each unranked declaring chunk.
+  barrel_by_owner: FxHashMap<ChunkIdx, ChunkIdx>,
 }
 
 /// A chunk is loaded through `import('./chunk.js')`, whose promise resolves with the chunk's
@@ -72,6 +80,7 @@ pub(super) struct CrossChunkLinkState {
     IndexChunkDynamicImportsFromExternalModules,
   pub(super) order_live_symbols: FxHashSet<SymbolRef>,
   symbol_chunk_table: SymbolChunkTable,
+  inlined_constant_chunks: FxHashSet<ChunkIdx>,
 }
 
 impl CrossChunkLinkState {
@@ -219,6 +228,7 @@ impl GenerateStage<'_> {
       index_chunk_dynamic_imports_from_external_modules,
       order_live_symbols,
       symbol_chunk_table,
+      inlined_constant_chunks,
     } = state;
     // The single flush of symbol->chunk ownership into the shared symbol database. Everything
     // downstream that reads `chunk_idx` — the module finalizer and the chunk-export generator
@@ -265,7 +275,8 @@ impl GenerateStage<'_> {
           + chunk.imports_from_other_chunks.len()
           + index_chunk_direct_imports_from_external_modules[chunk_idx].len()
           + chunk.entry_level_external_module_idx.len();
-        (import_count > 1).then(|| self.chunk_import_ranks(chunk_graph, chunk_idx))
+        (import_count > 1)
+          .then(|| self.chunk_import_ranks(chunk_graph, chunk_idx, &index_cross_chunk_imports))
       })
       .collect::<Vec<_>>();
     let index_importee_ranks = index_import_ranks
@@ -275,7 +286,6 @@ impl GenerateStage<'_> {
         ranks
           .as_ref()
           .filter(|_| !is_strict_execution_order || is_empty_entry_facade_with_star(chunk))
-          .map(|r| &r.chunks)
       })
       .collect::<Vec<_>>();
 
@@ -341,7 +351,7 @@ impl GenerateStage<'_> {
               .filter(|module_idx| !imports_from_external_modules.contains_key(module_idx)),
           )
           .collect_vec();
-        sort_chunk_importees_by(
+        sort_importees_by(
           &mut static_imports,
           |module_idx| self.link_output.module_table[module_idx].exec_order(),
           index_import_ranks[chunk_idx.index()].as_ref().map(|ranks| &ranks.externals),
@@ -416,6 +426,47 @@ impl GenerateStage<'_> {
     );
     #[cfg(debug_assertions)]
     self.debug_assert_committed_cross_chunk_links(chunk_graph, predicted_static_import_edges);
+    self.remove_unreferenced_constant_chunks(chunk_graph, inlined_constant_chunks);
+  }
+
+  /// Only the committed imports tell us whether another reader still needs a binding.
+  /// A placement dependency can itself be an inlined constant (#12002).
+  /// See internal-docs/constant-branches/implementation.md.
+  fn remove_unreferenced_constant_chunks(
+    &self,
+    chunk_graph: &mut ChunkGraph,
+    mut candidates: FxHashSet<ChunkIdx>,
+  ) {
+    if candidates.is_empty() {
+      return;
+    }
+    for &idx in &chunk_graph.sorted_chunk_idx_vec {
+      let chunk = &chunk_graph.chunk_table[idx];
+      for target in chunk.cross_chunk_imports.iter().chain(&chunk.cross_chunk_dynamic_imports) {
+        candidates.remove(target);
+      }
+      if candidates.is_empty() {
+        return;
+      }
+    }
+    // preserveModules also represents ordinary source modules as entry chunks.
+    candidates.retain(|&idx| {
+      let chunk = &chunk_graph.chunk_table[idx];
+      (chunk.entry_module_idx().is_none() || self.options.preserve_modules)
+        && !self.link_output.entries.contains_key(&chunk.modules[0])
+        && !chunk_graph.chunk_idx_to_reference_ids.contains_key(&idx)
+    });
+    chunk_graph.sorted_chunk_idx_vec.retain(|idx| !candidates.contains(idx));
+    for idx in candidates {
+      let chunk = &mut chunk_graph.chunk_table[idx];
+      let owner = chunk.modules[0];
+      chunk.modules.clear();
+      chunk_graph.module_to_chunk[owner] = None;
+      chunk_graph.entry_module_to_entry_chunk.remove(&owner);
+      chunk_graph
+        .post_chunk_optimization_operations
+        .insert(idx, PostChunkOptimizationOperation::Removed);
+    }
   }
 
   #[cfg(debug_assertions)]
@@ -497,6 +548,7 @@ impl GenerateStage<'_> {
     &self,
     chunk_graph: &ChunkGraph,
     chunk_idx: ChunkIdx,
+    imports: &IndexCrossChunkImports,
   ) -> ChunkImportRanks {
     let chunk = &chunk_graph.chunk_table[chunk_idx];
     let module_table = &self.link_output.module_table;
@@ -585,7 +637,213 @@ impl GenerateStage<'_> {
         return ChunkImportRanks::default();
       }
     }
-    ChunkImportRanks { chunks: ranks, externals: external_ranks }
+    // Only an unranked direct import can be a shortcut around a kept barrel (#12162).
+    let barrel_by_owner = if !self.options.is_strict_execution_order_enabled()
+      && ranks.len() + external_ranks.len() > 1
+      && imports[chunk_idx].iter().any(|&idx| {
+        !ranks.contains_key(&idx) && chunk_graph.chunk_table[idx].modules != [runtime_idx]
+      }) {
+      self.barrel_owners(chunk_graph, chunk_idx, imports, &ranks)
+    } else {
+      FxHashMap::default()
+    };
+    ChunkImportRanks { chunks: ranks, externals: external_ranks, barrel_by_owner }
+  }
+
+  /// The earliest barrel for each direct import that the source order walk missed.
+  /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
+  fn barrel_owners(
+    &self,
+    chunk_graph: &ChunkGraph,
+    chunk_idx: ChunkIdx,
+    imports: &IndexCrossChunkImports,
+    ranks: &FxHashMap<ChunkIdx, u32>,
+  ) -> FxHashMap<ChunkIdx, ChunkIdx> {
+    let modules = &self.link_output.module_table;
+    let chunk_of = |idx: ModuleIdx| chunk_graph.module_to_chunk[idx];
+    let loads = |from: ChunkIdx, to: ChunkIdx| {
+      imports[from].contains(&to)
+        || chunk_graph.chunk_table[from].imports_from_other_chunks.contains_key(&to)
+    };
+    let mut barrels = FxHashMap::default();
+    let mut protected = FxHashSet::default();
+    for &idx in &chunk_graph.chunk_table[chunk_idx].modules {
+      let Some(module) = modules[idx].as_normal() else { continue };
+      for import in module.named_imports.values() {
+        let record = &module.import_records[import.record_idx];
+        let symbol =
+          self.link_output.symbol_db.canonical_ref_resolving_namespace(import.imported_as);
+        // An earlier fold can still require another owner after its declaration
+        // disappears. See internal-docs/inline-const/design.md.
+        if let Some(owners) = self.link_output.inlined_constant_folded_owners.get(&symbol) {
+          protected.extend(owners.iter().copied().filter_map(chunk_of));
+        }
+        let Some(owner) = chunk_of(symbol.owner) else { continue };
+        if ranks.contains_key(&owner) || !imports[chunk_idx].contains(&owner) {
+          continue;
+        }
+        let Some(barrel) = record.resolved_module.and_then(chunk_of) else {
+          protected.insert(owner);
+          continue;
+        };
+        if !record.kind.is_static()
+          || record.is_defer_phase()
+          || import.imported.is_star()
+          || modules[symbol.owner].namespace_object_ref() == Some(symbol)
+          // There is no earlier source import to protect if this barrel comes first.
+          || ranks.get(&barrel).is_none_or(|&rank| rank == 0)
+          || !loads(chunk_idx, barrel)
+        {
+          protected.insert(owner);
+          continue;
+        }
+        // Choose before checking the emitted edge. A later barrel that does load the
+        // owner cannot stand in for an earlier one that only re-exports its binding.
+        barrels
+          .entry(owner)
+          .and_modify(|earlier| {
+            if ranks[&barrel] < ranks[earlier] {
+              *earlier = barrel;
+            }
+          })
+          .or_insert(barrel);
+      }
+    }
+    let runtime = self.link_output.runtime.id();
+    let mut on_path = FxHashMap::default();
+    barrels.retain(|&owner, &mut barrel| {
+      !protected.contains(&owner)
+        && loads(barrel, owner)
+        // A pure module may capture state before an earlier import mutates it.
+        && (self.options.treeshake.is_none()
+          || chunk_graph.chunk_table[owner].modules.iter().all(|&idx| {
+            idx == runtime || modules[idx].side_effects().has_side_effects()
+          }))
+        && !Self::reaches_static_cycle(chunk_graph, imports, owner, &mut on_path)
+    });
+    self.remove_hidden_owners(chunk_graph, chunk_idx, imports, ranks, &mut barrels);
+    barrels
+  }
+
+  /// A retained chunk can lose the load of an owner behind a removed forwarder,
+  /// even for a side-effect import. Compare the source and emitted paths up to
+  /// each barrel. A path that still loads the owner needs no protection.
+  /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
+  fn remove_hidden_owners(
+    &self,
+    chunk_graph: &ChunkGraph,
+    chunk_idx: ChunkIdx,
+    imports: &IndexCrossChunkImports,
+    ranks: &FxHashMap<ChunkIdx, u32>,
+    barrels: &mut FxHashMap<ChunkIdx, ChunkIdx>,
+  ) {
+    let Some(last_rank) = barrels.values().map(|barrel| ranks[barrel]).max() else { return };
+    let modules = &self.link_output.module_table;
+    let mut roots = vec![];
+    for &idx in &chunk_graph.chunk_table[chunk_idx].modules {
+      let Some(module) = modules[idx].as_normal() else { continue };
+      let mut kept = self.kept_importee(idx);
+      for record in &module.import_records {
+        if !record.kind.is_static() {
+          continue;
+        }
+        let Some(target) = record.resolved_module else { continue };
+        let chunk = chunk_graph.module_to_chunk[target];
+        // Removed and deferred paths have no reliable rank. Check them first.
+        let rank = if record.is_defer_phase() || !kept(target) {
+          None
+        } else if chunk == Some(chunk_idx) {
+          continue;
+        } else {
+          chunk.and_then(|idx| ranks.get(&idx).copied())
+        };
+        if rank.is_none_or(|rank| rank < last_rank) {
+          roots.push((rank, target));
+        }
+      }
+    }
+
+    // The first visit to a module or chunk is its earliest load. Share both
+    // walks across all owners and across roots with common dependencies.
+    roots.sort_unstable_by_key(|&(rank, _)| rank);
+    let mut loaded = FxHashSet::default();
+    let mut pending_chunks = vec![];
+    let mut seen = FxHashSet::default();
+    let mut pending = vec![];
+    for (rank, target) in roots {
+      if rank.is_some()
+        && let Some(chunk) = chunk_graph.module_to_chunk[target]
+      {
+        pending_chunks.push(chunk);
+      }
+      pending.push(target);
+      while let Some(idx) = pending.pop() {
+        if !seen.insert(idx) {
+          continue;
+        }
+        if let Some(owner) = chunk_graph.module_to_chunk[idx]
+          && let Some(barrel) = barrels.get(&owner)
+          && rank.is_none_or(|rank| rank < ranks[barrel])
+        {
+          // Only walk emitted imports when a source path actually reaches an owner.
+          while let Some(chunk) = pending_chunks.pop() {
+            if loaded.insert(chunk) {
+              pending_chunks.extend(imports[chunk].iter().copied());
+              pending_chunks
+                .extend(chunk_graph.chunk_table[chunk].imports_from_other_chunks.keys().copied());
+            }
+          }
+          if !loaded.contains(&owner) {
+            barrels.remove(&owner);
+            if barrels.is_empty() {
+              return;
+            }
+          }
+        }
+        Self::push_static_import_targets(modules, idx, &mut pending);
+      }
+    }
+  }
+
+  // Delaying a direct import can change the entry into any static cycle it reaches.
+  // Share completed paths across owners, including imports added by chunk merging.
+  // See internal-docs/code-splitting/implementation.md#chunk-import-order.
+  fn reaches_static_cycle(
+    chunk_graph: &ChunkGraph,
+    imports: &IndexCrossChunkImports,
+    owner: ChunkIdx,
+    on_path: &mut FxHashMap<ChunkIdx, bool>,
+  ) -> bool {
+    if let Some(&cyclic) = on_path.get(&owner) {
+      return cyclic;
+    }
+    let dependencies = |chunk: ChunkIdx| {
+      imports[chunk].iter().chain(chunk_graph.chunk_table[chunk].imports_from_other_chunks.keys())
+    };
+    if imports[owner].is_empty()
+      && chunk_graph.chunk_table[owner].imports_from_other_chunks.is_empty()
+    {
+      return false;
+    }
+    let mut stack = vec![(owner, dependencies(owner))];
+    on_path.insert(owner, true);
+    while let Some((current, importees)) = stack.last_mut() {
+      let Some(&next) = importees.next() else {
+        on_path.insert(*current, false);
+        stack.pop();
+        continue;
+      };
+      match on_path.get(&next) {
+        // All chunks still on the stack reach this cycle, so leave them marked.
+        Some(true) => return true,
+        Some(false) => {}
+        None => {
+          on_path.insert(next, true);
+          stack.push((next, dependencies(next)));
+        }
+      }
+    }
+    false
   }
 
   /// Whether the code of a chunk imports another chunk: a module of the chunk has a static import
@@ -904,7 +1162,7 @@ impl GenerateStage<'_> {
     &self,
     chunk_graph: &ChunkGraph,
     index_sorted_cross_chunk_imports: &[Vec<ChunkIdx>],
-    index_importee_ranks: &[Option<&FxHashMap<ChunkIdx, u32>>],
+    index_importee_ranks: &[Option<&ChunkImportRanks>],
   ) {
     if self.options.is_strict_execution_order_enabled() {
       return;
@@ -1140,7 +1398,7 @@ impl GenerateStage<'_> {
       },
     );
 
-    let symbol_chunk_table = self.collect_depended_symbols(
+    let (symbol_chunk_table, inlined_constant_chunks) = self.collect_depended_symbols(
       chunk_graph,
       &mut index_chunk_depended_symbols,
       &mut index_chunk_direct_imports_from_external_modules,
@@ -1175,6 +1433,7 @@ impl GenerateStage<'_> {
       index_chunk_dynamic_imports_from_external_modules,
       order_live_symbols,
       symbol_chunk_table,
+      inlined_constant_chunks,
     }
   }
 
@@ -1303,8 +1562,21 @@ impl GenerateStage<'_> {
     used_symbol_refs_view: UsedSymbolRefsView<'_>,
     order_state: &super::order_wrap_state::OrderWrapState,
     final_esm_init_metadata: FinalEsmInitMetadataAvailability<'_>,
-  ) -> SymbolChunkTable {
+  ) -> (SymbolChunkTable, FxHashSet<ChunkIdx>) {
     let symbols = &self.link_output.symbol_db;
+
+    // A pure leaf can share a chunk with unrelated effects after placement (#12276).
+    // Skip a marked read only when the chunk itself is still a standalone leaf.
+    let standalone_constant_chunk = |owner: ModuleIdx| {
+      let idx = chunk_graph.module_to_chunk[owner]?;
+      let chunk = &chunk_graph.chunk_table[idx];
+      (chunk.modules.as_slice() == [owner]
+        && chunk.imports_from_other_chunks.is_empty()
+        && chunk.depended_runtime_helper.is_empty()
+        && !order_state.has_order_wrapper(owner)
+        && self.link_output.metas[owner].load_dependencies.iter().all(|&dep| dep == owner))
+      .then_some(idx)
+    };
 
     // Identify any module whose symbols are declared by a synthetic statement in another chunk.
     // Other same-chunk references can skip the dependency set. Debug builds check the skipped
@@ -1329,6 +1601,9 @@ impl GenerateStage<'_> {
     #[cfg(debug_assertions)]
     let skipped_by_slice = std::sync::Mutex::new(Vec::new());
 
+    // Parallel slices can skip the same target. Allocate one flag per chunk on the first
+    // such read and consume the flags only after the parallel walk has joined.
+    let inlined = OnceLock::<IndexVec<ChunkIdx, AtomicBool>>::new();
     let process_module_slice =
       |chunk_id: ChunkIdx,
        modules_slice: &[ModuleIdx],
@@ -1442,27 +1717,56 @@ impl GenerateStage<'_> {
               }
 
               stmt_info.referenced_symbols.iter().for_each(|reference_ref| {
-                let resolved = match reference_ref {
-                  rolldown_common::SymbolOrMemberExprRef::Symbol(referenced) => {
-                    Some(symbols.canonical_ref_resolving_namespace(*referenced))
-                  }
+                let raw_sym = match reference_ref {
+                  rolldown_common::SymbolOrMemberExprRef::Symbol(referenced) => Some(*referenced),
                   rolldown_common::SymbolOrMemberExprRef::MemberExpr(member_expr) => member_expr
                     .represent_symbol_ref(
                       &self.link_output.metas[module.idx].resolved_member_expr_refs,
-                    )
-                    .map(|sym_ref| symbols.canonical_ref_resolving_namespace(sym_ref)),
+                    ),
                 };
-                let Some(sym) = resolved else { return };
+                let Some(raw_sym) = raw_sym else { return };
+                let sym = symbols.canonical_ref_resolving_namespace(raw_sym);
                 if can_skip_same_chunk(chunk_id, sym) {
                   #[cfg(debug_assertions)]
-                  skipped.insert(sym);
+                  skipped.insert((
+                    sym,
+                    canonical_ref_resolving_namespace_before_external_merge(
+                      symbols,
+                      &self.link_output.module_table.modules,
+                      raw_sym,
+                    ),
+                  ));
                   return;
                 }
+                // Other reads and entry exports independently request their bindings (#12002).
+                if let Some(reads) = &self.link_output.metas[module.idx].smart_inlined_reads
+                  && match reference_ref {
+                    SymbolOrMemberExprRef::Symbol(s) => {
+                      reads.symbols.contains(&(stmt_info_idx, *s))
+                    }
+                    SymbolOrMemberExprRef::MemberExpr(m) => {
+                      m.reference_id.is_some_and(|id| reads.members.contains(&id))
+                    }
+                  }
+                  && let Some(target) = standalone_constant_chunk(sym.owner)
+                {
+                  let flags = inlined.get_or_init(|| {
+                    chunk_graph.chunk_table.indices().map(|_| AtomicBool::new(false)).collect()
+                  });
+                  flags[target].store(true, Ordering::Relaxed);
+                  return;
+                }
+                let init_sym = canonical_ref_resolving_namespace_before_external_merge(
+                  symbols,
+                  &self.link_output.module_table.modules,
+                  raw_sym,
+                );
                 self.add_depended_symbol_with_wrapped_esm_init(
                   chunk_graph,
                   order_state,
                   depended_symbols,
                   sym,
+                  init_sym,
                 );
               });
             },
@@ -1626,11 +1930,18 @@ impl GenerateStage<'_> {
               cross_owner_declared.push((declared.inner(), chunk_id));
             }
             for referenced in &synthetic.referenced_symbols {
+              let sym = symbols.canonical_ref_resolving_namespace(*referenced);
+              let init_sym = canonical_ref_resolving_namespace_before_external_merge(
+                symbols,
+                &self.link_output.module_table.modules,
+                *referenced,
+              );
               self.add_depended_symbol_with_wrapped_esm_init(
                 chunk_graph,
                 order_state,
                 depended_symbols,
-                symbols.canonical_ref_resolving_namespace(*referenced),
+                sym,
+                init_sym,
               );
             }
             for helper in synthetic.runtime_helpers {
@@ -1655,7 +1966,7 @@ impl GenerateStage<'_> {
     #[cfg(debug_assertions)]
     for (chunk_id, skipped) in skipped_by_slice.into_inner().unwrap() {
       let mut dependencies = FxIndexSet::default();
-      for sym in skipped {
+      for (sym, init_sym) in skipped {
         debug_assert!(
           table.chunk_of(sym, symbols).is_none_or(|owner| owner == chunk_id),
           "skipped {sym:?} in {chunk_id:?} but its declaration is in another chunk",
@@ -1665,6 +1976,7 @@ impl GenerateStage<'_> {
           order_state,
           &mut dependencies,
           sym,
+          init_sym,
         );
       }
       // A wrapper or carrier in another chunk still needs an import. Another dependency may
@@ -1676,7 +1988,13 @@ impl GenerateStage<'_> {
         );
       }
     }
-    table
+    let inlined_chunks = inlined
+      .into_inner()
+      .unwrap_or_default()
+      .into_iter_enumerated()
+      .filter_map(|(idx, flag)| flag.into_inner().then_some(idx))
+      .collect();
+    (table, inlined_chunks)
   }
 
   /// Record which chunk owns each declared symbol, so [`Self::compute_chunk_imports`] can resolve a
@@ -1818,17 +2136,29 @@ impl GenerateStage<'_> {
       .filter(|export| {
         self.entry_export_needs_service(
           entry_idx,
-          symbols.canonical_ref_resolving_namespace(export.symbol_ref).owner,
+          canonical_ref_resolving_namespace_before_external_merge(
+            symbols,
+            &self.link_output.module_table.modules,
+            export.symbol_ref,
+          )
+          .owner,
           &mut verdicts,
         )
       });
     if self.options.is_strict_execution_order_enabled() {
       for export_ref in sorted_export_refs {
+        let sym = symbols.canonical_ref_resolving_namespace(export_ref.symbol_ref);
+        let init_sym = canonical_ref_resolving_namespace_before_external_merge(
+          symbols,
+          &self.link_output.module_table.modules,
+          export_ref.symbol_ref,
+        );
         self.add_depended_symbol_with_wrapped_esm_init(
           chunk_graph,
           order_state,
           depended_symbols,
-          symbols.canonical_ref_resolving_namespace(export_ref.symbol_ref),
+          sym,
+          init_sym,
         );
       }
     } else {
@@ -1856,6 +2186,7 @@ impl GenerateStage<'_> {
     order_state: &super::order_wrap_state::OrderWrapState,
     depended_symbols: &mut FxIndexSet<SymbolRef>,
     symbol_ref: SymbolRef,
+    init_ref: SymbolRef,
   ) {
     let meta = &self.link_output.metas[symbol_ref.owner];
     if order_state.is_consumer_local_reexport_route(symbol_ref.owner)
@@ -1865,13 +2196,14 @@ impl GenerateStage<'_> {
     {
       return;
     }
+    let init_meta = &self.link_output.metas[init_ref.owner];
     if !self.options.is_strict_execution_order_enabled() {
       // Off-strict keeps main's exact shape: lowering never mutates the chunk graph, so the
       // liveness guards below can never fire.
       depended_symbols.insert(symbol_ref);
-      if matches!(meta.wrap_kind(), WrapKind::Esm)
-        && let Some(wrapper_ref) = meta.wrapper_ref
-        && wrapper_ref != symbol_ref
+      if matches!(init_meta.wrap_kind(), WrapKind::Esm)
+        && let Some(wrapper_ref) = init_meta.wrapper_ref
+        && wrapper_ref != init_ref
       {
         depended_symbols.insert(wrapper_ref);
       }
@@ -1896,24 +2228,31 @@ impl GenerateStage<'_> {
       return;
     }
 
-    if let Some(target) = order_state.esm_init_target(symbol_ref.owner, meta) {
-      let target_is_live = order_state.init_target_included_in_live_chunk(
+    if let Some(target) = order_state.esm_init_target(symbol_ref.owner, meta)
+      && target.wrapper_ref == symbol_ref
+      && !order_state.init_target_included_in_live_chunk(
         &target,
         meta,
         symbol_ref.owner,
         chunk_graph,
-      );
-      if target.wrapper_ref == symbol_ref && !target_is_live {
-        return;
-      }
-      depended_symbols.insert(symbol_ref);
-      if target.wrapper_ref != symbol_ref && target_is_live {
-        depended_symbols.insert(target.wrapper_ref);
-      }
+      )
+    {
       return;
     }
 
     depended_symbols.insert(symbol_ref);
+
+    if let Some(target) = order_state.esm_init_target(init_ref.owner, init_meta)
+      && target.wrapper_ref != init_ref
+      && order_state.init_target_included_in_live_chunk(
+        &target,
+        init_meta,
+        init_ref.owner,
+        chunk_graph,
+      )
+    {
+      depended_symbols.insert(target.wrapper_ref);
+    }
   }
 
   /// All ESM `init_*` wrappers a module's chunk must reach: its excluded re-export forwards
@@ -2147,11 +2486,18 @@ impl GenerateStage<'_> {
             && overlay.requires_importee_namespace)
       );
       for referenced in &overlay.referenced_symbols {
+        let sym = self.link_output.symbol_db.canonical_ref_resolving_namespace(*referenced);
+        let init_sym = canonical_ref_resolving_namespace_before_external_merge(
+          &self.link_output.symbol_db,
+          &self.link_output.module_table.modules,
+          *referenced,
+        );
         self.add_depended_symbol_with_wrapped_esm_init(
           chunk_graph,
           order_state,
           depended_symbols,
-          self.link_output.symbol_db.canonical_ref_resolving_namespace(*referenced),
+          sym,
+          init_sym,
         );
       }
       for helper in overlay.runtime_helpers {
@@ -2253,6 +2599,7 @@ impl GenerateStage<'_> {
             if rec.kind == ImportKind::DynamicImport
               && let Some(resolved) = rec.resolved_module
               && absorbed_targets.contains(&resolved)
+              && self.is_live_dynamic_import(importer_idx, rec, resolved)
             {
               map.entry(resolved).or_default().insert(importer_idx);
             }
@@ -3675,13 +4022,13 @@ fn is_empty_entry_facade_with_star(chunk: &rolldown_common::Chunk) -> bool {
 }
 
 /// Sorts the importees of a chunk by `exec_order`. Then the importees that `ranks` contains get
-/// rank order, in the positions that they already have. The other importees, for example the
-/// runtime chunk, keep their positions.
+/// rank order in their original slots. Finally, move eligible owners toward their barrels
+/// without crossing stationary unranked imports.
 /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
 fn sort_chunk_importees(
   chunk_graph: &ChunkGraph,
   importees: &mut [ChunkIdx],
-  ranks: Option<&FxHashMap<ChunkIdx, u32>>,
+  ranks: Option<&ChunkImportRanks>,
 ) {
   sort_chunk_importees_by(
     importees,
@@ -3692,7 +4039,57 @@ fn sort_chunk_importees(
 
 /// The sort of `sort_chunk_importees` with any order key in the place of `exec_order`. The runtime
 /// host check `runtime_host_keeps_evaluation_order` sorts with the key that a host would get.
-pub(super) fn sort_chunk_importees_by<T: Copy + Eq + Hash, K: Ord>(
+pub(super) fn sort_chunk_importees_by<K: Ord>(
+  importees: &mut [ChunkIdx],
+  key: impl Fn(ChunkIdx) -> K,
+  ranks: Option<&ChunkImportRanks>,
+) {
+  sort_importees_by(importees, key, ranks.map(|ranks| &ranks.chunks));
+  if let Some(ranks) = ranks
+    && !ranks.barrel_by_owner.is_empty()
+  {
+    move_barrel_owners(importees, ranks);
+  }
+}
+
+/// Move each redundant import towards its barrel without crossing a stationary
+/// unranked chunk. Even a side-effect-free leaf can throw before the owner runs.
+/// A backward scan finds both the barrel and the nearest barrier in one pass.
+/// See internal-docs/code-splitting/implementation.md#chunk-import-order.
+fn move_barrel_owners(importees: &mut [ChunkIdx], ranks: &ChunkImportRanks) {
+  let mut positions = FxHashMap::default();
+  let mut barrier = importees.len();
+  let mut moved = vec![false; importees.len()];
+  let mut after = FxHashMap::<usize, Vec<ChunkIdx>>::default();
+  for (i, &chunk) in importees.iter().enumerate().rev() {
+    if ranks.chunks.contains_key(&chunk) {
+      positions.insert(chunk, i);
+    } else if let Some(&target) =
+      ranks.barrel_by_owner.get(&chunk).and_then(|barrel| positions.get(barrel))
+    {
+      // Stop immediately before a barrier, or just after the barrel if it comes first.
+      moved[i] = true;
+      after.entry(target.min(barrier - 1)).or_default().push(chunk);
+    } else {
+      barrier = i;
+    }
+  }
+  if after.is_empty() {
+    return;
+  }
+  let mut sorted = Vec::with_capacity(importees.len());
+  for (i, &chunk) in importees.iter().enumerate() {
+    if !moved[i] {
+      sorted.push(chunk);
+    }
+    if let Some(owners) = after.remove(&i) {
+      sorted.extend(owners.into_iter().rev());
+    }
+  }
+  importees.copy_from_slice(&sorted);
+}
+
+fn sort_importees_by<T: Copy + Eq + Hash, K: Ord>(
   importees: &mut [T],
   key: impl Fn(T) -> K,
   ranks: Option<&FxHashMap<T, u32>>,

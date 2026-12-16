@@ -825,7 +825,7 @@ export interface OutputOptions {
 /**
  * Built-in module tag names computed by rolldown.
  *
- * - `'$initial'` — the module loads at startup for at least one user-defined entry point, based on the dependencies that remain after tree shaking.
+ * - `'$initial'` — the module is loaded when a user-defined entry starts, before the entry's own code runs. A module that only `import()` brings in is not `$initial`. Tags are assigned when chunks are planned, so a module stays `$initial` even if a later step, such as inlining a constant, removes the entry's import of it and only an `import()` loads it.
  *
  * @category Code Splitting
  */
@@ -1036,7 +1036,7 @@ export type CodeSplittingGroup = {
    * are captured by this group. Combines with `test` and other filters —
    * a module must match all criteria.
    *
-   * The `'$initial'` tag matches modules that load at startup for a user-defined entry after tree shaking.
+   * Built-in tags: `'$initial'` (the module is loaded when a user-defined entry starts).
    *
    * @see {@link https://rolldown.rs/in-depth/manual-code-splitting | Manual Code Splitting}
    *

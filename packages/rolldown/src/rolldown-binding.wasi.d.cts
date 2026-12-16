@@ -2710,6 +2710,8 @@ export interface BindingHookJsResolveIdOptions {
   kind?: 'import-statement' | 'dynamic-import' | 'require-call' | 'import-rule' | 'url-token' | 'new-url' | 'hot-accept'
   scan?: boolean
   custom?: BindingVitePluginCustom
+  attributes?: Record<string, string>
+  importerRawId?: string
 }
 
 export interface BindingHookJsResolveIdOutput {

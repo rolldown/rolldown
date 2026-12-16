@@ -22,7 +22,7 @@ All three are solved by tagging modules with metadata about their loading contex
 
 Built-in tags use a `$` prefix to distinguish them from user-defined tags. Names starting with `$` are reserved — user-defined tags must not use the `$` prefix.
 
-- **`$initial`** — the module is loaded when at least one user-defined entry starts, before the entry's own code runs. These modules are render-blocking: the browser must fetch and execute them all before the entry can run. Being in an entry's static import graph is not enough: an icon that a `"sideEffects": false` barrel re-exports only for a lazy route is not `$initial`. A module that is both statically and dynamically imported still gets `$initial`, since it's already a dependency of an initial entry regardless of the dynamic `import()`.
+- **`$initial`** — the module is loaded when at least one user-defined entry starts, before the entry's own code runs. These modules are render-blocking: the browser must fetch and execute them all before the entry can run. Being in an entry's static import graph is not enough: an icon that a `"sideEffects": false` barrel re-exports only for a lazy route is not `$initial`. A module that is both statically and dynamically imported still gets `$initial`, since it's already a dependency of an initial entry regardless of the dynamic `import()`. Tags are assigned when chunks are planned, so a module stays `$initial` even if a later step, such as inlining a constant, removes the entry's import of it and only an `import()` loads it.
 - **`$lazy`** — the module is loaded only through `import()`, not when an entry starts. `$initial` and `$lazy` are mutually exclusive.
 
 ### Using tags in manual code splitting

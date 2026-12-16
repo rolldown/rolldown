@@ -15,15 +15,11 @@ use rolldown_common::{
   UsedSymbolRefsBuilder,
 };
 use rolldown_error::BuildResult;
-use rolldown_plugin::SharedPluginDriver;
 use rolldown_utils::{BitSet, IndexBitSet, concat_string, xxhash::xxhash_with_base};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::utils::module_id_matcher::match_module_ids;
-use crate::{
-  SharedOptions, chunk_graph::ChunkGraph, stages::link_stage::LinkStageOutput,
-  types::linking_metadata::LinkingMetadataVec,
-};
+use crate::{SharedOptions, chunk_graph::ChunkGraph, stages::link_stage::LinkStageOutput};
 
 use super::{
   GenerateStage,
@@ -135,21 +131,19 @@ async fn test_group(match_group: &MatchGroup, modules: &[&NormalModule]) -> Buil
 }
 
 /// Decides which modules each group chunk takes, without creating chunks.
-struct GroupPlanner<'a> {
-  link_output: &'a LinkStageOutput,
+struct GroupPlanner<'a, 'stage> {
+  stage: &'a GenerateStage<'stage>,
   index_splitting_info: &'a IndexSplittingInfo,
-  options: &'a SharedOptions,
   chunking_options: &'a ManualCodeSplittingOptions,
   match_groups: Vec<&'a MatchGroup>,
   /// Precomputed tag bitsets per match group (parallel to `match_groups`).
   /// `None` if the group has no `tags` filter.
   match_group_required_tags: Vec<Option<ModuleTagBitSet>>,
-  plugin_driver: &'a SharedPluginDriver,
   /// The modules placed before the groups.
   module_to_assigned: &'a IndexBitSet<ModuleIdx>,
 }
 
-impl GroupPlanner<'_> {
+impl GroupPlanner<'_, '_> {
   async fn plan(&self) -> BuildResult<ManualGroupPlan> {
     let (mut module_groups, entries_aware_groups) = self.build_module_groups().await?;
 
@@ -217,7 +211,7 @@ impl GroupPlanner<'_> {
     let mut entries_aware_groups: Vec<ModuleGroup> = Vec::new();
     let mut entries_aware_idx_by_id: FxHashMap<ModuleGroupId, usize> = FxHashMap::default();
 
-    let candidate_modules = sorted_candidate_modules(self.link_output, |module| {
+    let candidate_modules = sorted_candidate_modules(self.stage.link_output, |module| {
       !self.module_to_assigned.has_bit(module.idx)
     });
 
@@ -229,8 +223,8 @@ impl GroupPlanner<'_> {
     // modules, a module would go to the first group in the list, not to the group with the
     // highest priority.
     let ctx = ChunkingContext::new(
-      Arc::clone(&self.plugin_driver.module_infos),
-      Arc::clone(&self.plugin_driver.module_side_effects_overrides),
+      Arc::clone(&self.stage.plugin_driver.module_infos),
+      Arc::clone(&self.stage.plugin_driver.module_side_effects_overrides),
     );
 
     for (match_group_index, match_group) in self.match_groups.iter().copied().enumerate() {
@@ -307,18 +301,51 @@ impl GroupPlanner<'_> {
           &mut module_groups[idx]
         };
 
-        add_module_and_dependencies_to_group_recursively(
+        self.add_module_and_dependencies(
           group,
           normal_module.idx,
-          &self.link_output.metas,
-          &self.link_output.module_table,
-          self.module_to_assigned,
           include_dependencies_recursively,
         );
       }
     }
 
     Ok((module_groups, entries_aware_groups))
+  }
+
+  /// A module joins the group before the walk visits its dependencies. Membership ends
+  /// cycles and avoids revisiting shared dependencies for each matched module.
+  fn add_module_and_dependencies(
+    &self,
+    group: &mut ModuleGroup,
+    module_idx: ModuleIdx,
+    recursively: bool,
+  ) {
+    let link_output = &*self.stage.link_output;
+    let meta = &link_output.metas[module_idx];
+    if group.modules.contains(&module_idx)
+      || !link_output.module_table[module_idx].is_normal()
+      || self.module_to_assigned.has_bit(module_idx)
+      || !meta.is_included
+    {
+      return;
+    }
+
+    group.add_module(module_idx, &link_output.module_table);
+    if recursively {
+      let mut is_kept = self.stage.kept_importee(module_idx);
+      for &dep in &meta.dependencies {
+        // A static import that resolves through a dynamic entry can load its binding directly.
+        // Following the entry here could pull its lazy exports into the chunk awaiting it.
+        // See internal-docs/manual-code-splitting/implementation.md.
+        let is_dynamic_entry = link_output
+          .entries
+          .get(&dep)
+          .is_some_and(|entries| entries.iter().all(|entry| entry.kind.is_dynamic_import()));
+        if !is_dynamic_entry || is_kept(dep) {
+          self.add_module_and_dependencies(group, dep, true);
+        }
+      }
+    }
   }
 
   /// Post-process entries_aware groups: split each group's modules by bitset pattern,
@@ -345,7 +372,7 @@ impl GroupPlanner<'_> {
       let group_modules = if merge_threshold > 0.0 {
         Either::Left(
           group_modules
-            .sorted_unstable_by_key(|idx| self.link_output.module_table[*idx].exec_order()),
+            .sorted_unstable_by_key(|idx| self.stage.link_output.module_table[*idx].exec_order()),
         )
       } else {
         Either::Right(group_modules)
@@ -375,7 +402,7 @@ impl GroupPlanner<'_> {
         };
         let subgroup = subgroups.get_mut(&key).expect("subgroup key should exist");
         if subgroup.modules.insert(module_idx) {
-          subgroup.sizes += self.link_output.module_table[module_idx].size() as f64;
+          subgroup.sizes += self.stage.link_output.module_table[module_idx].size() as f64;
         }
       }
 
@@ -384,9 +411,9 @@ impl GroupPlanner<'_> {
         // Merging non-adjacent levels of the entry-set graph can make an entry load one of
         // its own importers. Preserve the original entry sets if this creates a cycle through
         // deferred initialization. See internal-docs/manual-code-splitting/implementation.md.
-        let original = (self.options.experimental.is_import_defer_enabled()
+        let original = (self.stage.options.experimental.is_import_defer_enabled()
           && subgroups.values().any(|g| {
-            g.modules.iter().any(|&idx| self.link_output.metas[idx].wrapped_by_import_defer)
+            g.modules.iter().any(|&idx| self.stage.link_output.metas[idx].wrapped_by_import_defer)
           }))
         .then(|| subgroups.clone());
         let keys: Vec<u32> = subgroups.keys().copied().collect();
@@ -394,7 +421,7 @@ impl GroupPlanner<'_> {
           &mut subgroups,
           &keys,
           merge_threshold,
-          &self.link_output.module_table,
+          &self.stage.link_output.module_table,
         );
         if let Some(original) = original
           && self.subgroups_form_cycle(&subgroups)
@@ -427,7 +454,7 @@ impl GroupPlanner<'_> {
       .collect();
     let mut graph = petgraph::graphmap::DiGraphMap::<u32, ()>::new();
     for (&module, &key) in &owners {
-      for dep in &self.link_output.metas[module].load_dependencies {
+      for dep in &self.stage.link_output.metas[module].load_dependencies {
         if let Some(&other) = owners.get(dep)
           && other != key
         {
@@ -494,7 +521,7 @@ impl GroupPlanner<'_> {
 
       for &module_idx in &group.modules {
         for remaining in &mut module_groups {
-          remaining.remove_module(module_idx, &self.link_output.module_table);
+          remaining.remove_module(module_idx, &self.stage.link_output.module_table);
         }
       }
       emitted.push(group);
@@ -511,16 +538,20 @@ impl GroupPlanner<'_> {
     let mut modules = group.modules.iter().copied().collect::<Vec<_>>();
     // Split by lexical relevance first (stable module id), then by size constraints.
     modules.sort_unstable_by(|lhs, rhs| {
-      let lhs_module = &self.link_output.module_table[*lhs];
-      let rhs_module = &self.link_output.module_table[*rhs];
+      let lhs_module = &self.stage.link_output.module_table[*lhs];
+      let rhs_module = &self.stage.link_output.module_table[*rhs];
       lhs_module
         .stable_id()
         .cmp(rhs_module.stable_id())
         .then(lhs_module.exec_order().cmp(&rhs_module.exec_order()))
     });
 
-    let (split_index, left_size, right_size) =
-      find_relevance_split_index(&modules, &self.link_output.module_table, min_size, max_size)?;
+    let (split_index, left_size, right_size) = find_relevance_split_index(
+      &modules,
+      &self.stage.link_output.module_table,
+      min_size,
+      max_size,
+    )?;
 
     Some((
       ModuleGroup {
@@ -707,13 +738,11 @@ impl GenerateStage<'_> {
       .map(|group| group.tags.as_ref().map(|tags| tag_registry.compile_tags_to_bit_set(tags)))
       .collect();
     GroupPlanner {
-      link_output: self.link_output,
+      stage: self,
       index_splitting_info,
-      options: self.options,
       chunking_options,
       match_groups,
       match_group_required_tags,
-      plugin_driver: self.plugin_driver,
       module_to_assigned,
     }
     .plan()
@@ -1099,50 +1128,6 @@ fn derive_entries_aware_chunk_name(
     ArcStr::from(concat_string!(truncated, "~", &hash[..HASH_DISPLAY_LEN]))
   } else {
     ArcStr::from(full_name)
-  }
-}
-
-/// A module already in `module_group` is skipped with its dependencies. Whether a module joins
-/// is decided only by the module itself, and a group's `recursively` never changes, so when it
-/// joined, its dependencies were walked by that same rule and need no second walk. This also
-/// ends cycles, because a module joins before its dependencies are walked. It replaces a fresh
-/// `visited` set per matched module, which re-walked every shared dependency for each one.
-fn add_module_and_dependencies_to_group_recursively(
-  module_group: &mut ModuleGroup,
-  module_idx: ModuleIdx,
-  module_metas: &LinkingMetadataVec,
-  module_table: &ModuleTable,
-  module_to_assigned: &IndexBitSet<ModuleIdx>,
-  recursively: bool,
-) {
-  if module_group.modules.contains(&module_idx) {
-    return;
-  }
-
-  if !module_table[module_idx].is_normal() {
-    return;
-  }
-
-  if module_to_assigned.has_bit(module_idx) {
-    return;
-  }
-
-  if !module_metas[module_idx].is_included {
-    return;
-  }
-
-  module_group.add_module(module_idx, module_table);
-  if recursively {
-    for dep in &module_metas[module_idx].dependencies {
-      add_module_and_dependencies_to_group_recursively(
-        module_group,
-        *dep,
-        module_metas,
-        module_table,
-        module_to_assigned,
-        recursively,
-      );
-    }
   }
 }
 

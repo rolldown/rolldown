@@ -6,6 +6,10 @@ Manual code splitting lets users define chunk boundaries via `manualCodeSplittin
 
 ## Important features
 
+### Recursive dependencies
+
+When a static import reads a re-export directly from its defining module, the group includes that defining module. The recursive walk skips the dynamic entry if the emitted code has no static dependency on it. This keeps the dynamic entry's other exports out of a group that might be awaiting that entry at top level. A group can still match the dynamic entry directly.
+
 ### JavaScript module information cache
 
 All dynamic group-name callbacks in one manual splitting pass share a `ChunkingContextImpl`. It caches complete JavaScript `ModuleInfo` objects by module ID after their first native lookup. Scanning has completed before this pass, so dependency arrays and entry flags are stable. `meta` retains its shared JavaScript reference, `moduleSideEffects` reads and writes the value that Rust keeps for `getModuleInfo`, with one binding call each time (see [cache/implementation.md](../cache/implementation.md)), and `code` remains a lazy getter.

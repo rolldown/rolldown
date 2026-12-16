@@ -978,6 +978,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     };
     let in_side_try_catch_block = self.in_side_try_catch_block();
     init_meta.set(ImportRecordMeta::InTryCatchBlock, in_side_try_catch_block);
+    if !init_meta.contains(ImportRecordMeta::IsRequireUnused)
+      && self.require_may_write_exports(expr)
+    {
+      init_meta.insert(ImportRecordMeta::RequireMayWriteExports);
+    }
     let id = self.add_import_record(
       &to_usv_str(value),
       ImportKind::Require,
@@ -988,6 +993,30 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     );
     self.result.imports.insert(expr.node_id(), id);
     true
+  }
+
+  /// Whether the exports object returned by the `require()` call can be written through, e.g.
+  /// `const cjs = require('./cjs.js'); cjs.a = 1`. A property read, a destructuring declaration
+  /// and `module.exports = require('./cjs.js')` only read it.
+  fn require_may_write_exports(&self, expr: &ast::CallExpression<'ast>) -> bool {
+    if self.result.cjs_reexport_require_node_ids.contains(&expr.node_id()) {
+      return false;
+    }
+    let Some(parent_idx) = self.visit_path[..self.visit_path.len() - 1]
+      .iter()
+      .rposition(|kind| !matches!(kind, AstKind::ParenthesizedExpression(_)))
+    else {
+      return true;
+    };
+    match self.visit_path[parent_idx] {
+      AstKind::VariableDeclarator(decl) => !matches!(decl.id, BindingPattern::ObjectPattern(_)),
+      kind => {
+        !kind
+          .as_member_expression_kind()
+          .is_some_and(|member| member.object().get_inner_expression().node_id() == expr.node_id())
+          || self.member_expr_write_kind(parent_idx).is_some()
+      }
+    }
   }
 
   /// For JSX preserve mode, mark the root identifier of JSXElementName::MemberExpression.

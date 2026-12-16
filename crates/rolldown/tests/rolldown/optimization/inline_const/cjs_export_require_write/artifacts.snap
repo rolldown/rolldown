@@ -1,0 +1,72 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// config.cjs
+var require_config = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.apiUrl = "http://localhost:3000";
+}));
+// setup.cjs
+var require_setup = /* @__PURE__ */ __commonJSMin((() => {
+	const config = require_config();
+	config.apiUrl = "https://api.example.com";
+}));
+// read_only.cjs
+var require_read_only = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.x = true;
+}));
+// reader.cjs
+var require_reader = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	const { x } = require_read_only();
+	module.exports = [x, require_read_only().x];
+}));
+require_setup();
+require_reader();
+var import_config = /* @__PURE__ */ __toESM(require_config());
+require_read_only();
+assert.strictEqual(import_config.apiUrl, "https://api.example.com");
+assert.strictEqual("truthy", "truthy");
+
+```
+
+# Variant: [inline_const: Config(InlineConstConfig { mode: Some(All), pass: 2 })]
+
+## Assets
+
+### main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// config.cjs
+var require_config = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.apiUrl = "http://localhost:3000";
+}));
+// setup.cjs
+var require_setup = /* @__PURE__ */ __commonJSMin((() => {
+	const config = require_config();
+	config.apiUrl = "https://api.example.com";
+}));
+// read_only.cjs
+var require_read_only = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.x = true;
+}));
+// reader.cjs
+var require_reader = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	const { x } = require_read_only();
+	module.exports = [x, require_read_only().x];
+}));
+require_setup();
+require_reader();
+var import_config = /* @__PURE__ */ __toESM(require_config());
+require_read_only();
+assert.strictEqual(import_config.apiUrl, "https://api.example.com");
+assert.strictEqual("truthy", "truthy");
+
+```

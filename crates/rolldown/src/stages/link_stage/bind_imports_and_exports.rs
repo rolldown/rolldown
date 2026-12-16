@@ -1624,6 +1624,26 @@ impl LinkStage<'_> {
         }
       }
     }
+    // Writes through a `require()` result (e.g. `const cjs = require('./cjs.js'); cjs.a = value`)
+    // aren't tracked, so bail out all CJS exports of the target module.
+    for rec in self
+      .module_table
+      .modules
+      .iter()
+      .filter_map(Module::as_normal)
+      .flat_map(|m| &m.import_records)
+      .filter(|rec| rec.meta.contains(ImportRecordMeta::RequireMayWriteExports))
+    {
+      if let Some(module_idx) = rec.resolved_module {
+        written_cjs_export_symbols.extend(
+          self.metas[module_idx]
+            .resolved_exports
+            .values()
+            .filter(|e| e.came_from_commonjs)
+            .map(|e| e.symbol_ref),
+        );
+      }
+    }
     for symbol_ref in &written_cjs_export_symbols {
       self.global_constant_symbol_map.remove(symbol_ref);
     }

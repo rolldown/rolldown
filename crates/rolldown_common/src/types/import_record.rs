@@ -70,6 +70,8 @@ bitflags::bitflags! {
     /// Whether the import is a top level import
     const IsTopLevel = 1 << 7;
     const JsonModule = 1 << 8;
+    /// `require('mod')` hands the exports object to code that may write to it
+    const RequireMayWriteExports = 1 << 9;
     /// The import record is solely for re-export purposes, created by
     /// `export { .. } from '..'` or `export * as ns from '..'`
     const IsReExportOnly = 1 << 10;

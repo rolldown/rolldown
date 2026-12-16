@@ -40,6 +40,25 @@ async function run(op, options) {
     case 'dispose':
       await instance.dispose();
       return { disposed: instance.disposed };
+    case 'dispose-stuck-build': {
+      // A hook that never settles, like one waiting on I/O of a cancelled request.
+      let loading;
+      const reached = new Promise((resolve) => (loading = resolve));
+      const stuck = build({
+        instance,
+        input: '/stuck.js',
+        cwd: '/',
+        plugins: [
+          { name: 'stuck', resolveId: (id) => id, load: () => (loading(), new Promise(() => {})) },
+        ],
+      }).then(
+        () => 'built',
+        (error) => error.message,
+      );
+      await reached;
+      await instance.dispose();
+      return { stuck: await stuck, disposed: instance.disposed };
+    }
     default:
       throw new Error(`unknown op ${op}`);
   }

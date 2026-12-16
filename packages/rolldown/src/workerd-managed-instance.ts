@@ -14,7 +14,7 @@ import {
   type EmscriptenInstance,
 } from './workerd-emscripten-loader.js';
 import { enterBinding, exitBinding } from './workerd-binding-proxy';
-import { guardedModule, type WasmTrap } from './workerd-wasm-trap-guard';
+import { type Guard, guardedModule, type WasmTrap } from './workerd-wasm-trap-guard';
 
 /** The compiled Rolldown Wasm module (`@rolldown/workerd/rolldown.wasm`), its bytes, or a promise for either. */
 export type WorkerdModuleInput =
@@ -45,9 +45,9 @@ export interface WorkerdRolldownInstance {
    */
   readonly broken: boolean;
   /**
-   * Destroy this instance's N-API environment. Rejects while a build uses the
-   * instance, unless the instance is broken. If cleanup fails, the instance is
-   * still disposed and the promise rejects with the error.
+   * Destroy this instance's N-API environment. Builds still running on it
+   * reject. If cleanup fails, the instance is still disposed and the promise
+   * rejects with the error.
    */
   dispose(): Promise<void>;
 }
@@ -59,9 +59,9 @@ const MIB = 1024 * 1024;
 
 interface InstanceState {
   // Dropped once disposal completes, so a retained handle keeps neither the
-  // exports nor the linear memory alive.
+  // exports nor the linear memory (`guard.memory`) alive.
   loader: EmscriptenInstance | undefined;
-  memory: WebAssembly.Memory | undefined;
+  guard: Guard | undefined;
   /** Rejects the result of each `build()`, `transform()` or `minify()` call using the instance. */
   operations: Set<(error: Error) => void>;
   broken: Error | undefined;
@@ -115,13 +115,26 @@ export function runOperation<T>(
     // `run` returns.
     fail = reject;
     state.operations.add(fail);
+    const settleError = (error: unknown) => reject(state.broken ?? releaseFrames(error));
     try {
-      Promise.resolve(run()).then(resolve, (error: unknown) => reject(state.broken ?? error));
+      Promise.resolve(run()).then(resolve, settleError);
     } catch (error) {
-      reject(state.broken ?? error);
+      settleError(error);
     }
   });
   return result.finally(() => endOperation(state, fail));
+}
+
+/**
+ * Reading a stack formats it. Until then V8 keeps its frames, which reach the
+ * instance's memory, alive with the error.
+ */
+function releaseFrames<T>(error: T): T {
+  if (error instanceof Error) {
+    Reflect.get(error, 'stack');
+    if (error.cause instanceof Error) Reflect.get(error.cause, 'stack');
+  }
+  return error;
 }
 
 function mib(bytes: number): string {
@@ -137,16 +150,13 @@ function trapError(trap: WasmTrap, maximumBytes: number | undefined): Error {
     : trap.failedAllocationBytes === undefined
       ? `ran out of memory with ${memory}`
       : `ran out of memory: allocating ${trap.failedAllocationBytes} bytes failed with ${memory}`;
-  const error = new Error(
-    `The workerd Rolldown instance ${what}. It cannot be used again: ` +
-      'dispose() it and create a new instance.',
-    { cause },
+  return releaseFrames(
+    new Error(
+      `The workerd Rolldown instance ${what}. It cannot be used again: ` +
+        'dispose() it and create a new instance.',
+      { cause },
+    ),
   );
-  // Reading a stack formats it. Until then V8 keeps its frames, which reach
-  // the dead instance's memory, alive with the error.
-  Reflect.get(error, 'stack');
-  if (cause instanceof Error) Reflect.get(cause, 'stack');
-  return error;
 }
 
 async function compiledModule(input: WorkerdModuleInput): Promise<WebAssembly.Module> {
@@ -157,8 +167,7 @@ async function compiledModule(input: WorkerdModuleInput): Promise<WebAssembly.Mo
 /**
  * Create one independent instance with its own linear memory. Only one
  * instance can run builds at a time, so create one at module scope and pass it
- * to every call. Dispose it once no build uses it; disposal is asynchronous and
- * idempotent once it has completed.
+ * to every call. Disposal is asynchronous and idempotent once it has completed.
  */
 export async function createInstance(
   wasmInput: WorkerdModuleInput,
@@ -176,14 +185,14 @@ export async function createInstance(
   if (guard.trap !== undefined) throw guard.trap.error;
   const state: InstanceState = {
     loader,
-    memory: guard.memory,
+    guard,
     operations: new Set(),
     broken: undefined,
     disposing: undefined,
   };
   const instance: WorkerdRolldownInstance = Object.freeze({
     get memoryBytes(): number {
-      return state.memory?.buffer.byteLength ?? 0;
+      return state.guard?.memory?.buffer.byteLength ?? 0;
     },
     get disposed(): boolean {
       return state.loader === undefined;
@@ -192,27 +201,30 @@ export async function createInstance(
       return state.broken !== undefined;
     },
     dispose(): Promise<void> {
-      if (state.loader === undefined) return Promise.resolve();
+      const { loader, guard } = state;
+      if (loader === undefined || guard === undefined) return Promise.resolve();
       if (state.disposing !== undefined) return state.disposing;
-      if (state.broken === undefined && state.operations.size > 0) {
-        return Promise.reject(
-          new Error(
-            'Cannot dispose this workerd Rolldown instance while build(), transform() or ' +
-              'minify() calls use it; await them first',
-          ),
-        );
+      if (state.operations.size > 0) {
+        // A build can wait forever, for example on a hook of a request that
+        // workerd cancelled, so disposal fails it instead of waiting. Its wasm
+        // work stops where it is, as after a trap.
+        guard.close();
+        const error = new Error(DISPOSING);
+        for (const fail of state.operations) {
+          fail(error);
+          endOperation(state, fail);
+        }
       }
-      // A broken instance's operations have already failed; release what they hold.
-      for (const fail of state.operations) endOperation(state, fail);
-      const loader = state.loader;
       // Set before the loader tears the environment down, so no new build can
       // enter a half-destroyed instance. The loader destroys the emnapi context
       // even when draining fails, so the instance is gone either way.
       state.disposing = Promise.resolve()
         .then(() => loader.dispose())
         .finally(() => {
+          // Objects kept from a build must not enter the disposed wasm.
+          guard.close();
           state.loader = undefined;
-          state.memory = undefined;
+          state.guard = undefined;
         });
       return state.disposing;
     },

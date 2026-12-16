@@ -23,11 +23,11 @@ export interface WorkerdBuildOptions extends InputOptions, WorkerdInstanceTarget
   /** Output options for the in-memory `generate()` pass. */
   output?: OutputOptions;
   /**
-   * The tsconfig file to use. There is no file system to find one in, so the
-   * default is `false`; a path works when a plugin loads that file.
+   * There is no file system to find or read a tsconfig file in, so only `false`
+   * applies. Pass TypeScript options through `transform` instead.
    * @default false
    */
-  tsconfig?: boolean | string;
+  tsconfig?: false;
 }
 
 export interface WorkerdTransformOptions extends TransformOptions, WorkerdInstanceTarget {}
@@ -46,15 +46,9 @@ export async function build(options: WorkerdBuildOptions): Promise<RolldownOutpu
     tsconfig = false,
     ...inputOptions
   }: Partial<WorkerdBuildOptions> = options ?? {};
-  return runOperation(instance, async () => {
-    try {
-      return toPlainOutput(
-        await rolldownBuild({ ...inputOptions, tsconfig, output, write: false }),
-      );
-    } finally {
-      await afterPendingFinalizers();
-    }
-  });
+  return runOperation(instance, async () =>
+    toPlainOutput(await rolldownBuild({ ...inputOptions, tsconfig, output, write: false })),
+  );
 }
 
 /**
@@ -78,13 +72,6 @@ function toPlainOutputItem(item: OutputChunk | OutputAsset): OutputChunk | Outpu
     );
   }
   return plain as unknown as OutputChunk | OutputAsset;
-}
-
-// emnapi releases the references of the plugin hooks, and through them the build's plugin context
-// data, in a later task. workerd drops the pending tasks of a request when it returns, so the build
-// waits for that task.
-function afterPendingFinalizers(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 /**

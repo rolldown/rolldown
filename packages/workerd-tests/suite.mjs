@@ -180,6 +180,24 @@ test('transform() and minify()', async () => {
   }
 });
 
+test('dispose() fails a build that never ends, and a new instance works', async () => {
+  const worker = startWorker({ eager: true });
+  try {
+    const disposed = await worker.call('dispose-stuck-build');
+    assert.equal(disposed.ok, true, disposed.error);
+    assert.match(disposed.result.stuck, /disposal has started/);
+    assert.equal(disposed.result.disposed, true);
+
+    const fresh = await worker.call('reset');
+    assert.equal(fresh.ok, true, fresh.error);
+    const result = await worker.call('build', buildOptions);
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(result.result.output, await nativeOutput(buildOptions));
+  } finally {
+    await worker.dispose();
+  }
+});
+
 test('a memory cap breaks the instance cleanly, and a new instance works', async () => {
   const worker = startWorker({ eager: true });
   try {

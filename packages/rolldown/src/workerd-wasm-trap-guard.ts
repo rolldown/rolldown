@@ -33,13 +33,15 @@ const OUT_OF_MEMORY_PANIC = /^out of memory$/m;
 const STDERR_TAIL_CHARS = 512;
 const PAGE_BYTES = 65536;
 
-class Guard {
-  /** Set by the first trap; afterwards no guarded call enters wasm. */
+export class Guard {
+  /** Set by the first trap. */
   trap: WasmTrap | undefined;
   /** The instance's linear memory, once it is instantiated. */
   memory: WebAssembly.Memory | undefined;
   /** Called on the first trap. A trap before it is set shows in `trap`. */
   onTrap: ((trap: WasmTrap) => void) | undefined;
+  /** Set by the first trap or by `close()`; afterwards no guarded call enters wasm. */
+  #closed = false;
   #depth = 0;
   #guarded = new WeakMap<WasmFunction, WasmFunction>();
   #stderrTail = '';
@@ -47,6 +49,11 @@ class Guard {
   /** Keep the tail of what the instance writes to stderr, for the trap report. */
   recordStderr(text: string): void {
     this.#stderrTail = (this.#stderrTail + text + '\n').slice(-STDERR_TAIL_CHARS);
+  }
+
+  /** Stop every later guarded call from entering wasm, as a trap does. */
+  close(): void {
+    this.#closed = true;
   }
 
   guardFunction(fn: WasmFunction): WasmFunction {
@@ -59,7 +66,7 @@ class Guard {
   }
 
   #call(fn: WasmFunction, args: unknown[]): unknown {
-    if (this.trap !== undefined) return undefined;
+    if (this.#closed) return undefined;
     this.#depth += 1;
     try {
       return fn(...args);
@@ -89,6 +96,7 @@ class Guard {
       failedAllocationBytes,
       memoryBytes: this.memory?.buffer.byteLength ?? 0,
     };
+    this.#closed = true;
     this.trap = trap;
     this.onTrap?.(trap);
   }
@@ -128,16 +136,28 @@ function capMemory(memory: WebAssembly.Memory, maximumBytes: number): void {
 }
 
 /** The instance as the glue sees it: every function export guarded. */
-function guardInstance(guard: Guard, instance: WebAssembly.Instance): WebAssembly.Instance {
+function guardInstance(
+  guard: Guard,
+  instance: WebAssembly.Instance,
+  maximumBytes: number | undefined,
+): WebAssembly.Instance {
   const exports: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(instance.exports)) {
     exports[name] =
       typeof value === 'function' ? guard.guardFunction(value as WasmFunction) : value;
   }
-  const memory = exports.memory;
-  if (memory instanceof WebAssembly.Memory) guard.memory = memory;
-  const table = exports.__indirect_function_table;
-  if (table instanceof WebAssembly.Table) guardTable(guard, table);
+  // emcc minifies export names from `-O2` up; `crates/rolldown_binding/build.rs`
+  // links at `-O1`. Fail here, as a trap or the memory cap would go unnoticed
+  // without these two.
+  const { memory, __indirect_function_table: table } = exports;
+  if (!(memory instanceof WebAssembly.Memory) || !(table instanceof WebAssembly.Table)) {
+    throw new Error(
+      'The Rolldown Wasm module must export `memory` and `__indirect_function_table`',
+    );
+  }
+  guard.memory = memory;
+  if (maximumBytes !== undefined) capMemory(memory, maximumBytes);
+  guardTable(guard, table);
   return { exports: Object.freeze(exports) } as WebAssembly.Instance;
 }
 
@@ -171,13 +191,9 @@ export function guardedModule(
       receiveInstance: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
     ): object {
       WebAssembly.instantiate(wasmModule, imports)
-        .then((instance) => {
-          const guarded = guardInstance(guard, instance);
-          if (maximumBytes !== undefined && guard.memory !== undefined) {
-            capMemory(guard.memory, maximumBytes);
-          }
-          receiveInstance(guarded, wasmModule);
-        })
+        .then((instance) =>
+          receiveInstance(guardInstance(guard, instance, maximumBytes), wasmModule),
+        )
         .catch(fail);
       return {};
     },

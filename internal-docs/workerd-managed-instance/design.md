@@ -30,7 +30,10 @@ an instance with `createInstance(wasmModule)` and passes it to `build()`,
   instance whose Wasm trapped (out of memory, a panic) cannot run again. An
   explicit handle lets the caller see `broken`, dispose it and create a new one,
   instead of losing the isolate. A memory cap below the platform limit turns an
-  oversized build into that recoverable error.
+  oversized build into that recoverable error. `dispose()` does not wait for
+  running builds, but fails them: a build can wait forever on a hook of a request
+  that workerd cancelled, and waiting for it would lock the instance, and every
+  other instance with it.
 
 ## Rejected alternatives
 
@@ -53,9 +56,6 @@ an instance with `createInstance(wasmModule)` and passes it to `build()`,
   that the module imports, created with the cap as its `maximum`, would let
   the engine enforce it, but needs an `IMPORTED_MEMORY` link option from
   `@napi-rs/cli`.
-- **One macrotask for released hooks.** The workerd `build()` assumes emnapi
-  releases the hooks' references within one macrotask. A signal from the
-  generated loader when emnapi's queued tasks ran would make it exact.
 
 ## Unresolved Questions
 

@@ -11,7 +11,7 @@ owns an Emscripten module, an emnapi context and a linear memory.
 ```
   src/workerd.ts, src/workerd-build.ts     public entry: createInstance, build(), transform(), minify()
         │  each call: runOperation(rolldown build / transformSync / minifySync)
-  src/workerd-managed-instance.ts          instance handle: operations, broken state, dispose gate
+  src/workerd-managed-instance.ts          instance handle: operations, broken state, dispose()
         │  each operation enters its instance's exports in
         │  src/workerd-binding-proxy.ts          (the bundle's `binding.cjs`)
   src/workerd-emscripten-loader.js         re-exports createInstance of the generated loader
@@ -63,12 +63,14 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
 - **Init at module scope.** The hosted Tokio loop starts on first use, not at
   module registration: Tokio's `Builder` reads random bytes for its seed, and
   workerd forbids random values in a Worker's global scope.
-- **Scheduling.** Without `setImmediate` and a window (a Web Worker, workerd
-  without `nodejs_compat`), the glue schedules on a `MessageChannel`, and in
-  workerd it does so even when `nodejs_compat` defines `setImmediate`, which is
-  a timer of about 0.2 ms there. emnapi gets the same scheduler in workerd.
-  Before, a Web Worker fell back to `setTimeout(0)`, which browsers clamp to
-  4 ms once calls nest: builds were 2 to 6 times slower.
+- **Scheduling.** Without `setImmediate` (a page, a Web Worker, workerd
+  without `nodejs_compat`), the glue and emnapi schedule on one
+  `MessageChannel` per instance, and in workerd they do so even when
+  `nodejs_compat` defines `setImmediate`, which is a timer of about 0.2 ms
+  there. Before, a Web Worker fell back to `setTimeout(0)`, which browsers clamp
+  to 4 ms once calls nest: builds were 2 to 6 times slower. In a page,
+  Emscripten's own path left a `message` listener on the window that kept every
+  disposed instance alive, and emnapi opened a new channel per call.
 
 ## Invariants
 
@@ -78,24 +80,27 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
 2. **Operations.** `runOperation` enters the binding proxy synchronously,
    starts the call, and holds the instance until its result settles, so it
    covers `closeBundle` and a failed build.
-3. **Dispose gate.** `dispose()` rejects while an operation runs on a healthy
-   instance. Otherwise it marks disposal as started, runs the loader's
-   `dispose()` and then drops the loader and the memory. The loader destroys
-   the emnapi context even when draining fails, so a failed disposal still
-   disposes the instance and only rejects with the error.
+3. **Dispose.** `dispose()` marks disposal as started. Operations still
+   running reject, and the guard is closed so their wasm work stops where it
+   is, as after a trap. Then it runs the loader's `dispose()`, closes the guard
+   so objects kept from a build no longer enter the wasm, and drops the loader
+   and the guard with the memory. The loader destroys the emnapi context even
+   when draining fails, so a failed disposal still disposes the instance and
+   only rejects with the error.
 4. **No use after disposal starts, and no wasm call after a trap.**
-5. **No tsconfig lookup by default.** `build()` passes `tsconfig: false` unless the
-   caller sets it. There is no file system to find one in, and each failed
+5. **No tsconfig.** `build()` passes `tsconfig: false`, the only value its type
+   allows. There is no file system to find or read one in, and each failed
    lookup in Emscripten's in-memory file system throws in JS: tsconfig
    discovery was half of the about 3,500 file lookups of a 1,500-module build.
 6. **Plain results.** The workerd `build()` reads every output field into plain
    data while the instance is entered (`toPlainOutput`), so a kept result never
    calls into an instance that is disposed by then.
-7. **Released hooks.** emnapi releases a threadsafe function's references (the
-   plugin hooks, and through them the build's plugin context data) in a later
-   task, and workerd cancels a request's pending tasks when the request returns.
-   So the workerd `build()` waits one macrotask before its operation ends. This
-   is a workerd concern, so Rolldown's own `build()` does not wait.
+7. **No wait after a build.** emnapi releases a threadsafe function's
+   references (the plugin hooks, and through them the build's plugin context
+   data) in a later turn. That turn runs on the instance's `MessageChannel`,
+   which workerd does not cancel when a request returns, so the operation ends
+   with the build. A timer there would be cancelled with the request and leave
+   the operation open.
 
 ## Traps
 
@@ -111,12 +116,15 @@ hosted Tokio loop never woke the build again, and in workerd the request hung.
   hands the glue an instance whose function exports are guarded, and gives the
   function table an own `get()` that returns guarded functions (a Proxy would
   not pass for a `WebAssembly.Table`). Every call from the glue, emnapi, the
-  hosted loop's callbacks and `malloc`/`free` goes through these.
+  hosted loop's callbacks and `malloc`/`free` goes through these. The module
+  must export `memory` and `__indirect_function_table` under these names
+  (`crates/rolldown_binding/build.rs` links at `-O1`, which keeps them), or
+  `createInstance()` fails.
 - **Guard.** A depth counter. An exception out of a guarded call latches the
   trap and calls the listeners. A nested guarded call rethrows it; the
   outermost one returns `undefined` to its caller (an emnapi turn, an
   immediate, a plugin), so nothing reaches the host as an uncaught exception.
-  After the latch no guarded call enters wasm. A trap during the loader's
+  After the latch, or after `close()`, no guarded call enters wasm. A trap during the loader's
   registration makes `createInstance()` throw.
 - **Out of memory.** `printErr` keeps the tail of stderr, where Rust prints
   "memory allocation of N bytes failed" and an arena that cannot grow panics
@@ -127,8 +135,7 @@ hosted Tokio loop never woke the build again, and in workerd the request hung.
   maximum.
 - **Instance.** The listener sets `broken` to an error naming the memory in use
   and the cap, with the trap as `cause`, and rejects every running operation
-  with it. Every later call rejects with the same error. `dispose()` of a broken
-  instance does not wait for operations.
+  with it. Every later call rejects with the same error.
 
 ## Memory across builds
 
@@ -147,7 +154,8 @@ ends, which keeps the same builds at 70 MiB.
 `packages/workerd-tests/suite.mjs` runs `packages/workerd/dist` in workerd
 (Miniflare): output equal to native Rolldown with and without `nodejs_compat`,
 an instance made at module scope and in a request, a result read after its
-instance is disposed, overlapping builds, `transform()` and `minify()`, and a
+instance is disposed, overlapping builds, `transform()` and `minify()`,
+`dispose()` during a build whose hook never settles, and a
 10 MiB cap that breaks the instance, after which a new instance builds again. The `Emscripten` CI job
 (`.github/workflows/reusable-emscripten.yml`) builds the package and runs this
 suite; it builds the CLI of napi-rs/napi-rs#3781 at the revision `Cargo.toml`

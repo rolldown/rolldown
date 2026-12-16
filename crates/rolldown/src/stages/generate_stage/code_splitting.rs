@@ -23,7 +23,8 @@ use rolldown_common::{
   ImportRecordMeta, IndexModules, Module, ModuleId, ModuleIdx, ModuleNamespaceIncludedReason,
   ModuleTag, ModuleTagBitSet, ModuleTagRegistry, ModuleType, NormalModule, OutputExports,
   OutputFormat, PostChunkOptimizationOperation, PreserveEntrySignatures, ResolvedImportRecord,
-  RetainedExportSymbols, SymbolRef, SymbolRefDb, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
+  RetainedExportSymbols, SymbolRef, SymbolRefDb, UsedSymbolRefs, UsedSymbolRefsBuilder,
+  UsedSymbolRefsView, WrapKind,
 };
 use rolldown_error::BuildResult;
 use rolldown_std_utils::PathBufExt as _;
@@ -1472,6 +1473,7 @@ impl GenerateStage<'_> {
       index_splitting_info,
       init_dependencies.as_ref(),
       pre_chunk_order_state,
+      used_symbol_refs_builder.view(),
     );
 
     let mut module_is_assigned: IndexBitSet<ModuleIdx> =
@@ -1922,6 +1924,7 @@ impl GenerateStage<'_> {
     index_splitting_info: &mut IndexSplittingInfo,
     init_dependencies: Option<&IndexVec<ModuleIdx, Vec<ModuleIdx>>>,
     pre_chunk_order_state: &super::order_wrap_state::OrderWrapState,
+    used_symbol_refs: UsedSymbolRefsView<'_>,
   ) {
     let uses_initial_tag = self
       .options
@@ -1962,6 +1965,65 @@ impl GenerateStage<'_> {
         pre_chunk_order_state,
         &mut queue,
       );
+    }
+
+    let is_initial =
+      |idx: ModuleIdx| index_splitting_info[idx].tags_bit_set.has_bit(ModuleTag::INITIAL_BIT);
+    let mut initial_dynamic_entries = Vec::new();
+    for &idx in entries.keys() {
+      let Some(module) = self.link_output.module_table[idx].as_normal() else { continue };
+      let meta = &self.link_output.metas[idx];
+      if is_initial(idx) || !meta.is_included {
+        continue;
+      }
+
+      // A static binding can resolve past the barrel even though import() still needs its
+      // namespace. Group the barrel with startup code only when it needs no lazy dependencies.
+      let mut is_kept = self.kept_importee(idx);
+      let is_ready = |dep: ModuleIdx| {
+        dep == idx
+          || is_initial(dep)
+          || (self.link_output.module_table[dep].is_normal()
+            && !self.link_output.metas[dep].is_included)
+      };
+      if !meta.load_dependencies.iter().copied().filter(|&dep| is_kept(dep)).all(is_ready)
+        || init_dependencies.is_some_and(|deps| !deps[idx].iter().copied().all(is_ready))
+      {
+        continue;
+      }
+
+      if module.importers_idx.iter().copied().filter(|&importer| is_initial(importer)).any(
+        |importer_idx| {
+          let Some(importer) = self.link_output.module_table[importer_idx].as_normal() else {
+            return false;
+          };
+          let ctx = WrappedEsmInitTargetContext {
+            importer,
+            importer_meta: &self.link_output.metas[importer_idx],
+            modules: &self.link_output.module_table.modules,
+            metas: &self.link_output.metas,
+            stmt_infos: &self.link_output.stmt_infos,
+            symbol_db: &self.link_output.symbol_db,
+            constant_value_map: &self.link_output.global_constant_symbol_map,
+            inline_const_mode: self.options.optimization.inline_const.map(|config| config.mode),
+            order_wrap_state: pre_chunk_order_state,
+            strict_execution_order: self.options.is_strict_execution_order_enabled(),
+          };
+          importer.import_records.iter_enumerated().any(|(rec_idx, record)| {
+            record.resolved_module == Some(idx)
+              && record.kind == ImportKind::Import
+              && !record.is_defer_phase()
+              && import_record_has_live_binding_consumer(&ctx, rec_idx, |symbol_ref| {
+                used_symbol_refs.contains(&symbol_ref)
+              })
+          })
+        },
+      ) {
+        initial_dynamic_entries.push(idx);
+      }
+    }
+    for idx in initial_dynamic_entries {
+      index_splitting_info[idx].tags_bit_set.set_bit(ModuleTag::INITIAL_BIT);
     }
   }
 

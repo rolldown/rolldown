@@ -1,0 +1,14 @@
+{
+  "config": {
+    "input": [{ "name": "main", "import": "./src/main.js" }],
+    "chunkFilenames": "[name].js",
+    "codeSplitting": {
+      "groups": [
+        { "name": "vendor", "test": "node_modules", "tags": ["$initial"] },
+        { "name": "app", "test": "src/" }
+      ]
+    }
+  },
+  "extendedTests": false,
+  "snapshot": false
+}

@@ -825,7 +825,9 @@ export interface OutputOptions {
 /**
  * Built-in module tag names computed by rolldown.
  *
- * - `'$initial'` — the module is loaded when a user-defined entry starts, before the entry's own code runs. A module that only `import()` brings in is not `$initial`. Tags are assigned when chunks are planned, so a module stays `$initial` even if a later step, such as inlining a constant, removes the entry's import of it and only an `import()` loads it.
+ * - `'$initial'` matches modules loaded at startup by a user-defined entry. It also matches a dynamically imported
+ *   re-export module when startup code uses a binding through it and its retained dependencies already load at startup.
+ *   Rolldown assigns the tag during chunk planning, before optimizations such as constant inlining can remove an import.
  *
  * @category Code Splitting
  */
@@ -1036,7 +1038,7 @@ export type CodeSplittingGroup = {
    * are captured by this group. Combines with `test` and other filters —
    * a module must match all criteria.
    *
-   * Built-in tags: `'$initial'` (the module is loaded when a user-defined entry starts).
+   * See {@linkcode BuiltinModuleTag} for how Rolldown assigns `'$initial'`.
    *
    * @see {@link https://rolldown.rs/in-depth/manual-code-splitting | Manual Code Splitting}
    *

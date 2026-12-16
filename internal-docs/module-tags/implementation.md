@@ -22,8 +22,8 @@ All three are solved by tagging modules with metadata about their loading contex
 
 Built-in tags use a `$` prefix to distinguish them from user-defined tags. Names starting with `$` are reserved — user-defined tags must not use the `$` prefix.
 
-- **`$initial`** — the module is loaded when at least one user-defined entry starts, before the entry's own code runs. These modules are render-blocking: the browser must fetch and execute them all before the entry can run. Being in an entry's static import graph is not enough: an icon that a `"sideEffects": false` barrel re-exports only for a lazy route is not `$initial`. A module that is both statically and dynamically imported still gets `$initial`, since it's already a dependency of an initial entry regardless of the dynamic `import()`. Tags are assigned when chunks are planned, so a module stays `$initial` even if a later step, such as inlining a constant, removes the entry's import of it and only an `import()` loads it.
-- **`$lazy`** — the module is loaded only through `import()`, not when an entry starts. `$initial` and `$lazy` are mutually exclusive.
+- **`$initial`** records modules that a user-defined entry loads at startup. The code splitter also tags a dynamically imported barrel when a startup import uses one of its bindings and its retained dependencies already load at startup. Tags are assigned when chunks are planned. A later optimization such as constant inlining can remove a startup import without changing the tag.
+- **`$lazy`** describes a module loaded only through `import()`. `$initial` and `$lazy` are mutually exclusive.
 
 ### Using tags in manual code splitting
 
@@ -52,7 +52,7 @@ Tag names are mapped to bit indices at build time via a registry (`$initial` →
 
 ### Incremental build
 
-Built-in tags like `$initial` are computed from the module graph structure (which modules each entry loads when it starts). When a file changes during incremental/watch rebuilds, the module graph may change — an `import` statement added or removed can shift a module between `$initial` and `$lazy`. Tags must be recomputed from scratch on each rebuild during the code splitting stage. This is acceptable because tag computation piggybacks on the existing entry reachability BFS (no separate pass), and the bitset operations are negligible compared to the rest of code splitting.
+When a group requests `$initial`, code splitting walks the retained bindings and side effects from user-defined entries on each build. The walk skips side-effect-free edges the linker keeps solely for chunk placement. After the walk, a dynamic entry can also get the tag if a startup module uses a binding through it and its retained dependencies are already accounted for. This keeps the barrel available to a startup group while dependencies used only by a lazy route stay out of that group. The tag pass updates only tag bits. Chunk placement uses its own entry reachability and share counts.
 
 ### Implementation priority
 

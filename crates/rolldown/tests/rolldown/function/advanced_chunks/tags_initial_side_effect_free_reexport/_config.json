@@ -1,13 +1,16 @@
 {
   "config": {
+    "chunkFilenames": "[name].js",
     "codeSplitting": {
       "groups": [
         {
           "name": "initial",
           "test": "node_modules",
           "tags": ["$initial"],
+          "priority": 1,
           "includeDependenciesRecursively": false
-        }
+        },
+        { "name": "app", "test": "shared\\.js|main\\.js" }
       ]
     }
   },

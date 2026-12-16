@@ -15,7 +15,7 @@ const err = (fn) => {
     fn();
     return 'none';
   } catch (e) {
-    return e.constructor === globalThis.TypeError ? 'TypeError' : e.message || e.name;
+    return e.constructor === globalThis.TypeError ? 'TypeError' : `other:${e.message || e.name}`;
   }
 };
 const coerceKey = (trace, failAt, tag) => {
@@ -71,7 +71,8 @@ export const results = {
   dynamicPlain: [
     setNs(dynamicKey, () => (dyn.push('rhs'), 7)),
     setNs(Symbol.toStringTag, () => 'x'),
-    ...[dynamicKey, '_', '__proto__', Symbol.toStringTag].map(destructNs),
+    err(() => ([ns[(dyn.push('arr-key'), dynamicKey)]] = [4])),
+    ...['_', '__proto__', Symbol.toStringTag].map(destructNs),
     objDestructNs({ toString: () => (dyn.push('to-key'), 'value') }, { value: 4 }),
     forOfNs(() => (dyn.push('empty-key'), dynamicKey), []),
     forOfNs(() => (dyn.push('key'), dynamicKey), [5]),
@@ -159,6 +160,7 @@ export const results = {
     return { esm, proto };
   })(),
   // Absent-key deletion evaluates `y` and returns `true`; existing exports throw.
+  yBeforeDelete: log.includes('y'),
   deleteMissing: delete nsDelete.missing,
   afterDeleteMissing: [...log],
   negatedDeleteMissing: !delete nsDelete.missing,

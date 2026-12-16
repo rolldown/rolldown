@@ -73,7 +73,7 @@ const err = (fn) => {
 		fn();
 		return "none";
 	} catch (e) {
-		return e.constructor === globalThis.TypeError ? "TypeError" : e.message || e.name;
+		return e.constructor === globalThis.TypeError ? "TypeError" : `other:${e.message || e.name}`;
 	}
 };
 const coerceKey = (trace, failAt, tag) => {
@@ -124,8 +124,8 @@ const results = {
 	dynamicPlain: [
 		setNs(dynamicKey, () => (dyn.push("rhs"), 7)),
 		setNs(Symbol.toStringTag, () => "x"),
+		err(() => [x_deferred[dyn.push("arr-key"), dynamicKey]] = [4]),
 		...[
-			dynamicKey,
 			"_",
 			"__proto__",
 			Symbol.toStringTag
@@ -206,6 +206,7 @@ const results = {
 			proto
 		};
 	})(),
+	yBeforeDelete: log.includes("y"),
 	deleteMissing: delete y_deferred.missing,
 	afterDeleteMissing: [...log],
 	negatedDeleteMissing: !delete y_deferred.missing,
@@ -353,7 +354,7 @@ const err = (fn) => {
 		fn();
 		return "none";
 	} catch (e) {
-		return e.constructor === globalThis.TypeError ? "TypeError" : e.message || e.name;
+		return e.constructor === globalThis.TypeError ? "TypeError" : `other:${e.message || e.name}`;
 	}
 };
 const coerceKey = (trace, failAt, tag) => {
@@ -471,8 +472,13 @@ const results = {
 	dynamicPlain: [
 		setNs(dynamicKey, () => (dyn.push("rhs"), 7)),
 		setNs(Symbol.toStringTag, () => "x"),
+		err(() => [new Proxy({}, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[dyn.push("arr-key"), dynamicKey]] = [4]),
 		...[
-			dynamicKey,
 			"_",
 			"__proto__",
 			Symbol.toStringTag
@@ -618,6 +624,7 @@ const results = {
 			proto
 		};
 	})(),
+	yBeforeDelete: log.includes("y"),
 	deleteMissing: delete y_deferred.missing || (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})(),

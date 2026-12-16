@@ -37,9 +37,16 @@ var require_setup = /* @__PURE__ */ __commonJSMin((() => {
 	config.debug = true;
 	const forwarded = require_barrel();
 	forwarded.apiUrl = "https://forwarded.example.com";
-	const getArrowTarget = () => require_arrow_target();
+	const getArrowTarget = () => globalThis.preload !== false && require_arrow_target();
 	getArrowTarget().apiUrl = "https://arrow.example.com";
 	require_flags();
+	globalThis.preload !== false && require_flags();
+	globalThis.preload === false ? globalThis.noop?.() : require_flags();
+	const discardedVoid = () => void require_flags();
+	const discardedComma = () => (require_flags(), 1);
+	discardedVoid();
+	discardedComma();
+	for (require_flags(); false;);
 }));
 // unchanged.cjs
 var require_unchanged = /* @__PURE__ */ __commonJSMin(((exports) => {

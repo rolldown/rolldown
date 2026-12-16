@@ -945,11 +945,24 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       let mut meta = ImportRecordMeta::empty();
       // traverse nearest ExpressionStatement and check if there are potential used
       // skip one for CallExpression it self
-      for ancestor in self.visit_path.iter().rev().skip(1) {
+      for (idx, ancestor) in self.visit_path.iter().enumerate().rev().skip(1) {
         match ancestor {
           AstKind::ParenthesizedExpression(_) => {}
           AstKind::ExpressionStatement(_) => {
-            meta.insert(ImportRecordMeta::IsRequireUnused);
+            // `() => require('mod')` returns the value, even though oxc wraps the
+            // expression body in an `ExpressionStatement`.
+            let is_arrow_expression_body = is_require_used
+              && matches!(
+                idx.checked_sub(1).and_then(|i| self.visit_path.get(i)),
+                Some(AstKind::FunctionBody(_))
+              )
+              && matches!(
+                idx.checked_sub(2).and_then(|i| self.visit_path.get(i)),
+                Some(AstKind::ArrowFunctionExpression(arrow)) if arrow.is_expression()
+              );
+            if !is_arrow_expression_body {
+              meta.insert(ImportRecordMeta::IsRequireUnused);
+            }
             break;
           }
           AstKind::SequenceExpression(seq_expr) => {

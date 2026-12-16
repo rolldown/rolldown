@@ -1656,6 +1656,8 @@ impl LinkStage<'_> {
           }
           for record in &module.import_records {
             if record.kind != ImportKind::Import
+              && !(record.kind == ImportKind::Require
+                && record.meta.contains(ImportRecordMeta::IsRequireUnused))
               && let Some(target) = record.resolved_module
             {
               self.expose_cjs_reexport_chain(&mut exposed, target);

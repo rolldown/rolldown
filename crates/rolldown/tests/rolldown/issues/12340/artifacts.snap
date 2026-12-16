@@ -21,6 +21,15 @@ var require_forwarded = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_barrel = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_forwarded();
 }));
+// arrow_target.cjs
+var require_arrow_target = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.apiUrl = "http://localhost:5000";
+}));
+// flags.cjs
+var require_flags = /* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.__flagsInitCount = (globalThis.__flagsInitCount || 0) + 1;
+	exports.debug = false;
+}));
 // setup.cjs
 var require_setup = /* @__PURE__ */ __commonJSMin((() => {
 	const config = require_config();
@@ -28,6 +37,9 @@ var require_setup = /* @__PURE__ */ __commonJSMin((() => {
 	config.debug = true;
 	const forwarded = require_barrel();
 	forwarded.apiUrl = "https://forwarded.example.com";
+	const getArrowTarget = () => require_arrow_target();
+	getArrowTarget().apiUrl = "https://arrow.example.com";
+	require_flags();
 }));
 // unchanged.cjs
 var require_unchanged = /* @__PURE__ */ __commonJSMin(((exports) => {
@@ -41,6 +53,8 @@ require_setup();
 var import_config = /* @__PURE__ */ __toESM(require_config(), 1);
 var import_forwarded = /* @__PURE__ */ __toESM(require_forwarded(), 1);
 var import_barrel = /* @__PURE__ */ __toESM(require_barrel(), 1);
+var import_arrow_target = /* @__PURE__ */ __toESM(require_arrow_target(), 1);
+require_flags();
 require_unchanged();
 require_pure_barrel();
 assert.equal(import_config.apiUrl, "https://api.example.com");
@@ -51,6 +65,9 @@ assert.equal(import_config.apiUrl, "https://api.example.com");
 assert.equal(import_config.default.apiUrl, "https://api.example.com");
 assert.equal(import_forwarded.apiUrl, "https://forwarded.example.com");
 assert.equal(import_barrel.apiUrl, "https://forwarded.example.com");
+assert.equal(import_arrow_target.apiUrl, "https://arrow.example.com");
+assert.equal(globalThis.__flagsInitCount, 1);
+assert.equal("off", "off");
 assert.equal("http://static.example.com", "http://static.example.com");
 assert.equal("http://static.example.com", "http://static.example.com");
 

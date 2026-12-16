@@ -22,7 +22,7 @@ All three are solved by tagging modules with metadata about their loading contex
 
 Built-in tags use a `$` prefix to distinguish them from user-defined tags. Names starting with `$` are reserved — user-defined tags must not use the `$` prefix.
 
-- **`$initial`** — the module is statically imported by at least one user-defined entry point, or is part of its static dependency chain. A module that is both statically and dynamically imported still gets `$initial` when tree shaking resolves the static binding through a re-export.
+- **`$initial`** — the module loads at startup for at least one user-defined entry point. When tree shaking resolves a static binding through a re-export, the module that defines the binding can get `$initial` even if the barrel also has a dynamic import.
 - **`$lazy`** — the module is reachable only via `import()` and is NOT in any entry's static import chain. `$initial` and `$lazy` are mutually exclusive.
 
 ### Using tags in manual code splitting
@@ -52,7 +52,7 @@ Tag names are mapped to bit indices at build time via a registry (`$initial` →
 
 ### Incremental build
 
-The code splitting stage recomputes tags on each build. Entry reachability marks modules that the linked entry loads, including the owners of bindings used through tree-shaken re-exports. When a group requests `$initial`, the splitter also follows original eager ESM import records to modules that survive tree shaking. This keeps re-exports from a removed barrel from marking modules used only by lazy chunks. The walk only updates tag bits. Chunk placement uses its own entry reachability bits and share counts.
+When a group requests `$initial`, the code splitting stage walks the linked dependencies from user-defined entries on each build. The walk follows retained bindings and side effects, including the owners of bindings that tree shaking resolves through a barrel. It skips side-effect-free entry edges that the linker keeps solely for chunk placement. For example, a dynamic import can retain a barrel's whole namespace while a startup import uses only one of its bindings. The other binding owners stay untagged. The walk only updates tag bits. Chunk placement uses its own entry reachability bits and share counts.
 
 ### Implementation priority
 

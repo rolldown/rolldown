@@ -1419,22 +1419,17 @@ impl GenerateStage<'_> {
       .options
       .is_strict_execution_order_enabled()
       .then(|| self.pre_chunk_init_dependencies(used_symbol_refs_builder, pre_chunk_order_state));
-    for (entry_index, (&module_idx, entry_point)) in self
+    for (entry_index, &module_idx) in self
       .link_output
       .entries
       .iter()
-      .flat_map(|(idx, entries)| entries.iter().map(move |e| (idx, e)))
+      .flat_map(|(idx, entries)| entries.iter().map(move |_| idx))
       .enumerate()
     {
-      let is_user_defined_entry = matches!(
-        entry_point.kind,
-        EntryPointKind::UserDefined | EntryPointKind::EmittedUserDefined
-      );
       self.determine_reachable_modules_for_entry(
         module_idx,
         entry_index.try_into().expect("Too many entries, u32 overflowed."),
         index_splitting_info,
-        is_user_defined_entry,
         init_dependencies.as_ref(),
         pre_chunk_order_state,
       );
@@ -1443,7 +1438,11 @@ impl GenerateStage<'_> {
       index_splitting_info,
       pre_chunk_order_state,
     );
-    self.propagate_initial_tags_through_static_imports(index_splitting_info);
+    self.tag_initial_modules(
+      index_splitting_info,
+      init_dependencies.as_ref(),
+      pre_chunk_order_state,
+    );
 
     let mut module_is_assigned: IndexBitSet<ModuleIdx> =
       IndexBitSet::new(self.link_output.module_table.modules.len());
@@ -1777,7 +1776,6 @@ impl GenerateStage<'_> {
     entry_module_idx: ModuleIdx,
     entry_index: u32,
     index_splitting_info: &mut IndexSplittingInfo,
-    is_user_defined_entry: bool,
     init_dependencies: Option<&IndexVec<ModuleIdx, Vec<ModuleIdx>>>,
     pre_chunk_order_state: &super::order_wrap_state::OrderWrapState,
   ) {
@@ -1787,30 +1785,38 @@ impl GenerateStage<'_> {
     );
     let mut q = VecDeque::from([entry_module_idx]);
     while let Some(module_idx) = q.pop_front() {
-      if !self.link_output.module_table[module_idx].is_normal() {
-        continue;
-      }
-
+      let Some(module) = self.link_output.module_table[module_idx].as_normal() else { continue };
       let meta = &self.link_output.metas[module_idx];
-
-      if !self.link_output.metas[module_idx].is_included {
+      let info = &mut index_splitting_info[module_idx];
+      if !meta.is_included || info.bits.has_bit(entry_index) {
         continue;
       }
 
-      if index_splitting_info[module_idx].bits.has_bit(entry_index) {
-        continue;
-      }
+      info.bits.set_bit(entry_index);
+      info.share_count += 1;
+      self.enqueue_reachable_dependencies(
+        module,
+        module_idx == entry_module_idx,
+        meta.load_dependencies.iter().copied(),
+        init_dependencies,
+        pre_chunk_order_state,
+        &mut q,
+      );
+    }
+  }
 
-      index_splitting_info[module_idx].bits.set_bit(entry_index);
-      index_splitting_info[module_idx].share_count += 1;
-      // Tag as initial if reachable from a user-defined entry via static imports.
-      // See internal-docs/module-tags/implementation.md
-      if is_user_defined_entry {
-        index_splitting_info[module_idx].tags_bit_set.set_bit(ModuleTag::INITIAL_BIT);
-      }
-      let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
-        continue;
-      };
+  fn enqueue_reachable_dependencies(
+    &self,
+    module: &NormalModule,
+    is_entry: bool,
+    load_dependencies: impl Iterator<Item = ModuleIdx>,
+    init_dependencies: Option<&IndexVec<ModuleIdx, Vec<ModuleIdx>>>,
+    pre_chunk_order_state: &super::order_wrap_state::OrderWrapState,
+    queue: &mut VecDeque<ModuleIdx>,
+  ) {
+    let module_idx = module.idx;
+    if pre_chunk_order_state.is_consumer_local_reexport_route(module_idx) && !is_entry {
+      let meta = &self.link_output.metas[module_idx];
       let ctx = WrappedEsmInitTargetContext {
         importer: module,
         importer_meta: meta,
@@ -1823,9 +1829,6 @@ impl GenerateStage<'_> {
         order_wrap_state: pre_chunk_order_state,
         strict_execution_order: self.options.is_strict_execution_order_enabled(),
       };
-      let is_consumer_local_barrel =
-        pre_chunk_order_state.is_consumer_local_reexport_route(module_idx);
-
       // A carrierized direct re-export barrel has no shared executable body after order lowering.
       // Its module-wide `load_dependencies` is the union of every re-export used by any entry, so
       // traversing it here would couple all routes before the per-record carrier even exists. A
@@ -1833,64 +1836,62 @@ impl GenerateStage<'_> {
       // ordinary full traversal. Otherwise preserve only consumer-local waypoint chains and
       // effectful carriers unconditionally. Selected leaves come from the consuming modules'
       // precomputed initialization dependencies.
-      if is_consumer_local_barrel && module_idx != entry_module_idx {
-        if module_namespace_is_referenced(module, meta, pre_chunk_order_state, |idx| {
-          self.link_output.metas[idx].is_included
-        }) {
-          // Namespace getters still reference nested namespace objects after forwarding
-          // statements disappear. Preserve those owners separately from leaf init demands.
-          for name in meta.sorted_and_non_ambiguous_resolved_exports.keys() {
-            let symbol_ref = self
-              .link_output
-              .symbol_db
-              .canonical_ref_resolving_namespace(meta.resolved_exports[name].symbol_ref);
-            if self.link_output.module_table[symbol_ref.owner]
-              .as_normal()
-              .is_some_and(|owner| owner.namespace_object_ref == symbol_ref)
-            {
-              q.push_back(symbol_ref.owner);
-            }
-          }
-        }
-        for rec in &module.import_records {
-          // A materialized namespace belongs to the consumers of that object. Adding it as an
-          // unconditional waypoint would import all its getter targets into unrelated consumers.
-          if rec.kind == ImportKind::Import
-            && let Some(importee_idx) = rec.resolved_module
-            && pre_chunk_order_state.is_consumer_local_reexport_route(importee_idx)
-            && !self.link_output.metas[importee_idx]
-              .module_namespace_included_reason
-              .contains(ModuleNamespaceIncludedReason::Unknown)
+      if module_namespace_is_referenced(module, meta, pre_chunk_order_state, |idx| {
+        self.link_output.metas[idx].is_included
+      }) {
+        // Namespace getters still reference nested namespace objects after forwarding
+        // statements disappear. Preserve those owners separately from leaf init demands.
+        for name in meta.sorted_and_non_ambiguous_resolved_exports.keys() {
+          let symbol_ref = self
+            .link_output
+            .symbol_db
+            .canonical_ref_resolving_namespace(meta.resolved_exports[name].symbol_ref);
+          if self.link_output.module_table[symbol_ref.owner]
+            .as_normal()
+            .is_some_and(|owner| owner.namespace_object_ref == symbol_ref)
           {
-            q.push_back(importee_idx);
+            queue.push_back(symbol_ref.owner);
           }
         }
-        for target in
-          collect_eager_order_cjs_carriers_for_consumer_local_route(&ctx, module_idx, |_| true)
+      }
+      for rec in &module.import_records {
+        // A materialized namespace belongs to the consumers of that object. Adding it as an
+        // unconditional waypoint would import all its getter targets into unrelated consumers.
+        if rec.kind == ImportKind::Import
+          && let Some(importee_idx) = rec.resolved_module
+          && pre_chunk_order_state.is_consumer_local_reexport_route(importee_idx)
+          && !self.link_output.metas[importee_idx]
+            .module_namespace_included_reason
+            .contains(ModuleNamespaceIncludedReason::Unknown)
         {
-          let WrappedEsmInitTarget::CjsCarrier(key) = target else {
-            unreachable!("eager consumer-local target should be an order CJS carrier");
-          };
-          let carrier = pre_chunk_order_state
-            .order_cjs_carrier(key)
-            .expect("pre-chunk order CJS carrier should exist");
-          q.push_back(carrier.importee);
+          queue.push_back(importee_idx);
         }
-        continue;
       }
-      meta.load_dependencies.iter().copied().for_each(|dep_idx| {
-        q.push_back(dep_idx);
-      });
-      if let Some(dependencies) = init_dependencies {
-        q.extend(dependencies[module_idx].iter().copied());
+      for target in
+        collect_eager_order_cjs_carriers_for_consumer_local_route(&ctx, module_idx, |_| true)
+      {
+        let WrappedEsmInitTarget::CjsCarrier(key) = target else {
+          unreachable!("eager consumer-local target should be an order CJS carrier");
+        };
+        let carrier = pre_chunk_order_state
+          .order_cjs_carrier(key)
+          .expect("pre-chunk order CJS carrier should exist");
+        queue.push_back(carrier.importee);
       }
+      return;
+    }
+    queue.extend(load_dependencies);
+    if let Some(dependencies) = init_dependencies {
+      queue.extend(dependencies[module_idx].iter().copied());
     }
   }
 
   // See internal-docs/module-tags/implementation.md.
-  fn propagate_initial_tags_through_static_imports(
+  fn tag_initial_modules(
     &self,
     index_splitting_info: &mut IndexSplittingInfo,
+    init_dependencies: Option<&IndexVec<ModuleIdx, Vec<ModuleIdx>>>,
+    pre_chunk_order_state: &super::order_wrap_state::OrderWrapState,
   ) {
     let uses_initial_tag = self
       .options
@@ -1906,28 +1907,31 @@ impl GenerateStage<'_> {
       return;
     }
 
-    let modules = &self.link_output.module_table;
-    let mut pending = index_splitting_info
-      .iter_enumerated()
-      .filter_map(|(idx, info)| info.tags_bit_set.has_bit(ModuleTag::INITIAL_BIT).then_some(idx))
-      .collect::<Vec<_>>();
-    while let Some(idx) = pending.pop() {
-      let Some(module) = modules[idx].as_normal() else { continue };
-      for record in &module.import_records {
-        if record.kind == ImportKind::Import
-          && !record.is_defer_phase()
-          && !record.is_source_phase()
-          && let Some(importee_idx) = record.resolved_module
-          && self.link_output.metas[importee_idx].is_included
-          && modules[importee_idx].is_normal()
-        {
-          let tags = &mut index_splitting_info[importee_idx].tags_bit_set;
-          if !tags.has_bit(ModuleTag::INITIAL_BIT) {
-            tags.set_bit(ModuleTag::INITIAL_BIT);
-            pending.push(importee_idx);
-          }
-        }
+    let entries = &self.link_output.entries;
+    let is_user_defined_entry = |idx| {
+      entries
+        .get(&idx)
+        .is_some_and(|entries| entries.iter().any(|entry| entry.kind.is_user_defined()))
+    };
+    let mut queue =
+      entries.keys().copied().filter(|&idx| is_user_defined_entry(idx)).collect::<VecDeque<_>>();
+    while let Some(idx) = queue.pop_front() {
+      let Some(module) = self.link_output.module_table[idx].as_normal() else { continue };
+      let meta = &self.link_output.metas[idx];
+      let tags = &mut index_splitting_info[idx].tags_bit_set;
+      if !meta.is_included || tags.has_bit(ModuleTag::INITIAL_BIT) {
+        continue;
       }
+      tags.set_bit(ModuleTag::INITIAL_BIT);
+      let mut is_kept = self.kept_importee(idx);
+      self.enqueue_reachable_dependencies(
+        module,
+        is_user_defined_entry(idx),
+        meta.load_dependencies.iter().copied().filter(|&dep| is_kept(dep)),
+        init_dependencies,
+        pre_chunk_order_state,
+        &mut queue,
+      );
     }
   }
 
@@ -1947,20 +1951,14 @@ impl GenerateStage<'_> {
         continue;
       }
       let mut bits = index_splitting_info[module.idx].bits.clone();
-      let mut is_initial = false;
       for &importer_idx in &module.importers_idx {
         if pre_chunk_order_state.is_consumer_local_reexport_route(importer_idx) {
-          let importer = &index_splitting_info[importer_idx];
-          bits.union(&importer.bits);
-          is_initial |= importer.tags_bit_set.has_bit(ModuleTag::INITIAL_BIT);
+          bits.union(&index_splitting_info[importer_idx].bits);
         }
       }
       let info = &mut index_splitting_info[module.idx];
       info.share_count = bits.bit_count();
       info.bits = bits;
-      if is_initial {
-        info.tags_bit_set.set_bit(ModuleTag::INITIAL_BIT);
-      }
     }
   }
 }

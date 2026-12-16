@@ -1,0 +1,11 @@
+{
+  "config": {
+    "codeSplitting": {
+      "groups": [
+        { "name": "initial", "tags": ["$initial"], "includeDependenciesRecursively": false }
+      ]
+    }
+  },
+  "extendedTests": false,
+  "snapshot": false
+}

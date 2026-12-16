@@ -2025,6 +2025,10 @@ impl GenerateStage<'_> {
       });
       list.clone()
     };
+    // `earlier` below is the host bits minus the importer bits. The already-loaded analysis keeps
+    // the bit of a dynamic entry off the modules that are always loaded before it starts, so each
+    // importer that only such entries load gets the same `earlier`: the host bits.
+    let mut loaded_after = FxHashMap::default();
     import_edges.iter_enumerated().all(|(importer, importees)| {
       let imports_host = importees.contains(&host);
       if importer == host
@@ -2051,7 +2055,11 @@ impl GenerateStage<'_> {
         let bits = &chunk_graph.chunk_table[importer].bits;
         let mut earlier = chunk_graph.chunk_table[host].bits.clone();
         earlier.subtract(bits);
-        bits.is_subset(&self.entries_loaded_after(chunk_graph, &earlier))
+        bits.is_subset(
+          loaded_after
+            .entry(earlier)
+            .or_insert_with_key(|earlier| self.entries_loaded_after(chunk_graph, earlier)),
+        )
       }
     })
   }

@@ -79,9 +79,10 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
    starts the call, and holds the instance until its result settles, so it
    covers `closeBundle` and a failed build.
 3. **Dispose gate.** `dispose()` rejects while an operation runs on a healthy
-   instance. Otherwise it marks disposal as started and runs the loader's
-   `dispose()`; if that rejects, the handle stays undisposed and a later call
-   retries. A broken instance is dropped even then.
+   instance. Otherwise it marks disposal as started, runs the loader's
+   `dispose()` and then drops the loader and the memory. The loader destroys
+   the emnapi context even when draining fails, so a failed disposal still
+   disposes the instance and only rejects with the error.
 4. **No use after disposal starts, and no wasm call after a trap.**
 5. **No tsconfig lookup by default.** `build()` passes `tsconfig: false` unless the
    caller sets it. There is no file system to find one in, and each failed
@@ -127,8 +128,7 @@ hosted Tokio loop never woke the build again, and in workerd the request hung.
 - **Instance.** The listener sets `broken` to an error naming the memory in use
   and the cap, with the trap as `cause`, and rejects every running operation
   with it. Every later call rejects with the same error. `dispose()` of a broken
-  instance does not wait for operations, and drops the loader even if its
-  `dispose()` rejects.
+  instance does not wait for operations.
 
 ## Memory across builds
 

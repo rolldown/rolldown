@@ -46,9 +46,8 @@ export interface WorkerdRolldownInstance {
   readonly broken: boolean;
   /**
    * Destroy this instance's N-API environment. Rejects while a build uses the
-   * instance, unless the instance is broken. If cleanup rejects, a healthy
-   * instance stays undisposed and a later call retries it; a broken instance
-   * is disposed anyway.
+   * instance, unless the instance is broken. If cleanup fails, the instance is
+   * still disposed and the promise rejects with the error.
    */
   dispose(): Promise<void>;
 }
@@ -66,7 +65,7 @@ interface InstanceState {
   /** Rejects the result of each `build()`, `transform()` or `minify()` call using the instance. */
   operations: Set<(error: Error) => void>;
   broken: Error | undefined;
-  disposalStarted: boolean;
+  /** Set when disposal starts; no operation can start after that. */
   disposing: Promise<void> | undefined;
 }
 
@@ -87,7 +86,7 @@ function stateOf(instance: WorkerdRolldownInstance | undefined): InstanceState {
 function usableLoader(state: InstanceState): EmscriptenInstance {
   if (state.loader === undefined) throw new Error(DISPOSED);
   if (state.broken !== undefined) throw state.broken;
-  if (state.disposalStarted) throw new Error(DISPOSING);
+  if (state.disposing !== undefined) throw new Error(DISPOSING);
   return state.loader;
 }
 
@@ -180,7 +179,6 @@ export async function createInstance(
     memory: guard.memory,
     operations: new Set(),
     broken: undefined,
-    disposalStarted: false,
     disposing: undefined,
   };
   const instance: WorkerdRolldownInstance = Object.freeze({
@@ -204,28 +202,19 @@ export async function createInstance(
           ),
         );
       }
-      // Set before the loader tears the environment down, so no new build can
-      // enter a half-destroyed instance.
-      state.disposalStarted = true;
       // A broken instance's operations have already failed; release what they hold.
       for (const fail of state.operations) endOperation(state, fail);
-      const drop = () => {
-        state.loader = undefined;
-        state.memory = undefined;
-      };
-      const disposing = state.loader.dispose().then(drop, (error: unknown) => {
-        // A broken instance has nothing left to retry: its wasm never runs
-        // again, so dropping it is all disposal can still do.
-        if (state.broken !== undefined) {
-          drop();
-          return;
-        }
-        // The loader keeps a failed disposal retryable; so does this handle.
-        state.disposing = undefined;
-        throw error;
-      });
-      state.disposing = disposing;
-      return disposing;
+      const loader = state.loader;
+      // Set before the loader tears the environment down, so no new build can
+      // enter a half-destroyed instance. The loader destroys the emnapi context
+      // even when draining fails, so the instance is gone either way.
+      state.disposing = Promise.resolve()
+        .then(() => loader.dispose())
+        .finally(() => {
+          state.loader = undefined;
+          state.memory = undefined;
+        });
+      return state.disposing;
     },
   });
   states.set(instance, state);

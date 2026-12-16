@@ -1,5 +1,6 @@
 import type { Plugin } from 'rolldown';
-import { rolldown } from 'rolldown';
+import { rolldown, RolldownMagicString } from 'rolldown';
+import { viteAliasPlugin } from 'rolldown/experimental';
 import { describe, expect, test } from 'vitest';
 
 const supportsRegExpModifiers = (() => {
@@ -127,6 +128,134 @@ describe('hook filter regex matches JS semantics for ASCII shorthands (#12240)',
         },
       });
       expect(output.map((chunk) => chunk.fileName)).toContain('dep-chunk.js');
+    } finally {
+      await bundle.close();
+    }
+  });
+
+  test('iu \\b/\\B hook filters and RolldownMagicString.replace stay linear-time and preserve ſ/K', async () => {
+    const pathological = /\b(?:(?:a*){2})+x/iu;
+    const longS = `${'a'.repeat(24)}\u017f`;
+    const kelvin = `${'a'.repeat(24)}\u212a`;
+    expect(await transformFilterCalled(pathological, longS)).toBe(false);
+    expect(await transformFilterCalled(pathological, kelvin)).toBe(false);
+
+    expect(new RolldownMagicString(longS).replace(pathological, '!').toString()).toBe(longS);
+    expect(new RolldownMagicString(kelvin).replace(pathological, '!').toString()).toBe(kelvin);
+    expect(new RolldownMagicString('\u017fa').replace(/\b\u017f/iu, '[$&]').toString()).toBe(
+      '[\u017f]a',
+    );
+    expect(new RolldownMagicString('a\u017f').replace(/\b\u017f/iu, '[$&]').toString()).toBe(
+      'a\u017f',
+    );
+    expect(
+      new RolldownMagicString(' \u017ftyle \u212aelvin ')
+        .replace(/\b(\w+)\b/giu, '<$1>')
+        .toString(),
+    ).toBe(' <\u017ftyle> <\u212aelvin> ');
+    expect(
+      new RolldownMagicString(' \u017ftyle \u212aelvin ').replace(/\b(\w+)\b/iu, '<$1>').toString(),
+    ).toBe(' <\u017ftyle> \u212aelvin ');
+    expect(new RolldownMagicString('a\u212a').replace(/\B\u212a/iu, '[$&]').toString()).toBe(
+      'a[\u212a]',
+    );
+    expect(new RolldownMagicString(' \u212a').replace(/\B\u212a/iu, '[$&]').toString()).toBe(
+      ' \u212a',
+    );
+
+    const pad = ' '.repeat(5000);
+    expect(
+      new RolldownMagicString(`const a = 1;${pad}// \u017ftyle`)
+        .replace(/\bconst\b/iu, 'let')
+        .toString(),
+    ).toBe(`let a = 1;${pad}// \u017ftyle`);
+    expect(
+      new RolldownMagicString(`\u017ftyle style ${pad}`).replace(/\bstyle\b/iu, '[$&]').toString(),
+    ).toBe(`[\u017ftyle] style ${pad}`);
+    expect(
+      new RolldownMagicString(`const ${pad}x`)
+        .replace(/\b(?:const.*x|const)\b/iu, 'HIT')
+        .toString(),
+    ).toBe('HIT');
+    if (supportsRegExpModifiers) {
+      const mixedConst = new RegExp(String.raw`\b(?-i:const)\b`, 'iu');
+      expect(
+        new RolldownMagicString(`const a = 1;${pad}// \u017ftyle`)
+          .replace(mixedConst, 'let')
+          .toString(),
+      ).toBe(`let a = 1;${pad}// \u017ftyle`);
+      expect(
+        new RolldownMagicString(`const\u017f ${pad}`).replace(mixedConst, 'let').toString(),
+      ).toBe(`const\u017f ${pad}`);
+      expect(
+        await transformFilterCalled(new RegExp(String.raw`\b[^\W_]+(?-i:x)?\b`, 'iu'), 'desk'),
+      ).toBe(true);
+      expect(
+        await transformFilterCalled(
+          new RegExp(String.raw`\b[^\W_]+(?-i:x)?\b`, 'iu'),
+          'de\u017f\u212ax',
+        ),
+      ).toBe(true);
+      expect(
+        await transformFilterCalled(new RegExp(String.raw`\b(?:(?:a*){2})+(?-i:x)\b`, 'iu'), longS),
+      ).toBe(false);
+      expect(
+        await transformFilterCalled(new RegExp(String.raw`\b[^\W_]+(?-i:s)?\b`, 'iu'), 'desk'),
+      ).toBe(true);
+      expect(await transformFilterCalled(new RegExp(String.raw`(?-i:s)\b`, 'iu'), 's\u017f')).toBe(
+        false,
+      );
+      expect(
+        await transformFilterCalled(
+          new RegExp(String.raw`\b(?-i:const)\s+answer\b`, 'iu'),
+          `const answer = 42;\n${pad}// \u017f`,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test('viteAliasPlugin selects and rewrites from one match result', async () => {
+    const virtual: Plugin = {
+      name: 'virtual',
+      resolveId(id) {
+        if (
+          id === 'entry' ||
+          id === 'replacement-\u017f.mjs' ||
+          id === 'keep.mjs' ||
+          id === 'fallback-keep.mjs'
+        ) {
+          return id;
+        }
+      },
+      load(id) {
+        if (id === 'entry') return 'import "desk-\u017f.mjs"; import "keep.mjs";';
+        if (id === 'replacement-\u017f.mjs') return 'console.log("replacement module ran");';
+        if (id === 'keep.mjs') return 'console.log("no-op alias preserved precedence");';
+        if (id === 'fallback-keep.mjs') return 'console.log("wrong fallback ran");';
+      },
+    };
+    const entries = [
+      ...(supportsRegExpModifiers
+        ? [
+            {
+              find: new RegExp(String.raw`^\bde[^\W_]{2}(?-i:s)?\b`, 'iu'),
+              replacement: 'replacement',
+            },
+          ]
+        : []),
+      { find: 'desk-\u017f.mjs', replacement: 'replacement-\u017f.mjs' },
+      { find: /^keep\.mjs$/, replacement: 'keep.mjs' },
+      { find: 'keep.mjs', replacement: 'fallback-keep.mjs' },
+    ];
+    const bundle = await rolldown({
+      input: 'entry',
+      plugins: [viteAliasPlugin({ entries }), virtual],
+    });
+    try {
+      const { output } = await bundle.generate({});
+      expect(output[0].code).toContain('replacement module ran');
+      expect(output[0].code).toContain('no-op alias preserved precedence');
+      expect(output[0].code).not.toContain('wrong fallback ran');
     } finally {
       await bundle.close();
     }

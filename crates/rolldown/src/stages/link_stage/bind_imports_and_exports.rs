@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
+use std::path::Path;
 
 use arcstr::ArcStr;
 use indexmap::IndexSet;
@@ -723,15 +724,8 @@ impl LinkStage<'_> {
       if meta.import_record_ns_to_cjs_module.get(&alias.namespace_ref) != Some(&target) {
         continue;
       }
-      if !matches!(
-        alias.property_name.as_str(),
-        "default" | "Component" | "PureComponent" | "mockComponent"
-      ) && let Some(module) = self.module_table[target].as_normal()
-        && module.exports_kind.is_commonjs()
-        && matches!(
-          module.originative_resolved_id.package_json.as_ref().and_then(|p| p.name()),
-          Some("react" | "react-dom" | "react-compiler-runtime")
-        )
+      if let Some(module) = self.module_table[target].as_normal()
+        && is_audited_react_cjs_export(module, alias.property_name.as_str())
       {
         binding.flags_mut(&mut self.symbols).insert(SymbolRefFlags::CjsFunctionNeverReadsThis);
         continue;
@@ -2638,4 +2632,155 @@ fn namespace_member_write_error(
     module.named_imports.get(&member_expr_ref.object_ref).map(|import| import.span_imported),
     Some(ArcStr::from(member_expr_ref.object_ref.name(symbols))),
   ))
+}
+
+/// Checks whether a bundled CommonJS target and original imported name match an audited public
+/// React export whose implementation does not observe `this`. Inherited properties (such as
+/// `toString` / `hasOwnProperty`), receiver-sensitive exports (`Component`, `PureComponent`),
+/// and unaudited subpaths (such as `react-dom/test-utils` or `react-dom/lib/*`) fall through to
+/// the general CommonJS checks.
+fn is_audited_react_cjs_export(module: &NormalModule, property_name: &str) -> bool {
+  if !module.exports_kind.is_commonjs() {
+    return false;
+  }
+  let Some(package_json) = module.originative_resolved_id.package_json.as_ref() else {
+    return false;
+  };
+  let Some(pkg_name) = package_json.name() else {
+    return false;
+  };
+  if !matches!(pkg_name, "react" | "react-dom" | "react-compiler-runtime") {
+    return false;
+  }
+  let Some(module_path) = module.originative_resolved_id.id.as_path() else {
+    return false;
+  };
+  let Some(package_root) = package_json.realpath().parent() else {
+    return false;
+  };
+  let Ok(rel_path) = module_path.strip_prefix(package_root) else {
+    return false;
+  };
+
+  match pkg_name {
+    "react" => match rel_path.to_str() {
+      Some("index.js" | "react.react-server.js" | "react.shared-subset.js") => {
+        is_audited_react_main_export(property_name)
+      }
+      Some("jsx-runtime.js" | "jsx-runtime.react-server.js") => {
+        matches!(property_name, "jsx" | "jsxs")
+      }
+      Some("jsx-dev-runtime.js" | "jsx-dev-runtime.react-server.js") => property_name == "jsxDEV",
+      Some("compiler-runtime.js") => property_name == "c",
+      _ => false,
+    },
+    "react-dom" => match rel_path.to_str() {
+      Some("index.js" | "react-dom.react-server.js") => {
+        is_audited_react_dom_main_export(property_name)
+      }
+      Some("client.js" | "client.react-server.js") => {
+        matches!(property_name, "createRoot" | "hydrateRoot")
+      }
+      Some("profiling.js" | "profiling.react-server.js") => {
+        matches!(property_name, "createRoot" | "hydrateRoot")
+          || is_audited_react_dom_main_export(property_name)
+      }
+      Some(
+        "server.js"
+        | "server.node.js"
+        | "server.browser.js"
+        | "server.edge.js"
+        | "server.bun.js"
+        | "server.react-server.js",
+      ) => matches!(
+        property_name,
+        "renderToNodeStream"
+          | "renderToPipeableStream"
+          | "renderToReadableStream"
+          | "renderToStaticMarkup"
+          | "renderToStaticNodeStream"
+          | "renderToString"
+          | "resume"
+          | "resumeToPipeableStream"
+      ),
+      Some(
+        "static.js"
+        | "static.node.js"
+        | "static.browser.js"
+        | "static.edge.js"
+        | "static.react-server.js",
+      ) => matches!(
+        property_name,
+        "prerender"
+          | "prerenderToNodeStream"
+          | "resumeAndPrerender"
+          | "resumeAndPrerenderToNodeStream"
+      ),
+      _ => false,
+    },
+    "react-compiler-runtime" => rel_path == Path::new("dist/index.js") && property_name == "c",
+    _ => false,
+  }
+}
+
+fn is_audited_react_main_export(property_name: &str) -> bool {
+  matches!(
+    property_name,
+    "act"
+      | "addTransitionType"
+      | "cache"
+      | "cacheSignal"
+      | "captureOwnerStack"
+      | "cloneElement"
+      | "createContext"
+      | "createElement"
+      | "createFactory"
+      | "createRef"
+      | "forwardRef"
+      | "isValidElement"
+      | "lazy"
+      | "memo"
+      | "startTransition"
+      | "use"
+      | "useActionState"
+      | "useCallback"
+      | "useContext"
+      | "useDebugValue"
+      | "useDeferredValue"
+      | "useEffect"
+      | "useEffectEvent"
+      | "useId"
+      | "useImperativeHandle"
+      | "useInsertionEffect"
+      | "useLayoutEffect"
+      | "useMemo"
+      | "useOptimistic"
+      | "useReducer"
+      | "useRef"
+      | "useState"
+      | "useSyncExternalStore"
+      | "useTransition"
+  )
+}
+
+fn is_audited_react_dom_main_export(property_name: &str) -> bool {
+  matches!(
+    property_name,
+    "createPortal"
+      | "findDOMNode"
+      | "flushSync"
+      | "hydrate"
+      | "preconnect"
+      | "prefetchDNS"
+      | "preinit"
+      | "preinitModule"
+      | "preload"
+      | "preloadModule"
+      | "render"
+      | "requestFormReset"
+      | "unmountComponentAtNode"
+      | "unstable_batchedUpdates"
+      | "useFormState"
+      | "useFormStatus"
+  )
 }

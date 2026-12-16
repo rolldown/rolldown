@@ -37,6 +37,22 @@ var require_jsx_runtime = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	})();
 }));
+// node_modules/react/jsx-dev-runtime.js
+var require_jsx_dev_runtime = /* @__PURE__ */ __commonJSMin(((exports) => {
+	(function() {
+		exports.jsxDEV = function jsxDEV(type) {
+			return type;
+		};
+	})();
+}));
+// node_modules/react/compiler-runtime.js
+var require_compiler_runtime = /* @__PURE__ */ __commonJSMin(((exports) => {
+	(function() {
+		exports.c = function c(size) {
+			return size;
+		};
+	})();
+}));
 // node_modules/react-dom/index.js
 var require_react_dom = /* @__PURE__ */ __commonJSMin(((exports) => {
 	const React = require_react();
@@ -46,14 +62,31 @@ var require_react_dom = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	})();
 }));
+// node_modules/react-dom/client.js
+var require_client = /* @__PURE__ */ __commonJSMin(((exports) => {
+	(function() {
+		exports.createRoot = function createRoot(container) {
+			return container;
+		};
+	})();
+}));
 // node_modules/react-dom/test-utils.js
 var require_test_utils = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.mockComponent = function mockComponent() {
 		return this;
 	};
 }));
-// node_modules/react-compiler-runtime/index.js
-var require_react_compiler_runtime = /* @__PURE__ */ __commonJSMin(((exports) => {
+// node_modules/react-dom/lib/SyntheticEvent.js
+var require_SyntheticEvent = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.augmentClass = function augmentClass(Class) {
+		Class.getPooled = this.toString;
+	};
+	exports.flushSync = function flushSync() {
+		return this;
+	};
+}));
+// node_modules/react-compiler-runtime/dist/index.js
+var require_dist = /* @__PURE__ */ __commonJSMin(((exports) => {
 	(function() {
 		exports.c = function c(size) {
 			return size;
@@ -62,9 +95,13 @@ var require_react_compiler_runtime = /* @__PURE__ */ __commonJSMin(((exports) =>
 }));
 // barrel.js
 var import_jsx_runtime = require_jsx_runtime();
+var import_jsx_dev_runtime = require_jsx_dev_runtime();
+var import_compiler_runtime = require_compiler_runtime();
 var import_react_dom = require_react_dom();
+var import_client = require_client();
 var import_test_utils = require_test_utils();
-var import_react_compiler_runtime = require_react_compiler_runtime();
+var import_SyntheticEvent = require_SyntheticEvent();
+var import_dist = require_dist();
 var barrel_exports = /* @__PURE__ */ __exportAll({}, 2);
 __reExport(barrel_exports, /* @__PURE__ */ __toESM(require_react()));
 // main.js
@@ -72,11 +109,20 @@ var import_react = require_react();
 assert.equal(import_react.useState(42), 42);
 assert.equal(import_react.createElement("span"), "span");
 assert.equal(import_jsx_runtime.jsx("div"), "div");
+assert.equal(import_jsx_dev_runtime.jsxDEV("p"), "p");
+assert.equal(import_compiler_runtime.c(2), 2);
 assert.equal(import_react_dom.flushSync(7), 7);
-assert.equal(import_react_compiler_runtime.c(3), 3);
+assert.equal(import_client.createRoot("root"), "root");
+assert.equal(import_dist.c(3), 3);
 assert.equal((0, barrel_exports.useState)(9), 9);
 assert.throws(() => (0, import_react.Component)({}), TypeError);
 assert.throws(() => (0, import_react.PureComponent)({}), TypeError);
+assert.equal((0, import_react.toString)(), "[object Undefined]");
+assert.throws(() => (0, import_react.hasOwnProperty)("createElement"), TypeError);
 assert.equal((0, import_test_utils.mockComponent)(), void 0);
+function CustomEvent() {}
+assert.throws(() => (0, import_SyntheticEvent.augmentClass)(CustomEvent), TypeError);
+assert.equal(CustomEvent.getPooled, void 0);
+assert.equal((0, import_SyntheticEvent.flushSync)(), void 0);
 
 ```

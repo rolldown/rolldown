@@ -13,16 +13,17 @@ On an export symbol, `CjsFunctionNeverReadsThis` records the scanner's proof tha
 
 ## React package calls
 
-In regular bundling, the linker allows member calls on named imports of bundled CommonJS modules whose resolved package manifest names `react`, `react-dom` or `react-compiler-runtime`. The check uses the original imported name, so an alias cannot change whether the rule applies. Both preserved modules and Rolldown's dev and HMR mode keep the original call form. See the [linker rule](../../../crates/rolldown/src/stages/link_stage/bind_imports_and_exports.rs) and the [React fixture](../../../crates/rolldown/tests/rolldown/issues/12296_react/).
+In regular bundling, the linker allows member calls on named imports of bundled CommonJS modules whose resolved package manifest, package-relative entry path, and original imported name match an audited public API of `react`, `react-dom` or `react-compiler-runtime`. Checking the original imported name prevents aliases from bypassing the allowlist. Both preserved modules and Rolldown's dev and HMR mode keep the original call form. See the [linker rule](../../../crates/rolldown/src/stages/link_stage/bind_imports_and_exports.rs) and the [React fixture](../../../crates/rolldown/tests/rolldown/issues/12296_react/).
 
 React's module shapes defeat both general checks in practice. `react-dom` loads `react` via `require('react')`, and real React ecosystems expose `react` through dynamic lookups (`React[" useId ".trim().toString()]`), namespace clones (`{ ...React }`), Babel interop helpers, and React 18 fallback properties. Development builds assign exports inside an immediately invoked function and reference `module`, and an unreplaced `NODE_ENV` leaves conditional forwarding to the production or development entry.
 
 The unbound call supplies `undefined` as its receiver. A member call supplies the import object: the exports object, or Rolldown's interop copy of it when the same importer also uses a default or namespace import. Rollup with `@rollup/plugin-commonjs` and Vite 7 production builds also call these functions as members of the exports object. A replacement for a React export sees the same receiver when called through the import object.
 
-Four imported names keep the unbound call:
+Using an explicit `(package, entry path, export name)` allowlist rather than a denylist keeps the general CommonJS rules for everything outside audited public React functions:
 
 - `default` follows the general interop rules for a CommonJS module's default value.
 - `Component` and `PureComponent` write fields on `this`. A member call would write those fields to the import object when the constructor is called as an ordinary function.
-- `mockComponent` in React DOM 16 to 18's `test-utils` returns `this` for method chaining. An ordinary call keeps its unbound return value.
+- Inherited `Object.prototype` properties (`toString`, `hasOwnProperty`, etc.) and unknown export names keep the unbound guard so they do not bind `this` to the exports object.
+- Unaudited subpaths such as `react-dom/test-utils` (`mockComponent` returns `this`) and legacy internal files such as React DOM 15's `react-dom/lib/SyntheticEvent.js` (`augmentClass` reads `this`) stay on the general rules.
 
-Externalized React retains the call guard in CJS and IIFE output. Imports through ESM `export *` barrels or third-party CommonJS forwarders use the general rule, as do modules whose resolve result has no package manifest. The rule trusts the resolved package manifest, so a module whose manifest names one of these packages is treated as React.
+Externalized React retains the call guard in CJS and IIFE output. Imports through ESM `export *` barrels or third-party CommonJS forwarders use the general rule, as do virtual modules or modules whose resolve result has no package manifest. The rule trusts the resolved package manifest and package-relative entry path, so a module whose manifest and entry path match one of these packages is treated as React.

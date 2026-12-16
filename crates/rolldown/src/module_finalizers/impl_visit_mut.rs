@@ -914,7 +914,14 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
       && self.ctx.linking_info.deferred_namespace_writes.get(&node_id)
         == Some(&MemberExprWriteKind::Assign)
     {
-      *target = self.deferred_write_setter_target();
+      let computed_key = if let SimpleAssignmentTarget::ComputedMemberExpression(computed) = target
+      {
+        self.visit_expression(&mut computed.expression);
+        Some(computed.expression.take_in(self))
+      } else {
+        None
+      };
+      *target = self.deferred_write_setter_target(computed_key);
       return;
     }
     self.rewrite_simple_assignment_target(target);
@@ -1757,11 +1764,15 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     Expression::new_call_expression(SPAN, arrow, None, [], false, self)
   }
 
-  /// `{ set _(_) { throw new TypeError(...); } }._` for destructuring and `for-in`/`for-of`
-  /// targets. See internal-docs/import-defer/implementation.md.
+  /// `{ set _(_) { throw new TypeError(...); } }._` (or `{ [k]: 0, set _(_) { ... } }._` for
+  /// computed keys) for destructuring and `for-in`/`for-of` targets.
+  /// See internal-docs/import-defer/implementation.md.
   #[cold]
   #[inline(never)]
-  fn deferred_write_setter_target(&self) -> SimpleAssignmentTarget<'ast> {
+  fn deferred_write_setter_target(
+    &self,
+    computed_key: Option<Expression<'ast>>,
+  ) -> SimpleAssignmentTarget<'ast> {
     let param = ast::FormalParameter::new(
       SPAN,
       [],
@@ -1796,14 +1807,25 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       Some(body),
       self,
     );
-    let prop = ast::ObjectPropertyKind::new_method_property(
+    let setter = ast::ObjectPropertyKind::new_method_property(
       SPAN,
       ast::ObjectMethodKind::Set,
       ast::PropertyKey::new_static_identifier(SPAN, "_", self),
       func,
       self,
     );
-    let obj = Expression::new_object_expression(SPAN, [prop], self);
+    let mut props = allocator::Vec::with_capacity_in(1 + usize::from(computed_key.is_some()), self);
+    if let Some(key) = computed_key {
+      props.push(ast::ObjectPropertyKind::new_object_property(
+        SPAN,
+        ast::PropertyKey::from(key),
+        Expression::new_numeric_literal(SPAN, 0.0, None, self),
+        false,
+        self,
+      ));
+    }
+    props.push(setter);
+    let obj = Expression::new_object_expression(SPAN, props, self);
     SimpleAssignmentTarget::new_static_member_expression(
       SPAN,
       obj,

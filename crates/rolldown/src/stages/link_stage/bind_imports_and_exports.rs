@@ -1135,19 +1135,41 @@ impl LinkStage<'_> {
           let enforce_deferred_namespace_writes = import_defer
             && !self.options.format.is_esm()
             && !matches!(self.options.strict, StrictMode::Always);
+          let is_deferred_namespace_canonical = |sym: SymbolRef| {
+            let meta = &self.metas[sym.owner];
+            meta.deferred_namespace_ref == Some(sym)
+              || meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == sym)
+          };
+          if enforce_deferred_namespace_writes
+            && let Some(writes) = module.ecma_view.deferred_computed_member_writes.as_deref()
+          {
+            for &(object_ref, member_node_id, write_kind) in &writes.direct {
+              if deferred_cjs_namespace_imports.contains_key(&object_ref)
+                || is_deferred_namespace_canonical(self.symbols.canonical_ref_for(object_ref))
+              {
+                deferred_namespace_writes.insert(member_node_id, write_kind);
+              }
+            }
+          }
           // See internal-docs/import-defer/implementation.md.
           let mut record_deferred_write =
             |member_expr_ref: &MemberExprRef, prop_idx: usize, forwarded: Option<SymbolRef>| {
-              if enforce_deferred_namespace_writes
-                && prop_idx + 1 == member_expr_ref.prop_and_span_list.len()
+              if !enforce_deferred_namespace_writes
+                || !forwarded.is_none_or(&is_deferred_namespace_canonical)
+              {
+                return;
+              }
+              if prop_idx + 1 == member_expr_ref.prop_and_span_list.len()
                 && let Some(write_kind) = member_expr_ref.write_target
-                && forwarded.is_none_or(|sym| {
-                  let meta = &self.metas[sym.owner];
-                  meta.deferred_namespace_ref == Some(sym)
-                    || meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == sym)
-                })
               {
                 deferred_namespace_writes.insert(member_expr_ref.node_id, write_kind);
+              } else if forwarded.is_some()
+                && prop_idx == member_expr_ref.prop_and_span_list.len()
+                && let Some(writes) = module.ecma_view.deferred_computed_member_writes.as_deref()
+                && let Some(&(computed_node_id, write_kind)) =
+                  writes.on_member_chain.get(&member_expr_ref.node_id)
+              {
+                deferred_namespace_writes.insert(computed_node_id, write_kind);
               }
             };
           stmt_infos.iter_enumerated().for_each(|(stmt_info_idx, stmt_info)| {

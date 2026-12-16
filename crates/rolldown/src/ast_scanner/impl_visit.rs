@@ -941,37 +941,63 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let mut init_meta = if span.is_empty() {
       ImportRecordMeta::IsUnspannedImport
     } else {
-      let mut is_require_used = true;
       let mut meta = ImportRecordMeta::empty();
-      // traverse nearest ExpressionStatement and check if there are potential used
-      // skip one for CallExpression it self
-      for ancestor in self.visit_path.iter().rev().skip(1) {
+      // Walk up from the `require(...)` call to check whether its return value is guaranteed to be
+      // discarded. Skip the `CallExpression` itself at the top of `visit_path`.
+      let mut child_node_id = expr.node_id();
+      for (idx, ancestor) in self.visit_path.iter().enumerate().rev().skip(1) {
         match ancestor {
-          AstKind::ParenthesizedExpression(_) => {}
-          AstKind::ExpressionStatement(_) => {
+          AstKind::ParenthesizedExpression(_) => {
+            child_node_id = ancestor.node_id();
+          }
+          AstKind::UnaryExpression(unary) if unary.operator == ast::UnaryOperator::Void => {
             meta.insert(ImportRecordMeta::IsRequireUnused);
             break;
           }
           AstKind::SequenceExpression(seq_expr) => {
-            // the child node has require and it is potential used
-            // the state may changed according to the child node position
-            // 1. `1, 2, (1, require('a'))` => since the last child contains `require`, and
-            //    in the last position, it is still used if it meant any other astKind
-            // 2. `1, 2, (1, require('a')), 1` => since the last child contains `require`, but it is
-            //    not in the last position, the state should change to unused
-            let last = seq_expr.expressions.last().expect("should have at least one child");
-
-            if !last.span().is_empty() && !expr.span.is_empty() {
-              is_require_used = last.span().contains_inclusive(expr.span);
-            } else {
-              is_require_used = true;
-            }
-          }
-          _ => {
-            if is_require_used {
+            if seq_expr.expressions.last().is_some_and(|last| last.node_id() != child_node_id) {
+              meta.insert(ImportRecordMeta::IsRequireUnused);
               break;
             }
+            child_node_id = ancestor.node_id();
           }
+          AstKind::LogicalExpression(logical) if logical.right.node_id() == child_node_id => {
+            child_node_id = ancestor.node_id();
+          }
+          AstKind::ConditionalExpression(cond)
+            if cond.consequent.node_id() == child_node_id
+              || cond.alternate.node_id() == child_node_id =>
+          {
+            child_node_id = ancestor.node_id();
+          }
+          AstKind::ForStatement(for_stmt) => {
+            let is_discarded_slot = for_stmt
+              .init
+              .as_ref()
+              .and_then(ast::ForStatementInit::as_expression)
+              .is_some_and(|init| init.node_id() == child_node_id)
+              || for_stmt.update.as_ref().is_some_and(|update| update.node_id() == child_node_id);
+            if is_discarded_slot {
+              meta.insert(ImportRecordMeta::IsRequireUnused);
+            }
+            break;
+          }
+          AstKind::ExpressionStatement(_) => {
+            // `() => require('mod')` returns the value, even though oxc wraps the
+            // expression body in an `ExpressionStatement`.
+            let is_arrow_expression_body = matches!(
+              idx.checked_sub(1).and_then(|i| self.visit_path.get(i)),
+              Some(AstKind::FunctionBody(_))
+            ) && matches!(
+              idx.checked_sub(2).and_then(|i| self.visit_path.get(i)),
+              Some(AstKind::ArrowFunctionExpression(arrow)) if arrow.is_expression()
+            );
+            if !is_arrow_expression_body {
+              meta.insert(ImportRecordMeta::IsRequireUnused);
+            }
+            break;
+          }
+          _ => break,
         }
       }
       meta

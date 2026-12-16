@@ -30,7 +30,12 @@ At link time, exported `var` bindings in a static-import cycle also get `ReadBef
 
 With tree-shaking on, the dead-code removal that runs on each module when it is parsed still folds a condition such as `if (flag)` in the declaring module when nothing in that module reads the `var` early, even with `optimization.inlineConst: false`.
 
+## CommonJS exports
+
+A CommonJS `exports.prop = <literal>` assignment is a property on a mutable object, not an immutable ESM binding. Besides local writes and tracked static ESM member writes (`cjs.prop = …`, `cjs[key] = …`, `ns.default.prop = …`), Rolldown drops a CommonJS module's exports from the constant map whenever its exports object is exposed outside static ESM imports: through a non-`DirectCjsReexport` `require()` whose return value is not discarded (`!ImportRecordMeta::IsRequireUnused`), through `import()`, through an entry point, or under `preserveModules` or dev mode. Exposure follows `DirectCjsReexport` chains (`module.exports = require(…)`), which forward the same object unchanged without exposing it on their own.
+
 ## Related
 
 - `docs/guide/troubleshooting.md` — "Avoid relying on Temporal Dead Zone (TDZ) errors", the user-facing description of inlined `let` and `const` reads
 - [../linking/module-execution-order/implementation.md](../linking/module-execution-order/implementation.md) — execution order and the import-cycle rule for link-time constant lookups
+- [../linking/commonjs-import-calls/implementation.md](../linking/commonjs-import-calls/implementation.md) — `DirectCjsReexport` forwarding and CommonJS exports exposure

@@ -1195,6 +1195,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     }
     let canonical_ref = self.ctx.symbol_db.canonical_ref_resolving_namespace(*object_ref);
     self.inline_bridge_member(canonical_ref)?;
+    // Keep the original node for `wrap_deferred_access`. Its (init(), bridge.f) sequence
+    // both evaluates the target before the call and leaves the callee unbound.
+    // See internal-docs/inline-common-chunks/implementation.md ("Deferred imports").
+    if self.ctx.linking_info.deferred_access_targets.contains_key(&member_expr.node_id()) {
+      return None;
+    }
     let (expr, _) = self.finalized_expr_for_symbol_ref(
       *object_ref,
       true,

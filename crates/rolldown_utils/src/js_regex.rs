@@ -214,18 +214,9 @@ impl HybridRegex {
     // them so that patterns such as Vite's `/…/dg` code filters use the `regex`
     // crate. `y`, `v` and unknown flags stay on `regress`.
     if let Some(engine_flags) = flags_for_regex_crate(flags)
-      && let Some((regex_pattern, iu_kind)) = build_regex_crate_pattern(pattern, &engine_flags)
+      && let Some((regex_pattern, iu_boundary)) = build_regex_crate_pattern(pattern, &engine_flags)
       && let Ok(regex) = regex::Regex::new(&regex_pattern)
     {
-      let iu_boundary = match iu_kind {
-        IuBoundaryKind::None => IuBoundary::None,
-        IuBoundaryKind::Normalize => IuBoundary::Normalize,
-        IuBoundaryKind::MixedNocase => IuBoundary::EcmaOnNonAscii(Box::new(LazyEcma {
-          source: pattern.into(),
-          flags: engine_flags.into(),
-          regex: OnceLock::new(),
-        })),
-      };
       return Ok(Self(HybridRegexInner::Optimized { regex, iu_boundary }));
     }
     let regex = regress::Regex::with_flags(pattern, flags)?;
@@ -677,25 +668,15 @@ fn flags_for_regex_crate(flags: &str) -> Option<String> {
   Some(out)
 }
 
-#[derive(Clone, Copy)]
-enum IuBoundaryKind {
-  None,
-  Normalize,
-  MixedNocase,
-}
-
-/// Builds `(regex_crate_pattern, iu_boundary_kind)` with ECMAScript semantics
+/// Builds `(regex_crate_pattern, iu_boundary)` with ECMAScript semantics
 /// for CRLF and `\b`/`\B`/`\w`/`\W`/`\d`/`\D`, or returns `None` to fall back
 /// to `regress`.
-fn build_regex_crate_pattern(
-  pattern: &str,
-  engine_flags: &str,
-) -> Option<(String, IuBoundaryKind)> {
+fn build_regex_crate_pattern(pattern: &str, engine_flags: &str) -> Option<(String, IuBoundary)> {
   // ECMAScript regex treats CRLF as a line break like LF
   // (e.g. `/a$/m.test("a\r\n")` and `/a$/m.test("a\n")` both return `true`).
   // Also when `s` flag is not used, `.` does not match CRLF like LF does not.
   if !pattern.contains('\\') {
-    return Some((concat_string!("(?R", engine_flags, ")", pattern), IuBoundaryKind::None));
+    return Some((concat_string!("(?R", engine_flags, ")", pattern), IuBoundary::None));
   }
 
   let has_u = engine_flags.contains('u');
@@ -800,14 +781,18 @@ fn build_regex_crate_pattern(
   }
 
   out.push_str(&pattern[last_copied..]);
-  let iu_kind = if !has_iu_boundary {
-    IuBoundaryKind::None
+  let iu_boundary = if !has_iu_boundary {
+    IuBoundary::None
   } else if has_sk_sensitive_nocase {
-    IuBoundaryKind::MixedNocase
+    IuBoundary::EcmaOnNonAscii(Box::new(LazyEcma {
+      source: pattern.into(),
+      flags: engine_flags.into(),
+      regex: OnceLock::new(),
+    }))
   } else {
-    IuBoundaryKind::Normalize
+    IuBoundary::Normalize
   };
-  Some((out, iu_kind))
+  Some((out, iu_boundary))
 }
 
 /// Parses a JS inline modifier group header (`(?ims-ims:`), returning
@@ -1556,6 +1541,11 @@ mod test {
       .collect();
     assert_eq!(mid_hits, ["\u{212a}a"]);
 
+    let alt_s = HybridRegex::with_flags("\\b(?:const \\b\u{017f}|const)\\b", "iu").unwrap();
+    let alt_input = "const \u{017f} ";
+    assert_eq!(&alt_input[alt_s.find_first(alt_input).unwrap().range().clone()], "const \u{017f}");
+    assert_eq!(alt_s.replace(alt_input, "[$0]"), "[const \u{017f}] ");
+
     // Escaped `\\b` under `iu` does not enable boundary normalization.
     let escaped = HybridRegex::with_flags(r"\\b", "iu").unwrap();
     assert!(!escaped.uses_ecma());
@@ -1597,6 +1587,20 @@ mod test {
     assert!(mixed_s_class.matches("desk"));
     let mixed_s_bt = HybridRegex::with_flags(r"\b(?:(?:a*){2})+(?-i:s)\b", "iu").unwrap();
     assert!(!mixed_s_bt.matches(&"a".repeat(24)));
+
+    // Successful `find_first` / `try_replace` through lazy `regress` fallback, including
+    // `regress` replacement-token behavior when `ſ` is present.
+    let mixed_kw = HybridRegex::with_flags(r"\b(?<kw>(?-i:const))\b", "iu").unwrap();
+    assert_eq!(mixed_kw.replace("const x = 1;", "[$kw]"), "[const] x = 1;");
+    assert!(!mixed_kw.lazy_ecma_compiled());
+    let mixed_with_s = "/* \u{017f} */ const x = 1;";
+    assert_eq!(&mixed_with_s[mixed_kw.find_first(mixed_with_s).unwrap().range().clone()], "const");
+    assert!(mixed_kw.lazy_ecma_compiled());
+    assert_eq!(
+      mixed_kw.try_replace(mixed_with_s, "let").as_deref(),
+      Some("/* \u{017f} */ let x = 1;")
+    );
+    assert_eq!(mixed_kw.replace(mixed_with_s, "[$kw]"), "/* \u{017f} */ [$kw] x = 1;");
 
     // `u` pattern with `(?i:\b)` and outer case-sensitive `s` uses lazy fallback on `ſ`.
     let mixed_u = HybridRegex::with_flags(r"s(?i:\b)", "u").unwrap();

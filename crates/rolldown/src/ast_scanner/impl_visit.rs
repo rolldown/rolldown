@@ -945,7 +945,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       // Walk up from the `require(...)` call to check whether its return value is guaranteed to be
       // discarded. Skip the `CallExpression` itself at the top of `visit_path`.
       let mut child_node_id = expr.node_id();
-      for (idx, ancestor) in self.visit_path.iter().enumerate().rev().skip(1) {
+      for ancestor in self.visit_path.iter().rev().skip(1) {
         match ancestor {
           AstKind::ParenthesizedExpression(_) => {
             child_node_id = ancestor.node_id();
@@ -983,18 +983,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             break;
           }
           AstKind::ExpressionStatement(_) => {
-            // `() => require('mod')` returns the value, even though oxc wraps the
-            // expression body in an `ExpressionStatement`.
-            let is_arrow_expression_body = matches!(
-              idx.checked_sub(1).and_then(|i| self.visit_path.get(i)),
-              Some(AstKind::FunctionBody(_))
-            ) && matches!(
-              idx.checked_sub(2).and_then(|i| self.visit_path.get(i)),
-              Some(AstKind::ArrowFunctionExpression(arrow)) if arrow.is_expression()
-            );
-            if !is_arrow_expression_body {
-              meta.insert(ImportRecordMeta::IsRequireUnused);
-            }
+            meta.insert(ImportRecordMeta::IsRequireUnused);
             break;
           }
           _ => break,

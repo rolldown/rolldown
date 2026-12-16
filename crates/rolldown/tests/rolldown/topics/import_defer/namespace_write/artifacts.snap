@@ -220,6 +220,26 @@ const results = {
 		return trace;
 	})(),
 	dynamicEagerLogicalAssign: err(() => x_deferred[zeroKey] ||= (log.push("eager-or-run"), 2)),
+	eagerLiteralOrShort: x_deferred.value ||= (log.push("eager-lit-or-short"), 2),
+	eagerBracketOrShort: x_deferred.value ||= (log.push("eager-bracket-or-short"), 2),
+	eagerLiteralOrAssign: err(() => x_deferred.zero ||= (log.push("eager-lit-or-run"), 2)),
+	eagerNonIdentLiteralOrAssign: err(() => x_deferred["a-b"] ||= (log.push("eager-non-ident-or-run"), 2)),
+	dynamicInheritedProtoGet: (() => {
+		const trace = [];
+		Object.prototype.get = () => {
+			trace.push("inherited-get");
+			return 1;
+		};
+		try {
+			const result = y_deferred[thenKey] &&= (trace.push("rhs"), 1);
+			trace.push(String(result));
+		} catch (e) {
+			trace.push(e.name);
+		} finally {
+			delete Object.prototype.get;
+		}
+		return trace;
+	})(),
 	deleteMissing: delete y_deferred.missing,
 	afterDeleteMissing: [...log],
 	negatedDeleteMissing: !delete y_deferred.missing,
@@ -354,9 +374,12 @@ const check = (fn) => {
 const beforeError = check(() => (x_deferred.value = 0, (() => {
 	throw new TypeError("Cannot modify a module namespace object");
 })()));
-const beforeProxyError = check(() => [new Proxy({}, { set: () => {
-	throw new TypeError("Cannot modify a module namespace object");
-} })[key]] = [0]);
+const beforeProxyError = check(() => [new Proxy({}, {
+	__proto__: null,
+	set: () => {
+		throw new TypeError("Cannot modify a module namespace object");
+	}
+})[key]] = [0]);
 // later_error.js
 const TypeError$1 = class TypeError extends Error {};
 const Proxy$1 = class Proxy {};
@@ -403,24 +426,39 @@ const results = {
 	destructure: err(() => [{ set _(_) {
 		throw new TypeError("Cannot modify a module namespace object");
 	} }._] = [4]),
-	dynamicDestructure: err(() => [new Proxy({}, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[log.push("dyn-key"), dynamicKey]] = [4]),
+	dynamicDestructure: err(() => [new Proxy({}, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[log.push("dyn-key"), dynamicKey]] = [4]),
 	objectDestructure: err(() => ({a: { set _(_) {
 		throw new TypeError("Cannot modify a module namespace object");
 	} }._} = { a: 4 })),
-	dynamicObjectDestructure: err(() => ({a: new Proxy({}, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[toKeyObj]} = { a: 4 })),
-	dynamicDestructureUnderscore: err(() => [new Proxy({}, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[underscoreKey]] = [4]),
-	dynamicDestructureProto: err(() => [new Proxy({}, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[protoKey]] = [4]),
-	dynamicDestructureSymbol: err(() => [new Proxy({}, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[Symbol.toStringTag]] = ["x"]),
+	dynamicObjectDestructure: err(() => ({a: new Proxy({}, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[toKeyObj]} = { a: 4 })),
+	dynamicDestructureUnderscore: err(() => [new Proxy({}, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[underscoreKey]] = [4]),
+	dynamicDestructureProto: err(() => [new Proxy({}, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[protoKey]] = [4]),
+	dynamicDestructureSymbol: err(() => [new Proxy({}, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[Symbol.toStringTag]] = ["x"]),
 	dynamicObjectDestructureOrder: (() => {
 		const trace = [];
 		const key = { [Symbol.toPrimitive]() {
@@ -431,9 +469,12 @@ const results = {
 			trace.push("get");
 		} };
 		try {
-			({value: new Proxy({}, { set: () => {
-				throw new TypeError("Cannot modify a module namespace object");
-			} })[key] = (trace.push("default"), 0)} = source);
+			({value: new Proxy({}, {
+				__proto__: null,
+				set: () => {
+					throw new TypeError("Cannot modify a module namespace object");
+				}
+			})[key] = (trace.push("default"), 0)} = source);
 		} catch (e) {
 			trace.push(e.message);
 		}
@@ -462,9 +503,12 @@ const results = {
 			};
 		} };
 		try {
-			[new Proxy({}, { set: () => {
-				throw new TypeError("Cannot modify a module namespace object");
-			} })[key] = (trace.push("default"), 0)] = source;
+			[new Proxy({}, {
+				__proto__: null,
+				set: () => {
+					throw new TypeError("Cannot modify a module namespace object");
+				}
+			})[key] = (trace.push("default"), 0)] = source;
 		} catch (e) {
 			trace.push(e.message);
 		}
@@ -476,9 +520,12 @@ const results = {
 		} }._ of []) log.push("empty-for-of");
 	}),
 	dynamicEmptyForOf: err(() => {
-		for (new Proxy({}, { set: () => {
-			throw new TypeError("Cannot modify a module namespace object");
-		} })[log.push("dyn-empty-key"), dynamicKey] of []) log.push("dyn-empty-for-of");
+		for (new Proxy({}, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[log.push("dyn-empty-key"), dynamicKey] of []) log.push("dyn-empty-for-of");
 	}),
 	forOf: err(() => {
 		for ({ set _(_) {
@@ -486,9 +533,12 @@ const results = {
 		} }._ of [5]) log.push("for-of-body");
 	}),
 	dynamicForOf: err(() => {
-		for (new Proxy({}, { set: () => {
-			throw new TypeError("Cannot modify a module namespace object");
-		} })[dynamicKey] of [5]) log.push("dyn-for-of-body");
+		for (new Proxy({}, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[dynamicKey] of [5]) log.push("dyn-for-of-body");
 	}),
 	emptyForIn: err(() => {
 		for ({ set _(_) {
@@ -501,9 +551,12 @@ const results = {
 		} }._ in { k: 1 }) log.push("for-in-body");
 	}),
 	dynamicForIn: err(() => {
-		for (new Proxy({}, { set: () => {
-			throw new TypeError("Cannot modify a module namespace object");
-		} })[dynamicKey] in { k: 1 }) log.push("dyn-for-in-body");
+		for (new Proxy({}, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[dynamicKey] in { k: 1 }) log.push("dyn-for-in-body");
 	}),
 	eagerSet: err(() => (x_deferred.value = 10, (() => {
 		throw new TypeError("Cannot modify a module namespace object");
@@ -511,9 +564,12 @@ const results = {
 	dynamicEagerSet: err(() => (x_deferred[dynamicKey] = 10, (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})())),
-	dynamicEagerDestructure: err(() => [new Proxy({}, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[dynamicKey]] = [10]),
+	dynamicEagerDestructure: err(() => [new Proxy({}, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[dynamicKey]] = [10]),
 	eagerCjsSet: err(() => (cjs_deferred.foo = 10, (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})())),
@@ -554,9 +610,12 @@ const results = {
 	dynamicIncrement: err(() => (x_deferred[dynamicKey]++, (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})())),
-	dynamicNestedKeyDestructure: err(() => [new Proxy({}, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[__esmDefer(init_x), 1]] = [1]),
+	dynamicNestedKeyDestructure: err(() => [new Proxy({}, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[__esmDefer(init_x), 1]] = [1]),
 	andShort: x_deferred.zero &&= (log.push("and-short"), (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})()),
@@ -575,30 +634,54 @@ const results = {
 	nullishAssign: err(() => x_deferred.nil ??= (log.push("nullish-run"), (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})())),
-	dynamicAndShort: new Proxy(x_deferred, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[zeroKey] &&= (log.push("dyn-and-short"), 2),
-	dynamicAndAssign: err(() => new Proxy(x_deferred, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[dynamicKey] &&= (log.push("dyn-and-run"), 2)),
-	dynamicOrShort: new Proxy(x_deferred, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[dynamicKey] ||= (log.push("dyn-or-short"), 2),
-	dynamicOrAssign: err(() => new Proxy(x_deferred, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[zeroKey] ||= (log.push("dyn-or-run"), 2)),
-	dynamicNullishShort: new Proxy(x_deferred, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[zeroKey] ??= (log.push("dyn-nullish-short"), 2),
-	dynamicNullishAssign: err(() => new Proxy(x_deferred, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[nilKey] ??= (log.push("dyn-nullish-run"), 2)),
-	dynamicLogicalSymbolShort: new Proxy(y_deferred, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[Symbol.toStringTag] ||= (log.push("sym-or-short"), 2),
-	dynamicLogicalSymbolAssign: err(() => new Proxy(y_deferred, { set: () => {
-		throw new TypeError("Cannot modify a module namespace object");
-	} })[Symbol.toStringTag] &&= (log.push("sym-and-run"), 2)),
+	dynamicAndShort: new Proxy(x_deferred, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[zeroKey] &&= (log.push("dyn-and-short"), 2),
+	dynamicAndAssign: err(() => new Proxy(x_deferred, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[dynamicKey] &&= (log.push("dyn-and-run"), 2)),
+	dynamicOrShort: new Proxy(x_deferred, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[dynamicKey] ||= (log.push("dyn-or-short"), 2),
+	dynamicOrAssign: err(() => new Proxy(x_deferred, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[zeroKey] ||= (log.push("dyn-or-run"), 2)),
+	dynamicNullishShort: new Proxy(x_deferred, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[zeroKey] ??= (log.push("dyn-nullish-short"), 2),
+	dynamicNullishAssign: err(() => new Proxy(x_deferred, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[nilKey] ??= (log.push("dyn-nullish-run"), 2)),
+	dynamicLogicalSymbolShort: new Proxy(y_deferred, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[Symbol.toStringTag] ||= (log.push("sym-or-short"), 2),
+	dynamicLogicalSymbolAssign: err(() => new Proxy(y_deferred, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[Symbol.toStringTag] &&= (log.push("sym-and-run"), 2)),
 	dynamicLogicalSecondCoerce: (() => {
 		const trace = [];
 		let count = 0;
@@ -608,17 +691,59 @@ const results = {
 			return "missing";
 		} };
 		try {
-			new Proxy(x_deferred, { set: () => {
-				throw new TypeError("Cannot modify a module namespace object");
-			} })[key] ||= (trace.push("rhs"), 1);
+			new Proxy(x_deferred, {
+				__proto__: null,
+				set: () => {
+					throw new TypeError("Cannot modify a module namespace object");
+				}
+			})[key] ||= (trace.push("rhs"), 1);
 		} catch (e) {
 			trace.push(e.message);
 		}
 		return trace;
 	})(),
-	dynamicEagerLogicalAssign: err(() => new Proxy(x_deferred, { set: () => {
+	dynamicEagerLogicalAssign: err(() => new Proxy(x_deferred, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[zeroKey] ||= (log.push("eager-or-run"), 2)),
+	eagerLiteralOrShort: x_deferred.value ||= (log.push("eager-lit-or-short"), (() => {
 		throw new TypeError("Cannot modify a module namespace object");
-	} })[zeroKey] ||= (log.push("eager-or-run"), 2)),
+	})()),
+	eagerBracketOrShort: x_deferred.value ||= (log.push("eager-bracket-or-short"), (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})()),
+	eagerLiteralOrAssign: err(() => x_deferred.zero ||= (log.push("eager-lit-or-run"), (() => {
+		throw new TypeError("Cannot modify a module namespace object");
+	})())),
+	eagerNonIdentLiteralOrAssign: err(() => new Proxy(x_deferred, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})["a-b"] ||= (log.push("eager-non-ident-or-run"), 2)),
+	dynamicInheritedProtoGet: (() => {
+		const trace = [];
+		Object.prototype.get = () => {
+			trace.push("inherited-get");
+			return 1;
+		};
+		try {
+			const result = new Proxy(y_deferred, {
+				__proto__: null,
+				set: () => {
+					throw new TypeError("Cannot modify a module namespace object");
+				}
+			})[thenKey] &&= (trace.push("rhs"), 1);
+			trace.push(String(result));
+		} catch (e) {
+			trace.push(e.name);
+		} finally {
+			delete Object.prototype.get;
+		}
+		return trace;
+	})(),
 	deleteMissing: delete y_deferred.missing || (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})(),
@@ -666,9 +791,12 @@ const results = {
 			return "missing";
 		} };
 		try {
-			new Proxy(cjs_deferred, { set: () => {
-				throw new TypeError("Cannot modify a module namespace object");
-			} })[key] ||= (log.push("cjs-or-rhs"), 1);
+			new Proxy(cjs_deferred, {
+				__proto__: null,
+				set: () => {
+					throw new TypeError("Cannot modify a module namespace object");
+				}
+			})[key] ||= (log.push("cjs-or-rhs"), 1);
 			return "none";
 		} catch (e) {
 			return e.message;
@@ -723,11 +851,17 @@ const results = {
 		};
 		return check(() => (x_deferred.value = 9, (() => {
 			throw new TypeError("Cannot modify a module namespace object");
-		})())) && check(() => [new Proxy({}, { set: () => {
-			throw new TypeError("Cannot modify a module namespace object");
-		} })[dynamicKey]] = [9]) && check(() => new Proxy(x_deferred, { set: () => {
-			throw new TypeError("Cannot modify a module namespace object");
-		} })[zeroKey] ||= 9) && Proxy$2 !== globalThis.Proxy;
+		})())) && check(() => [new Proxy({}, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[dynamicKey]] = [9]) && check(() => new Proxy(x_deferred, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[zeroKey] ||= 9) && Proxy$2 !== globalThis.Proxy;
 	})(class LocalTypeError extends Error {}, class LocalProxy {}),
 	customTypeError: TypeError$1 !== globalThis.TypeError,
 	customProxy: Proxy$1 !== globalThis.Proxy

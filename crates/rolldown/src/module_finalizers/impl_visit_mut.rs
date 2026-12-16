@@ -730,9 +730,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     };
     let prev_skip = match deferred_write {
       Some(
-        PreparedDeferredWrite::AssignOrUpdate(id)
-        | PreparedDeferredWrite::StaticLogicalAssign(id)
-        | PreparedDeferredWrite::ComputedLogicalAssign(id),
+        PreparedDeferredWrite::AssignOrUpdate(id) | PreparedDeferredWrite::LogicalAssign(id),
       ) => Some(self.skip_deferred_write_target.replace(id)),
       _ => None,
     };
@@ -1697,15 +1695,10 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     let writes = &self.ctx.linking_info.deferred_namespace_writes;
     match expr {
       ast::Expression::AssignmentExpression(assign_expr) => {
-        let member = assign_expr.left.as_member_expression()?;
-        let node_id = member.node_id();
+        let node_id = assign_expr.left.as_member_expression()?.node_id();
         (writes.get(&node_id) == Some(&MemberExprWriteKind::Assign)).then_some(
           if assign_expr.operator.is_logical() {
-            if matches!(member, ast::MemberExpression::ComputedMemberExpression(_)) {
-              PreparedDeferredWrite::ComputedLogicalAssign(node_id)
-            } else {
-              PreparedDeferredWrite::StaticLogicalAssign(node_id)
-            }
+            PreparedDeferredWrite::LogicalAssign(node_id)
           } else {
             PreparedDeferredWrite::AssignOrUpdate(node_id)
           },
@@ -1781,13 +1774,21 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     )
   }
 
-  /// `new Proxy(target, { set: () => { throw new TypeError(...); } })` (both `Proxy` and
-  /// `TypeError` are reserved in `renamer.rs`). Preserves write-time `ToPropertyKey` coercion on
-  /// computed destructuring/`for-in`/`for-of` targets and computed logical assignments.
+  /// `new Proxy(target, { __proto__: null, set: () => { throw new TypeError(...); } })` (both
+  /// `Proxy` and `TypeError` are reserved in `renamer.rs`). Preserves write-time `ToPropertyKey`
+  /// coercion on computed destructuring/`for-in`/`for-of` targets and computed logical assignments
+  /// without inheriting traps from `Object.prototype`.
   /// See internal-docs/import-defer/implementation.md.
   #[cold]
   #[inline(never)]
   fn deferred_write_throwing_proxy(&self, target: Expression<'ast>) -> Expression<'ast> {
+    let proto = ast::ObjectPropertyKind::new_object_property(
+      SPAN,
+      ast::PropertyKey::new_static_identifier(SPAN, "__proto__", self),
+      Expression::new_null_literal(SPAN, self),
+      false,
+      self,
+    );
     let trap = ast::ObjectPropertyKind::new_object_property(
       SPAN,
       ast::PropertyKey::new_static_identifier(SPAN, "set", self),
@@ -1795,7 +1796,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       false,
       self,
     );
-    let handler = Expression::new_object_expression(SPAN, [trap], self);
+    let handler = Expression::new_object_expression(SPAN, [proto, trap], self);
     Expression::new_new_expression(
       SPAN,
       Expression::new_identifier(SPAN, "Proxy", self),
@@ -1871,24 +1872,18 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         let inner = expr.take_in(self);
         *expr = Expression::new_seq_in_parens(inner, self.throw_assign_to_import_expr(), self);
       }
-      PreparedDeferredWrite::StaticLogicalAssign(_) => {
+      PreparedDeferredWrite::LogicalAssign(_) => {
         let ast::Expression::AssignmentExpression(assign_expr) = expr else {
-          unreachable!("StaticLogicalAssign must wrap an AssignmentExpression");
+          unreachable!("LogicalAssign must wrap an AssignmentExpression");
         };
-        let rhs = assign_expr.right.take_in(self);
-        assign_expr.right =
-          Expression::new_seq_in_parens(rhs, self.throw_assign_to_import_expr(), self);
-      }
-      PreparedDeferredWrite::ComputedLogicalAssign(_) => {
-        let ast::Expression::AssignmentExpression(assign_expr) = expr else {
-          unreachable!("ComputedLogicalAssign must wrap an AssignmentExpression");
-        };
-        let ast::AssignmentTarget::ComputedMemberExpression(computed) = &mut assign_expr.left
-        else {
-          unreachable!("ComputedLogicalAssign must have a ComputedMemberExpression target");
-        };
-        let target = computed.object.take_in(self);
-        computed.object = self.deferred_write_throwing_proxy(target);
+        if let ast::AssignmentTarget::ComputedMemberExpression(computed) = &mut assign_expr.left {
+          let target = computed.object.take_in(self);
+          computed.object = self.deferred_write_throwing_proxy(target);
+        } else {
+          let rhs = assign_expr.right.take_in(self);
+          assign_expr.right =
+            Expression::new_seq_in_parens(rhs, self.throw_assign_to_import_expr(), self);
+        }
       }
       PreparedDeferredWrite::Delete => {
         let inner = expr.take_in(self);
@@ -1907,8 +1902,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
 #[derive(Clone, Copy)]
 enum PreparedDeferredWrite {
   AssignOrUpdate(oxc::syntax::node::NodeId),
-  StaticLogicalAssign(oxc::syntax::node::NodeId),
-  ComputedLogicalAssign(oxc::syntax::node::NodeId),
+  LogicalAssign(oxc::syntax::node::NodeId),
   Delete,
 }
 

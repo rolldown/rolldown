@@ -176,6 +176,28 @@ export const results = {
     return trace;
   })(),
   dynamicEagerLogicalAssign: err(() => (eager.ns[zeroKey] ||= (log.push('eager-or-run'), 2))),
+  eagerLiteralOrShort: (eager.ns['value'] ||= (log.push('eager-lit-or-short'), 2)),
+  eagerBracketOrShort: (eager['ns']['value'] ||= (log.push('eager-bracket-or-short'), 2)),
+  eagerLiteralOrAssign: err(() => (eager.ns['zero'] ||= (log.push('eager-lit-or-run'), 2))),
+  eagerNonIdentLiteralOrAssign: err(
+    () => (eager.ns['a-b'] ||= (log.push('eager-non-ident-or-run'), 2)),
+  ),
+  dynamicInheritedProtoGet: (() => {
+    const trace = [];
+    Object.prototype.get = () => {
+      trace.push('inherited-get');
+      return 1;
+    };
+    try {
+      const result = (nsDelete[thenKey] &&= (trace.push('rhs'), 1));
+      trace.push(String(result));
+    } catch (e) {
+      trace.push(e.name);
+    } finally {
+      delete Object.prototype.get;
+    }
+    return trace;
+  })(),
   // Absent-key deletion evaluates `y` and returns `true`; existing exports throw.
   deleteMissing: delete nsDelete.missing,
   afterDeleteMissing: [...log],

@@ -11,8 +11,8 @@ use oxc::{
   span::{GetSpan, SPAN, Span},
 };
 use rolldown_common::{
-  ConcatenateWrappedModuleKind, EcmaModuleAstUsage, ExportsKind, StmtInfoIdx, SymbolRef,
-  ThisExprReplaceKind, WrapKind,
+  ConcatenateWrappedModuleKind, EcmaModuleAstUsage, ExportsKind, MemberExprWriteKind, StmtInfoIdx,
+  SymbolRef, ThisExprReplaceKind, WrapKind,
 };
 use rolldown_ecmascript::ToSourceString;
 use rolldown_ecmascript_utils::{
@@ -690,9 +690,26 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     } else {
       self.prepare_deferred_access(expr)
     };
+    let deferred_write = if self.ctx.linking_info.deferred_namespace_writes.is_empty() {
+      None
+    } else {
+      self.prepare_deferred_write(expr)
+    };
+    let prev_skip = match deferred_write {
+      Some(
+        PreparedDeferredWrite::AssignOrUpdate(id) | PreparedDeferredWrite::LogicalAssign(id),
+      ) => Some(self.skip_deferred_write_target.replace(id)),
+      _ => None,
+    };
     self.visit_expression_body(expr);
+    if let Some(prev) = prev_skip {
+      self.skip_deferred_write_target = prev;
+    }
     if let Some(target) = deferred_target {
       self.wrap_deferred_access(expr, target);
+    }
+    if let Some(write) = deferred_write {
+      self.wrap_deferred_write(expr, write);
     }
   }
 
@@ -857,6 +874,16 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
   }
 
   fn visit_simple_assignment_target(&mut self, target: &mut SimpleAssignmentTarget<'ast>) {
+    if !self.ctx.linking_info.deferred_namespace_writes.is_empty()
+      && let Some(member) = target.as_member_expression()
+      && let node_id = member.node_id()
+      && self.skip_deferred_write_target != Some(node_id)
+      && self.ctx.linking_info.deferred_namespace_writes.get(&node_id)
+        == Some(&MemberExprWriteKind::Assign)
+    {
+      *target = self.deferred_write_setter_target();
+      return;
+    }
     self.rewrite_simple_assignment_target(target);
 
     walk_js_mut::walk_simple_assignment_target(self, target);
@@ -1621,6 +1648,175 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       self,
     );
   }
+
+  /// Checks if `expr` is a recorded deferred namespace write or delete.
+  #[cold]
+  #[inline(never)]
+  fn prepare_deferred_write(&self, expr: &ast::Expression<'ast>) -> Option<PreparedDeferredWrite> {
+    let writes = &self.ctx.linking_info.deferred_namespace_writes;
+    match expr {
+      ast::Expression::AssignmentExpression(assign_expr) => {
+        let node_id = assign_expr.left.as_member_expression()?.node_id();
+        (writes.get(&node_id) == Some(&MemberExprWriteKind::Assign)).then_some(
+          if assign_expr.operator.is_logical() {
+            PreparedDeferredWrite::LogicalAssign(node_id)
+          } else {
+            PreparedDeferredWrite::AssignOrUpdate(node_id)
+          },
+        )
+      }
+      ast::Expression::UpdateExpression(update_expr) => {
+        let node_id = update_expr.argument.as_member_expression()?.node_id();
+        (writes.get(&node_id) == Some(&MemberExprWriteKind::Assign))
+          .then_some(PreparedDeferredWrite::AssignOrUpdate(node_id))
+      }
+      ast::Expression::UnaryExpression(unary_expr)
+        if unary_expr.operator == ast::UnaryOperator::Delete =>
+      {
+        let node_id = match &unary_expr.argument {
+          ast::Expression::ChainExpression(chain_expr) => {
+            chain_expr.expression.as_member_expression()?.node_id()
+          }
+          argument => argument.as_member_expression()?.node_id(),
+        };
+        (writes.get(&node_id) == Some(&MemberExprWriteKind::Delete))
+          .then_some(PreparedDeferredWrite::Delete)
+      }
+      _ => None,
+    }
+  }
+
+  /// `throw new TypeError("Cannot modify a module namespace object");` (reserved in `renamer.rs`).
+  fn throw_assign_to_import_stmt(&self) -> Statement<'ast> {
+    let error = Expression::new_new_expression(
+      SPAN,
+      Expression::new_identifier(SPAN, "TypeError", self),
+      None,
+      [ast::Argument::new_string_literal(
+        SPAN,
+        "Cannot modify a module namespace object",
+        None,
+        self,
+      )],
+      self,
+    );
+    Statement::new_throw_statement(SPAN, error, self)
+  }
+
+  /// `(() => { throw new TypeError("Cannot modify a module namespace object"); })()`.
+  fn throw_assign_to_import_expr(&self) -> Expression<'ast> {
+    let body = ast::FunctionBody::boxed(SPAN, [], [self.throw_assign_to_import_stmt()], self);
+    let arrow = Expression::new_arrow_function_expression(
+      SPAN,
+      false,
+      None,
+      ast::FormalParameters::boxed(
+        SPAN,
+        ast::FormalParameterKind::ArrowFormalParameters,
+        [],
+        None,
+        self,
+      ),
+      None,
+      ast::ArrowFunctionBody::FunctionBody(body),
+      self,
+    );
+    Expression::new_call_expression(SPAN, arrow, None, [], false, self)
+  }
+
+  /// `{ set _(_) { throw new TypeError(...); } }._` for destructuring and `for-in`/`for-of`
+  /// targets. See internal-docs/import-defer/implementation.md.
+  #[cold]
+  #[inline(never)]
+  fn deferred_write_setter_target(&self) -> SimpleAssignmentTarget<'ast> {
+    let param = ast::FormalParameter::new(
+      SPAN,
+      [],
+      BindingPattern::new_binding_identifier(SPAN, "_", self),
+      None,
+      None,
+      false,
+      None,
+      false,
+      false,
+      self,
+    );
+    let params = ast::FormalParameters::boxed(
+      SPAN,
+      ast::FormalParameterKind::FormalParameter,
+      [param],
+      None,
+      self,
+    );
+    let body = ast::FunctionBody::boxed(SPAN, [], [self.throw_assign_to_import_stmt()], self);
+    let func = ast::Function::boxed(
+      SPAN,
+      ast::FunctionType::FunctionExpression,
+      None,
+      false,
+      false,
+      false,
+      None,
+      None,
+      params,
+      None,
+      Some(body),
+      self,
+    );
+    let prop = ast::ObjectPropertyKind::new_method_property(
+      SPAN,
+      ast::ObjectMethodKind::Set,
+      ast::PropertyKey::new_static_identifier(SPAN, "_", self),
+      func,
+      self,
+    );
+    let obj = Expression::new_object_expression(SPAN, [prop], self);
+    SimpleAssignmentTarget::new_static_member_expression(
+      SPAN,
+      obj,
+      ast::IdentifierName::new(SPAN, "_", self),
+      false,
+      self,
+    )
+  }
+
+  /// Wraps a recorded deferred namespace write/delete to throw `TypeError` in sloppy non-ESM
+  /// output. See internal-docs/import-defer/implementation.md.
+  #[cold]
+  #[inline(never)]
+  fn wrap_deferred_write(&self, expr: &mut ast::Expression<'ast>, write: PreparedDeferredWrite) {
+    let throw_expr = self.throw_assign_to_import_expr();
+    match write {
+      PreparedDeferredWrite::AssignOrUpdate(_) => {
+        let inner = expr.take_in(self);
+        *expr = Expression::new_seq_in_parens(inner, throw_expr, self);
+      }
+      PreparedDeferredWrite::LogicalAssign(_) => {
+        let ast::Expression::AssignmentExpression(assign_expr) = expr else {
+          unreachable!("LogicalAssign must wrap an AssignmentExpression");
+        };
+        let rhs = assign_expr.right.take_in(self);
+        assign_expr.right = Expression::new_seq_in_parens(rhs, throw_expr, self);
+      }
+      PreparedDeferredWrite::Delete => {
+        let inner = expr.take_in(self);
+        *expr = Expression::new_logical_expression(
+          SPAN,
+          inner,
+          ast::LogicalOperator::Or,
+          throw_expr,
+          self,
+        );
+      }
+    }
+  }
+}
+
+#[derive(Clone, Copy)]
+enum PreparedDeferredWrite {
+  AssignOrUpdate(oxc::syntax::node::NodeId),
+  LogicalAssign(oxc::syntax::node::NodeId),
+  Delete,
 }
 
 #[derive(Clone, Copy)]

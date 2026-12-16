@@ -6,7 +6,7 @@
 
 The contract the feature keeps, and that the differential cases in `packages/rolldown/tests/behaviors/inline-common-chunks/` check against the same build with the option off:
 
-- Each module evaluates once when first needed, in the order strict execution order gives it. An entry that only imports a module with `import defer` can register the factory and obtain its exports without evaluating that module.
+- Along the [resolved internal static and dynamic loading paths](#supported-loading-paths) from each configured or plugin-emitted entry, each module evaluates once when first needed, in the order defined by `strictExecutionOrder`. An entry that only imports a module with `import defer` can register the factory and obtain its exports without evaluating that module.
 - The files behind a record, external modules included, evaluate in the order they did with the option off: a file expands a record it reads at the position it imported the record.
 - Consumers read live bindings; CommonJS members keep one `module.exports` object; `init_*`/`require_*` wrappers are shared.
 - An imported function called through a bridge keeps `this === undefined`. Ordinary calls use `(0, bridge.f)(...)`. For a deferred call, the initialization in `(bridge.init(true), bridge.f)(...)` also leaves the callee unbound. The only bare bridge callees are the module wrappers `init_*`/`require_*`, which never read `this`. A finalized module or record copy that holds any other bare bridge callee fails the build.

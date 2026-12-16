@@ -307,13 +307,16 @@ Rolldown wraps the whole common chunk in one factory, so its modules can refer t
 A common chunk is not inlined, even below `maxSize`, if:
 
 - It contains top-level await or statically depends on a module that does.
-- It contains a target of `import.defer()` that needs to export a deferred namespace. Static `import defer` can share an inlined module with an eager import. Whichever needs the module first evaluates it once.
+- It contains the target of an `import.defer()` call.
 - It contains `import.meta` that remains after tree shaking, other than `import.meta.ROLLDOWN_FILE_URL_referenceId`.
 - It contains an unresolved dynamic import or imports an external module.
 - Another output chunk re-exports one of its bindings.
 - It contains declaration modules or builtin `asset` or `copy` modules.
 
 Direct `eval` and static cycles involving a chunk that is not inlined can also prevent inlining.
+
+An eager entry and an entry that uses static `import defer` can share an inlined module.
+The module evaluates once, when the eager entry loads or the deferred entry first reads an export, whichever comes first.
 
 ### Plugins
 

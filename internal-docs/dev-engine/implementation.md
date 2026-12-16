@@ -160,8 +160,10 @@ apart.
 
 The TypeScript `DevWatchOptions` type selects `skipWrite`, `watcher`, `include`,
 and `exclude` from `WatcherOptions` and adds the dev-only `enabled` flag. Polling
-and filesystem debounce settings are nested under `watcher`, including
-`debounceDelay`. The dev engine defaults `watcher.useDebounce` to `true`.
+and debounce settings are nested under `watcher`, including `debounceDelay`. The
+dev engine defaults `watcher.useDebounce` to `true` and runs trailing debounce
+inside `BundleCoordinator`, keeping `rolldown_fs_watcher`'s per-path
+`notify-debouncer-full` off.
 Setting `watch.enabled` to `false` disables filesystem watching while allowing
 initial and explicit builds. `skipWrite` independently controls disk output.
 Rust `DevWatchOptions` and `WatchOption` share the nested
@@ -235,16 +237,16 @@ Routing happens in `BundleCoordinator::run` (`bundle_coordinator.rs:98-150`):
 
 | Message                    | Handler                                                                                           |
 | -------------------------- | ------------------------------------------------------------------------------------------------- |
-| `WatchEvent`               | `handle_watch_event` → `handle_file_changes`                                                      |
+| `WatchEvent`               | `handle_watch_event` → trailing debounce (or immediate `handle_file_changes`)                     |
 | `BundleCompleted`          | `handle_bundle_completed`                                                                         |
-| `ScheduleBuildIfStale`     | `schedule_build_if_stale`, reply with result                                                      |
+| `ScheduleBuildIfStale`     | flush pending debounced watch events, `schedule_build_if_stale`, reply with result                |
 | `GetState`                 | `create_state_snapshot`, reply                                                                    |
-| `EnsureLatestBundleOutput` | `ensure_latest_bundle_output`, reply                                                              |
-| `TriggerFullBuild`         | `trigger_full_build` (no reply)                                                                   |
+| `EnsureLatestBundleOutput` | flush pending debounced watch events, `ensure_latest_bundle_output`, reply                        |
+| `TriggerFullBuild`         | clear pending debounced watch events, `trigger_full_build` (no reply)                             |
 | `GetWatchedFiles`          | reply with the watched paths of the watcher                                                       |
 | `LazyCompiled`             | watch its files, reply; if `recover_lost_update`, `queue_lost_update_recovery`                    |
 | `RecoverLostHmrUpdate`     | `queue_lost_update_recovery`: queue an empty `Rebuild` (unless the queue has a task) and schedule |
-| `Close`                    | await running task, then `break` the loop                                                         |
+| `Close`                    | clear pending debounced watch events, await running task, then `break` the loop                   |
 
 The producers:
 
@@ -441,18 +443,28 @@ one is present.
 
 ## 6. From fs event to queued task — `handle_watch_event`
 
-`handle_watch_event` (`bundle_coordinator.rs`) collects an `FsEvent` batch
-from `rolldown_fs_watcher` into a `FxIndexMap<PathBuf, WatcherChangeKind>`.
-The events already carry the `WatcherChangeKind`: `rolldown_fs_watcher`
-maps notify events the same way for build watch and bundled dev, reports
-files only (directory events are expanded or dropped), reports a missing
-path as `Delete`, drops metadata changes that cannot be a write, and splits
-a `Name(Both)` rename into `Delete`+`Create`. See "Notify Event Mapping" in
-`internal-docs/watch-mode/implementation.md` for the table.
+`handle_watch_event` (`bundle_coordinator.rs`) receives an `FsEvent` batch
+from `rolldown_fs_watcher`. The events already carry the `WatcherChangeKind`:
+`rolldown_fs_watcher` maps notify events the same way for build watch and
+bundled dev, reports files only (directory events are expanded or dropped),
+reports a missing path as `Delete`, drops metadata changes that cannot be a
+write, and splits a `Name(Both)` rename into `Delete`+`Create`. See "Notify
+Event Mapping" in `internal-docs/watch-mode/implementation.md` for the table.
 
-It then calls `handle_file_changes`. Note that `rolldown_dev` does no
-debouncing or Delete+Create consolidation of its own — it dispatches each
-watcher event batch straight through.
+`DevEngine::new` leaves `rolldown_fs_watcher`'s `notify-debouncer-full` off
+(`use_debounce: false`) because `notify-debouncer-full` expires events per path
+independently (splitting multi-file edits across batches when a poll or OS tick
+lands between writes) and polls on a fixed tick while idle. Instead, when
+`use_debounce && debounce_delay > 0`, `BundleCoordinator` accumulates events in
+`pending_watch_events` using the same `merge_change_kind` consolidation table
+as `rolldown_watcher` (`Create`+`Update`→`Create`, `Create`+`Delete`→removed,
+`Delete`+`Create`→`Update`) behind a single shared trailing `debounce_deadline`.
+Each incoming `WatchEvent` extends the deadline; the `select_biased!` loop
+flushes the coalesced batch into `handle_file_changes` on timeout (or
+immediately on `ScheduleBuildIfStale` / `EnsureLatestBundleOutput`), and clears
+it on `TriggerFullBuild` or `Close`. When `use_debounce` is `false` or
+`debounce_delay == 0`, `handle_watch_event` dispatches straight through to
+`handle_file_changes`.
 
 ---
 

@@ -1,12 +1,14 @@
 use std::{
   collections::VecDeque,
+  future::Future,
   path::PathBuf,
   sync::{Arc, Mutex as StdMutex},
+  time::{Duration, Instant},
 };
 
 use anyhow::Context;
 use async_lock::Mutex;
-use futures::{FutureExt, StreamExt};
+use futures::{FutureExt, StreamExt, pin_mut, select_biased};
 use rolldown_common::WatcherChangeKind;
 use rolldown_error::BuildResult;
 use rolldown_fs_watcher::{FsEvent, FsWatcher};
@@ -27,6 +29,55 @@ use crate::{
   watcher_event_handler::WatcherEventHandler,
 };
 
+enum DebounceWaitResult {
+  Message(Option<CoordinatorMsg>),
+  Timeout,
+}
+
+async fn wait_for_debounce_input(
+  rx: &mut CoordinatorReceiver,
+  timeout: impl Future<Output = ()>,
+) -> DebounceWaitResult {
+  let timeout = timeout.fuse();
+  pin_mut!(timeout);
+  // Biased: a message already queued wins over a due deadline, so every part of
+  // an OS notification that is already in the channel joins this batch.
+  select_biased! {
+    message = rx.next() => DebounceWaitResult::Message(message),
+    () = timeout => DebounceWaitResult::Timeout,
+  }
+}
+
+/// Merge a new change kind into the accumulated changes for a path.
+///
+/// Mirrors `rolldown_watcher`'s kind consolidation rules:
+/// - `Create` + `Update` -> `Create`
+/// - `Create` + `Delete` -> removed (cancel out)
+/// - `Delete` + `Create` -> `Update`
+/// - all other pairs -> new kind wins
+fn merge_change_kind(
+  changes: &mut FxIndexMap<PathBuf, WatcherChangeKind>,
+  path: PathBuf,
+  new_kind: WatcherChangeKind,
+) {
+  if let Some(old_kind) = changes.get(&path).copied() {
+    match (old_kind, new_kind) {
+      (WatcherChangeKind::Create, WatcherChangeKind::Update) => {}
+      (WatcherChangeKind::Create, WatcherChangeKind::Delete) => {
+        changes.swap_remove(&path);
+      }
+      (WatcherChangeKind::Delete, WatcherChangeKind::Create) => {
+        changes.insert(path, WatcherChangeKind::Update);
+      }
+      _ => {
+        changes.insert(path, new_kind);
+      }
+    }
+  } else {
+    changes.insert(path, new_kind);
+  }
+}
+
 /// BundleCoordinator - coordinates build tasks and manages initial build state
 pub struct BundleCoordinator {
   bundler: Arc<Mutex<Bundler>>,
@@ -38,6 +89,10 @@ pub struct BundleCoordinator {
   cwd: PathBuf,
   /// Tracks the state of the initial build
   state: CoordinatorState,
+  /// File changes buffered during the active trailing debounce window
+  pending_watch_events: FxIndexMap<PathBuf, WatcherChangeKind>,
+  /// Trailing deadline for `pending_watch_events` (`Some` iff non-empty)
+  debounce_deadline: Option<Instant>,
   /// File changes that arrived during initial build
   queued_file_changes_waited_for_full_build: FxIndexMap<PathBuf, WatcherChangeKind>,
   /// Build state - managed directly by coordinator
@@ -61,6 +116,8 @@ impl BundleCoordinator {
       watcher,
       cwd,
       state: CoordinatorState::Initialized,
+      pending_watch_events: FxIndexMap::default(),
+      debounce_deadline: None,
       queued_file_changes_waited_for_full_build: FxIndexMap::default(),
       // Initialize build state with initial build task
       queued_tasks: VecDeque::from([]),
@@ -93,7 +150,24 @@ impl BundleCoordinator {
       }
     }
     tracing::trace!("[BundleCoordinator] starts running\n - state: {:?}", self.state);
-    while let Some(msg) = self.rx.next().await {
+    loop {
+      let msg = match self.debounce_deadline {
+        Some(deadline) => {
+          match wait_for_debounce_input(&mut self.rx, rolldown_utils::time::sleep_until(deadline))
+            .await
+          {
+            DebounceWaitResult::Message(msg) => msg,
+            DebounceWaitResult::Timeout => {
+              self.flush_pending_watch_events().await;
+              continue;
+            }
+          }
+        }
+        None => self.rx.next().await,
+      };
+      let Some(msg) = msg else {
+        break;
+      };
       tracing::trace!("[BundleCoordinator] received message\n - message: {msg:#?}");
       match msg {
         CoordinatorMsg::WatchEvent(watch_event) => {
@@ -114,6 +188,7 @@ impl BundleCoordinator {
         }
         #[cfg(feature = "testing")]
         CoordinatorMsg::ScheduleBuildIfStale { reply } => {
+          self.flush_pending_watch_events().await;
           let result = self.schedule_build_if_stale().await;
           let _ = reply.send(result);
         }
@@ -159,6 +234,8 @@ impl BundleCoordinator {
           self.queue_lost_update_recovery().await;
         }
         CoordinatorMsg::Close => {
+          self.pending_watch_events.clear();
+          self.debounce_deadline = None;
           // Wait for any running bundling task to complete before exiting
           // to avoid the task panicking when it tries to send BundleCompleted
           if let Some(bundling_future) = self.current_bundling_future.take() {
@@ -189,9 +266,43 @@ impl BundleCoordinator {
 
   /// Handle file change events from watcher.
   ///
+  /// When debouncing is enabled (`use_debounce && debounce_delay > 0`), events are
+  /// accumulated with kind consolidation behind a single shared trailing deadline so
+  /// multi-file edits land in one batch.
+  ///
   /// See `internal-docs/dev-engine/implementation.md` ("From fs event to queued task").
   async fn handle_watch_event(&mut self, events: Vec<FsEvent>) {
-    let changed_files = events.into_iter().map(|event| (event.path, event.kind)).collect();
+    if events.is_empty() {
+      return;
+    }
+
+    if !self.ctx.options.use_debounce || self.ctx.options.debounce_delay == 0 {
+      let mut changed_files = FxIndexMap::default();
+      for event in events {
+        merge_change_kind(&mut changed_files, event.path, event.kind);
+      }
+      self.handle_file_changes(changed_files).await;
+      return;
+    }
+
+    for event in events {
+      merge_change_kind(&mut self.pending_watch_events, event.path, event.kind);
+    }
+    if self.pending_watch_events.is_empty() {
+      self.debounce_deadline = None;
+    } else {
+      self.debounce_deadline =
+        Some(Instant::now() + Duration::from_millis(self.ctx.options.debounce_delay));
+    }
+  }
+
+  /// Flush any debounced watch events immediately into the coordinator queue.
+  async fn flush_pending_watch_events(&mut self) {
+    self.debounce_deadline = None;
+    if self.pending_watch_events.is_empty() {
+      return;
+    }
+    let changed_files = std::mem::take(&mut self.pending_watch_events);
     self.handle_file_changes(changed_files).await;
   }
 
@@ -204,7 +315,9 @@ impl BundleCoordinator {
     match self.state {
       // If initial build in progress, queue the file changes
       CoordinatorState::FullBuildInProgress => {
-        self.queued_file_changes_waited_for_full_build.extend(changed_files);
+        for (path, kind) in changed_files {
+          merge_change_kind(&mut self.queued_file_changes_waited_for_full_build, path, kind);
+        }
       }
       CoordinatorState::Idle | CoordinatorState::InProgress => {
         let task_input = if self.ctx.options.rebuild_strategy.is_always() {
@@ -401,6 +514,7 @@ impl BundleCoordinator {
   /// Returns Some(EnsureLatestBundleOutputReturn) if there's a build to wait for, None if output is already fresh
   async fn ensure_latest_bundle_output(&mut self) -> Option<EnsureLatestBundleOutputReturn> {
     tracing::trace!("[BundleCoordinator] is ensuring latest bundle output");
+    self.flush_pending_watch_events().await;
     match self.state {
       CoordinatorState::Initialized => {
         tracing::warn!(
@@ -456,6 +570,9 @@ impl BundleCoordinator {
   /// Unconditionally schedule a full build, regardless of current state.
   /// Used for explicit manual retry (e.g., dev server `r` signal).
   async fn trigger_full_build(&mut self) {
+    self.pending_watch_events.clear();
+    self.debounce_deadline = None;
+    self.queued_file_changes_waited_for_full_build.clear();
     self.queued_tasks.clear();
     self.queued_tasks.push_back(TaskInput::FullBuild);
     self.schedule_build_if_stale().await;
@@ -473,7 +590,7 @@ impl BundleCoordinator {
       running_future: self.current_bundling_future.clone(),
       last_build_errored,
       last_error_stage,
-      has_stale_output: self.has_stale_bundle_output,
+      has_stale_output: self.has_stale_bundle_output || !self.pending_watch_events.is_empty(),
     }
   }
 
@@ -513,5 +630,35 @@ impl BundleCoordinator {
         .flat_map(|list| list.files().into_iter().map(|file| PathBuf::from(file.as_str()))),
       |path| pattern_filter::filter(exclude, include, &path.to_string_lossy(), &cwd).inner(),
     )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn merge_change_kind_consolidates_pairs() {
+    let mut changes = FxIndexMap::default();
+
+    // Create + Update -> Create
+    merge_change_kind(&mut changes, PathBuf::from("a.js"), WatcherChangeKind::Create);
+    merge_change_kind(&mut changes, PathBuf::from("a.js"), WatcherChangeKind::Update);
+    assert_eq!(changes.get(&PathBuf::from("a.js")), Some(&WatcherChangeKind::Create));
+
+    // Create + Delete -> removed
+    merge_change_kind(&mut changes, PathBuf::from("b.js"), WatcherChangeKind::Create);
+    merge_change_kind(&mut changes, PathBuf::from("b.js"), WatcherChangeKind::Delete);
+    assert!(!changes.contains_key(&PathBuf::from("b.js")));
+
+    // Delete + Create -> Update
+    merge_change_kind(&mut changes, PathBuf::from("c.js"), WatcherChangeKind::Delete);
+    merge_change_kind(&mut changes, PathBuf::from("c.js"), WatcherChangeKind::Create);
+    assert_eq!(changes.get(&PathBuf::from("c.js")), Some(&WatcherChangeKind::Update));
+
+    // Update + Delete -> Delete
+    merge_change_kind(&mut changes, PathBuf::from("d.js"), WatcherChangeKind::Update);
+    merge_change_kind(&mut changes, PathBuf::from("d.js"), WatcherChangeKind::Delete);
+    assert_eq!(changes.get(&PathBuf::from("d.js")), Some(&WatcherChangeKind::Delete));
   }
 }

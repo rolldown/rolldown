@@ -9,10 +9,10 @@ use oxc::ast::{Comment, ast::Statement};
 use oxc_index::{IndexVec, index_vec};
 use rolldown_common::StmtInfoMeta;
 use rolldown_common::{
-  Chunk, ChunkDebugInfo, ChunkIdx, ChunkKind, ChunkMeta, ChunkReasonType,
+  Chunk, ChunkDebugInfo, ChunkIdx, ChunkKind, ChunkMeta, ChunkReasonType, ExportsKind,
   FacadeChunkEliminationReason, ImportKind, Module, ModuleIdx, ModuleTable, NormalModule,
   PostChunkOptimizationOperation, PreserveEntrySignatures, RuntimeHelper, Specifier, StaticImport,
-  SymbolRef, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
+  SymbolRef, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind, is_lazy_proxy,
   side_effects::DeterminedSideEffects,
 };
 use rolldown_utils::{BitSet, IndexBitSet, indexmap::FxIndexMap};
@@ -1338,7 +1338,13 @@ impl GenerateStage<'_> {
       &mut facade_eliminations,
     );
 
+    let direct_same_chunk_source_modules =
+      self.find_direct_same_chunk_source_phase_entries(chunk_graph, &facade_eliminations);
+
     for elimination in &facade_eliminations {
+      if direct_same_chunk_source_modules.contains_key(&elimination.entry_module_idx) {
+        continue;
+      }
       self.narrow_namespace_stmt_to_used_symbols(
         elimination.entry_module_idx,
         used_symbol_refs_builder,
@@ -1411,6 +1417,10 @@ impl GenerateStage<'_> {
           );
         }
 
+        if direct_same_chunk_source_modules.contains_key(entry_module_idx) {
+          continue;
+        }
+
         // Wrapped modules make the target chunk depend on the runtime (wrapper/`__toESM` helpers).
         if matches!(wrap_kind, WrapKind::Cjs | WrapKind::Esm) {
           runtime_dependent_chunks.insert(*to_chunk_idx);
@@ -1424,6 +1434,7 @@ impl GenerateStage<'_> {
       }
       needs_export_all_helper
     });
+    chunk_graph.direct_same_chunk_source_phase_defaults.extend(direct_same_chunk_source_modules);
 
     Self::apply_common_chunk_merges(
       chunk_graph,
@@ -1438,6 +1449,99 @@ impl GenerateStage<'_> {
       input_base,
     );
     Some(runtime_dependent_chunks)
+  }
+
+  /// Dynamic entries merged into a chunk where every live dynamic importer is a same-chunk
+  /// `import.source()` that can read the module's local `default` export directly, so no simulated
+  /// facade namespace object (`var x_exports = __exportAll(...)`) is needed. Recorded on
+  /// `ChunkGraph::direct_same_chunk_source_phase_defaults` so deconfliction and finalization share
+  /// the exact same decision.
+  /// See internal-docs/source-phase-imports/implementation.md.
+  fn find_direct_same_chunk_source_phase_entries(
+    &self,
+    chunk_graph: &ChunkGraph,
+    facade_eliminations: &[FacadeChunkElimination],
+  ) -> FxHashMap<ModuleIdx, SymbolRef> {
+    if self.options.code_splitting.is_disabled() || self.options.is_strict_execution_order_enabled()
+    {
+      return FxHashMap::default();
+    }
+    let mut candidates: FxHashMap<ModuleIdx, (ChunkIdx, SymbolRef)> = FxHashMap::default();
+    let dev_mode = self.options.is_dev_mode_enabled();
+    let symbol_db = &self.link_output.symbol_db;
+
+    for elimination in facade_eliminations {
+      let ChunkKind::EntryPoint { meta: chunk_meta, .. } =
+        chunk_graph.chunk_table[elimination.from_chunk_idx].kind
+      else {
+        continue;
+      };
+      if !chunk_meta.contains(ChunkMeta::DynamicImported) {
+        continue;
+      }
+      let entry_idx = elimination.entry_module_idx;
+      let Some(module) = self.link_output.module_table[entry_idx].as_normal() else {
+        continue;
+      };
+      let meta = &self.link_output.metas[entry_idx];
+      if !module.id.is_source_phase()
+        || module.exports_kind != ExportsKind::Esm
+        || !meta.wrap_kind().is_none()
+        || meta.dynamic_defer_target
+        || (dev_mode && is_lazy_proxy(&module.id))
+        || chunk_graph.module_to_chunk[entry_idx] != Some(elimination.to_chunk_idx)
+      {
+        continue;
+      }
+      let Some(default_export) = meta.resolved_exports.get("default") else {
+        continue;
+      };
+      if default_export.potentially_ambiguous_symbol_refs.is_some() {
+        continue;
+      }
+      let canonical_ref = symbol_db.canonical_ref_for(default_export.symbol_ref);
+      let resolved_ref = symbol_db.canonical_ref_resolving_namespace(default_export.symbol_ref);
+      if resolved_ref != canonical_ref
+        || resolved_ref.owner != entry_idx
+        || meta.is_inlined_json_key(module, symbol_db, canonical_ref)
+      {
+        continue;
+      }
+      candidates.insert(entry_idx, (elimination.to_chunk_idx, canonical_ref));
+    }
+
+    if candidates.is_empty() {
+      return FxHashMap::default();
+    }
+
+    for (importer_idx, module) in self.link_output.module_table.iter_enumerated() {
+      let Some(module) = module.as_normal() else {
+        continue;
+      };
+      if !self.link_output.metas[importer_idx].is_included {
+        continue;
+      }
+      let importer_chunk = chunk_graph.module_to_chunk[importer_idx];
+      for rec in &module.import_records {
+        let Some(target) = rec.resolved_module else {
+          continue;
+        };
+        let Some(&(host_chunk, _)) = candidates.get(&target) else {
+          continue;
+        };
+        if !self.is_live_dynamic_import(importer_idx, rec, target) {
+          continue;
+        }
+        if !rec.is_source_phase() || importer_chunk != Some(host_chunk) {
+          candidates.remove(&target);
+          if candidates.is_empty() {
+            return FxHashMap::default();
+          }
+        }
+      }
+    }
+
+    candidates.into_iter().map(|(module_idx, (_, default_ref))| (module_idx, default_ref)).collect()
   }
 
   /// Merge the standalone runtime chunk into a safe existing host. Prefer a

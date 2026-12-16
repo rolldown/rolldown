@@ -288,7 +288,6 @@ bitflags! {
         /// module.exports = require('mod');
         const IsCjsReexport = 1 << 4;
         const TopLevelAwait = 1 << 5;
-        const HmrSelfAccept = 1 << 6;
         const UnknownExportsRead = 1 << 7;
         /// Top-level return statement (only valid in CommonJS)
         const TopLevelReturn = 1 << 8;

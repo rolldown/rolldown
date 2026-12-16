@@ -1,0 +1,51 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+export { r as wrap } from "./z.js";
+
+```
+
+## main.js
+
+```js
+// main.js
+const z = await import("./z2.js");
+const a = await (await z.later()).later();
+const value = z.value;
+const wrapped = a.wrap();
+export { value, wrapped };
+
+```
+
+## y.js
+
+```js
+// y.js
+const later = () => import("./a.js");
+export { later };
+
+```
+
+## z.js
+
+```js
+// store.js
+var wrap = () => value || "ok";
+// z.js
+var value = wrap();
+const later = () => import("./y.js");
+export { value as n, wrap as r, later as t };
+
+```
+
+## z2.js
+
+```js
+export { t as later, n as value } from "./z.js";
+
+```

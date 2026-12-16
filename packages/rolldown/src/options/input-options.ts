@@ -761,10 +761,12 @@ export interface InputOptions {
      * first accessed, not when its importer evaluates. When this option is off, Rolldown lowers
      * each deferred import to a normal import and emits a warning. Dev mode also lowers them.
      *
-     * Some builds cannot keep the deferred evaluation yet, for example a build with
-     * `output.codeSplitting.inlineChunks`. Then Rolldown lowers every deferred
-     * import in the build to a normal import and emits a warning with the reason. The RFC lists
-     * these builds.
+     * With `output.codeSplitting.inlineChunks`, an eager import and a deferred read of an
+     * inlined module share one evaluation. Chunks that export a deferred namespace for
+     * `import.defer()` stay separate.
+     *
+     * Some builds cannot keep deferred evaluation yet. In those builds Rolldown lowers every
+     * deferred import to a normal import and emits a warning with the reason.
      *
      * In `esm` output, a deferred import of an external module stays `import defer` or
      * `import.defer()`, so the target runtime must support them.

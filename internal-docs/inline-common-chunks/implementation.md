@@ -70,6 +70,12 @@ Selecting registers the registry demand on the reading files: `ShareRequire` for
 
 Every decision is logged: `RD_LOG=rolldown::inline_common_chunks=debug` prints `kept as file` with the rule, `selected as record` with size and readers, and each carrier's takeover.
 
+### Deferred imports
+
+For a static `import defer`, every reader obtains the same initializer and live bindings from the record. An eager import calls that initializer in its order wrapper. A deferred read calls it at the access. For a call such as `ns.f()`, `try_rewrite_bridge_member_callee` leaves the original node for `wrap_deferred_access` so the initializer runs before the function and the bridge never becomes its receiver.
+
+`inline_common_chunk_module_bailout` keeps a target marked `dynamic_defer_target` in a file even when an eager entry also imports it. [`import.defer()`](../import-defer/implementation.md) reads the deferred namespace from the imported file's exports. A record loader only registers factories.
+
 ## Placement (`inline_common_chunks/place.rs`)
 
 `compute_placement` reads static and dynamic importee tables, liveness, independent entry points and chunk execution order. `readers[c]` lists the records among `c`'s static importees in execution order. Each file needs the depth-first post-order closure of those records. A Tarjan traversal of the projected static graph removes factories that dependencies outside its static cycle already register; `registered[f]` contains the registrations guaranteed when that file's code runs.
@@ -165,7 +171,7 @@ In `crates/rolldown/src/runtime/runtime-base.js`; flags regenerated into `crates
 - A record is never instantiated, named as a file, or listed in another chunk's `cross_chunk_imports` (asserted after projection).
 - The placement computed at selection equals the one computed from the committed edges (asserted), which leaves every record with at least one carrier; a file carries the closure of the records it reads minus the registrations guaranteed by its static dependencies and entry loading paths.
 - A record id follows the record's module set; a file's hash covers the copies and ids it prints, so a hashed file that keeps its name keeps its bytes.
-- Every name a factory uses comes from the carrier's own renamer, and every import a factory needs is in the carrier's own import table. A record's symbol is printed by name only inside its own chunk; every other chunk reads it through a bridge (asserted in `canonical_name_for`), and a bridge member other than a module wrapper is never a bare callee or template tag: every other call through a bridge is printed as `(0, bridge.name)(...)`, so `this` stays `undefined` as it is with the option off (`inline_common_chunks/callee_guard.rs` checks every finalized module of a reading file and every record copy, wrappers identified by symbol against the record's export table; a miss fails the build, from whichever carrier's copy it comes).
+- Every name a factory uses comes from the carrier's own renamer, and every import a factory needs is in the carrier's own import table. A record's symbol is printed by name only inside its own chunk. Every other chunk reads it through a bridge (asserted in `canonical_name_for`). Only module wrappers can be bare bridge callees or template tags. Other calls keep `this` undefined with a sequence that starts with `0` or a deferred initializer. `inline_common_chunks/callee_guard.rs` checks each finalized module and record copy against the record's wrapper symbols and fails the build on a bare call.
 - Along supported loading paths, a registration precedes any `__share_require` that can see it, earlier in the same file, in a static dependency that has already run, or on every prior entry loading path; the first `__share(id)` wins; a completed, executing or failed record never re-runs its factory.
 
 ## Related

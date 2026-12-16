@@ -1280,7 +1280,7 @@ dependencies = [
 [[package]]
 name = "napi"
 version = "3.17.0"
-source = "git+https://github.com/danlapid/napi-rs?rev=317927e43b07516032231bd2766c0166a166da06#317927e43b07516032231bd2766c0166a166da06"
+source = "git+https://github.com/danlapid/napi-rs?rev=d51a23c073ab85836f2bb071339737d727ed495c#d51a23c073ab85836f2bb071339737d727ed495c"
 dependencies = [
  "anyhow",
  "bitflags",
@@ -1301,12 +1301,12 @@ dependencies = [
 [[package]]
 name = "napi-build"
 version = "2.7.0"
-source = "git+https://github.com/danlapid/napi-rs?rev=317927e43b07516032231bd2766c0166a166da06#317927e43b07516032231bd2766c0166a166da06"
+source = "git+https://github.com/danlapid/napi-rs?rev=d51a23c073ab85836f2bb071339737d727ed495c#d51a23c073ab85836f2bb071339737d727ed495c"
 
 [[package]]
 name = "napi-derive"
 version = "3.8.0"
-source = "git+https://github.com/danlapid/napi-rs?rev=317927e43b07516032231bd2766c0166a166da06#317927e43b07516032231bd2766c0166a166da06"
+source = "git+https://github.com/danlapid/napi-rs?rev=d51a23c073ab85836f2bb071339737d727ed495c#d51a23c073ab85836f2bb071339737d727ed495c"
 dependencies = [
  "convert_case",
  "napi-derive-backend",
@@ -1319,7 +1319,7 @@ dependencies = [
 [[package]]
 name = "napi-derive-backend"
 version = "9.0.0"
-source = "git+https://github.com/danlapid/napi-rs?rev=317927e43b07516032231bd2766c0166a166da06#317927e43b07516032231bd2766c0166a166da06"
+source = "git+https://github.com/danlapid/napi-rs?rev=d51a23c073ab85836f2bb071339737d727ed495c#d51a23c073ab85836f2bb071339737d727ed495c"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -1331,7 +1331,7 @@ dependencies = [
 [[package]]
 name = "napi-sys"
 version = "3.4.1"
-source = "git+https://github.com/danlapid/napi-rs?rev=317927e43b07516032231bd2766c0166a166da06#317927e43b07516032231bd2766c0166a166da06"
+source = "git+https://github.com/danlapid/napi-rs?rev=d51a23c073ab85836f2bb071339737d727ed495c#d51a23c073ab85836f2bb071339737d727ed495c"
 dependencies = [
  "libloading",
 ]

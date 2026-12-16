@@ -26,11 +26,34 @@ var require_reader = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const { x } = require_read_only();
 	module.exports = [x, require_read_only().x];
 }));
+// extended.cjs
+var require_extended = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.x = true;
+}));
+// extender.cjs
+var require_extender = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_extended();
+	module.exports.x = false;
+}));
+// forwarded.cjs
+var require_forwarded = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.x = true;
+}));
+// forwarder.cjs
+var require_forwarder = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_forwarded();
+}));
 require_setup();
 require_reader();
+require_extender();
+require_forwarder();
 var import_config = /* @__PURE__ */ __toESM(require_config());
 require_read_only();
+var import_extended = require_extended();
+require_forwarded();
 assert.strictEqual(import_config.apiUrl, "https://api.example.com");
+assert.strictEqual("truthy", "truthy");
+assert.strictEqual(import_extended.x ? "truthy" : "falsy", "falsy");
 assert.strictEqual("truthy", "truthy");
 
 ```
@@ -62,11 +85,34 @@ var require_reader = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const { x } = require_read_only();
 	module.exports = [x, require_read_only().x];
 }));
+// extended.cjs
+var require_extended = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.x = true;
+}));
+// extender.cjs
+var require_extender = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_extended();
+	module.exports.x = false;
+}));
+// forwarded.cjs
+var require_forwarded = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.x = true;
+}));
+// forwarder.cjs
+var require_forwarder = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_forwarded();
+}));
 require_setup();
 require_reader();
+require_extender();
+require_forwarder();
 var import_config = /* @__PURE__ */ __toESM(require_config());
 require_read_only();
+var import_extended = require_extended();
+require_forwarded();
 assert.strictEqual(import_config.apiUrl, "https://api.example.com");
+assert.strictEqual("truthy", "truthy");
+assert.strictEqual(import_extended.x ? "truthy" : "falsy", "falsy");
 assert.strictEqual("truthy", "truthy");
 
 ```

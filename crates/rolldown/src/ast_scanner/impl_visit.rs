@@ -996,12 +996,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   }
 
   /// Whether the exports object returned by the `require()` call can be written through, e.g.
-  /// `const cjs = require('./cjs.js'); cjs.a = 1`. A property read, a destructuring declaration
-  /// and `module.exports = require('./cjs.js')` only read it.
+  /// `const cjs = require('./cjs.js'); cjs.a = 1`. A property read and a destructuring
+  /// declaration only read it.
   fn require_may_write_exports(&self, expr: &ast::CallExpression<'ast>) -> bool {
-    if self.result.cjs_reexport_require_node_ids.contains(&expr.node_id()) {
-      return false;
-    }
     let Some(parent_idx) = self.visit_path[..self.visit_path.len() - 1]
       .iter()
       .rposition(|kind| !matches!(kind, AstKind::ParenthesizedExpression(_)))
@@ -1010,12 +1007,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     };
     match self.visit_path[parent_idx] {
       AstKind::VariableDeclarator(decl) => !matches!(decl.id, BindingPattern::ObjectPattern(_)),
-      kind => {
-        !kind
-          .as_member_expression_kind()
-          .is_some_and(|member| member.object().get_inner_expression().node_id() == expr.node_id())
-          || self.member_expr_write_kind(parent_idx).is_some()
-      }
+      kind => match kind.as_member_expression_kind() {
+        Some(member) if member.object().get_inner_expression().node_id() == expr.node_id() => {
+          self.member_expr_write_kind(parent_idx).is_some()
+        }
+        _ => true,
+      },
     }
   }
 

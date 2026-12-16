@@ -1625,12 +1625,14 @@ impl LinkStage<'_> {
       }
     }
     // Writes through a `require()` result (e.g. `const cjs = require('./cjs.js'); cjs.a = value`)
-    // aren't tracked, so bail out all CJS exports of the target module.
+    // aren't tracked, so bail out all CJS exports of the target module. A module that is only
+    // `module.exports = require(...)` passes the object on unchanged.
     for rec in self
       .module_table
       .modules
       .iter()
       .filter_map(Module::as_normal)
+      .filter(|m| !m.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport))
       .flat_map(|m| &m.import_records)
       .filter(|rec| rec.meta.contains(ImportRecordMeta::RequireMayWriteExports))
     {

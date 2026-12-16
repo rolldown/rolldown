@@ -1,4 +1,105 @@
 
+## [1.5.1] - 2026-12-16
+
+### 🚀 Features
+
+- import-defer: preserve deferred evaluation with `inlineChunks` (#12343) by @IWANABETHATGUY
+- rolldown_plugin_vite_dynamic_import_vars: support `import.defer()` (#12336) by @IWANABETHATGUY
+- rolldown_plugin_vite_import_glob: add `phase` option (#12335) by @IWANABETHATGUY
+- rolldown_plugin_vite_json: avoid named exports for json modules (#12332) by @sapphi-red
+- rolldown_plugin_vite_resolve: finalize attributed bare imports as source URLs (#12306) by @sapphi-red
+- devtools: emit chunk_id in renderChunk hook events (#12287) by @shulaoda
+- persistent-cache: hash the native binary into the module key (#12195) by @h-a-n-a
+
+### 🐛 Bug Fixes
+
+- rolldown: sort an `import()` target after the module it can only load through (#10864) by @mshykov
+- import-defer: throw on deferred namespace writes in non-ESM output (#12283) by @IWANABETHATGUY
+- treeshake: drop empty chunk imports for smart-inlined constants (#12276) by @IWANABETHATGUY
+- code-splitting: preserve source import order through kept re-export barrels (#12272) by @IWANABETHATGUY
+- types: omit the no-op `rawTransfer` from `ParserOptions` (#12308) by @shulaoda
+- emit one `import source` declaration per external per chunk (#12265) by @IWANABETHATGUY
+- chunk-import-map: rebuild mappings for each output (#12314) by @sapphi-red
+- source-phase-imports: enable JS string builtins in `fetch` and `fs` strategies (#12312) by @IWANABETHATGUY
+- source-phase-imports: fall back to `WebAssembly.compile` in `fetch` strategy (#12313) by @IWANABETHATGUY
+- code-splitting: keep execution order when merging the runtime into another chunk (#12301) by @hyfdev
+- cjs: skip tree-shaken namespace initializers when ordering imports (#12253) by @vibecodooor
+- cjs: read `export *` values of a CommonJS module at its first `import` (#12304) by @hyfdev
+- match JS ASCII semantics for `\b`, `\w`, and `\d` in JS regexes (#12247) by @IWANABETHATGUY
+- cjs: resolve `import()` when the getter of a CommonJS export re-exported with `export *` throws (#12303) by @hyfdev
+- dev: keep an export named `__proto__` in lazy and HMR payloads (#12295) by @hyfdev
+- strict-execution-order: avoid a panic when a CommonJS module re-exports a module with `export *` (#12204) by @hyfdev
+- import-defer: keep unused external `import defer` in `esm` output (#12277) by @IWANABETHATGUY
+- tree-shaking: treat namespace reads in object literals and pure call arguments as side-effect free (#12133) by @hyfdev
+- keep a reassigned `export default function` or `class` live in CJS, IIFE and UMD output (#12274) by @shulaoda
+- import-defer: initialize deferred CJS external re-exports across chunks (#12278) by @IWANABETHATGUY
+- import-defer: keep eager order when moving initializer calls (#12279) by @IWANABETHATGUY
+- scan: clear file emitter sender on every exit of ScanStage::scan (#12291) by @seedfunded
+- code-splitting: merge small shared modules into entries that already have a facade under `inlineChunks` (#12270) by @hyfdev
+- treeshake: keep calls in object destructuring defaults and computed keys when `propertyReadSideEffects` is false (#12275) by @shulaoda
+- watch: keep a rebuild's emitted files when the previous result close ends during it (#12259) by @shulaoda
+- treat a module with top-level `await` as ESM when it uses `module` or `exports` (#12268) by @shulaoda
+- scan an `export default` function or class body once (#12269) by @shulaoda
+- source-phase-imports: omit `?phase=source` in `INEFFECTIVE_DYNAMIC_IMPORT` (#12267) by @IWANABETHATGUY
+- code-splitting: keep the entry into a shared import cycle as a lazy-init root (#12254) by @vibecodooor
+- preserve-modules: bind CommonJS defaults before cyclic reads (#12255) by @vibecodooor
+- keep the phase and `@vite-ignore` when splitting `import(c ? 'a' : 'b')` (#12257) by @shulaoda
+- keep_names: keep a computed static `name` member (#12246) by @IWANABETHATGUY
+- cjs: avoid a panic when a CommonJS module re-exports an ES module in another chunk (#12207) by @hyfdev
+
+### 🚜 Refactor
+
+- rolldown_utils: drop bounded early-match / 4 KB prefix path in `js_regex` (#12327) by @IWANABETHATGUY
+
+### 📚 Documentation
+
+- prompts: state the versions that support `inlineChunks` (#12341) by @hyfdev
+- code-splitting: define `$initial` as the modules an entry loads at startup (#12325) by @hyfdev
+- state the base path for `external: 'relative'` (#12245) by @hyfdev
+- plugin: fix the documented default of `isEntry` in `this.resolve` (#12211) by @hyfdev
+
+### ⚡ Performance
+
+- commonjs: emit member calls for bundled React CommonJS imports (#12329) by @IWANABETHATGUY
+- code-splitting: speed up the runtime host check for many lazy routes (#12321) by @hyfdev
+- rolldown_utils: keep `iu` `\b`/`\B` regexes on the linear-time engine (#12251) by @IWANABETHATGUY
+- source-phase: avoid namespace wrapper for same-chunk `import.source()` (#12264) by @IWANABETHATGUY
+- commonjs: shorten calls to named imports that never read `this` (#12298) by @IWANABETHATGUY
+- skip unused renderChunk sourcemaps (#12305) by @sapphi-red
+- check that a load hook's module id is a file only when the watch files are read (#12260) by @shulaoda
+- persistent-cache: eliminate per-lookup open/mutex/spawn/stat overhead on warm scans (#12292) by @danlapid
+- import-defer: avoid re-walking the chunk per declined init candidate (#12280) by @IWANABETHATGUY
+
+### 🧪 Testing
+
+- assert the exact txt content in the `escape_quote` fixture (#12307) by @shulaoda
+- reject when converting a `generate()` result throws (#12258) by @shulaoda
+
+### ⚙️ Miscellaneous Tasks
+
+- deps: update dependency vite-plus to v1.11.0 (#12338) by @renovate[bot]
+- deps: update rollup submodule for tests to v4.71.0 (#12310) by @rolldown-guard[bot]
+- deps: update test262 submodule for tests (#12311) by @rolldown-guard[bot]
+- deps: upgrade oxc to 0.163.0 (#12284) by @camc314
+- deps: update npm packages (#12288) by @renovate[bot]
+- deps: update rust crates (#12289) by @renovate[bot]
+- deps: update github actions (#12290) by @renovate[bot]
+- deps: update dependency rolldown-plugin-dts to ^0.31.0 (#12286) by @renovate[bot]
+- update oxc-project/setup-rust to v1.0.19 (#12273) by @shulaoda
+- deps: update dependency rolldown-plugin-dts to v0.30.5 (#12261) by @renovate[bot]
+
+### ◀️ Revert
+
+- code-splitting: "keep each entry's execution order when folding and merging chunks" (#11916, #12069, #12130, #12180) (#12241) by @hyfdev
+
+### ❤️ New Contributors
+
+* @mshykov made their first contribution in [#10864](https://github.com/rolldown/rolldown/pull/10864)
+* @vibecodooor made their first contribution in [#12253](https://github.com/rolldown/rolldown/pull/12253)
+* @danlapid made their first contribution in [#12292](https://github.com/rolldown/rolldown/pull/12292)
+* @seedfunded made their first contribution in [#12291](https://github.com/rolldown/rolldown/pull/12291)
+
+
 ## [1.5.0] - 2026-12-10
 
 ### 💥 BREAKING CHANGES

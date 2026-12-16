@@ -23,12 +23,15 @@ export { e1 };
 ## e2.js
 
 ```js
-import "./rolldown-runtime.js";
+import { t as __exportAll } from "./rolldown-runtime.js";
 import "./p0.js";
+// n2.js
+var n2_exports = /* @__PURE__ */ __exportAll({ a: () => "a" });
 // e2.js
 const e2 = "v0";
+const names = Object.keys(n2_exports);
 const load = () => import("./p2.js").then((n) => n.t).then((m) => m.v2);
-export { e2, load };
+export { e2, load, names };
 
 ```
 
@@ -56,6 +59,6 @@ export { v2 as n, p2_exports as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __name as n, __exportAll as t };
+export { __exportAll as t };
 
 ```

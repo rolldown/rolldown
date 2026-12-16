@@ -597,9 +597,7 @@ impl BindingMagicString<'_> {
     // Collect into Vec to release the borrow on `source` before mutating `self.inner`.
     #[expect(clippy::cast_possible_truncation)]
     let overwrites: Vec<(u32, u32, String)> = if !global && !is_sticky {
-      // Single non-sticky replace: use `find_first` so bounded `iu` `\b`/`\B`
-      // patterns can finish inside the early prefix without scanning or copying
-      // the rest of `source`.
+      // Single non-sticky replace.
       reg
         .find_first(source)
         .and_then(|m| {

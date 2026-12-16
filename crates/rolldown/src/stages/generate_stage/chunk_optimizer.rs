@@ -1946,12 +1946,13 @@ impl GenerateStage<'_> {
   /// `common.js` before the chunk of `init.js`, and `common.js` would read a global before
   /// `init.js` sets it.
   ///
-  /// The check sorts the imports of each importer of the host twice, with the `exec_order` of the
-  /// standalone layout and with the host first. When the two sorts differ, the check walks the
-  /// imports from the importer depth first with each sort (`chunk_evaluation_order`), and accepts
-  /// the host only when both walks give the same order. For example, a host that moves before a
-  /// chunk that it imports itself still evaluates after that chunk. The importers come from the
-  /// predicted static import edges, which also have the imports that the walk does not reach.
+  /// The check sorts the imports of each live chunk that imports the host or the runtime chunk
+  /// twice, with the `exec_order` of the standalone layout and with the host first. When the two
+  /// sorts differ, the check walks the imports from that chunk depth first with each sort
+  /// (`chunk_evaluation_order`), and accepts the host only when both walks give the same order.
+  /// For example, a host that moves before a chunk that it imports itself still evaluates after
+  /// that chunk. The importers come from the predicted static import edges, which also have the
+  /// imports that the walk does not reach.
   ///
   /// A chunk that imports the runtime chunk for helpers imports the host instead, also an entry
   /// chunk host, and the walk does not rank that import either. When such a chunk already loads the
@@ -2009,16 +2010,17 @@ impl GenerateStage<'_> {
         {
           importees.push(host);
         }
-        let ranks =
-          ranks.entry(chunk_idx).or_insert_with(|| self.chunk_import_ranks(chunk_graph, chunk_idx));
+        let ranks = ranks
+          .entry(chunk_idx)
+          .or_insert_with(|| self.chunk_import_ranks(chunk_graph, chunk_idx, import_edges));
         if hosted {
           sort_chunk_importees_by(
             &mut importees,
             |chunk_idx| (!host_moves_first || chunk_idx != host, exec_order(chunk_idx)),
-            Some(&ranks.chunks),
+            Some(ranks),
           );
         } else {
-          sort_chunk_importees_by(&mut importees, exec_order, Some(&ranks.chunks));
+          sort_chunk_importees_by(&mut importees, exec_order, Some(ranks));
         }
         let externals = ranks.externals.iter().sorted_by_key(|(_, rank)| **rank).map(|(m, _)| *m);
         interleave_static_imports(&importees, &externals.collect::<Vec<_>>(), Some(ranks))
@@ -2308,7 +2310,7 @@ impl GenerateStage<'_> {
 
   /// Pushes the target of every static import record of a module, also a record that tree shaking
   /// drops.
-  fn push_static_import_targets(
+  pub(super) fn push_static_import_targets(
     module_table: &ModuleTable,
     module_idx: ModuleIdx,
     targets: &mut Vec<ModuleIdx>,

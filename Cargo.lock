@@ -2689,8 +2689,6 @@ dependencies = [
  "rolldown_common",
  "rolldown_error",
  "rolldown_utils",
- "schemars",
- "serde",
 ]
 
 [[package]]
@@ -3282,7 +3280,6 @@ name = "rolldown_testing_config"
 version = "0.1.0"
 dependencies = [
  "rolldown_common",
- "rolldown_dev_common",
  "schemars",
  "serde",
  "serde_json",

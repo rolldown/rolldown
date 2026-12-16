@@ -536,6 +536,8 @@ pub(super) struct FrozenReexportUsage {
   root_paths: FxHashMap<(ModuleIdx, ImportRecordIdx), Vec<(ModuleIdx, ImportRecordIdx)>>,
   nested_records: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
   consumed_facades: FxHashSet<SymbolRef>,
+  /// `root_paths` minus what only a namespace included to simulate a dynamic-entry facade retains.
+  linked_root_paths: FxHashMap<(ModuleIdx, ImportRecordIdx), Vec<(ModuleIdx, ImportRecordIdx)>>,
 }
 
 impl FrozenReexportUsage {
@@ -1629,14 +1631,14 @@ fn lower_order_state(
 
 /// Mint the per-record [`OrderImportOverlay`]s for the current plan: a wrapper-referencing overlay
 /// for a re-export/execution-dependency import of a planned direct target, and a
-/// retained-re-export-path overlay for a re-export that itself reaches the plan through a
-/// tree-shaken barrel. Split out of [`lower_order_state`] so the emergent-cycle fixpoint projector
-/// can populate an identical set of overlays on its probe state — the overlays and the nested
-/// re-export records are what let the final metadata pass's `transitive_esm_init_targets` restrict
-/// a barrel's hop walk to its retained path, so projection stays byte-faithful to the real
-/// registration instead of over-approximating. Reads and writes only the [`OrderWrapState`]; it
-/// never mints symbols, so the projector can drive it with each module's namespace ref as a wrapper
-/// placeholder.
+/// retained-re-export-path overlay for a re-export that itself reaches the plan, or an interop
+/// `WrapKind::Esm` definer, through a tree-shaken barrel. Split out of [`lower_order_state`] so the
+/// emergent-cycle fixpoint projector can populate an identical set of overlays on its probe state —
+/// the overlays and the nested re-export records are what let the final metadata pass's
+/// `transitive_esm_init_targets` restrict a barrel's hop walk to its retained path, so projection
+/// stays byte-faithful to the real registration instead of over-approximating. Reads and writes
+/// only the [`OrderWrapState`]; it never mints symbols, so the projector can drive it with each
+/// module's namespace ref as a wrapper placeholder.
 pub(super) fn populate_order_import_overlays(
   input: &OrderLoweringInput<'_>,
   reexport_usage: &FrozenReexportUsage,
@@ -1651,6 +1653,19 @@ pub(super) fn populate_order_import_overlays(
     reverse_static_imports,
     input.plan.modules(),
     &mut reaches_plan,
+  );
+  // A retained path to an interop `WrapKind::Esm` definer needs the barrel's wrapper to forward
+  // the hop too, but only its part retained before chunking: pre-chunk placement never sees a
+  // simulated facade namespace, so forwarding along it could import the definer's chunk backwards.
+  let mut reaches_interop = FxHashSet::default();
+  super::order_analysis::grow_static_import_backward_closure(
+    reverse_static_imports,
+    input
+      .linking
+      .iter_enumerated()
+      .filter(|(_, meta)| matches!(meta.wrap_kind(), WrapKind::Esm))
+      .map(|(idx, _)| idx),
+    &mut reaches_interop,
   );
   for (importer_idx, module) in input.modules.iter_enumerated() {
     let Some(importer) = module.as_normal() else {
@@ -1679,9 +1694,17 @@ pub(super) fn populate_order_import_overlays(
           continue;
         };
         if !direct_target_is_planned {
-          if let Some(retained_reexport_path) = retained_reexport_path
-            && reaches_plan.contains(&importee_idx)
-          {
+          let key = (importer_idx, rec_idx);
+          let retained_reexport_path = if reaches_plan.contains(&importee_idx) {
+            retained_reexport_path
+          } else if !reaches_interop.contains(&importee_idx) {
+            None
+          } else if reexport_usage.root_paths.contains_key(&key) {
+            reexport_usage.linked_root_paths.get(&key).cloned()
+          } else {
+            retained_reexport_path
+          };
+          if let Some(retained_reexport_path) = retained_reexport_path {
             state.insert_import_overlay(
               OrderImportKey { importer: importer_idx, statement: stmt_info_idx, record: rec_idx },
               OrderImportOverlay::transitive_reexport(retained_reexport_path),
@@ -1773,30 +1796,45 @@ pub(super) fn collect_frozen_reexport_usage(
     }
   };
 
+  let facade_only = |imported_as_ref: SymbolRef| {
+    input.modules[imported_as_ref.owner]
+      .as_normal()
+      .is_some_and(|module| module.namespace_object_ref == imported_as_ref)
+      && input.linking[imported_as_ref.owner].module_namespace_included_reason
+        == ModuleNamespaceIncludedReason::SimulateFacadeChunk
+  };
+  let mut linked_root_paths =
+    FxHashMap::<(ModuleIdx, ImportRecordIdx), Vec<(ModuleIdx, ImportRecordIdx)>>::default();
   let mut root_paths =
     FxHashMap::<(ModuleIdx, ImportRecordIdx), Vec<(ModuleIdx, ImportRecordIdx)>>::default();
-  let mut retain_path = |path: &[(ModuleIdx, ImportRecordIdx)],
-                         root: (ModuleIdx, ImportRecordIdx)| {
-    root_paths.entry(root).or_default().extend(path.iter().copied());
-    // An ancestor's excluded-hop traversal stops at the first init-owning barrel it meets and
-    // delegates the rest of the chain to that barrel's own `init_*`
-    // (`collect_order_wrap_esm_init_targets` pushes the owning wrapper without descending).
-    // That delegation is only sound if the owning barrel itself carries the remainder as
-    // retained evidence, so record each such suffix as that barrel's own root — otherwise its
-    // interior hop forwards nothing and the chain's pure leaf is never initialized.
-    for (position, record) in path.iter().copied().enumerate().skip(1) {
-      if record_owns_reexport_init(input, state, record.0, record.1) {
-        root_paths.entry(record).or_default().extend(path[position..].iter().copied());
+  let mut retain_path =
+    |path: &[(ModuleIdx, ImportRecordIdx)], root: (ModuleIdx, ImportRecordIdx), linked: bool| {
+      root_paths.entry(root).or_default().extend(path.iter().copied());
+      if linked {
+        linked_root_paths.entry(root).or_default().extend(path.iter().copied());
       }
-    }
-  };
+      // An ancestor's excluded-hop traversal stops at the first init-owning barrel it meets and
+      // delegates the rest of the chain to that barrel's own `init_*`
+      // (`collect_order_wrap_esm_init_targets` pushes the owning wrapper without descending).
+      // That delegation is only sound if the owning barrel itself carries the remainder as
+      // retained evidence, so record each such suffix as that barrel's own root — otherwise its
+      // interior hop forwards nothing and the chain's pure leaf is never initialized.
+      for (position, record) in path.iter().copied().enumerate().skip(1) {
+        if record_owns_reexport_init(input, state, record.0, record.1) {
+          root_paths.entry(record).or_default().extend(path[position..].iter().copied());
+          if linked {
+            linked_root_paths.entry(record).or_default().extend(path[position..].iter().copied());
+          }
+        }
+      }
+    };
   for (imported_as_ref, paths) in input.star_reexport_records_by_imported_symbol {
     for path in paths {
       let Some(root) = path.first().copied() else {
         continue;
       };
       if symbol_is_consumed(*imported_as_ref, root) {
-        retain_path(path, root);
+        retain_path(path, root, !facade_only(*imported_as_ref));
       }
     }
   }
@@ -1811,7 +1849,7 @@ pub(super) fn collect_frozen_reexport_usage(
     if input.linking[reader_module].stmt_info_included.has_bit(reader_stmt)
       && symbol_is_consumed(member_read.resolved, root)
     {
-      retain_path(&member_read.path, root);
+      retain_path(&member_read.path, root, !facade_only(member_read.resolved));
     }
   }
 
@@ -1830,7 +1868,11 @@ pub(super) fn collect_frozen_reexport_usage(
     ));
   }
 
-  FrozenReexportUsage { root_paths, nested_records, consumed_facades }
+  for path in linked_root_paths.values_mut() {
+    path.sort_unstable_by_key(|(module_idx, rec_idx)| (module_idx.index(), rec_idx.index()));
+    path.dedup();
+  }
+  FrozenReexportUsage { root_paths, nested_records, consumed_facades, linked_root_paths }
 }
 
 /// A mixed module owns its local body but delegates eligible re-export records to consumers.

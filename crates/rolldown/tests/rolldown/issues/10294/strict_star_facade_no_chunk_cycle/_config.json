@@ -1,0 +1,11 @@
+{
+  "_comment": "`shared.js` is also a dynamic entry. `e0` must not load `e1`'s chunk, which imports the external `ext-side`: in Node, `e0` never runs it.",
+  "config": {
+    "input": [
+      { "name": "e0", "import": "./e0.js" },
+      { "name": "e1", "import": "./e1.js" }
+    ],
+    "external": ["ext-side"],
+    "strictExecutionOrder": true
+  }
+}

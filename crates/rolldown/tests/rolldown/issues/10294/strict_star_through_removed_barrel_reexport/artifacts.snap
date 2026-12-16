@@ -1,0 +1,32 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## entry.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// lib/def.mjs
+var useGridApiRef;
+var init_def = __esmMin((() => {
+	useGridApiRef = () => ({ current: null });
+}));
+// shared.mjs
+var Button;
+function init_shared() {
+	return (init_shared = __esmMin((() => {
+		init_def();
+		Button = () => "btn";
+	})))();
+}
+// entry.mjs
+function init_entry() {
+	return (init_entry = __esmMin((() => {
+		init_shared();
+		globalThis.result = [Button(), useGridApiRef()];
+	})))();
+}
+init_entry();
+
+```

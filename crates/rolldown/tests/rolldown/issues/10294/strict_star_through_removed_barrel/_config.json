@@ -1,0 +1,18 @@
+{
+  "config": {
+    "input": [{ "name": "entry", "import": "./entry.mjs" }],
+    "strictExecutionOrder": true
+  },
+  "configVariants": [
+    { "_configName": "cjs", "format": "cjs", "_snapshot": false },
+    { "_configName": "umd", "format": "umd", "codeSplitting": false, "_snapshot": false },
+    { "_configName": "iife", "format": "iife", "codeSplitting": false, "_snapshot": false },
+    {
+      "_configName": "reporter",
+      "format": "umd",
+      "codeSplitting": false,
+      "preserveEntrySignatures": "strict",
+      "_snapshot": false
+    }
+  ]
+}

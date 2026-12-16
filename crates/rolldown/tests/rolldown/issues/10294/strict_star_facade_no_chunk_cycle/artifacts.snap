@@ -1,0 +1,97 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e0.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { a as v0, i as init_d0, n as init_shared, t as L0 } from "./shared.js";
+// s0.js
+function init_s0() {
+	return (init_s0 = __esmMin((() => {
+		globalThis.g0 = 1;
+	})))();
+}
+// e0.js
+function init_e0() {
+	return (init_e0 = __esmMin((() => {
+		init_s0();
+		init_d0();
+		init_shared();
+		globalThis.e0 = [
+			"e0",
+			v0,
+			L0,
+			globalThis.extRan || 0
+		];
+		globalThis.e0Dyn = import("./shared.js").then((n) => (n.n(), n.r)).then((m) => m.v0);
+	})))();
+}
+init_e0();
+
+```
+
+## e1.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { ext } from "ext-side";
+import { n as init_shared, t as L0 } from "./shared.js";
+// pkg/d1.mjs
+var v1;
+var init_d1 = __esmMin((() => {
+	v1 = typeof g0 !== "undefined" ? "G0" : "g0";
+}));
+// e1.js
+function init_e1() {
+	return (init_e1 = __esmMin((() => {
+		init_d1();
+		init_shared();
+		globalThis.e1 = [
+			"e1",
+			v1,
+			L0,
+			ext,
+			globalThis.extRan || 0
+		];
+	})))();
+}
+init_e1();
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as n, __esmMin as t };
+
+```
+
+## shared.js
+
+```js
+import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
+// pkg/d0.mjs
+var v0;
+var init_d0 = __esmMin((() => {
+	v0 = typeof g0 !== "undefined" ? "G0" : "g0";
+}));
+// pkg/m0.mjs
+var init_m0 = __esmMin((() => {
+	init_d0();
+}));
+// shared.js
+var shared_exports = /* @__PURE__ */ __exportAll({ v0: () => v0 });
+var L0;
+function init_shared() {
+	return (init_shared = __esmMin((() => {
+		init_m0();
+		L0 = "L0" + (typeof g0 !== "undefined" ? "G0" : "g0");
+	})))();
+}
+export { v0 as a, init_d0 as i, init_shared as n, shared_exports as r, L0 as t };
+
+```

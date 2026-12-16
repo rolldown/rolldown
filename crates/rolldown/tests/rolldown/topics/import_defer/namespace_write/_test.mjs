@@ -12,6 +12,7 @@ const verify = (m, isStrict) => {
   const sloppyGap = isStrict ? 'TypeError' : 'none';
   assert.deepStrictEqual(JSON.parse(JSON.stringify(m.results)), {
     beforeError: 'TypeError',
+    beforeProxyError: 'TypeError',
     set: 'TypeError',
     computedSet: 'TypeError',
     dynamicSet: 'TypeError',
@@ -23,6 +24,8 @@ const verify = (m, isStrict) => {
     dynamicDestructureUnderscore: 'TypeError',
     dynamicDestructureProto: 'TypeError',
     dynamicDestructureSymbol: 'TypeError',
+    dynamicObjectDestructureOrder: ['get', 'default', 'coerce', 'key failed'],
+    dynamicIteratorDestructureOrder: ['iter', 'next', 'default', 'coerce', 'close', 'key failed'],
     emptyForOf: 'none',
     dynamicEmptyForOf: 'none',
     forOf: 'TypeError',
@@ -62,6 +65,10 @@ const verify = (m, isStrict) => {
     dynamicOrAssign: 'TypeError',
     dynamicNullishShort: 0,
     dynamicNullishAssign: 'TypeError',
+    dynamicLogicalSymbolShort: 'Deferred Module',
+    dynamicLogicalSymbolAssign: 'TypeError',
+    dynamicLogicalSecondCoerce: ['coerce-1', 'rhs', 'coerce-2', 'second coercion failed'],
+    dynamicEagerLogicalAssign: 'TypeError',
     deleteMissing: true,
     afterDeleteMissing: [
       'rhs',
@@ -75,6 +82,8 @@ const verify = (m, isStrict) => {
       'dyn-and-run',
       'dyn-or-run',
       'dyn-nullish-run',
+      'sym-and-run',
+      'eager-or-run',
       'y',
     ],
     negatedDeleteMissing: false,
@@ -90,6 +99,7 @@ const verify = (m, isStrict) => {
     eagerDelete: 'TypeError',
     dynamicEagerDelete: 'TypeError',
     dynamicEagerOptionalDelete: 'TypeError',
+    dynamicReexportCjsLogicalSecondCoerce: 'second coercion failed',
     reexportCjsUpdate: 'TypeError',
     dynamicReexportCjsUpdate: 'TypeError',
     reexportCjsDeleteMissing: true,
@@ -118,11 +128,17 @@ const verify = (m, isStrict) => {
       'dyn-and-run',
       'dyn-or-run',
       'dyn-nullish-run',
+      'sym-and-run',
+      'eager-or-run',
       'y',
+      'cjs-coerce-1',
       'cjs',
+      'cjs-or-rhs',
+      'cjs-coerce-2',
     ],
     shadowedParam: true,
     customTypeError: true,
+    customProxy: true,
   });
 };
 

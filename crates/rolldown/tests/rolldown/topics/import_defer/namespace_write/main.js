@@ -3,8 +3,8 @@ import defer * as ns from './x.js';
 import defer * as nsDelete from './y.js';
 import * as eager from './barrel.js';
 import { cns } from './barrel.js';
-import { beforeError } from './before_error.js';
-import { TypeError as CustomTypeError } from './later_error.js';
+import { beforeError, beforeProxyError } from './before_error.js';
+import { TypeError as CustomTypeError, Proxy as CustomProxy } from './later_error.js';
 
 const err = (fn) => {
   try {
@@ -36,6 +36,7 @@ const alias = ns;
 
 export const results = {
   beforeError,
+  beforeProxyError,
   // Plain writes preserve RHS side effects and keep `x`/`y`/`cjs` deferred.
   set: err(() => (ns.value = (log.push('rhs'), 2))),
   computedSet: err(() => (ns['value'] = 3)),
@@ -48,6 +49,56 @@ export const results = {
   dynamicDestructureUnderscore: err(() => ([ns[underscoreKey]] = [4])),
   dynamicDestructureProto: err(() => ([ns[protoKey]] = [4])),
   dynamicDestructureSymbol: err(() => ([ns[Symbol.toStringTag]] = ['x'])),
+  dynamicObjectDestructureOrder: (() => {
+    const trace = [];
+    const key = {
+      [Symbol.toPrimitive]() {
+        trace.push('coerce');
+        throw new Error('key failed');
+      },
+    };
+    const source = {
+      get value() {
+        trace.push('get');
+      },
+    };
+    try {
+      ({ value: ns[key] = (trace.push('default'), 0) } = source);
+    } catch (e) {
+      trace.push(e.message);
+    }
+    return trace;
+  })(),
+  dynamicIteratorDestructureOrder: (() => {
+    const trace = [];
+    const key = {
+      [Symbol.toPrimitive]() {
+        trace.push('coerce');
+        throw new Error('key failed');
+      },
+    };
+    const source = {
+      [Symbol.iterator]() {
+        trace.push('iter');
+        return {
+          next() {
+            trace.push('next');
+            return { value: undefined, done: false };
+          },
+          return() {
+            trace.push('close');
+            return {};
+          },
+        };
+      },
+    };
+    try {
+      [ns[key] = (trace.push('default'), 0)] = source;
+    } catch (e) {
+      trace.push(e.message);
+    }
+    return trace;
+  })(),
   emptyForOf: err(() => {
     for (ns.value of []) log.push('empty-for-of');
   }),
@@ -103,6 +154,28 @@ export const results = {
   dynamicOrAssign: err(() => (ns[zeroKey] ||= (log.push('dyn-or-run'), 2))),
   dynamicNullishShort: (ns[zeroKey] ??= (log.push('dyn-nullish-short'), 2)),
   dynamicNullishAssign: err(() => (ns[nilKey] ??= (log.push('dyn-nullish-run'), 2))),
+  dynamicLogicalSymbolShort: (nsDelete[Symbol.toStringTag] ||= (log.push('sym-or-short'), 2)),
+  dynamicLogicalSymbolAssign: err(
+    () => (nsDelete[Symbol.toStringTag] &&= (log.push('sym-and-run'), 2)),
+  ),
+  dynamicLogicalSecondCoerce: (() => {
+    const trace = [];
+    let count = 0;
+    const key = {
+      [Symbol.toPrimitive]() {
+        trace.push(`coerce-${++count}`);
+        if (count === 2) throw new Error('second coercion failed');
+        return 'missing';
+      },
+    };
+    try {
+      ns[key] ||= (trace.push('rhs'), 1);
+    } catch (e) {
+      trace.push(e.message);
+    }
+    return trace;
+  })(),
+  dynamicEagerLogicalAssign: err(() => (eager.ns[zeroKey] ||= (log.push('eager-or-run'), 2))),
   // Absent-key deletion evaluates `y` and returns `true`; existing exports throw.
   deleteMissing: delete nsDelete.missing,
   afterDeleteMissing: [...log],
@@ -119,6 +192,22 @@ export const results = {
   eagerDelete: err(() => delete eager.ns.value),
   dynamicEagerDelete: err(() => delete eager.ns[dynamicKey]),
   dynamicEagerOptionalDelete: err(() => delete eager.ns?.[dynamicKey]),
+  dynamicReexportCjsLogicalSecondCoerce: (() => {
+    let count = 0;
+    const key = {
+      [Symbol.toPrimitive]() {
+        log.push(`cjs-coerce-${++count}`);
+        if (count === 2) throw new Error('second coercion failed');
+        return 'missing';
+      },
+    };
+    try {
+      cns[key] ||= (log.push('cjs-or-rhs'), 1);
+      return 'none';
+    } catch (e) {
+      return e.message;
+    }
+  })(),
   reexportCjsUpdate: err(() => (cns.foo += 1)),
   dynamicReexportCjsUpdate: err(() => (cns[fooKey] += 1)),
   reexportCjsDeleteMissing: delete cns.missing,
@@ -155,18 +244,27 @@ export const results = {
   yValue: nsDelete.value,
   cnsFoo: cns.foo,
   finalLog: [...log],
-  // Local `TypeError` parameter must not capture lowered throws.
-  shadowedParam: ((TypeError) => {
-    try {
-      ns.value = 9;
-    } catch (e) {
-      return (
-        e.constructor === globalThis.TypeError &&
-        !(e instanceof TypeError) &&
-        !(e instanceof CustomTypeError)
-      );
-    }
-    return false;
-  })(class LocalTypeError extends Error {}),
+  // Local `TypeError` and `Proxy` parameters must not capture lowered writes.
+  shadowedParam: ((TypeError, Proxy) => {
+    const check = (fn) => {
+      try {
+        fn();
+      } catch (e) {
+        return (
+          e.constructor === globalThis.TypeError &&
+          !(e instanceof TypeError) &&
+          !(e instanceof CustomTypeError)
+        );
+      }
+      return false;
+    };
+    return (
+      check(() => (ns.value = 9)) &&
+      check(() => ([ns[dynamicKey]] = [9])) &&
+      check(() => (ns[zeroKey] ||= 9)) &&
+      Proxy !== globalThis.Proxy
+    );
+  })(class LocalTypeError extends Error {}, class LocalProxy {}),
   customTypeError: CustomTypeError !== globalThis.TypeError,
+  customProxy: CustomProxy !== globalThis.Proxy,
 };

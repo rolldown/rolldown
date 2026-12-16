@@ -19,7 +19,7 @@ jobs:
       - parallel:
           - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
             with:
-              version: '1.10.0'
+              version: '1.11.0'
               cache: true
 
           - uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19

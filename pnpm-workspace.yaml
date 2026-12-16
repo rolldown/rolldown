@@ -139,6 +139,8 @@ minimumReleaseAgeExclude:
   - '@oxc-project/*'
   - oxc-parser
   - oxc-transform
+  - '@tsrs/*'
+  - tsrs
   - '@voidzero-dev/*'
   - vite-plus
   - void

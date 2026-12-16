@@ -613,6 +613,11 @@ impl GenerateStage<'_> {
       return Some("member matches `exclude`");
     }
     let meta = &self.link_output.metas[module_idx];
+    // `rewrite_dynamic_import_of_defer_target` reads the deferred namespace from the
+    // imported file. A record loader only registers the factory.
+    if meta.dynamic_defer_target {
+      return Some("target of import.defer()");
+    }
     if meta.is_tla_or_contains_tla_dependency {
       return Some("member uses top-level await");
     }

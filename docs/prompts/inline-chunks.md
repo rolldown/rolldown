@@ -49,7 +49,8 @@ See https://rolldown.rs/in-depth/inline-chunks.md for details.
 - Check the Rolldown version the build resolves, including any overrides.
   Keep existing pins and overrides that resolve a compatible version.
   If you upgrade a pinned dependency, update its pin or override too.
-  If the build needs an update to support `inlineChunks`, use a release in the current major of Rolldown or Vite that supports it.
+  `inlineChunks` needs Rolldown 1.5.0 or later, which Vite 8.4.4 and later depend on.
+  If the build resolves an older version, upgrade within the same major version.
 - Build and run the project's tests on its current configuration.
   If either fails, stop and tell me.
 - Enable inlining only for a browser application build.

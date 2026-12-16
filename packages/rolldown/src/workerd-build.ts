@@ -1,4 +1,4 @@
-// The workerd bundle aliases `src/binding.cjs` to `src/binding-workerd-proxy.ts` (see
+// The workerd bundle aliases `src/binding.cjs` to `src/workerd-binding-proxy.ts` (see
 // `aliasWorkerdPipelineModules` in `build.ts`), so every binding call of the pipeline goes to the
 // instance that `runOperation` entered.
 import { build as rolldownBuild } from './api/build';

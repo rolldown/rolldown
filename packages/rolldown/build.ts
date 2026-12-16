@@ -352,22 +352,22 @@ function readEmscriptenWebExports(): string[] {
   return names;
 }
 
-// The bundled workerd entry must never evaluate ambient-binding side effects;
-// the binding is entered per managed instance instead.
-// - `src/binding.cjs` -> forwarding proxy (`binding-workerd-proxy`); the
-//   `transform` hook appends one `lazyExport` per binding export, marked pure
-//   so the unused ones tree-shake away
-// - `src/binding-magic-string.ts` -> throwing stub (prototype mutation at
-//   module evaluation needs a live binding)
+// The bundled workerd entry must not touch a binding when it is evaluated: each
+// operation enters its instance's binding instead.
+// - `src/binding.cjs` -> `src/workerd-binding-proxy.ts`; the `transform` hook
+//   appends one `lazyExport` per binding export, marked pure so the unused ones
+//   tree-shake away
+// - `src/binding-magic-string.ts` -> `src/workerd-magic-string-stub.ts` (the
+//   real module changes a binding prototype when it is evaluated)
 // The dts-only build omits this plugin so declarations keep coming from the
 // real modules.
 function aliasWorkerdPipelineModules(): Plugin {
-  const proxyFile = nodePath.resolve('src/binding-workerd-proxy.ts');
+  const proxyFile = nodePath.resolve('src/workerd-binding-proxy.ts');
   const aliases = new Map([
     [bindingFile, proxyFile],
     [
       nodePath.resolve('src/binding-magic-string.ts'),
-      nodePath.resolve('src/workerd-stubs/binding-magic-string.ts'),
+      nodePath.resolve('src/workerd-magic-string-stub.ts'),
     ],
   ]);
   return {
@@ -383,7 +383,7 @@ function aliasWorkerdPipelineModules(): Plugin {
       },
     },
     transform: {
-      filter: { id: /binding-workerd-proxy\.ts$/ },
+      filter: { id: /workerd-binding-proxy\.ts$/ },
       handler(code, id) {
         if (id !== proxyFile) return;
         const lazyExports = readEmscriptenWebExports().map(

@@ -13,7 +13,7 @@ import {
   createInstance as createDeferredInstance,
   type EmscriptenInstance,
 } from './workerd-emscripten-loader.js';
-import { __enterWorkerdBinding, __exitWorkerdBinding } from './binding-workerd-proxy';
+import { enterBinding, exitBinding } from './workerd-binding-proxy';
 import { guardedModule, type WasmTrap } from './workerd-wasm-trap-guard';
 
 /** The compiled Rolldown Wasm module (`@rolldown/workerd/rolldown.wasm`), its bytes, or a promise for either. */
@@ -58,18 +58,13 @@ const DISPOSING = 'This workerd Rolldown instance is unavailable because disposa
 const PAGE_BYTES = 65536;
 const MIB = 1024 * 1024;
 
-/** One call (`build()`, `transform()`, `minify()`) using the instance. */
-interface Operation {
-  /** Rejects the operation's result; set before the operation runs. */
-  fail: (error: Error) => void;
-}
-
 interface InstanceState {
   // Dropped once disposal completes, so a retained handle keeps neither the
   // exports nor the linear memory alive.
   loader: EmscriptenInstance | undefined;
   memory: WebAssembly.Memory | undefined;
-  operations: Set<Operation>;
+  /** Rejects the result of each `build()`, `transform()` or `minify()` call using the instance. */
+  operations: Set<(error: Error) => void>;
   broken: Error | undefined;
   disposalStarted: boolean;
   disposing: Promise<void> | undefined;
@@ -96,11 +91,9 @@ function usableLoader(state: InstanceState): EmscriptenInstance {
   return state.loader;
 }
 
-/** Release what `operation` holds; a no-op once released. */
-function releaseOperation(state: InstanceState, operation: Operation): void {
-  if (!state.operations.delete(operation)) return;
-  // `dispose()` releases every operation before it drops the loader.
-  __exitWorkerdBinding(state.loader!.exports);
+/** Release what an operation holds; a no-op once released. */
+function endOperation(state: InstanceState, fail: (error: Error) => void): void {
+  if (state.operations.delete(fail)) exitBinding();
 }
 
 /**
@@ -116,23 +109,20 @@ export function runOperation<T>(
 ): Promise<T> {
   const state = stateOf(instance);
   // Throws while another instance is the active binding.
-  __enterWorkerdBinding(usableLoader(state).exports);
-  const operation: Operation = { fail: () => {} };
-  state.operations.add(operation);
+  enterBinding(usableLoader(state).exports);
+  let fail!: (error: Error) => void;
   const result = new Promise<T>((resolve, reject) => {
     // A trap inside `run` breaks the instance, and so rejects this, before
     // `run` returns.
-    operation.fail = reject;
-    let value: T | Promise<T>;
+    fail = reject;
+    state.operations.add(fail);
     try {
-      value = run();
+      Promise.resolve(run()).then(resolve, (error: unknown) => reject(state.broken ?? error));
     } catch (error) {
       reject(state.broken ?? error);
-      return;
     }
-    Promise.resolve(value).then(resolve, (error: unknown) => reject(state.broken ?? error));
   });
-  return result.finally(() => releaseOperation(state, operation));
+  return result.finally(() => endOperation(state, fail));
 }
 
 function mib(bytes: number): string {
@@ -195,7 +185,7 @@ export async function createInstance(
   };
   const instance: WorkerdRolldownInstance = Object.freeze({
     get memoryBytes(): number {
-      return state.loader === undefined ? 0 : (state.memory?.buffer.byteLength ?? 0);
+      return state.memory?.buffer.byteLength ?? 0;
     },
     get disposed(): boolean {
       return state.loader === undefined;
@@ -218,7 +208,7 @@ export async function createInstance(
       // enter a half-destroyed instance.
       state.disposalStarted = true;
       // A broken instance's operations have already failed; release what they hold.
-      for (const operation of state.operations) releaseOperation(state, operation);
+      for (const fail of state.operations) endOperation(state, fail);
       const drop = () => {
         state.loader = undefined;
         state.memory = undefined;
@@ -239,10 +229,10 @@ export async function createInstance(
     },
   });
   states.set(instance, state);
-  guard.onTrap((trap) => {
+  guard.onTrap = (trap) => {
     const error = trapError(trap, maximumBytes);
     state.broken = error;
-    for (const operation of state.operations) operation.fail(error);
-  });
+    for (const fail of state.operations) fail(error);
+  };
   return instance;
 }

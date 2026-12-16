@@ -34,17 +34,15 @@ const STDERR_TAIL_CHARS = 512;
 const PAGE_BYTES = 65536;
 
 class Guard {
+  /** Set by the first trap; afterwards no guarded call enters wasm. */
   trap: WasmTrap | undefined;
+  /** The instance's linear memory, once it is instantiated. */
   memory: WebAssembly.Memory | undefined;
+  /** Called on the first trap. A trap before it is set shows in `trap`. */
+  onTrap: ((trap: WasmTrap) => void) | undefined;
   #depth = 0;
-  #listeners: Array<(trap: WasmTrap) => void> = [];
   #guarded = new WeakMap<WasmFunction, WasmFunction>();
   #stderrTail = '';
-
-  onTrap(listener: (trap: WasmTrap) => void): void {
-    if (this.trap === undefined) this.#listeners.push(listener);
-    else listener(this.trap);
-  }
 
   /** Keep the tail of what the instance writes to stderr, for the trap report. */
   recordStderr(text: string): void {
@@ -68,8 +66,8 @@ class Guard {
     } catch (error) {
       if (this.trap === undefined) this.#latch(error);
       // Rethrow toward the outermost guarded call, whose caller (an emnapi
-      // turn, a timer, a plugin) gets `undefined`; the trap reaches the
-      // listeners instead. A napi call in between can catch it (emnapi turns a
+      // turn, a timer, a plugin) gets `undefined`; the trap reaches
+      // `onTrap` instead. A napi call in between can catch it (emnapi turns a
       // JS exception into a status), and then the outer wasm frame runs on
       // until it returns.
       if (this.#depth > 1) throw error;
@@ -92,7 +90,7 @@ class Guard {
       memoryBytes: this.memory?.buffer.byteLength ?? 0,
     };
     this.trap = trap;
-    for (const listener of this.#listeners.splice(0)) listener(trap);
+    this.onTrap?.(trap);
   }
 }
 
@@ -144,15 +142,8 @@ function guardInstance(guard: Guard, instance: WebAssembly.Instance): WebAssembl
 }
 
 /** The Emscripten module overrides that create one guarded instance. */
-export interface GuardedModule {
-  guard: {
-    /** Set by the first trap; afterwards no guarded call enters wasm. */
-    readonly trap: WasmTrap | undefined;
-    /** The instance's linear memory, once it is instantiated. */
-    readonly memory: WebAssembly.Memory | undefined;
-    /** Runs `listener` once, on the first trap, or now if it has happened. */
-    onTrap(listener: (trap: WasmTrap) => void): void;
-  };
+interface GuardedModule {
+  guard: Guard;
   overrides: Record<string, unknown>;
   /** Rejects if instantiating the module fails. */
   failed: Promise<never>;

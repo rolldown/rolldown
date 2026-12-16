@@ -12,7 +12,8 @@ owns an Emscripten module, an emnapi context and a linear memory.
   src/workerd.ts, src/workerd-build.ts     public entry: createInstance, build(), transform(), minify()
         │  each call: runOperation(rolldown build / transformSync / minifySync)
   src/workerd-managed-instance.ts          instance handle: operations, broken state, dispose gate
-        │
+        │  each operation enters its instance's exports in
+        │  src/workerd-binding-proxy.ts          (the bundle's `binding.cjs`)
   src/workerd-emscripten-loader.js         re-exports createInstance of the generated loader
   src/emscripten-web/rolldown-binding.emscripten-deferred.js
         │                                  @napi-rs/cli loader: one Emscripten module and
@@ -49,11 +50,11 @@ owns an Emscripten module, an emnapi context and a linear memory.
   `CompiledWasm` rule (`**/*.wasm`) against the import specifier, so a subpath
   that does not end with `.wasm` would need a rule in every project.
 - The pipeline imports `src/binding.cjs` at module evaluation, so the bundle
-  aliases it to `src/binding-workerd-proxy.ts`: one `lazyExport` per
+  aliases it to `src/workerd-binding-proxy.ts`: one `lazyExport` per
   `export const X = __napiExports.X` line of the generated
   `rolldown-binding.emscripten.mjs`, each forwarding to the instance entered by
   the running operation. `src/binding-magic-string.ts` (which patches a binding
-  prototype at evaluation) is aliased to a stub.
+  prototype at evaluation) is aliased to `src/workerd-magic-string-stub.ts`.
 
 ## Runtime behavior the binding needs
 

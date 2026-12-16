@@ -30,7 +30,7 @@ With `experimental.importAttributes`, the import attributes of an import (`with 
   - `rolldown_plugin_lazy_compilation` only checks the requested attributes. When a `resolveId` hook adds attributes, the proxy imports a composed id that resolves to an opaque module.
 - `rolldown_plugin_vite_manifest` keys a chunk by `relative_path`, which drops the attributes. Two chunks of one file with different attributes share a key, and one is lost. Vite's JS version keys by the full `facadeModuleId`. Should the key keep the suffix?
 - Sourcemap `sources` keep the `?attributes=` suffix (`normal_module.rs`, `normalize_transform_sourcemap`). This keeps two variants of one file apart, but tools see a path that does not exist. Keep or strip it?
-- Builtin plugins called from JS (`binding_callable_builtin_plugin.rs`) get `{}` as `resolveId` attributes, and the attributes they return are dropped, because `BindingHookJsResolveIdOptions` and `BindingHookJsResolveIdOutput` have no field for them.
+- Builtin plugins called from JS (`binding_callable_builtin_plugin.rs`) can read `resolveId` attributes. Returning attributes through `BindingHookJsResolveIdOutput` is still unsupported.
 
 ## Related
 

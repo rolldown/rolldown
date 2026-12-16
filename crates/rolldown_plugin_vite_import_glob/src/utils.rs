@@ -201,22 +201,30 @@ impl<'ast> GlobImportVisit<'_> {
         self.collect_glob_call(arg_expr, omit_type)
       }
       Expression::ImportMeta(_) if mem_expr.property.name == "glob" => {
-        let mut options = ImportGlobOptions::default();
-
-        // import.meta.glob(['./dir/*.js'], { import: 'setup' })
-        if let Some(arg) = call_expr.arguments.get(1) {
-          Self::update_options(arg, &mut options);
+        // The same checks as vite's `parseImportGlob`, in its order: argument count,
+        // glob literals, then the options object.
+        let arg_count = call_expr.arguments.len();
+        if !(1..=2).contains(&arg_count) {
+          self.errors.push(anyhow::anyhow!(
+            "Invalid glob import syntax: Expected 1-2 arguments, but got {arg_count}"
+          ));
+          return true;
         }
 
         // import.meta.glob('./dir/*.js')
-        let Some(arg) = call_expr.arguments.first() else { return true };
+        let Some(globs) = Self::glob_values(&call_expr.arguments[0], &mut self.errors) else {
+          return true;
+        };
 
-        self.glob_calls.push(GlobCall {
-          span: call_expr.span,
-          omit_type,
-          options,
-          globs: Self::glob_values(arg),
-        });
+        // import.meta.glob(['./dir/*.js'], { import: 'setup' })
+        let mut options = ImportGlobOptions::default();
+        if let Some(arg) = call_expr.arguments.get(1)
+          && !Self::update_options(arg, &mut options, self.ctx, &mut self.errors)
+        {
+          return true;
+        }
+
+        self.glob_calls.push(GlobCall { span: call_expr.span, omit_type, options, globs });
         true
       }
       _ => false,
@@ -453,6 +461,9 @@ impl GlobImportVisit<'_> {
         return Some(PathWithGlob::new(id.clone(), glob));
       }
 
+      // Deliberately a warning, not an error, although vite's `toAbsoluteGlob` throws
+      // here: tsdown enables this plugin by default and libraries in the wild carry
+      // such globs, so the build keeps going with the call left untransformed (#6106).
       self.ctx.warn(LogWithoutPlugin {
         message: format!(
           "Invalid glob pattern: `{glob}`{} in file '{}'. Glob patterns must start with:\n  • '/' for absolute paths from project root\n  • './' or '../' for relative paths\n  • '**/' for recursive matching from project root\n  • '#' for subpath imports (with '*' wildcard)",
@@ -711,52 +722,86 @@ impl GlobImportVisit<'_> {
     }
   }
 
-  fn update_options(arg: &Argument, options: &mut ImportGlobOptions) {
+  /// Reads and validates the options object like vite's `parseGlobOptions`. Returns
+  /// `false` with an error pushed when a check fails; vite's error messages are kept.
+  fn update_options(
+    arg: &Argument,
+    options: &mut ImportGlobOptions,
+    ctx: &PluginContext,
+    errors: &mut Vec<anyhow::Error>,
+  ) -> bool {
     let Argument::ObjectExpression(obj) = arg else {
-      return;
+      errors.push(anyhow::anyhow!(
+        "Invalid glob import syntax: Expected the second argument to be an object literal, but got \"{}\"",
+        Self::argument_type_name(arg)
+      ));
+      return false;
     };
 
+    // vite evaluates the whole options object with `evalValue`, so a spread or a key it
+    // cannot resolve is "not static". Unknown keys and type checks run per key, in
+    // order; the `base`, `query` object and `as` checks run afterwards, like vite.
+    let mut as_option = None;
+    let mut base_option = None;
+    let mut import_option = None;
+    let mut query = None;
+    let mut query_object = None;
     for prop in &obj.properties {
       let ObjectPropertyKind::ObjectProperty(p) = prop else {
-        continue;
+        errors.push(Self::not_static_error());
+        return false;
+      };
+      let Some(key) = Self::static_property_key(&p.key) else {
+        errors.push(Self::not_static_error());
+        return false;
       };
 
-      let key: &str = match &p.key {
-        PropertyKey::StaticStringLiteral(str) | PropertyKey::StringLiteral(str) => {
-          &to_usv_str(str.value)
-        }
-        PropertyKey::StaticIdentifier(id) => id.name.as_str(),
-        _ => continue,
-      };
-
-      match key {
-        "base" => {
-          if let Some(base) = p.value.as_static_module_request().filter(|base| !base.is_empty()) {
-            options.base = Some(base.into_owned());
+      match key.as_str() {
+        "as" | "import" | "base" => {
+          let Some(value) = Self::string_option_value(&p.value, &key, errors) else {
+            return false;
+          };
+          // An empty string is falsy for vite and acts like the option is absent.
+          let value = (!value.is_empty()).then_some(value);
+          match key.as_str() {
+            "as" => as_option = value,
+            "import" => import_option = value,
+            _ => base_option = value,
           }
         }
-        "import" => {
-          if let Some(import) = p.value.as_static_module_request() {
-            options.import = Some(import.into_owned());
+        "eager" | "exhaustive" | "caseSensitive" => match p.value.get_inner_expression() {
+          Expression::BooleanLiteral(bool) => match key.as_str() {
+            "eager" => options.eager = bool.value,
+            "exhaustive" => options.exhaustive = bool.value,
+            _ => options.case_sensitive = Some(bool.value),
+          },
+          value => {
+            Self::push_type_error(&key, "boolean", value, errors);
+            return false;
           }
-        }
-        "eager" => {
-          if let Expression::BooleanLiteral(bool) = &p.value {
-            options.eager = bool.value;
+        },
+        "query" => match p.value.get_inner_expression() {
+          // A duplicate key overwrites the earlier one, like a JS object.
+          Expression::ObjectExpression(query_obj) => {
+            query_object = Some(query_obj);
+            query = None;
           }
-        }
-        "exhaustive" => {
-          if let Expression::BooleanLiteral(bool) = &p.value {
-            options.exhaustive = bool.value;
-          }
-        }
-        "caseSensitive" => {
-          if let Expression::BooleanLiteral(bool) = &p.value {
-            options.case_sensitive = Some(bool.value);
-          }
-        }
-        "with" => {
-          if let Expression::ObjectExpression(attributes) = &p.value {
+          value => match value.as_static_module_request() {
+            // An empty string is falsy for vite and acts like the option is absent.
+            Some(value) => {
+              query = (!value.is_empty()).then(|| value.into_owned());
+              query_object = None;
+            }
+            None => {
+              Self::push_type_error(&key, "object or string", value, errors);
+              return false;
+            }
+          },
+        },
+        // `with` is a rolldown extension for import attributes; vite's JS plugin
+        // rejects it as unknown, so there is no message to align with.
+        "with" => match p.value.get_inner_expression() {
+          Expression::ObjectExpression(attributes) => {
             options.attributes =
               ImportAttributes::from_entries(attributes.properties.iter().filter_map(|property| {
                 let property = property.as_property()?;
@@ -765,65 +810,219 @@ impl GlobImportVisit<'_> {
                 Some((to_usv_str(key.as_js_str()).into_owned(), value))
               }));
           }
-        }
-        "query" => match &p.value {
-          Expression::ObjectExpression(expr) => {
-            let mut query_string = String::from("?");
-            for prop in &expr.properties {
-              let ObjectPropertyKind::ObjectProperty(p) = prop else { continue };
-
-              let key: &str = match &p.key {
-                PropertyKey::StaticStringLiteral(key) | PropertyKey::StringLiteral(key) => {
-                  &to_usv_str(key.value)
-                }
-                PropertyKey::StaticIdentifier(ident) => ident.name.as_str(),
-                _ => continue,
-              };
-
-              let value = match &p.value {
-                Expression::BooleanLiteral(v) => {
-                  Cow::Borrowed(if v.value { "true" } else { "false" })
-                }
-                Expression::NumericLiteral(v) => Cow::Owned(v.value.to_string()),
-                Expression::NullLiteral(_) => Cow::Borrowed("null"),
-                value => match value.as_static_module_request() {
-                  Some(value) => value,
-                  None => continue,
-                },
-              };
-
-              if query_string.len() != 1 {
-                query_string.push('&');
-              }
-              write!(query_string, "{key}={value}").unwrap();
-            }
-
-            if query_string.len() != 1 {
-              options.query = Some(query_string);
-            }
-          }
           value => {
-            if let Some(query) = value.as_static_module_request() {
-              options.query = if query.starts_with('?') {
-                Some(query.into_owned())
-              } else {
-                Some(format!("?{query}"))
-              }
-            }
+            Self::push_type_error(&key, "object", value, errors);
+            return false;
           }
         },
-        _ => {}
+        _ => {
+          errors.push(anyhow::anyhow!("Unknown glob option \"{key}\""));
+          return false;
+        }
+      }
+    }
+
+    if let Some(base) = &base_option {
+      if base.starts_with('!') {
+        errors.push(anyhow::anyhow!("Option \"base\" cannot start with \"!\""));
+        return false;
+      }
+      if !base.starts_with('/') && !base.starts_with("./") && !base.starts_with("../") {
+        errors.push(anyhow::anyhow!(
+          "Option \"base\" must start with '/', './' or '../', but got \"{base}\""
+        ));
+        return false;
+      }
+    }
+    options.base = base_option;
+
+    if let Some(query_obj) = query_object {
+      // vite checks each value is a string, number or boolean, then `stringifyQuery`s.
+      let mut query_string = String::from("?");
+      for prop in &query_obj.properties {
+        let ObjectPropertyKind::ObjectProperty(p) = prop else {
+          errors.push(Self::not_static_error());
+          return false;
+        };
+        let Some(key) = Self::static_property_key(&p.key) else {
+          errors.push(Self::not_static_error());
+          return false;
+        };
+        let value = p.value.get_inner_expression();
+        let value: Cow<'_, str> = match value {
+          Expression::BooleanLiteral(v) => Cow::Borrowed(if v.value { "true" } else { "false" }),
+          Expression::NumericLiteral(v) => Cow::Owned(v.value.to_string()),
+          _ => match value.as_static_module_request() {
+            Some(value) => value,
+            None => {
+              match Self::typeof_name(value) {
+                Some(ty) => errors.push(anyhow::anyhow!(
+                  "Expected glob option \"query.{key}\" to be of type string, number, or boolean, but got {ty}"
+                )),
+                None => errors.push(Self::not_static_error()),
+              }
+              return false;
+            }
+          },
+        };
+        if query_string.len() != 1 {
+          query_string.push('&');
+        }
+        write!(query_string, "{key}={value}").unwrap();
+      }
+      // An empty object stringifies to no query at all.
+      query = (query_string.len() != 1).then_some(query_string);
+    }
+
+    // `as` is deprecated but still supported, like vite's `parseGlobOptions`.
+    if let Some(as_value) = &as_option {
+      let force_default = matches!(as_value.as_str(), "raw" | "url");
+      let import_suggestion = if force_default { ", import: 'default'" } else { "" };
+      ctx.warn(LogWithoutPlugin {
+        message: format!(
+          "The glob option \"as\" has been deprecated in favour of \"query\". Please update `as: '{as_value}'` to `query: '?{as_value}'{import_suggestion}`."
+        ),
+        ..Default::default()
+      });
+
+      if force_default {
+        match import_option.as_deref() {
+          None => import_option = Some("default".to_string()),
+          Some("default" | "*") => {}
+          Some(import) => {
+            errors.push(anyhow::anyhow!(
+              "Option \"import\" can only be \"default\" or \"*\" when \"as\" is \"{as_value}\", but got \"{import}\""
+            ));
+            return false;
+          }
+        }
+      }
+
+      if query.is_some() {
+        errors.push(anyhow::anyhow!("Options \"as\" and \"query\" cannot be used together"));
+        return false;
+      }
+      query = Some(as_value.clone());
+    }
+    options.import = import_option;
+
+    options.query =
+      query.map(|query| if query.starts_with('?') { query } else { format!("?{query}") });
+
+    true
+  }
+
+  /// The name of a statically known property key, including computed literals
+  /// (`{ ['eager']: 1 }` is `eager` after evaluation, like vite's `evalValue`).
+  fn static_property_key(key: &PropertyKey) -> Option<String> {
+    match key {
+      PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
+      PropertyKey::StaticStringLiteral(str) | PropertyKey::StringLiteral(str) => {
+        Some(to_usv_str(str.value).into_owned())
+      }
+      PropertyKey::TemplateLiteral(lit) => {
+        lit.single_quasi().map(|str| to_usv_str(str).into_owned())
+      }
+      PropertyKey::StaticNumericLiteral(num) | PropertyKey::NumericLiteral(num) => {
+        Some(num.value.to_string())
+      }
+      PropertyKey::StaticBigIntLiteral(int) | PropertyKey::BigIntLiteral(int) => {
+        Some(int.value.to_string())
+      }
+      _ => None,
+    }
+  }
+
+  /// A statically evaluable string option value, with vite's type check.
+  fn string_option_value(
+    value: &Expression,
+    key: &str,
+    errors: &mut Vec<anyhow::Error>,
+  ) -> Option<String> {
+    let value = value.get_inner_expression();
+    match value.as_static_module_request() {
+      Some(value) => Some(value.into_owned()),
+      None => {
+        Self::push_type_error(key, "string", value, errors);
+        None
       }
     }
   }
 
-  fn glob_values(arg: &Argument) -> Vec<String> {
+  /// The JS `typeof` of a statically evaluable expression, `None` for a dynamic one.
+  fn typeof_name(expr: &Expression) -> Option<&'static str> {
+    match expr.get_inner_expression() {
+      Expression::BooleanLiteral(_) => Some("boolean"),
+      Expression::NullLiteral(_)
+      | Expression::RegExpLiteral(_)
+      | Expression::ObjectExpression(_)
+      | Expression::ArrayExpression(_) => Some("object"),
+      Expression::NumericLiteral(_) => Some("number"),
+      Expression::BigIntLiteral(_) => Some("bigint"),
+      Expression::StringLiteral(_) => Some("string"),
+      Expression::TemplateLiteral(lit) if lit.expressions.is_empty() => Some("string"),
+      Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => {
+        Some("function")
+      }
+      Expression::Identifier(id) if id.name == "undefined" => Some("undefined"),
+      _ => None,
+    }
+  }
+
+  fn not_static_error() -> anyhow::Error {
+    anyhow::anyhow!("Vite is unable to parse the glob options as the value is not static")
+  }
+
+  fn push_type_error(
+    key: &str,
+    allowed: &str,
+    value: &Expression,
+    errors: &mut Vec<anyhow::Error>,
+  ) {
+    errors.push(match Self::typeof_name(value) {
+      Some(ty) => {
+        anyhow::anyhow!("Expected glob option \"{key}\" to be of type {allowed}, but got {ty}")
+      }
+      None => Self::not_static_error(),
+    });
+  }
+
+  /// An ESTree-ish node type name for the "second argument" error message.
+  fn argument_type_name(arg: &Argument) -> &'static str {
+    match arg {
+      Argument::SpreadElement(_) => "SpreadElement",
+      Argument::Identifier(_) => "Identifier",
+      Argument::ArrayExpression(_) => "ArrayExpression",
+      Argument::ObjectExpression(_) => "ObjectExpression",
+      Argument::CallExpression(_) => "CallExpression",
+      Argument::TemplateLiteral(_) => "TemplateLiteral",
+      Argument::ArrowFunctionExpression(_) => "ArrowFunctionExpression",
+      Argument::FunctionExpression(_) => "FunctionExpression",
+      Argument::BooleanLiteral(_)
+      | Argument::NullLiteral(_)
+      | Argument::NumericLiteral(_)
+      | Argument::BigIntLiteral(_)
+      | Argument::RegExpLiteral(_)
+      | Argument::StringLiteral(_) => "Literal",
+      Argument::TSAsExpression(_) => "TSAsExpression",
+      Argument::TSSatisfiesExpression(_) => "TSSatisfiesExpression",
+      Argument::TSTypeAssertion(_) => "TSTypeAssertion",
+      Argument::TSNonNullExpression(_) => "TSNonNullExpression",
+      _ => "Expression",
+    }
+  }
+
+  /// The glob arguments, with the literal validation of vite's `parseImportGlob`.
+  fn glob_values(arg: &Argument, errors: &mut Vec<anyhow::Error>) -> Option<Vec<String>> {
     let mut values = vec![];
     match arg {
       Argument::StringLiteral(str) => values.push(to_usv_str(str.value)),
       Argument::TemplateLiteral(lit) => {
         if let Some(str) = lit.single_quasi() {
           values.push(to_usv_str(str));
+        } else {
+          errors.push(Self::dynamic_template_error());
+          return None;
         }
       }
       Argument::ArrayExpression(array_expr) => {
@@ -833,14 +1032,65 @@ impl GlobImportVisit<'_> {
             ArrayExpressionElement::TemplateLiteral(lit) => {
               if let Some(str) = lit.single_quasi() {
                 values.push(to_usv_str(str));
+              } else {
+                errors.push(Self::dynamic_template_error());
+                return None;
               }
             }
-            _ => {}
+            // vite skips holes (`[, './a.js']`); its `validateLiteral(null)` returns early.
+            ArrayExpressionElement::Elision(_) => {}
+            _ => {
+              errors.push(Self::glob_literal_error(Self::element_typeof(expr)));
+              return None;
+            }
           }
         }
       }
-      _ => {}
+      _ => {
+        errors.push(Self::glob_literal_error(Self::argument_typeof(arg)));
+        return None;
+      }
     }
-    values.into_iter().map(Cow::into_owned).collect()
+    Some(values.into_iter().map(Cow::into_owned).collect())
+  }
+
+  /// The error for a glob that is not a string. `value_type` is the JS `typeof` of a
+  /// non-string literal (`import.meta.glob(1)`); `None` covers everything else.
+  fn glob_literal_error(value_type: Option<&'static str>) -> anyhow::Error {
+    anyhow::anyhow!(match value_type {
+      Some(ty) => {
+        format!("Invalid glob import syntax: Expected glob to be a string, but got \"{ty}\"")
+      }
+      None => "Invalid glob import syntax: Could only use literals".to_string(),
+    })
+  }
+
+  fn dynamic_template_error() -> anyhow::Error {
+    anyhow::anyhow!(
+      "Invalid glob import syntax: Expected glob to be a string, but got dynamic template literal"
+    )
+  }
+
+  /// `typeof` of a glob literal that is not a string (`true`, `1`, `null`, `/re/`).
+  fn argument_typeof(arg: &Argument) -> Option<&'static str> {
+    match arg {
+      Argument::BooleanLiteral(_) => Some("boolean"),
+      Argument::NumericLiteral(_) => Some("number"),
+      Argument::BigIntLiteral(_) => Some("bigint"),
+      Argument::NullLiteral(_) | Argument::RegExpLiteral(_) => Some("object"),
+      _ => None,
+    }
+  }
+
+  fn element_typeof(element: &ArrayExpressionElement) -> Option<&'static str> {
+    match element {
+      ArrayExpressionElement::BooleanLiteral(_) => Some("boolean"),
+      ArrayExpressionElement::NumericLiteral(_) => Some("number"),
+      ArrayExpressionElement::BigIntLiteral(_) => Some("bigint"),
+      ArrayExpressionElement::NullLiteral(_) | ArrayExpressionElement::RegExpLiteral(_) => {
+        Some("object")
+      }
+      _ => None,
+    }
   }
 }

@@ -242,7 +242,7 @@ Routing happens in `BundleCoordinator::run` (`bundle_coordinator.rs:98-150`):
 | `EnsureLatestBundleOutput` | `ensure_latest_bundle_output`, reply                                                              |
 | `TriggerFullBuild`         | `trigger_full_build` (no reply)                                                                   |
 | `GetWatchedFiles`          | reply with the watched paths of the watcher                                                       |
-| `LazyCompiled`             | watch its files, reply; if `recover_lost_update`, `queue_lost_update_recovery`                    |
+| `LazyCompiled`             | watch its files, reply; if `recover_lost_update`, recover; handle edits made after the read       |
 | `RecoverLostHmrUpdate`     | `queue_lost_update_recovery`: queue an empty `Rebuild` (unless the queue has a task) and schedule |
 | `Close`                    | await running task, then `break` the loop                                                         |
 
@@ -368,8 +368,8 @@ of them.
 | Manual full build (`TriggerFullBuild`)                                               | clears queue, `FullBuild`                          | `FullBuildInProgress` | `trigger_full_build`, `:457`                        |
 
 Any other lazy pull enqueues nothing (`LazyCompiled { recover_lost_update: false }`
-only registers watch files): no page loads a lazy route from the build
-output, and the graph already holds the route for the next build (see
+only registers watch files, unless a file changed after the scan read it):
+no page loads a lazy route from the build output, and the graph already holds the route for the next build (see
 [Repeat Visits](../lazy-compilation/design.md#6-repeat-visits)).
 
 ---
@@ -1445,12 +1445,16 @@ Pinned by these tests:
 
 ```rust
 current_bundling_future = None;
-update_watch_paths(hmr_stage_watch_files);  // even on failure
+// even on failure; returns the files edited between their read and now
+let changed_since_read = update_watch_paths(hmr_stage_watch_files);
+queued_file_changes_waited_for_full_build.extend(changed_since_read);
 if error_stage.is_some() {
   // FullBuildFailed always recovers via a full build,
   // so the originating stage is discarded here.
   state = FullBuildFailed;
   has_stale_bundle_output = true;
+  // a change during the failed build may be its fix: it queues a FullBuild
+  handle_file_changes(drained_changes);
 } else {
   // a task queued during the full build has not run yet
   has_stale_bundle_output = !queued_tasks.is_empty();
@@ -1473,7 +1477,13 @@ nothing while the full build runs, so this arm starts their task when
 the full build completes. Without that, the task would wait in the queue
 until the next unrelated event, for example the next file save.
 
-The arm queues nothing itself, so a failing full build does not repeat:
+Changes that the watcher reported during the full build, and changes
+that `update_watch_paths` found (see "Edits between the read and the
+watch" in `internal-docs/watch-mode/implementation.md`), count as edits
+made during the build. After a success they become the next `Hmr` task.
+After a failure they start the next full build: one of them can be the
+fix. Without them the arm queues nothing, so a failing full build does
+not repeat:
 
 - With an empty queue nothing runs. After a failure, the next file
   change starts the full build (§7).
@@ -1482,15 +1492,18 @@ The arm queues nothing itself, so a failing full build does not repeat:
   build fails too, the task completes as `Failed { Rebuild }`, and the
   `InProgress` arm finds an empty queue.
 
-Tests: `recovery_queued_during_a_full_build_runs_after_it` and
-`recovery_queued_during_a_failing_full_build_runs_once` in
+Tests: `recovery_queued_during_a_full_build_runs_after_it`,
+`recovery_queued_during_a_failing_full_build_runs_once`,
+`change_during_a_failing_full_build_starts_the_next_full_build` and
+`an_edit_during_the_first_build_after_the_scan_is_seen` in
 `dev_engine.rs`.
 
 ### `InProgress`
 
 ```rust
 current_bundling_future = None;
-update_watch_paths(hmr_stage_watch_files);  // register newly-pulled-in files
+// register newly-pulled-in files; returns the ones edited since their read
+let changed_since_read = update_watch_paths(hmr_stage_watch_files);
 if let Some(stage) = error_stage {
   state = Failed { last_error_stage: stage };
   has_stale_bundle_output = true;
@@ -1498,6 +1511,7 @@ if let Some(stage) = error_stage {
   has_stale_bundle_output = !has_generated_bundle_output;
   state = Idle;
 }
+handle_file_changes(changed_since_read);    // as if the watcher saw them
 schedule_build_if_stale();                  // ALWAYS — drain the queue
 ```
 
@@ -1515,6 +1529,12 @@ scan writes to the list outside any task, so it carries its list in
 lock only to take the `Arc` of the list. The registration walks every
 watched file, and it runs after the lock is released, so lazy pulls do
 not wait for it.
+
+A file that the task read for the first time is watched only now, so the
+watcher missed an edit made after the read (for example, to a file that
+the edit being pushed just imported). `update_watch_paths` returns those
+edits, and the arm handles them like watcher events. Test:
+`an_edit_to_a_file_that_an_hmr_task_starts_to_import_is_seen`.
 
 Key facts:
 

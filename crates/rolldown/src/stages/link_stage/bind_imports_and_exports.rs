@@ -725,7 +725,7 @@ impl LinkStage<'_> {
         continue;
       }
       if let Some(module) = self.module_table[target].as_normal()
-        && is_audited_react_cjs_export(module, alias.property_name.as_str())
+        && is_audited_react_cjs_export(module, alias.property_name.as_str()).unwrap_or(false)
       {
         binding.flags_mut(&mut self.symbols).insert(SymbolRefFlags::CjsFunctionNeverReadsThis);
         continue;
@@ -2639,60 +2639,47 @@ fn namespace_member_write_error(
 /// `toString` / `hasOwnProperty`), receiver-sensitive exports (`Component`, `PureComponent`),
 /// and unaudited subpaths (such as `react-dom/test-utils` or `react-dom/lib/*`) fall through to
 /// the general CommonJS checks.
-fn is_audited_react_cjs_export(module: &NormalModule, property_name: &str) -> bool {
+fn is_audited_react_cjs_export(module: &NormalModule, property_name: &str) -> Option<bool> {
   if !module.exports_kind.is_commonjs() {
-    return false;
+    return None;
   }
-  let Some(package_json) = module.originative_resolved_id.package_json.as_ref() else {
-    return false;
-  };
-  let Some(pkg_name) = package_json.name() else {
-    return false;
-  };
+  let package_json = module.originative_resolved_id.package_json.as_ref()?;
+  let pkg_name = package_json.name()?;
   if !matches!(pkg_name, "react" | "react-dom" | "react-compiler-runtime") {
-    return false;
+    return None;
   }
-  let Some(module_path) = module.originative_resolved_id.id.as_path() else {
-    return false;
-  };
-  let Some(package_root) = package_json.realpath().parent() else {
-    return false;
-  };
-  let Ok(rel_path) = module_path.strip_prefix(package_root) else {
-    return false;
-  };
+  let rel_path = module
+    .originative_resolved_id
+    .id
+    .as_path()?
+    .strip_prefix(package_json.realpath().parent()?)
+    .ok()?;
 
-  match pkg_name {
-    "react" => match rel_path.to_str() {
-      Some("index.js" | "react.react-server.js" | "react.shared-subset.js") => {
+  Some(match pkg_name {
+    "react" => match rel_path.to_str()? {
+      "index.js" | "react.react-server.js" | "react.shared-subset.js" => {
         is_audited_react_main_export(property_name)
       }
-      Some("jsx-runtime.js" | "jsx-runtime.react-server.js") => {
-        matches!(property_name, "jsx" | "jsxs")
-      }
-      Some("jsx-dev-runtime.js" | "jsx-dev-runtime.react-server.js") => property_name == "jsxDEV",
-      Some("compiler-runtime.js") => property_name == "c",
+      "jsx-runtime.js" | "jsx-runtime.react-server.js" => matches!(property_name, "jsx" | "jsxs"),
+      "jsx-dev-runtime.js" | "jsx-dev-runtime.react-server.js" => property_name == "jsxDEV",
+      "compiler-runtime.js" => property_name == "c",
       _ => false,
     },
-    "react-dom" => match rel_path.to_str() {
-      Some("index.js" | "react-dom.react-server.js") => {
-        is_audited_react_dom_main_export(property_name)
-      }
-      Some("client.js" | "client.react-server.js") => {
+    "react-dom" => match rel_path.to_str()? {
+      "index.js" | "react-dom.react-server.js" => is_audited_react_dom_main_export(property_name),
+      "client.js" | "client.react-server.js" => {
         matches!(property_name, "createRoot" | "hydrateRoot")
       }
-      Some("profiling.js" | "profiling.react-server.js") => {
+      "profiling.js" | "profiling.react-server.js" => {
         matches!(property_name, "createRoot" | "hydrateRoot")
           || is_audited_react_dom_main_export(property_name)
       }
-      Some(
-        "server.js"
-        | "server.node.js"
-        | "server.browser.js"
-        | "server.edge.js"
-        | "server.bun.js"
-        | "server.react-server.js",
-      ) => matches!(
+      "server.js"
+      | "server.node.js"
+      | "server.browser.js"
+      | "server.edge.js"
+      | "server.bun.js"
+      | "server.react-server.js" => matches!(
         property_name,
         "renderToNodeStream"
           | "renderToPipeableStream"
@@ -2703,13 +2690,11 @@ fn is_audited_react_cjs_export(module: &NormalModule, property_name: &str) -> bo
           | "resume"
           | "resumeToPipeableStream"
       ),
-      Some(
-        "static.js"
-        | "static.node.js"
-        | "static.browser.js"
-        | "static.edge.js"
-        | "static.react-server.js",
-      ) => matches!(
+      "static.js"
+      | "static.node.js"
+      | "static.browser.js"
+      | "static.edge.js"
+      | "static.react-server.js" => matches!(
         property_name,
         "prerender"
           | "prerenderToNodeStream"
@@ -2720,7 +2705,7 @@ fn is_audited_react_cjs_export(module: &NormalModule, property_name: &str) -> bo
     },
     "react-compiler-runtime" => rel_path == Path::new("dist/index.js") && property_name == "c",
     _ => false,
-  }
+  })
 }
 
 fn is_audited_react_main_export(property_name: &str) -> bool {

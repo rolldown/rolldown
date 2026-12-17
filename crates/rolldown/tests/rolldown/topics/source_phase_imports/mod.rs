@@ -330,7 +330,6 @@ impl Plugin for WasmTestPlugin {
         args.bundle.iter().find(|o| matches!(o, Output::Chunk(c) if c.is_entry))
     {
       let imports: Vec<String> = chunk.dynamic_imports.iter().map(ToString::to_string).collect();
-      assert!(imports.iter().all(|p| args.bundle.iter().any(|o| o.filename() == p.as_str())));
       observed.lock().unwrap().1 = imports;
     }
     Ok(())
@@ -462,12 +461,15 @@ async fn wasm_dynamic_preserve_and_default_import() {
       assert!(expected_assets.iter().any(|p| p == "assets/add-DkMAU0Nf.wasm"));
       assert!(expected_assets.iter().any(|p| p.starts_with("assets/bad-")));
 
-      let mut returned: Vec<String> =
+      let (render_chunk, generate_bundle) = observed.lock().unwrap().clone();
+      let returned: Vec<String> =
         chunks[0].dynamic_imports.iter().map(ToString::to_string).collect();
-      let (mut render_chunk, mut generate_bundle) = observed.lock().unwrap().clone();
-      for list in [&mut returned, &mut render_chunk, &mut generate_bundle] {
-        list.sort();
-        assert_eq!(*list, expected_assets, "dynamicImports {strategy:?} split={code_splitting}");
+      for list in [&returned, &render_chunk, &generate_bundle] {
+        assert_eq!(
+          *list,
+          Vec::<String>::new(),
+          "dynamicImports must not list wasm assets or placeholders ({strategy:?} split={code_splitting})"
+        );
       }
 
       let code = &chunks[0].code;

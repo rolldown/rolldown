@@ -870,9 +870,11 @@ export interface InputOptions {
      * `import.source('./mod.wasm')`).
      *
      * Rolldown emits the `.wasm` file as an asset. Available options:
-     * - `preserve`: Keeps the source phase import: `import source mod from './assets/mod-[hash].wasm'`.
-     *   The runtime must support source phase imports of WebAssembly, as recent Node.js versions and
-     *   Cloudflare Workers do. Needs the `esm` format.
+     * - `preserve`: Keeps the source phase import: `import source mod from './assets/mod-[hash].wasm'`
+     *   (and `import.source('./assets/mod-[hash].wasm')` for the dynamic form). The runtime must
+     *   support source phase imports of WebAssembly, as recent Node.js versions and Cloudflare
+     *   Workers do (on Cloudflare Workers, `import.source()` requires a compatibility date of
+     *   `2026-11-17` or later). Needs the `esm` format.
      * - `default-import`: Imports the asset with a default import: `import mod from './assets/mod-[hash].wasm'`.
      *   For runtimes and tools that support only a default import of a `.wasm` file, which gives its
      *   `WebAssembly.Module`. Needs the `esm` format.

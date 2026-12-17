@@ -1452,7 +1452,7 @@ impl GenerateStage<'_> {
   ) {
     if matches!(import_record.kind, ImportKind::DynamicImport)
       && !import_record.meta.contains(ImportRecordMeta::DeadDynamicImport)
-      && !chunk_graph.direct_wasm_source_same_chunk_defaults.contains_key(&(importer_idx, rec_idx))
+      && !import_record.meta.contains(ImportRecordMeta::DirectWasmSourceDynamicImport)
       && import_record.dynamic_import_expr_info.as_ref().is_none_or(|info| {
         self.link_output.metas[importer_idx].stmt_info_included.has_bit(info.stmt_info_idx)
       })

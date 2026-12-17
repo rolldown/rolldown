@@ -5,7 +5,7 @@ use futures::future::try_join_all;
 use itertools::{Either, Itertools};
 use oxc_index::IndexVec;
 use rolldown_common::{
-  Asset, FileEmitter, HashCharacters, InsChunkIdx, InstantiatedChunk, InstantiationKind,
+  Asset, HashCharacters, InsChunkIdx, InstantiatedChunk, InstantiationKind,
   NormalizedBundlerOptions, PathsOutputOption, SourceMapType, StaticImport, StrOrBytes,
 };
 use rolldown_error::BuildResult;
@@ -31,14 +31,10 @@ use crate::{
   chunk_graph::ChunkGraph,
   stages::link_stage::LinkStageOutput,
   type_alias::{AssetVec, IndexChunkToInstance, IndexInstantiatedChunks},
-  utils::{
-    chunk::external_dynamic_import_file_name,
-    process_code_and_sourcemap::{emit_sourcemap, prepare_sourcemap, sourcemap_file_url},
-  },
+  utils::process_code_and_sourcemap::{emit_sourcemap, prepare_sourcemap, sourcemap_file_url},
 };
 
 #[tracing::instrument(level = "debug", skip_all)]
-#[expect(clippy::too_many_arguments)]
 pub async fn finalize_assets(
   chunk_graph: &ChunkGraph,
   link_output: &LinkStageOutput,
@@ -47,7 +43,6 @@ pub async fn finalize_assets(
   hash_characters: HashCharacters,
   options: &NormalizedBundlerOptions,
   resolved_paths: Option<&PathsOutputOption>,
-  file_emitter: &FileEmitter,
 ) -> BuildResult<AssetVec> {
   // Prepare maps once, before hashing comments that contain map data or a map content hash.
   // Final chunk names are substituted below. See internal-docs/chunk-hash/implementation.md.
@@ -258,10 +253,10 @@ pub async fn finalize_assets(
         .flat_map(|importee_idx| &index_chunk_to_instance[*importee_idx])
         .map(|importee_asset_idx| index_ins_chunk_to_filename[*importee_asset_idx].clone())
         .chain(chunk.dynamic_imports_from_external_modules.iter().map(|idx| {
-          let external = link_output.module_table[*idx]
+          link_output.module_table[*idx]
             .as_external()
-            .expect("dynamic_imports_from_external_modules should only contain external modules");
-          external_dynamic_import_file_name(external, resolved_paths, file_emitter)
+            .expect("dynamic_imports_from_external_modules should only contain external modules")
+            .get_file_name(resolved_paths)
         }))
         .collect();
     }

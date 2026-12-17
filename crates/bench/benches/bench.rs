@@ -16,12 +16,14 @@ use criterion::{BatchSize, Criterion, black_box, criterion_group, criterion_main
 use oxc::{
   allocator::Allocator,
   codegen::{Codegen, CodegenOptions, CodegenReturn},
+  minifier::{Minifier, MinifierOptions},
   parser::Parser,
   span::SourceType,
 };
 use rolldown::{BundlerOptions, ModuleType};
 use rolldown_sourcemap::{
-  SourceJoiner, SourceMap, SourceMapSource, collapse_sourcemaps, collapse_sourcemaps_traced,
+  SourceJoiner, SourceMap, SourceMapBuilder, SourceMapSource, collapse_sourcemaps,
+  collapse_sourcemaps_traced, collapse_two_sourcemaps_owned,
 };
 use rustc_hash::FxHashMap;
 
@@ -151,6 +153,51 @@ fn build_plain_joiner(module_count: u32) -> SourceJoiner<'static> {
   joiner
 }
 
+/// Parse `source`, minify/mangle it with oxc, and emit a sourcemap containing
+/// real identifier `names`.
+fn minified_codegen_map(source: &str, path: &str) -> (String, SourceMap) {
+  let allocator = Allocator::default();
+  let mut parsed = Parser::new(&allocator, source, SourceType::mjs()).parse();
+  let min_ret = Minifier::new(MinifierOptions::default()).minify(&allocator, &mut parsed.program);
+  let CodegenReturn { code, map, .. } = Codegen::new()
+    .with_options(CodegenOptions {
+      minify: true,
+      source_map_path: Some(path.into()),
+      ..CodegenOptions::default()
+    })
+    .with_scoping(min_ret.scoping)
+    .build(&parsed.program);
+  (code, map.expect("codegen should emit a source map").into_owned())
+}
+
+/// Attaches a mix of shared, unique, and unreferenced names to `base_map` so
+/// `collapse_two_sourcemaps_owned` exercises both-map name tracking, pruning,
+/// and cross-map deduplication against a real minified second map.
+fn add_origin_names(base_map: &SourceMap) -> SourceMap {
+  let unused_names: Vec<String> = (0..1000).map(|i| format!("unused_origin_sym_{i}")).collect();
+  let mut builder = SourceMapBuilder::default();
+  let source = base_map.get_source(0).unwrap_or("chunk.js");
+  let content = base_map.get_source_content(0).unwrap_or("");
+  builder.set_source_and_content(source, content);
+  let shared_names = ["input", "mapped", "value", "item", "sharedHelper", "transform"];
+  let shared_ids: Vec<u32> = shared_names.iter().map(|n| builder.add_name(n)).collect();
+  for name in &unused_names {
+    builder.add_name(name);
+  }
+  for (idx, token) in base_map.get_tokens().enumerate() {
+    let name_id = (idx % 3 == 0).then(|| shared_ids[idx % shared_ids.len()]);
+    builder.add_token(
+      token.get_dst_line(),
+      token.get_dst_col(),
+      token.get_src_line(),
+      token.get_src_col(),
+      token.get_source_id(),
+      name_id,
+    );
+  }
+  builder.into_sourcemap().into_owned()
+}
+
 /// Scale of a large, messy real-world chunk (a "shit-mountain" / 屎山 bundle), so
 /// the benches reflect the cost on the kind of target users actually throw at the
 /// bundler and a size-dependent regression shows up.
@@ -200,6 +247,7 @@ fn sourcemap_benches(c: &mut Criterion) {
   // remap path rather than any fully-mapped fast path.
   let mut prelude_joiner = SourceJoiner::default();
   prelude_joiner.prepend_source("const __prelude = 0;\n".to_string());
+  let pretty_code_for_minify = pretty_code.clone();
   prelude_joiner.append_source(
     SourceMapSource::new(pretty_code, pretty_map.clone()).with_pre_compute_sourcemap_data(true),
   );
@@ -208,6 +256,18 @@ fn sourcemap_benches(c: &mut Criterion) {
   let (_prelude_out_code, prelude_out_map) = codegen_map(&prelude_code, "chunk.js", false);
   group.bench_function("collapse_codegen_chain_unmapped", |b| {
     b.iter(|| black_box(collapse_sourcemaps_traced(&[&prelude_map, &prelude_out_map])));
+  });
+
+  // `collapse_two_sourcemaps_owned` with named identifiers in both maps (mirrors
+  // `minify_chunks` collapsing a joined chunk map with an oxc minified map).
+  let named_origin_map = add_origin_names(&pretty_map);
+  let (_mangled_code, named_second_map) = minified_codegen_map(&pretty_code_for_minify, "chunk.js");
+  group.bench_function("collapse_two_owned_names", |b| {
+    b.iter_batched(
+      || (named_origin_map.clone(), named_second_map.clone()),
+      |(origin_map, second_map)| black_box(collapse_two_sourcemaps_owned(origin_map, second_map)),
+      BatchSize::SmallInput,
+    );
   });
 
   group.finish();

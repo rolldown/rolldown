@@ -4270,7 +4270,7 @@ fn generate_minified_names(mut value: u32) -> CompactStr {
 }
 
 /// Hashes an export to a name of up to three characters. When the name is taken, only this export
-/// moves on, to a longer name.
+/// hashes again, into a larger set of names.
 fn stable_export_name(module_path: &str, name: &str, is_free: impl Fn(&str) -> bool) -> CompactStr {
   // `generate_minified_names` takes a `u32`, which holds all names of up to five characters.
   const MAX_SPACE: u32 = FIRST_BASE * REST_BASE.pow(4);

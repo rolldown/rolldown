@@ -79,8 +79,8 @@ impl Plugin for ChunkImportMapPlugin {
       let base = args.options.hash_characters.base();
       let mut used_names = FxHashSet::default();
       let mut used_digests = FxHashSet::default();
-      // A package keeps its stable names when its install path gets a new version. Only the second
-      // installed version of a package needs the path.
+      // The install path holds package versions. Without it, an upgrade keeps the stable names. When
+      // several versions of a package are installed, all but the first one need the full id.
       let mut path_digest = |seed, path: &str, id: &str| {
         let short = digest(seed, (true, path));
         if used_digests.insert(short) { short } else { digest(seed, (true, id)) }

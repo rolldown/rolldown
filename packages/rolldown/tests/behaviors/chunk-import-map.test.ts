@@ -134,6 +134,17 @@ function execute(output: RolldownOutput, entryName: string): string[] {
   return JSON.parse(result);
 }
 
+function chunk(output: RolldownOutput, name: string): OutputChunk {
+  return getOutputChunk(output).find((chunk) => chunk.name === name)!;
+}
+
+function renamed(a: RolldownOutput, b: RolldownOutput): string[] {
+  return getOutputChunk(a)
+    .map((chunk) => chunk.name)
+    .filter((name) => chunk(a, name).fileName !== chunk(b, name).fileName)
+    .sort();
+}
+
 describe('chunkImportMap', () => {
   test.each([false, true].flatMap((inline) => [false, true].map((minify) => ({ inline, minify }))))(
     'same-named common chunks resolve to their own code: %j',
@@ -284,17 +295,8 @@ describe('chunkImportMap.include', () => {
     });
   }
 
-  const chunk = (output: RolldownOutput, name: string) =>
-    getOutputChunk(output).find((chunk) => chunk.name === name)!;
-
   const stableName = (output: RolldownOutput, name: string) =>
     alias(output, chunk(output, name)).slice(1);
-
-  const renamed = (a: RolldownOutput, b: RolldownOutput) =>
-    getOutputChunk(a)
-      .map((chunk) => chunk.name)
-      .filter((name) => chunk(a, name).fileName !== chunk(b, name).fileName)
-      .sort();
 
   test.each<[string, Include]>([
     ['a string', 'common'],
@@ -347,8 +349,15 @@ describe('chunkImportMap importers', () => {
     `import { ${names.join(', ')} } from ${specifier(id)}; globalThis.log([${names.join(', ')}].map((value) => value()).join(' '));`;
   const exporting = (names: string[]) =>
     names.map((name) => `export function ${name}() { return '${name}'; }`).join('\n');
+
   const installed = (version: string, file: string) =>
     `node_modules/.pnpm/lib@${version}/node_modules/lib/${file}`;
+  const lib = (version: string) => ({
+    [installed(version, 'index.js')]: `export function lib() { return '${version}'; }`,
+    [installed(version, 'lazy.js')]: `globalThis.log('${version}');`,
+  });
+  const importingLib = (version: string) =>
+    `${importing(['lib'], installed(version, 'index.js'))} globalThis.load = () => import(${specifier(installed(version, 'lazy.js'))});`;
 
   async function build(files: Record<string, string>, group?: RegExp) {
     const modules = Object.entries(files).map(([id, code]) => [join(cwd, id), code]);
@@ -367,12 +376,6 @@ describe('chunkImportMap importers', () => {
     });
   }
 
-  function expectRenamed(before: RolldownOutput, after: RolldownOutput, names: string[]) {
-    const fileNames = new Set(getOutputChunk(before).map((chunk) => chunk.fileName));
-    const renamed = getOutputChunk(after).filter((chunk) => !fileNames.has(chunk.fileName));
-    expect(renamed.map((chunk) => chunk.name).sort()).toEqual(names);
-  }
-
   test('keep their name when the chunk gets another export', async () => {
     const run = async (names: string[]) => {
       const output = await build({
@@ -382,32 +385,30 @@ describe('chunkImportMap importers', () => {
       });
       expect(execute(output, 'main')).toEqual([names.join(' ')]);
       expect(execute(output, 'other')).toEqual(['second']);
-      const shared = getOutputChunk(output).find((chunk) => chunk.name === 'shared')!;
-      for (const name of shared.exports) expect(name).toMatch(/^[\w$]{1,3}$/);
+      for (const name of chunk(output, 'shared').exports) expect(name).toMatch(/^[\w$]{1,3}$/);
       return output;
     };
-    expectRenamed(await run(['first', 'second']), await run(['added', 'first', 'second']), [
-      'main',
-      'shared',
-    ]);
+    const before = await run(['first', 'second']);
+    const after = await run(['added', 'first', 'second']);
+    expect(renamed(before, after)).toEqual(['main', 'shared']);
   });
 
   test('keep their name when the modules of the chunk run in another order', async () => {
     // With this many exports, some of them hash to the same name.
-    const names = (prefix: string) => Array.from({ length: 1700 }, (_, i) => `${prefix}${i}`);
-    const importAll = (order: string[]) =>
-      order.map((name) => importing(names(name), `${name}.js`)).join('\n');
-    const run = (order: string[]) =>
+    const names = (file: string) => Array.from({ length: 1700 }, (_, i) => `${file}${i}`);
+    const importingAll = (files: string[]) =>
+      files.map((file) => importing(names(file), `${file}.js`)).join('\n');
+    const run = (files: string[]) =>
       build(
         {
           'a.js': exporting(names('a')),
           'b.js': exporting(names('b')),
-          'main.js': importAll(order),
-          'other.js': importAll(['a', 'b']),
+          'main.js': importingAll(files),
+          'other.js': importingAll(['a', 'b']),
         },
         /[ab]\.js$/,
       );
-    expectRenamed(await run(['a', 'b']), await run(['b', 'a']), ['group', 'main']);
+    expect(renamed(await run(['a', 'b']), await run(['b', 'a']))).toEqual(['group', 'main']);
   });
 
   test('keep their name when only the local name of an export changes', async () => {
@@ -417,33 +418,31 @@ describe('chunkImportMap importers', () => {
         'main.js': importing(['api'], 'shared.js'),
         'other.js': importing(['api'], 'shared.js'),
       });
-    expectRenamed(await run('local'), await run('renamed'), []);
+    expect(renamed(await run('local'), await run('renamed'))).toEqual([]);
   });
 
   test('keep their name when a package gets a new version', async () => {
     const run = (version: string) =>
       build({
-        [installed(version, 'index.js')]: `export function lib() { return '${version}'; }`,
-        [installed(version, 'lazy.js')]: `globalThis.log('${version}');`,
-        'main.js': importing(['lib'], installed(version, 'index.js')),
-        'other.js': `${importing(['lib'], installed(version, 'index.js'))} import(${specifier(installed(version, 'lazy.js'))});`,
+        ...lib(version),
+        'main.js': importingLib(version),
+        'other.js': importingLib(version),
       });
-    expectRenamed(await run('1.0.0'), await run('1.0.1'), ['lazy', 'lib']);
+    expect(renamed(await run('1.0.0'), await run('1.0.1'))).toEqual(['lazy', 'lib']);
   });
 
-  test('resolve two installed versions of a package to their own code', async () => {
-    const [v1, v2] = ['1.0.0', '2.0.0'].map((version) => ({
-      [installed(version, 'index.js')]: `export function lib() { return '${version}'; }`,
-      [installed(version, 'lazy.js')]: `globalThis.log('${version}');`,
-    }));
-    const [index1, lazy1] = Object.keys(v1).map(specifier);
-    const [index2, lazy2] = Object.keys(v2).map(specifier);
-    const code = `import { lib as a } from ${index1}; import { lib as b } from ${index2}; globalThis.log(a() + ' ' + b());`;
+  test('load their own version when two versions of a package are installed', async () => {
     const output = await build(
-      { ...v1, ...v2, 'main.js': code, 'other.js': `${code} import(${lazy1}); import(${lazy2});` },
+      {
+        ...lib('1.0.0'),
+        ...lib('2.0.0'),
+        'main.js': importingLib('1.0.0'),
+        'other.js': importingLib('2.0.0'),
+      },
       /index\.js$/,
     );
-    expect(execute(output, 'main')).toEqual(['1.0.0 2.0.0']);
+    expect(execute(output, 'main')).toEqual(['1.0.0']);
+    expect(execute(output, 'other')).toEqual(['2.0.0']);
     expect(Object.keys(importMap(output))).toHaveLength(getOutputChunk(output).length);
   });
 });

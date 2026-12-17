@@ -110,9 +110,9 @@ The defense splits by who owns the export name:
 - **Bundler-owned names are never `then`.** `deconflict_exported_names` reserves it before naming
   internal exports — a source symbol named `then` deconflicts to `then$1` like any collision — and
   minified names skip the literal `then` (names in order would reach it at value 443,179, and a
-  name from a hash can be any four characters). An `emitFile`-promised export keeps `then` only
-  when `then` is the promised name itself; #10500 tracks routing those through the
-  predefined-names path, which removes that carve-out.
+  hashed name can hit it too). An `emitFile`-promised export keeps `then` only when `then` is the
+  promised name itself; #10500 tracks routing those through the predefined-names path, which
+  removes that carve-out.
 - **User-observable names cannot be renamed, so the collapse is refused instead**: an entry's own
   public exports, `emitFile`-promised names, and whatever an `export * from` chain reaching an
   external module supplies at runtime. `order_wrap_host_can_expose_then_export` guards the restore

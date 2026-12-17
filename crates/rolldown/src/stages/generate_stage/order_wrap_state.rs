@@ -45,10 +45,6 @@ pub struct OrderWrapState {
 }
 
 impl OrderWrapState {
-  pub(crate) fn has_order_wrappers(&self) -> bool {
-    !self.modules.is_empty()
-  }
-
   pub(crate) fn has_import_overlays(&self) -> bool {
     !self.import_overlays.is_empty()
   }

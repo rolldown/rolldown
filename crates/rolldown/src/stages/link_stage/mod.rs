@@ -67,6 +67,9 @@ pub struct LinkStageOutput {
   pub module_table: ModuleTable,
   pub entries: FxIndexMap<ModuleIdx, Vec<EntryPoint>>,
   pub sorted_modules: Vec<ModuleIdx>,
+  /// Through an import cycle, a module can reach a module with a higher `exec_order`. Only the
+  /// modules from this `exec_order` on can reach the module. `u32::MAX`: no such cycle.
+  pub reachable_since: IndexVec<ModuleIdx, u32>,
   pub metas: LinkingMetadataVec,
   pub symbol_db: SymbolRefDb,
   /// Per-module statement-info table; see `LinkStage.stmt_infos`.
@@ -117,6 +120,7 @@ pub struct LinkStage<'a> {
   pub stmt_infos: IndexStmtInfos,
   pub runtime: RuntimeModuleBrief,
   pub sorted_modules: Vec<ModuleIdx>,
+  pub reachable_since: IndexVec<ModuleIdx, u32>,
   pub metas: LinkingMetadataVec,
   pub diagnostics: Diagnostics,
   pub ast_table: IndexEcmaAst,
@@ -254,6 +258,7 @@ impl<'a> LinkStage<'a> {
 
     Self {
       sorted_modules: Vec::new(),
+      reachable_since: index_vec![u32::MAX; module_count],
       scan_time_side_effects,
       relaxed_side_effect_modules: FxHashSet::default(),
       import_cycles: refine_stmt_side_effects::ImportCycles::default(),
@@ -357,6 +362,7 @@ impl<'a> LinkStage<'a> {
         module_table: self.module_table,
         entries: self.entries,
         sorted_modules: self.sorted_modules,
+        reachable_since: self.reachable_since,
         metas: self.metas,
         symbol_db: self.symbols,
         stmt_infos: self.stmt_infos,

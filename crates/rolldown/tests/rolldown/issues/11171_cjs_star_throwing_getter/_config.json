@@ -1,0 +1,8 @@
+{
+  "_comment": "Node reads each CommonJS export inside `try` when it imports the module, so `foo`, whose getter throws, is `undefined`, `bar` is still read, and `import()` resolves.",
+  "config": {
+    "input": [{ "name": "entry", "import": "./entry.js" }],
+    "platform": "node"
+  },
+  "snapshot": false
+}

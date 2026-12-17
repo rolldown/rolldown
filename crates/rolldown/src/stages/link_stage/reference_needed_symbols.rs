@@ -131,7 +131,7 @@ impl LinkStage<'_> {
             let rec = &importer.import_records[*rec_id];
             let Some(module_idx) = rec.state.resolved_module else { return };
             if rec.meta.contains(ImportRecordMeta::CjsStarNamedExports) {
-              depended_runtime_helper_map.push(RuntimeHelper::HasOwnProp, stmt_info_idx);
+              depended_runtime_helper_map.push(RuntimeHelper::CjsExport, stmt_info_idx);
             }
             match &self.module_table[module_idx] {
               Module::External(importee) => {

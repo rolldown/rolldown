@@ -62,6 +62,7 @@ pub fn deconflict_chunk_symbols(
   index_chunk_id_to_name: &FxHashMap<ChunkIdx, ArcStr>,
   chunk_assignments: ChunkAssignments<'_>,
   finalized_cjs_ns_maps: &IndexVec<ChunkIdx, FxHashMap<SymbolRef, SymbolRef>>,
+  direct_same_chunk_source_phase_defaults: &FxHashSet<SymbolRef>,
   inline: Option<&InlineNamingInput>,
 ) -> Option<FileInlineNames> {
   // The modules and chunks whose root-scope declarations land in this file.
@@ -123,6 +124,16 @@ pub fn deconflict_chunk_symbols(
       });
   }
 
+  let binding_kind = |canonical_ref: SymbolRef| {
+    if direct_same_chunk_source_phase_defaults.contains(&canonical_ref)
+      && modules.contains(&canonical_ref.owner)
+    {
+      RootBindingKind::Synthesized
+    } else {
+      root_binding_kind(link_output, canonical_ref)
+    }
+  };
+
   match chunk.kind {
     ChunkKind::EntryPoint { module, .. } => {
       let meta = &link_output.metas[module];
@@ -130,8 +141,7 @@ pub fn deconflict_chunk_symbols(
         |(symbol_ref, came_from_cjs)| {
           if !came_from_cjs {
             let canonical_ref = link_output.symbol_db.canonical_ref_for(*symbol_ref);
-            renamer
-              .add_symbol_in_root_scope(*symbol_ref, root_binding_kind(link_output, canonical_ref));
+            renamer.add_symbol_in_root_scope(*symbol_ref, binding_kind(canonical_ref));
           }
         },
       );
@@ -221,8 +231,7 @@ pub fn deconflict_chunk_symbols(
             {
               continue;
             }
-            renamer
-              .add_symbol_in_root_scope(symbol_ref, root_binding_kind(link_output, canonical_ref));
+            renamer.add_symbol_in_root_scope(symbol_ref, binding_kind(canonical_ref));
           }
         });
     });

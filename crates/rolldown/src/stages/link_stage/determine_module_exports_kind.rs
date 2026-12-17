@@ -26,7 +26,7 @@ impl LinkStage<'_> {
     // a `require()` that returns a promise. See
     // internal-docs/linking/determine-module-exports-kind/implementation.md.
     let code_splitting_disabled = self.options.code_splitting.is_disabled();
-    let required: Vec<ModuleIdx> = self
+    let required: Vec<(ModuleIdx, bool)> = self
       .module_table
       .modules
       .iter()
@@ -36,13 +36,19 @@ impl LinkStage<'_> {
         rec.kind == ImportKind::Require
           || (rec.kind == ImportKind::DynamicImport && code_splitting_disabled)
       })
-      .filter_map(|rec| rec.resolved_module)
+      .filter_map(|rec| rec.resolved_module.map(|idx| (idx, rec.kind == ImportKind::Require)))
       .collect();
-    for module_idx in required {
+    for (module_idx, is_require) in required {
       if let Some(module) = self.module_table[module_idx].as_normal() {
         let wrap_kind = match module.exports_kind {
           ExportsKind::Esm => WrapKind::Esm,
           ExportsKind::CommonJs => WrapKind::Cjs,
+          ExportsKind::None if !is_require && module.is_default_only_json_module() => {
+            // A `with { type: 'json' }` module imported via `import()` stays ESM (default-only)
+            // instead of becoming CommonJS, whose `__toESM` interop would expose top-level keys.
+            // Keep `WrapKind::Esm` so the JSON object is allocated lazily on the first `import()`.
+            WrapKind::Esm
+          }
           ExportsKind::None => {
             self.promote_to_commonjs(module_idx);
             WrapKind::Cjs

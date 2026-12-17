@@ -64,6 +64,7 @@ pub struct GlobCall {
 #[derive(Debug, Default)]
 pub struct ImportGlobOptions {
   eager: bool,
+  defer: bool,
   exhaustive: bool,
   base: Option<String>,
   query: Option<String>,
@@ -257,6 +258,16 @@ impl<'ast> GlobImportVisit<'_> {
 
   pub fn transform(&mut self) {
     for (call_index, call) in std::mem::take(&mut self.glob_calls).into_iter().enumerate() {
+      if call.options.eager
+        && call.options.defer
+        && call.options.import.as_deref().is_some_and(|import| import != "*")
+      {
+        self.errors.push(anyhow::anyhow!(
+          "Invalid glob import options: `phase: \"defer\"` with `eager: true` cannot be used with named `import`"
+        ));
+        continue;
+      }
+
       let mut files: Vec<ImportGlobFileData> = vec![];
 
       // {
@@ -352,21 +363,23 @@ impl<'ast> GlobImportVisit<'_> {
           }
         };
 
-        self
-          .import_decls
-          .push(format!("import {module_specifier} from {formatted_file}{import_attributes};"));
+        let import_keyword = if options.defer { "import defer" } else { "import" };
+        self.import_decls.push(format!(
+          "{import_keyword} {module_specifier} from {formatted_file}{import_attributes};"
+        ));
 
         Cow::Owned(name)
       } else {
-        // () => import('./dir/bar.js') or () => import('./dir/foo.js').then((m) => m.setup)
+        // () => import('./dir/bar.js') or () => import.defer('./dir/bar.js')
+        let import_callee = if options.defer { "import.defer" } else { "import" };
         Cow::Owned(match options.import.as_deref() {
           Some(import) if import != "*" => {
             format!(
-              "() => import({formatted_file}{import_attributes}).then((m) => m[{}])",
+              "() => {import_callee}({formatted_file}{import_attributes}).then((m) => m[{}])",
               to_string_literal(import)
             )
           }
-          _ => format!("() => import({formatted_file}{import_attributes})"),
+          _ => format!("() => {import_callee}({formatted_file}{import_attributes})"),
         })
       };
 
@@ -743,6 +756,15 @@ impl GlobImportVisit<'_> {
         "eager" => {
           if let Expression::BooleanLiteral(bool) = &p.value {
             options.eager = bool.value;
+          }
+        }
+        "phase" => {
+          if let Some(phase) = p.value.get_inner_expression().as_static_module_request() {
+            match phase.as_ref() {
+              "defer" => options.defer = true,
+              "evaluation" => options.defer = false,
+              _ => {}
+            }
           }
         }
         "exhaustive" => {

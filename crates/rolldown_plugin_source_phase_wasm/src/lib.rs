@@ -21,7 +21,7 @@ use rolldown_plugin::{
   PluginHookMeta, PluginOrder, SharedLoadPluginContext,
 };
 use rolldown_plugin_utils::{emit_asset_bytes, read_asset, rewrite_emitted_asset_references};
-use rolldown_utils::url::clean_url;
+use rolldown_utils::{concat_string, url::clean_url};
 
 /// The external id of the emitted `.wasm` asset. `render_chunk` replaces it with the path of the
 /// asset, relative to the chunk.
@@ -29,6 +29,14 @@ const PREFIX: &str = "__ROLLDOWN_SOURCE_PHASE_WASM__#";
 
 /// The magic number `\0asm` and the version 1, the first 8 bytes of a WebAssembly module.
 const WASM_HEADER: &[u8; 8] = b"\0asm\x01\0\0\0";
+
+/// Compile options required by the WebAssembly ESM Integration specification
+/// (`parse a WebAssembly module`): enable the `js-string` builtins and the
+/// `wasm:js/string-constants` imported string constants namespace. Engines that do not support
+/// `WebAssemblyCompileOptions` ignore the extra argument per WebIDL rules.
+/// See internal-docs/source-phase-imports/design.md, principle 3.
+const WASM_COMPILE_OPTIONS: &str =
+  r#"{ builtins: ["js-string"], importedStringConstants: "wasm:js/string-constants" }"#;
 
 /// The specification compiles the file of a source phase import at link time, also when no code
 /// reads the source, so an invalid file stops the program. Tree shaking can remove an unused
@@ -139,11 +147,33 @@ impl Plugin for SourcePhaseWasmPlugin {
       WasmSourcePhase::DefaultImport => {
         format!("import wasm from \"{PREFIX}{reference_id}\";\nexport default wasm;\n")
       }
-      WasmSourcePhase::Fetch => format!(
-        "export default await WebAssembly.compileStreaming(fetch(import.meta.ROLLDOWN_FILE_URL_{reference_id}));\n"
+      // Stream when `WebAssembly.compileStreaming` is available and the response has the
+      // unparameterized `application/wasm` MIME type (case-insensitive per the WebAssembly Web
+      // API). If `compileStreaming` rejects with a `TypeError` before reading or locking the body
+      // (for example, Node.js rejecting mixed-case `APPLICATION/WASM`), fall back to
+      // `response.arrayBuffer()` and `WebAssembly.compile()`. Check `response.ok` first so non-2xx
+      // responses reject with a `TypeError` instead of compiling an error body.
+      // See internal-docs/source-phase-imports/design.md, principle 3.
+      WasmSourcePhase::Fetch => concat_string!(
+        "export default await fetch(import.meta.ROLLDOWN_FILE_URL_",
+        reference_id,
+        ").then((response) => {\n\
+        \tif (!response.ok) throw new TypeError(`WebAssembly response has status code ${response.status}`);\n\
+        \tconst compileOptions = ",
+        WASM_COMPILE_OPTIONS,
+        ";\n\
+        \tconst compile = () => response.arrayBuffer().then((bytes) => WebAssembly.compile(bytes, compileOptions));\n\
+        \tif (typeof WebAssembly.compileStreaming === \"function\" && response.headers.get(\"content-type\")?.toLowerCase() === \"application/wasm\") {\n\
+        \t\treturn WebAssembly.compileStreaming(response, compileOptions).catch((error) => {\n\
+        \t\t\tif (error instanceof TypeError && !response.bodyUsed && !response.body?.locked) return compile();\n\
+        \t\t\tthrow error;\n\
+        \t\t});\n\
+        \t}\n\
+        \treturn compile();\n\
+        });\n"
       ),
       WasmSourcePhase::Fs => format!(
-        "import {{ readFileSync }} from \"node:fs\";\nexport default new WebAssembly.Module(readFileSync(new URL(import.meta.ROLLDOWN_FILE_URL_{reference_id})));\n"
+        "import {{ readFileSync }} from \"node:fs\";\nexport default new WebAssembly.Module(readFileSync(new URL(import.meta.ROLLDOWN_FILE_URL_{reference_id})), {WASM_COMPILE_OPTIONS});\n"
       ),
     };
 

@@ -105,6 +105,8 @@ pub struct Chunk {
   /// Used for cjs, umd, iife
   /// The module directly imported symbol actually came from external modules.
   pub import_symbol_from_external_modules: FxIndexSet<ModuleIdx>,
+  /// The exports of the chunk: each canonical symbol and its export names. Other chunks import the
+  /// first name.
   pub exports_to_other_chunks: FxHashMap<SymbolRef, Vec<CompactStr>>,
   pub input_base: ArcStr,
   pub debug_info: Vec<ChunkDebugInfo>,

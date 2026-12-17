@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## assets/foo"'-Cc5MjxNb.txt
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+var main_default = (/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = "./assets/foo\"'-Cc5MjxNb.txt";
+})))())).default;
+export { main_default as default };
+
+```

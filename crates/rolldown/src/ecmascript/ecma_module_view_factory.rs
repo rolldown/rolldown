@@ -105,6 +105,7 @@ pub async fn create_ecma_view(
     cjs_reexport_require_node_ids: _,
     cjs_reexport_import_record_ids,
     import_defer_scan,
+    deferred_computed_member_writes,
   } = scan_result;
   // If a export symbol in commonjs defined in multiple time, we just bailout treeshake it.
   for (k, v) in commonjs_exports {
@@ -151,6 +152,10 @@ pub async fn create_ecma_view(
     side_effects,
     meta: {
       let mut meta = ecma_view_meta;
+      meta.set(
+        EcmaViewMeta::PluginSetModuleSideEffectsFalse,
+        matches!(hook_side_effects, Some(HookSideEffects::False)),
+      );
       meta.set(EcmaViewMeta::HasLazyExport, has_lazy_export);
       meta.set(
         EcmaViewMeta::SafelyTreeshakeCommonjs,
@@ -179,6 +184,7 @@ pub async fn create_ecma_view(
     dynamic_import_called_names,
     dynamic_import_rec_exports_usage,
     import_defer_scan,
+    deferred_computed_member_writes,
   };
 
   let ecma_related = EcmaRelated { ast, symbols, preserve_jsx, stmt_infos };

@@ -46,9 +46,8 @@ impl Plugin for EmitChunkPlugin {
 #[tokio::test(flavor = "multi_thread")]
 async fn allow_extension_merge_aliased_then_locals() {
   // Two emitted AllowExtension entries each declare a local `then` but export it under a
-  // different alias, so neither exports the *name* `then`. With internal export names kept,
-  // both symbols must go through the resolver — handing `then` to either would put a
-  // callable `then` on the merged chunk's namespace (or, to both, emit a duplicate export).
+  // different alias, so neither exports the *name* `then`. The merged chunk must export both
+  // aliases. The name of either symbol would put a callable `then` on its namespace.
   manual_integration_test!()
     .build(TestMeta { expect_executed: true, ..Default::default() })
     .run_with_plugins(

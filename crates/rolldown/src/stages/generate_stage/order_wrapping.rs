@@ -7,7 +7,7 @@ use crate::{
   type_alias::{IndexEcmaAst, IndexStmtInfos},
   types::{
     linking_metadata::{LinkingMetadata, LinkingMetadataVec},
-    member_read_star_reexport_path::MemberReadStarReexportPath,
+    member_read_star_reexport_path::{MemberReadStarReexportPath, StarReexportPath},
   },
   utils::external_import_interop::import_record_needs_interop,
 };
@@ -31,8 +31,8 @@ use super::{
   dynamic_entry_namespace::is_pure_dynamic_entry_chunk,
   order_analysis::{OrderAnalysis, OrderWrapPlan},
   order_wrap_state::{
-    OrderCjsCarrierKey, OrderCjsCarrierSpec, OrderImportKey, OrderImportOverlay, OrderWrapState,
-    SimulatedFacadeNamespaceExport,
+    ConsumedReexportPath, OrderCjsCarrierKey, OrderCjsCarrierSpec, OrderImportKey,
+    OrderImportOverlay, OrderWrapState, SimulatedFacadeNamespaceExport,
   },
 };
 
@@ -59,7 +59,7 @@ pub(super) struct OrderLoweringInput<'a> {
   pub(super) keep_names: bool,
   pub(super) export_chains: &'a FxHashMap<SymbolRef, Vec<SymbolRef>>,
   pub(super) star_reexport_records_by_imported_symbol:
-    &'a FxHashMap<SymbolRef, Vec<Vec<(ModuleIdx, ImportRecordIdx)>>>,
+    &'a FxHashMap<SymbolRef, Vec<StarReexportPath>>,
   pub(super) member_read_star_reexport_paths: &'a [MemberReadStarReexportPath],
   pub(super) kept_inlined_constant_reads: &'a FxHashSet<SymbolRef>,
   pub(super) used_symbol_refs_builder: &'a UsedSymbolRefsBuilder,
@@ -533,7 +533,7 @@ struct OrderLoweringOutput<'a> {
 }
 
 pub(super) struct FrozenReexportUsage {
-  root_paths: FxHashMap<(ModuleIdx, ImportRecordIdx), Vec<(ModuleIdx, ImportRecordIdx)>>,
+  root_paths: FxHashMap<(ModuleIdx, ImportRecordIdx), ConsumedReexportPath>,
   nested_records: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
   consumed_facades: FxHashSet<SymbolRef>,
 }
@@ -1373,9 +1373,8 @@ impl GenerateStage<'_> {
     // back from minification can still contribute one.
     if !self.options.preserve_modules && self.options.minify_internal_exports {
       return chunk_graph
-        .common_chunk_preserve_export_names_modules
-        .get(&host_chunk_idx)
-        .is_some_and(|modules| modules.iter().copied().any(module_can_expose_then));
+        .merged_emitted_entries()
+        .any(|(module, host)| host == host_chunk_idx && module_can_expose_then(module));
     }
 
     host_chunk.modules.iter().copied().any(module_can_expose_then)
@@ -1773,11 +1772,10 @@ pub(super) fn collect_frozen_reexport_usage(
     }
   };
 
-  let mut root_paths =
-    FxHashMap::<(ModuleIdx, ImportRecordIdx), Vec<(ModuleIdx, ImportRecordIdx)>>::default();
+  let mut root_paths = FxHashMap::<(ModuleIdx, ImportRecordIdx), ConsumedReexportPath>::default();
   let mut retain_path = |path: &[(ModuleIdx, ImportRecordIdx)],
                          root: (ModuleIdx, ImportRecordIdx)| {
-    root_paths.entry(root).or_default().extend(path.iter().copied());
+    root_paths.entry(root).or_default().records.extend(path.iter().copied());
     // An ancestor's excluded-hop traversal stops at the first init-owning barrel it meets and
     // delegates the rest of the chain to that barrel's own `init_*`
     // (`collect_order_wrap_esm_init_targets` pushes the owning wrapper without descending).
@@ -1786,17 +1784,17 @@ pub(super) fn collect_frozen_reexport_usage(
     // interior hop forwards nothing and the chain's pure leaf is never initialized.
     for (position, record) in path.iter().copied().enumerate().skip(1) {
       if record_owns_reexport_init(input, state, record.0, record.1) {
-        root_paths.entry(record).or_default().extend(path[position..].iter().copied());
+        root_paths.entry(record).or_default().records.extend(path[position..].iter().copied());
       }
     }
   };
   for (imported_as_ref, paths) in input.star_reexport_records_by_imported_symbol {
     for path in paths {
-      let Some(root) = path.first().copied() else {
+      let Some(root) = path.records.first().copied() else {
         continue;
       };
       if symbol_is_consumed(*imported_as_ref, root) {
-        retain_path(path, root);
+        retain_path(&path.records, root);
       }
     }
   }
@@ -1817,15 +1815,17 @@ pub(super) fn collect_frozen_reexport_usage(
 
   let mut nested_records = FxHashSet::default();
   for (root, path) in &mut root_paths {
-    path.sort_unstable_by_key(|(module_idx, rec_idx)| (module_idx.index(), rec_idx.index()));
-    path.dedup();
+    path
+      .records
+      .sort_unstable_by_key(|(module_idx, rec_idx)| (module_idx.index(), rec_idx.index()));
+    path.records.dedup();
     // A record is "nested" only when a wrapped ancestor barrel's traversal walks *through* its
     // importer to reach a deeper wrapped target, so the ancestor already owns that init and the
     // interior record must stay silent. That traversal stops at the first non-transparent wrapped
     // barrel it meets, delegating the rest of the chain to that barrel's own `init_*`. A
     // transparent order wrapper remains a waypoint instead: making it own the hop would let an
     // unrelated consumer of the shared barrel initialize retained leaves too early.
-    nested_records.extend(path.iter().copied().filter(|record| record != root).filter(
+    nested_records.extend(path.records.iter().copied().filter(|record| record != root).filter(
       |(module_idx, rec_idx)| !record_owns_reexport_init(input, state, *module_idx, *rec_idx),
     ));
   }
@@ -1861,7 +1861,7 @@ fn retained_order_reexport_path(
   }
   let meta = &input.linking[importer_idx];
   if let Some(path) = reexport_usage.root_paths.get(&(importer_idx, rec_idx)) {
-    return Some(path.clone());
+    return Some(path.records.clone());
   }
   if reexport_usage.nested_records.contains(&(importer_idx, rec_idx)) {
     return None;

@@ -42,7 +42,6 @@ impl TypedMapKey for JsPluginContextResolveCustomArgId {
 #[derive(Debug)]
 pub struct JsPlugin {
   pub(crate) inner: BindingPluginOptions,
-  /// Since there at most three key in the cache, use vec should always faster than hashmap
   pub(crate) filter_expr_cache: FilterExprCache,
   context_slot: Arc<SharedContextSlot>,
 }

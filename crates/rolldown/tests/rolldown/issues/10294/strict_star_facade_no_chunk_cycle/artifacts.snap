@@ -39,7 +39,7 @@ init_e0();
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { ext } from "ext-side";
 import { n as init_shared, t as L0 } from "./shared.js";
-// pkg/d1.mjs
+// lib/d1.mjs
 var v1;
 var init_d1 = __esmMin((() => {
 	v1 = typeof g0 !== "undefined" ? "G0" : "g0";
@@ -74,12 +74,12 @@ export { __exportAll as n, __esmMin as t };
 
 ```js
 import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
-// pkg/d0.mjs
+// lib/d0.mjs
 var v0;
 var init_d0 = __esmMin((() => {
 	v0 = typeof g0 !== "undefined" ? "G0" : "g0";
 }));
-// pkg/m0.mjs
+// lib/m0.mjs
 var init_m0 = __esmMin((() => {
 	init_d0();
 }));

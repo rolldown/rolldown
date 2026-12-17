@@ -39,7 +39,16 @@ impl StableModuleId {
         }
       }
       // Virtual module → escape the `\0` prefix.
-      ModuleIdKind::Virtual => id.as_str().replace('\0', "\\0").into(),
+      ModuleIdKind::Virtual => {
+        let escaped = id.as_str().replace('\0', "\\0");
+        match id.strip_empty_prefix() {
+          // The id of a `browser: false` module holds the path of the ignored file.
+          Some(path) if Path::new(path).is_absolute() => {
+            escaped.replace(path, &relative_path_to_slash(path, cwd)).into()
+          }
+          _ => escaped.into(),
+        }
+      }
       // Bare specifier / URL / … → as-is (cheap `Arc` clone).
       ModuleIdKind::Bare => id.as_arc_str().clone(),
     };
@@ -65,7 +74,10 @@ impl StableModuleId {
   ///
   /// This is not unique: two installed versions of a package give the same result.
   pub fn without_install_path(&self) -> &str {
-    self.inner.rsplit_once("node_modules/").map_or(&self.inner, |(_, path)| path)
+    match self.inner.rsplit_once("/node_modules/") {
+      Some((_, path)) => path,
+      None => self.inner.strip_prefix("node_modules/").unwrap_or(&self.inner),
+    }
   }
 
   pub fn as_arc_str(&self) -> &ArcStr {
@@ -127,6 +139,8 @@ mod tests {
 
     // virtual module
     assert_eq!(StableModuleId::with_str("\0foo", &cwd).as_str(), "\\0foo");
+    let ignored = ModuleId::new_empty(cwd.join("src").join("server.js").expect_to_str());
+    assert_eq!(StableModuleId::new(&ignored, &cwd).as_str(), "\\0rolldown/empty.js?src/server.js");
   }
 
   #[test]
@@ -134,6 +148,7 @@ mod tests {
     let path =
       |id: &'static str| StableModuleId { inner: id.into() }.without_install_path().to_string();
     assert_eq!(path("src/main.js"), "src/main.js");
+    assert_eq!(path("src/anode_modules/main.js"), "src/anode_modules/main.js");
     assert_eq!(path("node_modules/vue/index.js"), "vue/index.js");
     assert_eq!(path("../node_modules/.pnpm/vue@3.5.0/node_modules/vue/index.js"), "vue/index.js");
   }

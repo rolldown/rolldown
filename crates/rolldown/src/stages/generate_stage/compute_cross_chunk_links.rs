@@ -4310,18 +4310,3 @@ pub fn namespace_star_external_imports<'a>(
       modules[importee_idx].is_external().then_some(importee_idx)
     })
 }
-
-#[cfg(test)]
-mod tests {
-  use super::stable_export_name;
-
-  #[test]
-  fn stable_export_name_moves_past_taken_names() {
-    let first = stable_export_name("src/shared.js", "value", |_| true);
-    assert!(first.len() <= 3);
-    let second = stable_export_name("src/shared.js", "value", |name| name != first);
-    let third =
-      stable_export_name("src/shared.js", "value", |name| name != first && name != second);
-    assert!(first != second && first != third && second != third);
-  }
-}

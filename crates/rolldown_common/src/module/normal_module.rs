@@ -45,6 +45,15 @@ impl NormalModule {
     self.ecma_view.meta.has_star_export()
   }
 
+  /// Whether this module is a spec JSON module (`with { type: 'json' }`), which exposes only a
+  /// `default` export and no named exports for top-level keys.
+  /// See internal-docs/json-modules/implementation.md.
+  #[inline]
+  pub fn is_default_only_json_module(&self) -> bool {
+    matches!(self.module_type, ModuleType::Json)
+      && self.originative_resolved_id.attributes.get("type") == Some("json")
+  }
+
   pub fn to_module_info(
     &self,
     raw_import_records: Option<&IndexVec<ImportRecordIdx, RawImportRecord>>,

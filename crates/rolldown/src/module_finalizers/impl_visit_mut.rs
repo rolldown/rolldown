@@ -642,6 +642,36 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     }
     _ = self.try_inline_json_module_prop(it);
 
+    // A declaration with no used binding loses its comments, as unwrapped, where the minifier
+    // drops it with them. Checked before the walk, which clears the symbols of its bindings and
+    // turns a class into a `var` declaration.
+    let is_used = |id: &ast::BindingIdentifier| {
+      // The finalizer creates the binding of `export default <expression>` without a symbol.
+      let symbol_ref = id
+        .symbol_id
+        .get()
+        .map_or(self.ctx.module.default_export_ref, |symbol_id| (self.ctx.idx, symbol_id).into());
+      self.ctx.used_symbol_refs.contains(&symbol_ref)
+    };
+    let comments_start =
+      if self.state.contains(TraverseState::TopLevel) && self.needs_hosted_top_level_binding {
+        match it {
+          ast::Statement::VariableDeclaration(decl)
+            if decl.declarations.iter().any(|declarator| {
+              declarator.id.get_binding_identifiers().iter().any(|id| is_used(id))
+            }) =>
+          {
+            Some(decl.span.start)
+          }
+          ast::Statement::ClassDeclaration(class) if class.id.as_ref().is_some_and(is_used) => {
+            Some(class.span.start)
+          }
+          _ => None,
+        }
+      } else {
+        None
+      };
+
     walk_js_mut::walk_statement(self, it);
 
     // transform top level `var a = 1, b = 1;` to `a = 1, b = 1`
@@ -654,7 +684,10 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
         self.var_declaration_to_expr_seq_and_bindings(decl, self.state)
       {
         self.top_level_var_bindings.extend(bindings);
-        *it = ast::Statement::new_expression_statement(SPAN, expr, self);
+        // Starting at the declaration lets codegen print its leading comments, such as JSDoc.
+        // The span is empty, so it adds no source mapping.
+        let span = comments_start.map_or(SPAN, Span::empty);
+        *it = ast::Statement::new_expression_statement(span, expr, self);
       }
     }
   }

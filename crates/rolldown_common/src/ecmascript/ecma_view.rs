@@ -288,14 +288,13 @@ bitflags! {
         /// module.exports = require('mod');
         const IsCjsReexport = 1 << 4;
         const TopLevelAwait = 1 << 5;
-        const HmrSelfAccept = 1 << 6;
-        const UnknownExportsRead = 1 << 7;
+        const UnknownExportsRead = 1 << 6;
         /// Top-level return statement (only valid in CommonJS)
-        const TopLevelReturn = 1 << 8;
+        const TopLevelReturn = 1 << 7;
         /// `import.meta.hot.acceptExports(...)` is called somewhere in the module
-        const HmrAcceptExports = 1 << 9;
+        const HmrAcceptExports = 1 << 8;
         /// The entire module is `module.exports = require(...)`.
-        const DirectCjsReexport = 1 << 10;
+        const DirectCjsReexport = 1 << 9;
         const ModuleOrExports = Self::ModuleRef.bits() | Self::ExportsRef.bits();
     }
 }

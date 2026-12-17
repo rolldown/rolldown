@@ -350,12 +350,9 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         ImportKind::Import | ImportKind::Require => {
           static_ids.insert(info.id.clone());
         }
-        ImportKind::NewUrl => {}
+        ImportKind::NewUrl | ImportKind::HotAccept => {}
         ImportKind::DynamicImport => {
           dynamic_ids.insert(info.id.clone());
-        }
-        ImportKind::HotAccept => {
-          module.ecma_view.hmr_info.deps.insert(info.id.clone());
         }
         // for a none css module, we should not have `at-import` or `url-import`
         ImportKind::AtImport | ImportKind::UrlImport => unreachable!(),

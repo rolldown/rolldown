@@ -423,3 +423,49 @@ Non-recursive groups support `preserveEntrySignatures: false` and `'allow-extens
 
 - If a single module is larger than `maxSize`, the resulting chunk will exceed the limit. Rolldown does not currently support splitting a single module into multiple chunks.
 - Rolldown prioritizes the `minSize` configuration. If splitting a large chunk would result in new chunks that fall below the `minSize` threshold, Rolldown will keep the original chunk undivided to avoid generating excessively small files.
+
+### Why does a top-level `await import()` inside a group never finish?
+
+A circular wait can happen when a group contains a module with a top-level `await import()`.
+This occurs when the dynamically imported module stays outside the group, yet needs code from the group chunk.
+The two chunks wait on each other, and the program never finishes.
+
+For example:
+
+```js
+// main.js
+import { dep } from './dep.js';
+const { lazy } = await import('./lazy.js');
+console.log('main', dep.name, lazy);
+
+// dep.js
+export const dep = { name: 'dep' };
+
+// lazy.js
+import { dep } from './dep.js';
+export const lazy = 'lazy:' + dep.name;
+```
+
+With this group configuration:
+
+```js [rolldown.config.js]
+export default {
+  input: 'main.js',
+  output: {
+    format: 'esm',
+    codeSplitting: {
+      groups: [{ name: 'app', test: /main\.js|dep\.js/ }],
+    },
+  },
+};
+```
+
+Rolldown puts `main.js` and `dep.js` into the `app` chunk, while `lazy.js` stays in its own chunk.
+Because `lazy.js` needs `dep`, its chunk statically imports the `app` chunk.
+At runtime, the `app` chunk pauses at its top-level `await import()`.
+Meanwhile, the `lazy` chunk waits for the `app` chunk to finish evaluating.
+Neither chunk finishes.
+In Node.js, the process exits with code 13 and prints `Detected unsettled top-level await`.
+
+Set [`strictExecutionOrder: true`](/reference/OutputOptions.strictExecutionOrder) to fix this.
+With `strictExecutionOrder: true`, the group chunk finishes evaluating before the dynamic import runs, so both chunks complete.

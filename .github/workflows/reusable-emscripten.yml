@@ -21,14 +21,16 @@ jobs:
           persist-credentials: false
 
       # The Emscripten target needs the CLI of napi-rs/napi-rs#3781, which is not released yet.
-      # Build it at the revision that `Cargo.toml` pins for the napi crates.
+      # Build it at the revision that `.cargo/emscripten.toml` pins for the napi crates, fetched by
+      # its hash, which the repository keeps after the pull request's branch is gone.
       - name: Build the napi-rs CLI
         run: |
-          rev="$(sed -n 's|^napi = { git = "https://github.com/danlapid/napi-rs", rev = "\([0-9a-f]*\)" }$|\1|p' Cargo.toml)"
+          rev="$(sed -n 's|^napi = { git = "https://github.com/napi-rs/napi-rs", rev = "\([0-9a-f]*\)" }$|\1|p' .cargo/emscripten.toml)"
           test -n "$rev"
-          git clone --quiet --filter=blob:none https://github.com/danlapid/napi-rs "$RUNNER_TEMP/napi-rs"
+          git init --quiet "$RUNNER_TEMP/napi-rs"
           cd "$RUNNER_TEMP/napi-rs"
-          git checkout --quiet "$rev"
+          git fetch --quiet --depth=1 https://github.com/napi-rs/napi-rs "$rev"
+          git checkout --quiet FETCH_HEAD
           corepack enable
           yarn workspaces focus @napi-rs/cli
           yarn workspace @napi-rs/cli build

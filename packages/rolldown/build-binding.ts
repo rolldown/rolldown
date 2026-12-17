@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createBuildCommand, NapiCli } from '@napi-rs/cli';
@@ -8,6 +8,7 @@ import { globSync } from 'glob';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SOURCE_DIR = join(__dirname, 'src');
+const ROOT_DIR = join(__dirname, '../..');
 const WASI_THREADS_TARGET = 'wasm32-wasip1-threads';
 const WASI_BINARY_NAME = 'rolldown-binding.wasm32-wasi';
 const EMSCRIPTEN_TARGET = 'wasm32-unknown-emscripten';
@@ -21,10 +22,11 @@ configureWasiRustc(argsOptions.target);
 // directory, so its generated `binding.cjs` does not replace the native one.
 const outputDir = argsOptions.target === EMSCRIPTEN_TARGET ? './src/emscripten-web' : './src';
 const emscriptenStdOptions = configureEmscriptenStd(argsOptions);
+const emscriptenPatchOptions = configureEmscriptenPatches(argsOptions);
 
 const napiArgs = {
   ...argsOptions,
-  cargoOptions: emscriptenStdOptions,
+  cargoOptions: [...emscriptenStdOptions, ...emscriptenPatchOptions],
   outputDir,
   manifestPath: '../../crates/rolldown_binding/Cargo.toml',
   platform: true,
@@ -79,6 +81,34 @@ function configureEmscriptenStd(options: {
     '--config',
     `profile.${profile}.package.${name}.opt-level=3`,
   ]);
+}
+
+// `.cargo/emscripten.toml` patches crates that are not released yet, for this target only. They are
+// resolved into a lock file of this build, made from `Cargo.lock`, so the build does not change
+// `Cargo.lock`. A patch is not used while the lock file has a newer version of its crate, so the
+// patched crates are updated: Cargo then picks the patch.
+function configureEmscriptenPatches(options: { target?: string }): string[] {
+  if (options.target !== EMSCRIPTEN_TARGET) return [];
+  const config = join(ROOT_DIR, '.cargo/emscripten.toml');
+  const targetDir = resolve(process.env.CARGO_TARGET_DIR ?? join(ROOT_DIR, 'target'));
+  const lockfile = join(targetDir, EMSCRIPTEN_TARGET, 'Cargo.lock');
+  mkdirSync(dirname(lockfile), { recursive: true });
+  copyFileSync(join(ROOT_DIR, 'Cargo.lock'), lockfile);
+  const cargoOptions = [
+    '--config',
+    `resolver.lockfile-path=${JSON.stringify(lockfile)}`,
+    '--config',
+    config,
+  ];
+  const patched = Array.from(
+    readFileSync(config, 'utf8').matchAll(/^([\w-]+) = \{ git = /gm),
+    ([, name]) => name,
+  );
+  execFileSync('cargo', ['update', ...cargoOptions, ...patched], {
+    cwd: ROOT_DIR,
+    stdio: 'inherit',
+  });
+  return cargoOptions;
 }
 
 function configureWasiRustc(target: unknown): void {

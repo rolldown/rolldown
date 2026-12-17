@@ -42,6 +42,15 @@ owns an Emscripten module, an emnapi context and a linear memory.
   `release-wasi`'s `"s"` made builds 2-4% slower. The binding then has no Wasm
   exception instructions at all (the prebuilt std kept 264 unused legacy `try`
   blocks under `panic=abort`).
+- The crates that this target needs and that are not released yet (`napi` of
+  napi-rs/napi-rs#3781, the Tokio of tokio-rs/tokio#8479, `oxc-browserslist` of
+  oxc-project/oxc-browserslist#921) are patched in `.cargo/emscripten.toml`,
+  which only `build-binding.ts` loads for this target. The native and WASI
+  builds, which a release publishes, keep the released crates of `Cargo.lock`.
+  The patched build resolves into its own lock file under the target directory,
+  made from `Cargo.lock` with the patched crates updated: a patch is not used
+  while the lock file has a newer version of its crate. The resolve of std
+  (`-Zbuild-std`) also gets the patches and warns that they are not used there.
 - `bundleWorkerdEntry()` in `build.ts` bundles `src/workerd.ts` into one
   `workerd.mjs` with the loader, the glue and `@emnapi/runtime` inlined, and
   writes `workerd.d.mts`; the `.wasm` and `src/workerd-wasm.d.ts` are copied
@@ -163,8 +172,8 @@ instance is disposed, overlapping builds, `transform()` and `minify()`,
 `dispose()` during a build whose hook never settles, and a
 10 MiB cap that breaks the instance, after which a new instance builds again. The `Emscripten` CI job
 (`.github/workflows/reusable-emscripten.yml`) builds the package and runs this
-suite; it builds the CLI of napi-rs/napi-rs#3781 at the revision `Cargo.toml`
-pins until that CLI is released.
+suite; it builds the CLI of napi-rs/napi-rs#3781 at the revision
+`.cargo/emscripten.toml` pins until that CLI is released.
 
 ## Related
 

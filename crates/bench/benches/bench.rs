@@ -170,6 +170,20 @@ fn minified_codegen_map(source: &str, path: &str) -> (String, SourceMap) {
   (code, map.expect("codegen should emit a source map").into_owned())
 }
 
+/// Like [`build_chunk_joiner`], but each module carries real mangled identifier
+/// `names`, exercising cross-module `names` deduplication in `SourceJoiner`.
+fn build_named_chunk_joiner(module_count: u32) -> SourceJoiner<'static> {
+  let mut joiner = SourceJoiner::default();
+  joiner.prepend_source("/*! bundled with rolldown */\n".to_string());
+  for index in 0..module_count {
+    let (code, map) =
+      minified_codegen_map(&module_source(index), &format!("src/module_{index}.js"));
+    joiner.append_source(SourceMapSource::new(code, map).with_pre_compute_sourcemap_data(true));
+  }
+  joiner.append_source("\n//# sourceMappingURL=chunk.js.map\n".to_string());
+  joiner
+}
+
 /// Attaches a mix of shared, unique, and unreferenced names to `base_map` so
 /// `collapse_two_sourcemaps_owned` exercises both-map name tracking, pruning,
 /// and cross-map deduplication against a real minified second map.
@@ -213,6 +227,15 @@ fn sourcemap_benches(c: &mut Criterion) {
   group.bench_function("join_with_sourcemap", |b| {
     b.iter_batched_ref(
       || build_chunk_joiner(BIG_CHUNK),
+      |chunk| black_box(chunk.join()),
+      BatchSize::SmallInput,
+    );
+  });
+
+  // With sourcemaps and real mangled identifier `names` across modules.
+  group.bench_function("join_with_sourcemap_names", |b| {
+    b.iter_batched_ref(
+      || build_named_chunk_joiner(BIG_CHUNK),
       |chunk| black_box(chunk.join()),
       BatchSize::SmallInput,
     );

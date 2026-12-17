@@ -32,8 +32,9 @@ pub struct ViteTransformPlugin {
   pub sourcemap: bool,
   pub transform_options: BundlerTransformOptions,
   pub resolver: oxc_resolver::Resolver,
-  /// The tsconfig files passed to `add_watch_file`, in the form the watcher reports. `resolver`
-  /// caches their contents, so `watch_change` clears it when one of them changes.
+  /// The tsconfig files and the files they extend, as passed to `add_watch_file`, in the form the
+  /// watcher reports. `resolver` caches their contents, so `watch_change` clears it when one of
+  /// them changes.
   pub watched_tsconfig_paths: FxDashSet<WatchPath>,
 }
 
@@ -172,7 +173,7 @@ impl Plugin for ViteTransformPlugin {
   }
 
   // The result depends on the code, the options and the tsconfig. `get_modified_transform_options`
-  // makes the tsconfig a transform dependency with `add_watch_file`.
+  // makes the tsconfig and the files it extends transform dependencies with `add_watch_file`.
   fn transform_meta(&self) -> Option<PluginHookMeta> {
     Some(PluginHookMeta { order: None, cache: Some(true) })
   }

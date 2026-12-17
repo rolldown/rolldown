@@ -783,14 +783,16 @@ would need a new oxc_resolver API.
 itself (`crates/rolldown_plugin_vite_transform/src/lib.rs`):
 
 - in `build_start`, before every full or partial scan;
-- in `watch_change`, when the path is a tsconfig that the plugin passed to
-  `addWatchFile`. HMR and lazy compiles run no `build_start`.
+- in `watch_change`, when the path is a tsconfig, or a file it extends,
+  that the plugin passed to `addWatchFile`. HMR and lazy compiles run no
+  `build_start`.
 
 With Rolldown's own `tsconfig` option off, such a tsconfig is not a known
 tsconfig (§9b), so its edit takes the normal HMR path: the HMR stage
-fetches the modules that depend on it again. The test "a tsconfig edit
+fetches the modules that depend on it again. The two tests "an edit of …
 gives an HMR patch and a rebuild with viteTransformPlugin" in
-`packages/rolldown/tests/dev/dev-watch.test.ts` covers this.
+`packages/rolldown/tests/dev/dev-watch.test.ts` cover an edit of the
+tsconfig and an edit of a file it extends.
 
 Known gap: an HMR scan or a lazy compile can start after a tsconfig edit
 but before the task for its event runs. It then reads the old tsconfig, and

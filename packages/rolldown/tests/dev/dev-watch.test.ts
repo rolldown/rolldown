@@ -1909,17 +1909,23 @@ test.concurrent(
   },
 );
 
-test.concurrent(
-  'a tsconfig edit gives an HMR patch and a rebuild with viteTransformPlugin',
+test.concurrent.for(['tsconfig.json', 'tsconfig.base.json'] as const)(
+  'an edit of %s gives an HMR patch and a rebuild with viteTransformPlugin',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
-  async ({ task, expect, onTestFinished }) => {
+  async (edited, { task, expect, onTestFinished }) => {
     const retryCount = task.result?.retryCount ?? 0;
     const tsconfig = (useDefineForClassFields: boolean) =>
       JSON.stringify({ compilerOptions: { target: 'ESNext', useDefineForClassFields } });
     const { dir: cwd } = createTestWithMultiFiles('dev-tsconfig-vite-transform', retryCount, {
       'main.js': `import { Foo } from './foo.ts';\nconsole.log(new Foo());\n`,
       'foo.ts': `export class Foo { bar = 1 }\nimport.meta.hot.accept();\n`,
-      'tsconfig.json': tsconfig(false),
+      // `tsconfig.base.json` is reached only through `extends`.
+      ...(edited === 'tsconfig.json'
+        ? { 'tsconfig.json': tsconfig(false) }
+        : {
+            'tsconfig.json': JSON.stringify({ extends: './tsconfig.base.json' }),
+            'tsconfig.base.json': tsconfig(false),
+          }),
     });
 
     const onHmrUpdates = vi.fn();
@@ -1957,7 +1963,7 @@ test.concurrent(
     expect(chunkCode(outputs[0])).toContain('this.bar = 1');
     const client = await createClient(cwd);
 
-    await editFile(path.join(cwd, 'tsconfig.json'), tsconfig(true));
+    await editFile(path.join(cwd, edited), tsconfig(true));
 
     await expect.poll(() => changedUpdates(onHmrUpdates), { timeout: 20_000 }).not.toHaveLength(0);
     const code = await pullLatestPatch(engine, client, onHmrUpdates, ['foo.ts']);

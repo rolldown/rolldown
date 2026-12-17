@@ -67,14 +67,17 @@ async function build(
       );
     }
     const build = await rolldown(inputOptions);
+    let result;
     try {
-      const result = write ? await build.write(output) : await build.generate(output);
-      return isWasm && result instanceof RolldownOutputImpl
-        ? RolldownOutputImpl.take(result)
-        : result;
+      result = write ? await build.write(output) : await build.generate(output);
     } finally {
       await build.close();
     }
+    // After `close()`, the build no longer keeps the outputs that its hooks got, so they are moved
+    // to JS, not copied.
+    return isWasm && result instanceof RolldownOutputImpl
+      ? RolldownOutputImpl.take(result)
+      : result;
   }
 }
 

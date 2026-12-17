@@ -196,19 +196,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       }
       // e.g. `import('mod');`, in any scope. The statement discards the value, so the init_set is
       // empty and the importee is still included if it has side effects.
-      // `() => import('mod')` returns the value, but oxc keeps that expression body in an
-      // `ExpressionStatement` too, so it stays complete.
-      AstKind::ExpressionStatement(_) => {
-        let len = self.visit_path.len();
-        let is_arrow_expression_body = matches!(
-          len.checked_sub(2).and_then(|idx| self.visit_path.get(idx)),
-          Some(AstKind::FunctionBody(_))
-        ) && matches!(
-          len.checked_sub(3).and_then(|idx| self.visit_path.get(idx)),
-          Some(AstKind::ArrowFunctionExpression(expr)) if expr.is_expression()
-        );
-        (!is_arrow_expression_body).then(FxHashSet::default)
-      }
+      AstKind::ExpressionStatement(_) => Some(FxHashSet::default()),
       _ => None,
     };
 
@@ -223,20 +211,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     &mut self,
     import_record_idx: ImportRecordIdx,
   ) -> Option<FxHashSet<CompactStr>> {
-    let ast_after_remove_paren_idx = self
-      .visit_path
-      .iter()
-      .skip(1)
-      .rposition(|kind| !matches!(kind, AstKind::ParenthesizedExpression(_)))?;
-    // ast_after_remove_paren_idx the index is find from `visit_path`
-    match self.visit_path[ast_after_remove_paren_idx] {
+    let parent_idx = self.visit_path.len().checked_sub(2)?;
+    match self.visit_path[parent_idx] {
       // 1. const mod = await import('mod'); console.log(mod)
       // 2. const {a} = await import('mod'); a.something;
       AstKind::VariableDeclarator(var_decl) => {
         // parent of varDeclarator should be varDeclaration, so we should look for the parent of
         // parent
         let is_exported = matches!(
-          self.visit_path.get(ast_after_remove_paren_idx.saturating_sub(2)),
+          self.visit_path.get(parent_idx.saturating_sub(2)),
           Some(AstKind::ExportDeclaration(_) | AstKind::ExportDefaultDeclaration(_))
         );
         self.update_dynamic_import_usage_info_from_binding_pattern(
@@ -245,28 +228,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           is_exported,
         )
       }
-      // 3. await import('mod');
-      //   - return await import('mod'); // should consider it is completely used
-      //   - () => await import('mod'); // should consider it is completely used
-      // only side effects from `mod` is triggered
-      AstKind::ExpressionStatement(_) => {
-        // if the import is used in a function, we should consider it is completely used
-        match self.visit_path.get(ast_after_remove_paren_idx.saturating_sub(1))? {
-          AstKind::ReturnStatement(_) => None,
-          AstKind::FunctionBody(_) => {
-            match self.visit_path.get(ast_after_remove_paren_idx.saturating_sub(2))? {
-              AstKind::ArrowFunctionExpression(expr) if expr.is_expression() => None,
-              _ => Some(FxHashSet::default()),
-            }
-          }
-          _ => Some(FxHashSet::default()),
-        }
-      }
+      // 3. `await import('mod');` discards the value, so only the side effects of `mod` run.
+      AstKind::ExpressionStatement(_) => Some(FxHashSet::default()),
       // 4. (await import('mod')).a
       kind if kind.is_member_expression_kind() => {
         let name: CompactStr =
           kind.as_member_expression_kind().unwrap().static_property_name()?.as_str()?.into();
-        if self.dynamic_import_member_is_called(ast_after_remove_paren_idx) {
+        if self.dynamic_import_member_is_called(parent_idx) {
           self.record_dynamic_import_called_name(import_record_idx, &name);
         }
         Some(FxHashSet::from_iter([name]))

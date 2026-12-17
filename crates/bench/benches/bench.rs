@@ -20,7 +20,9 @@ use oxc::{
   span::SourceType,
 };
 use rolldown::{BundlerOptions, ModuleType};
-use rolldown_sourcemap::{SourceJoiner, SourceMap, SourceMapSource, collapse_sourcemaps};
+use rolldown_sourcemap::{
+  SourceJoiner, SourceMap, SourceMapSource, collapse_sourcemaps, collapse_sourcemaps_traced,
+};
 use rustc_hash::FxHashMap;
 
 fn items() -> Vec<(&'static str, BundlerOptions)> {
@@ -190,6 +192,22 @@ fn sourcemap_benches(c: &mut Criterion) {
   let (_repretty_code, repretty_map) = codegen_map(&minified_code, "chunk.js", false);
   group.bench_function("collapse_codegen_chain", |b| {
     b.iter(|| black_box(collapse_sourcemaps(&[&pretty_map, &minified_map, &repretty_map])));
+  });
+
+  // `collapse_sourcemaps_traced` with a leading unmapped line (e.g. a plain
+  // chunk prelude prepended before another codegen pass): the first tokens miss
+  // in the earlier map, sending the remaining ~52k tokens through the unmapped
+  // remap path rather than any fully-mapped fast path.
+  let mut prelude_joiner = SourceJoiner::default();
+  prelude_joiner.prepend_source("const __prelude = 0;\n".to_string());
+  prelude_joiner.append_source(
+    SourceMapSource::new(pretty_code, pretty_map.clone()).with_pre_compute_sourcemap_data(true),
+  );
+  let (prelude_code, prelude_map) = prelude_joiner.join();
+  let prelude_map = prelude_map.expect("joiner with mapped source should emit a source map");
+  let (_prelude_out_code, prelude_out_map) = codegen_map(&prelude_code, "chunk.js", false);
+  group.bench_function("collapse_codegen_chain_unmapped", |b| {
+    b.iter(|| black_box(collapse_sourcemaps_traced(&[&prelude_map, &prelude_out_map])));
   });
 
   group.finish();

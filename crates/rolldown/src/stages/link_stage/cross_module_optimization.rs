@@ -4,9 +4,9 @@ use oxc::{
   ast::{
     AstKind,
     ast::{
-      Argument, ArrowFunctionExpression, BindingIdentifier, BindingPattern, CallExpression,
-      Declaration, ExportDeclaration, ExportDefaultDeclaration, ExportDefaultDeclarationKind,
-      Expression, Function, IdentifierReference, MemberExpression, ObjectMethodProperty, Statement,
+      Argument, ArrowFunctionExpression, BindingPattern, CallExpression, Declaration,
+      ExportDeclaration, ExportDefaultDeclaration, Expression, Function, IdentifierReference,
+      MemberExpression, ObjectMethodProperty, Statement,
     },
     builder::AstBuilder,
   },
@@ -692,20 +692,8 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
     let Some(expr) = it.declaration.as_expression() else {
       return;
     };
-    let local_binding_for_default_export = match &it.declaration {
-      oxc::ast::match_expression!(ExportDefaultDeclarationKind) => None,
-      ExportDefaultDeclarationKind::FunctionDeclaration(fn_decl) => {
-        fn_decl.id.as_ref().map(BindingIdentifier::symbol_id)
-      }
-      ExportDefaultDeclarationKind::ClassDeclaration(cls_decl) => {
-        cls_decl.id.as_ref().map(BindingIdentifier::symbol_id)
-      }
-      ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) => unreachable!(),
-    };
-
-    let symbol_id =
-      local_binding_for_default_export.unwrap_or(self.immutable_ctx.export_default_symbol.symbol);
-    let symbol_ref: SymbolRef = (self.immutable_ctx.module_idx, symbol_id).into();
+    let symbol_ref: SymbolRef =
+      (self.immutable_ctx.module_idx, self.immutable_ctx.export_default_symbol.symbol).into();
     if let Some(v) = try_extract_const_literal(self.immutable_ctx.eval_ctx, expr) {
       if self.local_constant_symbol_map.get(&symbol_ref).map(|meta| &meta.value) != Some(&v) {
         self.local_constant_symbol_map.insert(symbol_ref, ConstExportMeta::new(v, false));

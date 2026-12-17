@@ -674,6 +674,9 @@ importers:
       playwright:
         specifier: ^1.66.0
         version: 1.66.0
+      rolldown:
+        specifier: workspace:*
+        version: link:../rolldown
       vitest:
         specifier: 'catalog:'
         version: 4.1.12(@types/node@24.10.3)(@vitest/browser-playwright@4.1.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@24.10.3)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
@@ -802,6 +805,9 @@ importers:
       tsx:
         specifier: 'catalog:'
         version: 4.23.15
+      workerd:
+        specifier: ^1.20261208.1
+        version: 1.20261208.1
 
   packages/rolldown/tests/fixtures/resolve/issue-5846:
     dependencies:

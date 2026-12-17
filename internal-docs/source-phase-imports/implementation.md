@@ -66,6 +66,8 @@ A source phase import is an import record with the `ImportRecordMeta::SourcePhas
   - `test262_module_code` has 4 source phase tests.
   - The runner resolves `<module source>` to an empty `.wasm` file (`resolve.alias`), defines `$262.AbstractModuleSource` as `Object.getPrototypeOf(WebAssembly.Module)`, writes the emitted assets, and copies the `_FIXTURE` files of a test next to the output for computed specifiers.
 - `packages/rolldown/tests/fixtures/topics/source-phase-imports/`: `wasm-source-phase-option` (the option through the JS API), `plugin-load-iife` (a user `load` hook for the derived id in the `iife` format) and `external-attributes-from-hook` (attributes that `resolveId` gives an external).
+- `packages/rolldown/tests/behaviors/source-phase-imports-workerd.test.ts`: bundles static `import source` and dynamic `import.source()` with `experimental.wasmSourcePhase: 'preserve'` and runs the emitted output in `workerd` across both the legacy (`2026-01-01`) and current module registries, checking `WebAssembly.Module` identity and instantiated exports.
+- `packages/browser-tests/tests/source-phase-imports/wasm-fetch.test.ts` (run in CI by `.github/workflows/reusable-browser.yml` in Chrome): bundles static `import source` and dynamic `import.source()` with `experimental.wasmSourcePhase: 'fetch'`, serves the emitted files over HTTP (`application/wasm`, `Application/Wasm`, `application/octet-stream`, and `application/wasm; charset=utf-8`), and checks both streaming and fallback compilation plus the instantiated exports in Chrome.
 - `packages/rollup-tests`: the 5 Rollup source phase tests are in the ignore lists, each with its reason.
 
 ## Related

@@ -17,7 +17,7 @@ on:
 jobs:
   run:
     name: Browser
-    # all three suites live in packages/browser-tests and need the same wasm build, so they share one job.
+    # all four suites live in packages/browser-tests and need the same wasm build, so they share one job.
     # A PR can carry the `ci: webcontainer` label without touching node code, hence the `or`.
     if: ${{ inputs.changed || inputs.webcontainer }}
     runs-on: ubuntu-latest
@@ -63,6 +63,14 @@ jobs:
       - name: WebContainer Fallback Test
         if: ${{ inputs.changed }}
         run: vp exec --filter browser-tests vitest run --project webcontainer-fallback
+
+      # Bundles `.wasm` source-phase imports with the `fetch` strategy and runs the emitted output
+      # in the runner's system Chrome over HTTP.
+      - name: Source Phase Imports Browser Test
+        if: ${{ inputs.changed }}
+        env:
+          ROLLDOWN_BROWSER_TESTS_USE_WASI: '1'
+        run: vp exec --filter browser-tests vitest run --project source-phase-imports
 
       # opt-in only, and slower: it boots a WebContainer from StackBlitz's CDN
       - name: WebContainer Smoke Test

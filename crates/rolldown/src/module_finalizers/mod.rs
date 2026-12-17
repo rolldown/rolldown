@@ -24,8 +24,7 @@ use rolldown_ecmascript::{EcmaAst, ToSourceString};
 use rolldown_ecmascript_utils::{
   BindingIdentifierFactoryExt as _, BindingPatternExt, CallExpressionExt,
   CallExpressionFactoryExt as _, ClassElementFactoryExt as _, ExpressionExt,
-  ExpressionFactoryExt as _, IdentifierNameFactoryExt as _, StatementExt, StatementFactoryExt as _,
-  parse_injected_expression,
+  ExpressionFactoryExt as _, StatementExt, StatementFactoryExt as _, parse_injected_expression,
 };
 use rolldown_error::{EmptyImportMetaKind, EventKindSwitcher};
 
@@ -65,12 +64,6 @@ mod source_phase;
 enum DeferredRequest {
   Static,
   Dynamic,
-}
-
-/// Helper enum for `try_rewrite_cjs_member_expr_assignment_target` to handle both static and computed member properties.
-enum CjsMemberProperty<'a, 'ast> {
-  Static(&'a str),
-  Computed(&'a ast::Expression<'ast>),
 }
 
 bitflags! {
@@ -1204,8 +1197,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let (expr, _) = self.finalized_expr_for_symbol_ref(
       *object_ref,
       true,
-      target_commonjs_exported_symbol_meta
-        .is_some_and(|(_symbol, is_exports_default)| !is_exports_default),
+      target_commonjs_exported_symbol_meta.is_some_and(|(_symbol, keeps_default)| !keeps_default),
     );
     Some(expr)
   }
@@ -2874,7 +2866,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               object_ref,
               false,
               target_commonjs_exported_symbol_meta
-                .is_some_and(|(_symbol, is_exports_default)| !is_exports_default),
+                .is_some_and(|(_symbol, keeps_default)| !keeps_default),
             );
             object_ref_expr
           };
@@ -2890,93 +2882,6 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         })
         .or_else(|| Some(Expression::new_member_expr_with_void_zero_object(props, span, self))),
       _ => self.try_rewrite_import_meta_prop_expr(member_expr),
-    }
-  }
-
-  /// Try to rewrite a member expression assignment target when the object is a default import from CJS.
-  /// For `import_src.log = value`, if `import_src` is from a CJS module, we need to rewrite to
-  /// `import_src.default.log = value` because __toESM creates getter-only properties.
-  fn try_rewrite_cjs_member_expr_assignment_target(
-    &self,
-    target: &ast::SimpleAssignmentTarget<'ast>,
-  ) -> Option<ast::SimpleAssignmentTarget<'ast>> {
-    let (id_ref, property) = match target {
-      ast::SimpleAssignmentTarget::StaticMemberExpression(member_expr) => {
-        let ast::Expression::Identifier(id_ref) = &member_expr.object else {
-          return None;
-        };
-        (id_ref, CjsMemberProperty::Static(member_expr.property.name.as_str()))
-      }
-      ast::SimpleAssignmentTarget::ComputedMemberExpression(member_expr) => {
-        let ast::Expression::Identifier(id_ref) = &member_expr.object else {
-          return None;
-        };
-        (id_ref, CjsMemberProperty::Computed(&member_expr.expression))
-      }
-      _ => return None,
-    };
-
-    // Resolve the identifier to check if it's a CJS default import
-    let reference_id = id_ref.reference_id.get()?;
-    let symbol_id = self.scope.symbol_id_for(reference_id)?;
-    let symbol_ref: SymbolRef = (self.ctx.idx, symbol_id).into();
-    let canonical_ref = self.ctx.symbol_db.canonical_ref_for(symbol_ref);
-    let symbol = self.ctx.symbol_db.get(canonical_ref);
-
-    // Check if this symbol has a namespace_alias with property_name "default"
-    // This indicates it's a default import from a CJS module
-    let ns_alias = symbol.namespace_alias.as_ref()?;
-    if ns_alias.property_name.as_str() != "default" {
-      return None;
-    }
-
-    // Build `ns.default`, `ns` being the namespace binding: a bridge member when an inline common
-    // chunk record owns it, its name in this file otherwise. The resolved_member_expr_refs lookup
-    // is keyed by post-semantic NodeId, so this synthetic expression won't match scan-time
-    // records.
-    let ns_ref = self.ctx.symbol_db.canonical_ref_for(ns_alias.namespace_ref);
-    let ns_expr = match self.inline_bridge_member(ns_ref) {
-      Some((bridge, export_name)) => Expression::new_member_access_expr(bridge, export_name, self),
-      None => Expression::new_id_ref_expr(SPAN, self.canonical_name_for(ns_ref), self),
-    };
-    let default_access = ast::Expression::new_static_member_expression(
-      SPAN,
-      ns_expr,
-      ast::IdentifierName::new(SPAN, "default", self),
-      false,
-      self,
-    );
-
-    // Create: ns_name.default.property or ns_name.default[expression]
-    match property {
-      CjsMemberProperty::Static(property_name) => {
-        let final_access = ast::SimpleAssignmentTarget::new_static_member_expression(
-          SPAN,
-          default_access,
-          IdentifierName::new_id_name(SPAN, property_name, self),
-          false,
-          self,
-        );
-        Some(final_access)
-      }
-      CjsMemberProperty::Computed(expr) => {
-        // Finalize the computed key expression (e.g. inline constants) so that an
-        // inlined value is emitted instead of a reference to a tree-shaken binding.
-        let finalized_expr = match expr {
-          ast::Expression::Identifier(ident_ref) => self
-            .try_rewrite_identifier_reference_expr(ident_ref, false)
-            .unwrap_or_else(|| expr.clone_in(self.allocator())),
-          _ => expr.clone_in(self.allocator()),
-        };
-        let final_access = ast::SimpleAssignmentTarget::new_computed_member_expression(
-          SPAN,
-          default_access,
-          finalized_expr,
-          false,
-          self,
-        );
-        Some(final_access)
-      }
     }
   }
 

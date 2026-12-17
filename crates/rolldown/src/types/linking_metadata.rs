@@ -106,6 +106,10 @@ pub struct LinkingMetadata {
   wrap_kind: WrapKind,
   // Store the export info for each module, including export named declaration and export star declaration.
   pub resolved_exports: FxHashMap<CompactStr, ResolvedExport>,
+  /// Top-level JSON property name -> local binding symbol for a default-only JSON module
+  /// (`with { type: 'json' }`). Kept out of `resolved_exports` so `import data from ...; data.key`
+  /// can tree-shake unused properties without exposing named exports on the module.
+  pub json_property_symbols: Option<Box<FxHashMap<CompactStr, SymbolRef>>>,
   /// Store the names of exclude ambiguous resolved exports.
   /// It will be used to generate chunk exports and module namespace binding.
   /// The second element means if the export is came from commonjs module.
@@ -293,11 +297,13 @@ impl LinkingMetadata {
   }
 
   /// Whether the finalizer may fold the keys of `module`, the JSON module this metadata belongs
-  /// to, into its default-export object. A namespace object needs every key as a binding.
+  /// to, into its default-export object. A namespace object of a legacy JSON module needs every
+  /// key as a binding; a default-only JSON module (`with { type: 'json' }`) only exposes `default`.
   pub fn inlines_json_keys(&self, module: &NormalModule) -> bool {
     matches!(module.module_type, ModuleType::Json)
       && !module.exports_kind.is_commonjs()
-      && !self.namespace_included
+      && self.wrap_kind.is_none()
+      && (!self.namespace_included || module.is_default_only_json_module())
   }
 
   /// Whether `symbol_ref` is a key of JSON `module` that the finalizer folds into the

@@ -45,8 +45,8 @@ pub struct OrderWrapState {
   runtime_symbols: FxHashSet<SymbolRef>,
   nested_reexport_records: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
   consumed_reexport_facades: FxHashSet<SymbolRef>,
-  /// Off-strict: per eager forwarder, the modules its run initializes (cached per forwarder for
-  /// each pass).
+  /// Off-strict: per eager forwarder, the modules with an init wrapper its run initializes (cached
+  /// per forwarder for each pass).
   eager_forwarder_inits:
     std::sync::Mutex<FxHashMap<ModuleIdx, std::sync::Arc<FxHashSet<ModuleIdx>>>>,
   /// Per importer, the local bindings of its named imports by import record (built on first use

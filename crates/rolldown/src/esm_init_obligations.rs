@@ -1103,9 +1103,10 @@ fn wrapped_esm_target_is_reachable(
 
 /// Off-strict, an included unwrapped forwarder owns the inits of what it forwards, but emits them
 /// only at its included statements: a binding forwarded through an excluded statement into a module
-/// tree shaking removed reaches no `init_*()` (#10294). Return the modules running the forwarder
-/// initializes, over-approximated: the forwarder's excluded statements initialize nothing, and
-/// everything behind its included statements counts.
+/// tree shaking removed reaches no `init_*()` (#10294). Return the modules with an init wrapper,
+/// the only possible target owners, that running the forwarder initializes, over-approximated: the
+/// forwarder's excluded statements initialize nothing, and everything behind its included statements
+/// counts.
 fn modules_initialized_by_eager_forwarder(
   ctx: &WrappedEsmInitTargetContext<'_>,
   forwarder_idx: ModuleIdx,
@@ -1128,7 +1129,13 @@ fn modules_initialized_by_eager_forwarder(
       }
     }
   }
-  seen.into_iter().map(|(module_idx, _)| module_idx).collect()
+  seen
+    .into_iter()
+    .map(|(module_idx, _)| module_idx)
+    .filter(|&module_idx| {
+      ctx.order_wrap_state.esm_init_target(module_idx, &ctx.metas[module_idx]).is_some()
+    })
+    .collect()
 }
 
 /// Whether an included, unwrapped forwarder discharges every static-import obligation.

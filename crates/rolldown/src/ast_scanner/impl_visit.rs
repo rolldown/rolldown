@@ -7,15 +7,15 @@ use oxc::{
     },
   },
   ast_visit::{VisitJs, walk_js},
-  semantic::{ScopeFlags, SymbolId},
+  semantic::{NodeId, ScopeFlags, SymbolId},
   span::{GetSpan, Span},
 };
 use oxc_str::{CompactStr, JSStr};
 use rolldown_common::{
   ConstExportMeta, EcmaModuleAstUsage, EcmaViewMeta, ImportAttributes, ImportKind,
-  ImportRecordMeta, LocalExport, MemberExprObjectReferencedType, MemberExprRef, RUNTIME_MODULE_KEY,
-  RolldownFileUrlReference, StmtInfoIdx, StmtInfoMeta, SymbolRefFlags,
-  dynamic_import_usage::DynamicImportExportsUsage,
+  ImportRecordMeta, LocalExport, MemberExprObjectReferencedType, MemberExprRef,
+  MemberExprWriteKind, RUNTIME_MODULE_KEY, RolldownFileUrlReference, StmtInfoIdx, StmtInfoMeta,
+  SymbolRefFlags, dynamic_import_usage::DynamicImportExportsUsage,
 };
 #[cfg(debug_assertions)]
 use rolldown_ecmascript::ToSourceString;
@@ -837,7 +837,18 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
               }
               // The chain holds the nearest ancestors, so its last prop is at this index.
-              let write_target = self.member_expr_write_kind(self.visit_path.len() - props.len());
+              let chain_idx = self.visit_path.len() - props.len();
+              let write_target = self.member_expr_write_kind(chain_idx);
+              if let Some(parent_idx) = chain_idx.checked_sub(1)
+                && let Some(computed_write) = self.parent_computed_member_write(parent_idx, node_id)
+              {
+                self
+                  .result
+                  .deferred_computed_member_writes
+                  .get_or_insert_default()
+                  .on_member_chain
+                  .insert(node_id, computed_write);
+              }
               self.add_member_expr_reference(MemberExprRef {
                 object_ref: root_symbol_id,
                 prop_and_span_list: props,
@@ -850,16 +861,28 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 write_target,
               });
             }
-          } else if is_member_write
-            && matches!(
-              ty,
-              MemberExprObjectReferencedType::Default | MemberExprObjectReferencedType::Namespace
-            )
-          {
-            // Computed member write (e.g. `cjs[name] = value`) where the key is dynamic.
-            // Mark the import symbol so all CJS exports of the target module won't be inlined.
-            let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
-            *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
+          } else {
+            if is_member_write
+              && matches!(
+                ty,
+                MemberExprObjectReferencedType::Default | MemberExprObjectReferencedType::Namespace
+              )
+            {
+              // Computed member write (e.g. `cjs[name] = value`) where the key is dynamic.
+              // Mark the import symbol so all CJS exports of the target module won't be inlined.
+              let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
+              *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
+            }
+            if let Some(member_idx) = self.visit_path.len().checked_sub(1)
+              && let Some((computed_node_id, write_kind)) =
+                self.parent_computed_member_write(member_idx, ident_ref.node_id())
+            {
+              self.result.deferred_computed_member_writes.get_or_insert_default().direct.push((
+                root_symbol_id,
+                computed_node_id,
+                write_kind,
+              ));
+            }
           }
         }
         if !is_inserted_before {
@@ -900,6 +923,25 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       }
       super::IdentifierReferenceKind::Other => {}
     }
+  }
+
+  /// Returns `(computed_node_id, write_kind)` if `visit_path[member_idx]` is a direct
+  /// `ComputedMemberExpression` write/delete whose object is `base_node_id`.
+  fn parent_computed_member_write(
+    &self,
+    member_idx: usize,
+    base_node_id: NodeId,
+  ) -> Option<(NodeId, MemberExprWriteKind)> {
+    if !self.immutable_ctx.options.experimental.is_import_defer_enabled() {
+      return None;
+    }
+    let AstKind::ComputedMemberExpression(computed) = self.visit_path.get(member_idx)? else {
+      return None;
+    };
+    if computed.object.node_id() != base_node_id {
+      return None;
+    }
+    Some((computed.node_id(), self.member_expr_write_kind(member_idx)?))
   }
 
   fn process_global_identifier_ref_by_ancestor(

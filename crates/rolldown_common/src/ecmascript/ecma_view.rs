@@ -13,9 +13,10 @@ use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-  ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport, ModuleDefFormat,
-  ModuleIdList, ModuleIdx, NamedImport, ResolvedImportRecord, StmtEvalFlags, StmtInfoIdx,
-  SymbolRef, dynamic_import_usage::DynamicImportExportsUsage, side_effects::DeterminedSideEffects,
+  ExportsKind, HmrInfo, ImportRecordIdx, ImporterRecord, LocalExport, MemberExprWriteKind,
+  ModuleDefFormat, ModuleIdList, ModuleIdx, NamedImport, ResolvedImportRecord, StmtEvalFlags,
+  StmtInfoIdx, SymbolRef, dynamic_import_usage::DynamicImportExportsUsage,
+  side_effects::DeterminedSideEffects,
 };
 
 /// The scan results of a module that change when the build keeps the deferred evaluation of
@@ -41,6 +42,18 @@ pub struct DeferredNamespaceWrite {
   pub name: ArcStr,
   pub import_decl_span: Span,
   pub imported_name: ArcStr,
+}
+
+/// Candidate direct computed member writes/deletes on imported bindings recorded when
+/// `experimental.importDefer` is enabled, so `resolve_member_expr_refs` can enforce `TypeError`
+/// when the base resolves to a deferred namespace in sloppy non-ESM output.
+#[derive(Debug, Default, Clone)]
+pub struct DeferredComputedMemberWrites {
+  /// Direct writes/deletes on a `named_imports` binding (`ns[k] = 2`, `delete ns?.[k]`).
+  pub direct: Vec<(SymbolRef, NodeId, MemberExprWriteKind)>,
+  /// Computed member writes/deletes immediately wrapping a static `MemberExprRef` chain
+  /// (`eager.ns[k] = 2`, `delete eager.ns?.[k]`), keyed by the static chain's `NodeId`.
+  pub on_member_chain: FxHashMap<NodeId, (NodeId, MemberExprWriteKind)>,
 }
 
 bitflags! {
@@ -246,6 +259,9 @@ pub struct EcmaView {
   pub dynamic_import_rec_exports_usage: FxHashMap<ImportRecordIdx, DynamicImportExportsUsage>,
   /// `Some` only for a module with an `import defer` that the scanner kept.
   pub import_defer_scan: Option<Box<ImportDeferScan>>,
+  /// Candidate direct computed member writes/deletes on imported bindings when
+  /// `experimental.importDefer` is enabled.
+  pub deferred_computed_member_writes: Option<Box<DeferredComputedMemberWrites>>,
 }
 
 impl EcmaView {

@@ -220,6 +220,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         dynamic_import_called_names: FxHashMap::default(),
         dynamic_import_rec_exports_usage: FxHashMap::default(),
         import_defer_scan: None,
+        deferred_computed_member_writes: None,
       },
       // TODO(hyf0/hmr): We might need to find a better way to handle this.
       originative_resolved_id: resolved_id,

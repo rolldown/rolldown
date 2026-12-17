@@ -914,7 +914,13 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
       && self.ctx.linking_info.deferred_namespace_writes.get(&node_id)
         == Some(&MemberExprWriteKind::Assign)
     {
-      *target = self.deferred_write_setter_target();
+      if let SimpleAssignmentTarget::ComputedMemberExpression(computed) = target {
+        self.visit_expression(&mut computed.expression);
+        computed.object =
+          self.deferred_write_throwing_proxy(Expression::new_object_expression(SPAN, [], self));
+      } else {
+        *target = self.deferred_write_setter_target();
+      }
       return;
     }
     self.rewrite_simple_assignment_target(target);
@@ -1736,10 +1742,10 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     Statement::new_throw_statement(SPAN, error, self)
   }
 
-  /// `(() => { throw new TypeError("Cannot modify a module namespace object"); })()`.
-  fn throw_assign_to_import_expr(&self) -> Expression<'ast> {
+  /// `() => { throw new TypeError("Cannot modify a module namespace object"); }`.
+  fn throw_assign_to_import_arrow(&self) -> Expression<'ast> {
     let body = ast::FunctionBody::boxed(SPAN, [], [self.throw_assign_to_import_stmt()], self);
-    let arrow = Expression::new_arrow_function_expression(
+    Expression::new_arrow_function_expression(
       SPAN,
       false,
       None,
@@ -1753,11 +1759,54 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       None,
       ast::ArrowFunctionBody::FunctionBody(body),
       self,
-    );
-    Expression::new_call_expression(SPAN, arrow, None, [], false, self)
+    )
   }
 
-  /// `{ set _(_) { throw new TypeError(...); } }._` for destructuring and `for-in`/`for-of`
+  /// `(() => { throw new TypeError("Cannot modify a module namespace object"); })()`.
+  fn throw_assign_to_import_expr(&self) -> Expression<'ast> {
+    Expression::new_call_expression(
+      SPAN,
+      self.throw_assign_to_import_arrow(),
+      None,
+      [],
+      false,
+      self,
+    )
+  }
+
+  /// `new Proxy(target, { __proto__: null, set: () => { throw new TypeError(...); } })` (both
+  /// `Proxy` and `TypeError` are reserved in `renamer.rs`). Preserves write-time `ToPropertyKey`
+  /// coercion on computed destructuring/`for-in`/`for-of` targets and computed logical assignments
+  /// without inheriting traps from `Object.prototype`.
+  /// See internal-docs/import-defer/implementation.md.
+  #[cold]
+  #[inline(never)]
+  fn deferred_write_throwing_proxy(&self, target: Expression<'ast>) -> Expression<'ast> {
+    let proto = ast::ObjectPropertyKind::new_object_property(
+      SPAN,
+      ast::PropertyKey::new_static_identifier(SPAN, "__proto__", self),
+      Expression::new_null_literal(SPAN, self),
+      false,
+      self,
+    );
+    let trap = ast::ObjectPropertyKind::new_object_property(
+      SPAN,
+      ast::PropertyKey::new_static_identifier(SPAN, "set", self),
+      self.throw_assign_to_import_arrow(),
+      false,
+      self,
+    );
+    let handler = Expression::new_object_expression(SPAN, [proto, trap], self);
+    Expression::new_new_expression(
+      SPAN,
+      Expression::new_identifier(SPAN, "Proxy", self),
+      None,
+      [ast::Argument::from(target), ast::Argument::from(handler)],
+      self,
+    )
+  }
+
+  /// `{ set _(_) { throw new TypeError(...); } }._` for static destructuring and `for-in`/`for-of`
   /// targets. See internal-docs/import-defer/implementation.md.
   #[cold]
   #[inline(never)]
@@ -1796,14 +1845,14 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       Some(body),
       self,
     );
-    let prop = ast::ObjectPropertyKind::new_method_property(
+    let setter = ast::ObjectPropertyKind::new_method_property(
       SPAN,
       ast::ObjectMethodKind::Set,
       ast::PropertyKey::new_static_identifier(SPAN, "_", self),
       func,
       self,
     );
-    let obj = Expression::new_object_expression(SPAN, [prop], self);
+    let obj = Expression::new_object_expression(SPAN, [setter], self);
     SimpleAssignmentTarget::new_static_member_expression(
       SPAN,
       obj,
@@ -1818,18 +1867,23 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   #[cold]
   #[inline(never)]
   fn wrap_deferred_write(&self, expr: &mut ast::Expression<'ast>, write: PreparedDeferredWrite) {
-    let throw_expr = self.throw_assign_to_import_expr();
     match write {
       PreparedDeferredWrite::AssignOrUpdate(_) => {
         let inner = expr.take_in(self);
-        *expr = Expression::new_seq_in_parens(inner, throw_expr, self);
+        *expr = Expression::new_seq_in_parens(inner, self.throw_assign_to_import_expr(), self);
       }
       PreparedDeferredWrite::LogicalAssign(_) => {
         let ast::Expression::AssignmentExpression(assign_expr) = expr else {
           unreachable!("LogicalAssign must wrap an AssignmentExpression");
         };
-        let rhs = assign_expr.right.take_in(self);
-        assign_expr.right = Expression::new_seq_in_parens(rhs, throw_expr, self);
+        if let ast::AssignmentTarget::ComputedMemberExpression(computed) = &mut assign_expr.left {
+          let target = computed.object.take_in(self);
+          computed.object = self.deferred_write_throwing_proxy(target);
+        } else {
+          let rhs = assign_expr.right.take_in(self);
+          assign_expr.right =
+            Expression::new_seq_in_parens(rhs, self.throw_assign_to_import_expr(), self);
+        }
       }
       PreparedDeferredWrite::Delete => {
         let inner = expr.take_in(self);
@@ -1837,7 +1891,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           SPAN,
           inner,
           ast::LogicalOperator::Or,
-          throw_expr,
+          self.throw_assign_to_import_expr(),
           self,
         );
       }

@@ -35,13 +35,13 @@ use oxc_index::IndexVec;
 use oxc_str::{CompactStr, JSStr};
 use rolldown_common::dynamic_import_usage::{DynamicImportExportsUsage, DynamicImportUsageInfo};
 use rolldown_common::{
-  ConstExportMeta, ConstantValue, DeferredWriteConstant, DynamicImportExprInfo, EcmaModuleAstUsage,
-  EcmaViewMeta, ExportsKind, FlatOptions, HmrInfo, ImportAttributes, ImportDeferScan, ImportKind,
-  ImportRecordIdx, ImportRecordMeta, LocalExport, MemberExprProp, MemberExprRef, ModuleDefFormat,
-  ModuleId, ModuleIdx, NamedImport, NewUrlReference, RawImportRecord, RolldownFileUrlReference,
-  Specifier, StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolRef,
-  SymbolRefDbForModule, SymbolRefFlags, TaggedSymbolRef, ThisExprReplaceKind,
-  generate_replace_this_expr_map,
+  ConstExportMeta, ConstantValue, DeferredComputedMemberWrites, DeferredWriteConstant,
+  DynamicImportExprInfo, EcmaModuleAstUsage, EcmaViewMeta, ExportsKind, FlatOptions, HmrInfo,
+  ImportAttributes, ImportDeferScan, ImportKind, ImportRecordIdx, ImportRecordMeta, LocalExport,
+  MemberExprProp, MemberExprRef, ModuleDefFormat, ModuleId, ModuleIdx, NamedImport,
+  NewUrlReference, RawImportRecord, RolldownFileUrlReference, Specifier, StmtEvalFlags, StmtInfo,
+  StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolRef, SymbolRefDbForModule, SymbolRefFlags,
+  TaggedSymbolRef, ThisExprReplaceKind, generate_replace_this_expr_map,
 };
 use rolldown_ecmascript_utils::FunctionExt;
 use rolldown_error::{
@@ -145,6 +145,8 @@ pub struct ScanResult {
   pub cjs_reexport_import_record_ids: Vec<ImportRecordIdx>,
   /// See `EcmaView::import_defer_scan`.
   pub import_defer_scan: Option<Box<ImportDeferScan>>,
+  /// See `EcmaView::deferred_computed_member_writes`.
+  pub deferred_computed_member_writes: Option<Box<DeferredComputedMemberWrites>>,
 }
 
 pub struct AstScannerImmutableCtx<'me, 'ast> {
@@ -314,6 +316,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       ecma_view_meta: EcmaViewMeta::default(),
       cjs_reexport_require_node_ids: Vec::new(),
       import_defer_scan: None,
+      deferred_computed_member_writes: None,
       cjs_reexport_import_record_ids: Vec::new(),
     };
 

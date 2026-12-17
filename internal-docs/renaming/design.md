@@ -62,7 +62,7 @@ A binding that a `require()` call initializes stays a local of the CJS closure, 
 
 6. **A fixed name always resolves to its global or host binding.** Some names that the finalizer prints are not bindings that the renamer gives names to. They are global or host bindings that the output uses:
    - `Promise` and `Object`, for a lowered `import()`;
-   - `TypeError`, for lowered deferred namespace writes;
+   - `TypeError` and `Proxy`, for lowered deferred namespace writes;
    - `URL`, for `import.meta.ROLLDOWN_FILE_URL_*`;
    - `Symbol` and `Object`, in the export code;
    - `require`, `__filename` and `__dirname`, under CJS output.

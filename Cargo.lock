@@ -2655,6 +2655,7 @@ dependencies = [
  "smallvec",
  "string_wizard",
  "sugar_path",
+ "tempfile",
  "xxhash-rust",
 ]
 

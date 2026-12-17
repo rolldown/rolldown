@@ -51,6 +51,7 @@ num-bigint = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }
+tempfile = { workspace = true }
 
 [features]
 deserialize_bundler_options = ["dep:schemars", "dep:serde"]

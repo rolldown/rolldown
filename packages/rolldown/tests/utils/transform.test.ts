@@ -324,6 +324,25 @@ console.log(JSON.stringify({ code: sync.code, errors: async.errors.length }));
         expect(result.code).toBe(expected.code);
       }
     });
+
+    it('should report extended tsconfigs after the tsconfig itself', async () => {
+      const filename = path.join(fixtures, 'extends', 'test.ts');
+      const code = 'const a: number = 1;';
+      const expected = [
+        path.join(fixtures, 'extends', 'tsconfig.json'),
+        path.join(fixtures, 'tsconfig.json'),
+      ];
+
+      for (const cache of [undefined, new TsconfigCache()]) {
+        for (const result of [
+          transformSync(filename, code, { target: 'esnext' }, cache),
+          await transform(filename, code, { target: 'esnext' }, cache),
+        ]) {
+          expect(result.errors).toHaveLength(0);
+          expect(result.tsconfigFilePaths).toStrictEqual(expected);
+        }
+      }
+    });
   });
 
   describe('TsconfigCache', () => {

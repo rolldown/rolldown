@@ -1,2 +1,2 @@
 export * from './dyn.cjs';
-export * from './pkg/wrapper.mjs';
+export * from './lib/wrapper.mjs';

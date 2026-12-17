@@ -11,7 +11,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 var require_dyn = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.cjsVal = "CJS";
 }));
-// pkg/shadowed.mjs
+// lib/shadowed.mjs
 var shadowed_exports = /* @__PURE__ */ __exportAll({ foo: () => foo$1 });
 var foo$1;
 var init_shadowed = __esmMin((() => {

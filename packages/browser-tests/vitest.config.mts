@@ -82,6 +82,17 @@ export default defineConfig({
           testTimeout: 120_000,
         },
       },
+      {
+        test: {
+          name: 'source-phase-imports',
+          include: ['tests/source-phase-imports/*.test.ts'],
+          // CI loads the WASI binding via NAPI_RS_NATIVE_LIBRARY_PATH, which spawns worker
+          // threads; forks keeps process teardown clean just like packages/rolldown/tests.
+          pool: 'forks',
+          testTimeout: 60_000,
+          hookTimeout: 60_000,
+        },
+      },
     ],
   },
 });

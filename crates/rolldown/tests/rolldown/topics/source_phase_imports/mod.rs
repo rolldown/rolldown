@@ -1,11 +1,29 @@
 mod written_marker_unloadable;
 
-use std::{path::PathBuf, process::Command};
-
-use rolldown::{
-  Bundler, BundlerOptions, ExperimentalOptions, InputItem, OutputFormat, Platform, WasmSourcePhase,
+use std::{
+  borrow::Cow,
+  path::{Path, PathBuf},
+  process::Command,
+  sync::{Arc, Mutex},
 };
+
+use oxc::ast::{
+  ast::{ExportDefaultDeclarationKind, Statement, StringLiteral},
+  builder::AstBuilder,
+};
+use oxc::span::GetSpan;
+use rolldown::{
+  BundleOutput, Bundler, BundlerOptions, CodeSplittingMode, ExperimentalOptions, InputItem,
+  OutputFormat, Platform, RawMinifyOptions, TreeshakeOptions, WasmSourcePhase,
+};
+use rolldown_common::{Output, OutputChunk};
 use rolldown_error::{DiagnosticOptions, EventKind};
+use rolldown_plugin::{
+  HookGenerateBundleArgs, HookLoadArgs, HookLoadOutput, HookLoadReturn, HookNoopReturn,
+  HookRenderChunkArgs, HookRenderChunkReturn, HookTransformArgs, HookTransformAstArgs,
+  HookTransformAstReturn, HookTransformOutput, HookTransformReturn, HookUsage, Plugin,
+  PluginContext, SharedLoadPluginContext, SharedTransformPluginContext,
+};
 
 // `INEFFECTIVE_DYNAMIC_IMPORT` strips the derived `?phase=source` marker so the warning and its
 // `log.id` name the raw file, while keeping import attributes and any written `?phase=source` query.
@@ -223,5 +241,337 @@ async fn wasm_js_string_builtins() {
       String::from_utf8_lossy(&output.stdout),
       String::from_utf8_lossy(&output.stderr),
     );
+  }
+}
+
+#[derive(Debug)]
+enum WasmTestPlugin {
+  Load,
+  Transform,
+  TransformAst,
+  RecordDynamicImports(Arc<Mutex<(Vec<String>, Vec<String>)>>),
+}
+
+impl Plugin for WasmTestPlugin {
+  fn name(&self) -> Cow<'static, str> {
+    Cow::Borrowed("wasm-source-test")
+  }
+  fn register_hook_usage(&self) -> HookUsage {
+    match self {
+      Self::Load => HookUsage::Load,
+      Self::Transform => HookUsage::Transform,
+      Self::TransformAst => HookUsage::TransformAst,
+      Self::RecordDynamicImports(_) => HookUsage::RenderChunk | HookUsage::GenerateBundle,
+    }
+  }
+  async fn load(&self, _ctx: SharedLoadPluginContext, args: &HookLoadArgs<'_>) -> HookLoadReturn {
+    if matches!(self, Self::Load) && args.source_phase && args.raw_id.ends_with("add.wasm") {
+      return Ok(Some(HookLoadOutput {
+        code: "export default 'from-custom-load';\n".into(),
+        ..Default::default()
+      }));
+    }
+    Ok(None)
+  }
+  async fn transform(
+    &self,
+    _ctx: SharedTransformPluginContext,
+    args: &HookTransformArgs<'_>,
+  ) -> HookTransformReturn {
+    if matches!(self, Self::Transform) && args.source_phase && args.raw_id.ends_with("add.wasm") {
+      return Ok(Some(HookTransformOutput {
+        code: Some(format!("globalThis.__transformed = true;\n{}", args.code)),
+        ..Default::default()
+      }));
+    }
+    Ok(None)
+  }
+  async fn transform_ast(
+    &self,
+    _ctx: &PluginContext,
+    mut args: HookTransformAstArgs<'_>,
+  ) -> HookTransformAstReturn {
+    if matches!(self, Self::TransformAst) && args.id.ends_with("add.wasm?phase=source") {
+      // SAFETY: `fields.allocator` is the program's own arena.
+      unsafe { args.ast.program_cell_mut() }.with_mut(|fields| {
+        let Statement::ExportDefaultDeclaration(export) = &mut fields.program.body[1] else {
+          panic!("expected builtin default-import wrapper");
+        };
+        export.declaration = ExportDefaultDeclarationKind::StringLiteral(StringLiteral::boxed(
+          export.declaration.span(),
+          "ast override",
+          None,
+          &AstBuilder::new(fields.allocator),
+        ));
+      });
+    }
+    Ok(args.ast)
+  }
+  async fn render_chunk(
+    &self,
+    _ctx: &PluginContext,
+    args: &HookRenderChunkArgs<'_>,
+  ) -> HookRenderChunkReturn {
+    if let Self::RecordDynamicImports(observed) = self
+      && args.chunk.is_entry
+    {
+      observed.lock().unwrap().0 =
+        args.chunk.dynamic_imports.iter().map(ToString::to_string).collect();
+    }
+    Ok(None)
+  }
+  async fn generate_bundle(
+    &self,
+    _ctx: &PluginContext,
+    args: &mut HookGenerateBundleArgs<'_>,
+  ) -> HookNoopReturn {
+    if let Self::RecordDynamicImports(observed) = self
+      && let Some(Output::Chunk(chunk)) =
+        args.bundle.iter().find(|o| matches!(o, Output::Chunk(c) if c.is_entry))
+    {
+      let imports: Vec<String> = chunk.dynamic_imports.iter().map(ToString::to_string).collect();
+      assert!(imports.iter().all(|p| args.bundle.iter().any(|o| o.filename() == p.as_str())));
+      observed.lock().unwrap().1 = imports;
+    }
+    Ok(())
+  }
+}
+
+fn output_chunks(output: &BundleOutput) -> Vec<&OutputChunk> {
+  output
+    .assets
+    .iter()
+    .filter_map(|a| match a {
+      Output::Chunk(c) => Some(c.as_ref()),
+      Output::Asset(_) => None,
+    })
+    .collect()
+}
+
+fn run_node_esm(dist: &Path, script: &str, label: &str) {
+  std::fs::write(dist.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
+  let code = format!("import assert from 'node:assert/strict'; {script}");
+  let output =
+    Command::new("node").current_dir(dist).args(["--input-type=module", "-e", &code]).output();
+  let output = output.unwrap();
+  assert!(output.status.success(), "{label} failed:\n{}", String::from_utf8_lossy(&output.stderr));
+}
+
+async fn bundle_wasm_case(
+  cwd: &Path,
+  dist: Option<&Path>,
+  entry: &str,
+  strategy: WasmSourcePhase,
+  plugin: Option<WasmTestPlugin>,
+  configure: impl FnOnce(&mut BundlerOptions),
+) -> BundleOutput {
+  let mut opts = BundlerOptions {
+    cwd: Some(cwd.to_path_buf()),
+    dir: dist.map(|d| d.to_string_lossy().into_owned()),
+    format: Some(OutputFormat::Esm),
+    input: Some(vec![InputItem { name: Some("main".into()), import: entry.into() }]),
+    experimental: Some(ExperimentalOptions {
+      wasm_source_phase: Some(strategy),
+      ..Default::default()
+    }),
+    ..Default::default()
+  };
+  configure(&mut opts);
+  let plugins = plugin.map(Plugin::new_shared).into_iter().collect();
+  let mut bundler = Bundler::with_plugins(opts, plugins).unwrap();
+  if dist.is_some() { bundler.write().await.unwrap() } else { bundler.generate().await.unwrap() }
+}
+
+// `preserve` and `default-import` render `import.source()` directly against the emitted `.wasm`
+// asset (`import.source("./assets/...")` / `import("./assets/...").then((m) => m.default)`) with
+// no extra wrapper chunk, keeping compilation lazy also when `codeSplitting: false`, while user
+// `load` / `transform` / `transform_ast` overrides stay on the normal module path.
+#[tokio::test(flavor = "multi_thread")]
+async fn wasm_dynamic_preserve_and_default_import() {
+  struct TempDir(PathBuf);
+  impl Drop for TempDir {
+    fn drop(&mut self) {
+      let _ = std::fs::remove_dir_all(&self.0);
+    }
+  }
+
+  let dir = std::env::temp_dir()
+    .join(format!("rolldown-source-phase-dynamic-direct-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&dir);
+  std::fs::create_dir_all(&dir).unwrap();
+  let _guard = TempDir(dir.clone());
+
+  std::fs::write(dir.join("add.wasm"), include_bytes!("wasm_dynamic/add.wasm")).unwrap();
+  // Valid Wasm header (`\0asm` v1) + corrupt body: eager compilation fails on import while lazy
+  // compilation only rejects when the dynamic call runs.
+  std::fs::write(dir.join("bad.wasm"), b"\0asm\x01\0\0\0\xff\xff").unwrap();
+  for (file, contents) in [
+    (
+      "main.js",
+      "globalThis.__mainRan = true;\nexport const loadWasm = () => import.source('./add.wasm');\nexport const loadBad = () => import.source('./bad.wasm');\n",
+    ),
+    (
+      "cross_main.js",
+      "export const loadAdd = () => import.source('./add.wasm');\nexport const loadLazy = () => import('./cross_lazy.js');\n",
+    ),
+    ("cross_lazy.js", "import source wasm from './add.wasm';\nexport { wasm };\n"),
+    ("bare_unused.js", "import.source('./bad.wasm');\n"),
+  ] {
+    std::fs::write(dir.join(file), contents).unwrap();
+  }
+  let cwd = dunce::canonicalize(&dir).unwrap();
+
+  // 1. Direct dynamic form, `dynamicImports` hooks, and lazy compilation (`codeSplitting` on/off).
+  for (strategy, add_expr, bad_prefix) in [
+    (
+      WasmSourcePhase::Preserve,
+      "import.source(\"./assets/add-DkMAU0Nf.wasm\")",
+      "import.source(\"./assets/bad-",
+    ),
+    (
+      WasmSourcePhase::DefaultImport,
+      "import(\"./assets/add-DkMAU0Nf.wasm\").then((m) => m.default)",
+      "import(\"./assets/bad-",
+    ),
+  ] {
+    for code_splitting in [true, false] {
+      let dist = cwd.join(format!("dist-{}-{code_splitting}", strategy.as_str()));
+      let observed = Arc::new(Mutex::new((Vec::new(), Vec::new())));
+      let output = bundle_wasm_case(
+        &cwd,
+        Some(&dist),
+        "./main.js",
+        strategy,
+        Some(WasmTestPlugin::RecordDynamicImports(Arc::clone(&observed))),
+        |o| o.code_splitting = Some(CodeSplittingMode::Bool(code_splitting)),
+      )
+      .await;
+
+      let chunks = output_chunks(&output);
+      assert_eq!(chunks.len(), 1, "no extra chunk for {strategy:?} split={code_splitting}");
+      let mut expected_assets: Vec<String> = output
+        .assets
+        .iter()
+        .filter_map(|a| match a {
+          Output::Asset(asset) => Some(asset.filename.to_string()),
+          Output::Chunk(_) => None,
+        })
+        .collect();
+      expected_assets.sort();
+      assert_eq!(expected_assets.len(), 2);
+      assert!(expected_assets.iter().any(|p| p == "assets/add-DkMAU0Nf.wasm"));
+      assert!(expected_assets.iter().any(|p| p.starts_with("assets/bad-")));
+
+      let mut returned: Vec<String> =
+        chunks[0].dynamic_imports.iter().map(ToString::to_string).collect();
+      let (mut render_chunk, mut generate_bundle) = observed.lock().unwrap().clone();
+      for list in [&mut returned, &mut render_chunk, &mut generate_bundle] {
+        list.sort();
+        assert_eq!(*list, expected_assets, "dynamicImports {strategy:?} split={code_splitting}");
+      }
+
+      let code = &chunks[0].code;
+      assert!(code.contains(add_expr) && code.contains(bad_prefix), "{strategy:?}:\n{code}");
+      assert!(!code.contains("import source ") && !code.contains("import wasm "), "\n{code}");
+      assert!(!code.contains("__esmMin"), "\n{code}");
+
+      if strategy == WasmSourcePhase::Preserve {
+        run_node_esm(
+          &dist,
+          "const mod = await import('./main.js'); assert.equal(globalThis.__mainRan, true); const m = await mod.loadWasm(); assert.ok(m instanceof WebAssembly.Module); assert.equal((await WebAssembly.instantiate(m)).exports.add(2, 3), 5); await assert.rejects(() => mod.loadBad(), WebAssembly.CompileError);",
+          &format!("preserve split={code_splitting}"),
+        );
+      }
+    }
+  }
+
+  // 2. Cross-chunk static + dynamic: no extra wasm chunk, same `WebAssembly.Module` identity.
+  let dist = cwd.join("dist-cross");
+  let output =
+    bundle_wasm_case(&cwd, Some(&dist), "./cross_main.js", WasmSourcePhase::Preserve, None, |_| {})
+      .await;
+  let chunks = output_chunks(&output);
+  assert_eq!(chunks.len(), 2);
+  let main_chunk = chunks.iter().find(|c| c.filename == "main.js").unwrap();
+  assert!(main_chunk.code.contains("import.source(\"./assets/add-DkMAU0Nf.wasm\")"));
+  run_node_esm(
+    &dist,
+    "import { loadAdd, loadLazy } from './main.js'; assert.equal(await loadAdd(), (await loadLazy()).wasm);",
+    "cross-chunk preserve",
+  );
+
+  // 3. Nested entry directory resolves chunk-relative `../assets/...` path.
+  let dist = cwd.join("dist-nested");
+  let output =
+    bundle_wasm_case(&cwd, Some(&dist), "./main.js", WasmSourcePhase::Preserve, None, |o| {
+      o.entry_filenames = Some("nested/[name].js".to_string().into());
+      o.code_splitting = Some(CodeSplittingMode::Bool(false));
+    })
+    .await;
+  let chunks = output_chunks(&output);
+  assert_eq!(chunks.len(), 1);
+  assert!(chunks[0].code.contains("import.source(\"../assets/add-DkMAU0Nf.wasm\")"));
+  run_node_esm(
+    &dist,
+    "const mod = await import('./nested/main.js'); assert.equal(globalThis.__mainRan, true); assert.equal((await WebAssembly.instantiate(await mod.loadWasm())).exports.add(4, 5), 9); await assert.rejects(() => mod.loadBad(), WebAssembly.CompileError);",
+    "nested preserve",
+  );
+
+  // 4. `treeshake: false` + `minify: true` keeps bare `import.source()` without hoisting.
+  let output =
+    bundle_wasm_case(&cwd, None, "./bare_unused.js", WasmSourcePhase::Preserve, None, |o| {
+      o.code_splitting = Some(CodeSplittingMode::Bool(false));
+      o.treeshake = TreeshakeOptions::Boolean(false);
+      o.minify = Some(RawMinifyOptions::Bool(true));
+    })
+    .await;
+  let code = &output_chunks(&output)[0].code;
+  assert!(code.contains("import.source(") && code.contains("./assets/bad-"), "\n{code}");
+  assert!(!code.contains("import source "), "\n{code}");
+
+  // 5. Control cases: user `load`, `transform`, and `transform_ast` overrides are not bypassed.
+  let ast_script =
+    "import { loadWasm } from './main.js'; assert.equal(await loadWasm(), 'ast override');";
+  for (name, plugin, strategy, code_splitting, expected_chunks, script) in [
+    (
+      "load",
+      WasmTestPlugin::Load,
+      WasmSourcePhase::Preserve,
+      false,
+      1,
+      "import { loadWasm } from './main.js'; assert.equal(await loadWasm(), 'from-custom-load');",
+    ),
+    (
+      "transform",
+      WasmTestPlugin::Transform,
+      WasmSourcePhase::Preserve,
+      true,
+      2,
+      "import { loadWasm } from './main.js'; assert.equal(globalThis.__transformed, undefined); const m = await loadWasm(); assert.equal(globalThis.__transformed, true); assert.ok(m instanceof WebAssembly.Module);",
+    ),
+    (
+      "transform-ast-split",
+      WasmTestPlugin::TransformAst,
+      WasmSourcePhase::DefaultImport,
+      true,
+      2,
+      ast_script,
+    ),
+    (
+      "transform-ast-nosplit",
+      WasmTestPlugin::TransformAst,
+      WasmSourcePhase::DefaultImport,
+      false,
+      1,
+      ast_script,
+    ),
+  ] {
+    let dist = cwd.join(format!("dist-override-{name}"));
+    let output = bundle_wasm_case(&cwd, Some(&dist), "./main.js", strategy, Some(plugin), |o| {
+      o.code_splitting = Some(CodeSplittingMode::Bool(code_splitting));
+    })
+    .await;
+    assert_eq!(output_chunks(&output).len(), expected_chunks, "override {name}");
+    run_node_esm(&dist, script, &format!("override {name}"));
   }
 }

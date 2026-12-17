@@ -93,6 +93,7 @@ impl GenerateStage<'_> {
       self.options.hash_characters,
       self.options,
       self.resolved_paths.as_ref(),
+      &self.plugin_driver.file_emitter,
     )
     .await?;
 

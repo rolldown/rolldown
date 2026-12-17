@@ -87,6 +87,11 @@ pub struct ChunkGraph {
   /// simulated facade namespace object. Maps each module to its canonical `default` binding so
   /// chunk optimization, symbol deconfliction, and finalization share one decision.
   pub direct_same_chunk_source_phase_defaults: FxHashMap<ModuleIdx, SymbolRef>,
+  /// Redirected dynamic `import.source()` calls `(importer_idx, rec_idx)` whose builtin
+  /// `preserve`/`default-import` wrapper is already statically included and unwrapped in the same
+  /// chunk, so finalization reuses that chunk's `default` binding (`Promise.resolve().then(() =>
+  /// source)`) instead of emitting an extra dynamic import of the asset.
+  pub direct_wasm_source_same_chunk_defaults: FxHashMap<(ModuleIdx, ImportRecordIdx), SymbolRef>,
 }
 
 /// An eager importer of a deferred module that runs when its chunk loads. The host of the module
@@ -180,6 +185,7 @@ impl ChunkGraph {
       entry_level_star_records_needing_chunk_import: FxHashSet::default(),
       hoisted_entry_external_imports: FxHashSet::default(),
       direct_same_chunk_source_phase_defaults: FxHashMap::default(),
+      direct_wasm_source_same_chunk_defaults: FxHashMap::default(),
     }
   }
 

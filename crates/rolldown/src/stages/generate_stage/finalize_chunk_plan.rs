@@ -1,7 +1,8 @@
 #[cfg(debug_assertions)]
 use rolldown_common::{ChunkIdx, ChunkKind};
 use rolldown_common::{
-  OutputFormat, PostChunkOptimizationOperation, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
+  ImportRecordMeta, OutputFormat, PostChunkOptimizationOperation, UsedSymbolRefsBuilder,
+  UsedSymbolRefsView, WrapKind,
 };
 use rolldown_error::BuildResult;
 #[cfg(debug_assertions)]
@@ -25,6 +26,73 @@ pub(super) struct FinalizedChunkPlan {
 }
 
 impl GenerateStage<'_> {
+  /// Records redirected builtin `preserve` / `default-import` dynamic `import.source()` calls
+  /// whose original wrapper module is already statically included and unwrapped in the same chunk,
+  /// so symbol deconfliction, cross-chunk linking, and finalization reuse that chunk's `default`
+  /// binding (`Promise.resolve().then(() => source)`) instead of emitting a redundant dynamic
+  /// import. Calls whose wrapper is absent, wrapped, or in another chunk stay on the direct
+  /// dynamic asset import form (`import.source("./assets/...")` / `import("./assets/...").then(...)`).
+  fn record_same_chunk_direct_wasm_source_defaults(
+    &self,
+    chunk_graph: &mut ChunkGraph,
+    used_symbol_refs: UsedSymbolRefsView<'_>,
+    order_state: &OrderWrapState,
+  ) {
+    if self.link_output.direct_wasm_source_dynamic_imports.is_empty()
+      || self.options.is_strict_execution_order_enabled()
+    {
+      return;
+    }
+    let symbol_db = &self.link_output.symbol_db;
+    for (&(importer_idx, rec_idx), &wrapper_idx) in
+      &self.link_output.direct_wasm_source_dynamic_imports
+    {
+      let importer_meta = &self.link_output.metas[importer_idx];
+      let Some(importer) = self.link_output.module_table[importer_idx].as_normal() else {
+        continue;
+      };
+      let rec = &importer.import_records[rec_idx];
+      let Some(host_chunk) = chunk_graph.module_to_chunk[importer_idx] else {
+        continue;
+      };
+      if !importer_meta.is_included
+        || rec.meta.contains(ImportRecordMeta::DeadDynamicImport)
+        || rec
+          .dynamic_import_expr_info
+          .as_ref()
+          .is_some_and(|info| !importer_meta.stmt_info_included.has_bit(info.stmt_info_idx))
+        || chunk_graph.module_to_chunk[wrapper_idx] != Some(host_chunk)
+      {
+        continue;
+      }
+      let wrapper_meta = &self.link_output.metas[wrapper_idx];
+      let Some(default_export) = wrapper_meta
+        .resolved_exports
+        .get("default")
+        .filter(|export| export.potentially_ambiguous_symbol_refs.is_none())
+      else {
+        continue;
+      };
+      let canonical_ref = symbol_db.canonical_ref_for(default_export.symbol_ref);
+      if !wrapper_meta.is_included
+        || !wrapper_meta.wrap_kind().is_none()
+        || wrapper_meta.dynamic_defer_target
+        || order_state.esm_init_target(wrapper_idx, wrapper_meta).is_some()
+        || order_state.consumer_local_namespace_targets(wrapper_idx).is_some()
+        || chunk_graph.dynamic_import_reads_defer_bindings(wrapper_idx, wrapper_meta, false)
+        || symbol_db.canonical_ref_resolving_namespace(default_export.symbol_ref) != canonical_ref
+        || chunk_graph.module_to_chunk[canonical_ref.owner] != Some(host_chunk)
+        || !used_symbol_refs.contains(&canonical_ref)
+      {
+        continue;
+      }
+      chunk_graph.direct_same_chunk_source_phase_defaults.insert(wrapper_idx, canonical_ref);
+      chunk_graph
+        .direct_wasm_source_same_chunk_defaults
+        .insert((importer_idx, rec_idx), canonical_ref);
+    }
+  }
+
   /// Finalize entry facades, runtime liveness and the links for the completed chunk layout.
   pub(super) fn finalize_chunk_plan(
     &mut self,
@@ -102,6 +170,12 @@ impl GenerateStage<'_> {
         chunk_graph.rebuild_sorted_chunk_idx_vec(true);
       }
     }
+
+    self.record_same_chunk_direct_wasm_source_defaults(
+      chunk_graph,
+      used_symbol_refs_builder.view(),
+      &order_state,
+    );
 
     let (mut final_esm_init_metadata, mut link_state) =
       self.compute_final_chunk_links(chunk_graph, used_symbol_refs_builder.view(), &order_state);

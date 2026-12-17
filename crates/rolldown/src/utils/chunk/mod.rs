@@ -1,9 +1,11 @@
 use self::render_chunk_exports::get_chunk_export_names;
 use arcstr::ArcStr;
 use rolldown_common::{
-  Chunk, ChunkKind, ChunkMeta, ModuleId, ModuleIdx, PreserveEntrySignatures, RenderedModule,
-  RollupPreRenderedChunk, RollupRenderedChunk, SharedNormalizedBundlerOptions, StaticImport,
+  Chunk, ChunkKind, ChunkMeta, ExternalModule, FileEmitter, ModuleId, ModuleIdx, PathsOutputOption,
+  PreserveEntrySignatures, RenderedModule, RollupPreRenderedChunk, RollupRenderedChunk,
+  SharedNormalizedBundlerOptions, StaticImport,
 };
+use rolldown_plugin_source_phase_wasm::SOURCE_PHASE_WASM_PREFIX;
 use rustc_hash::FxHashMap;
 
 use crate::{stages::link_stage::LinkStageOutput, types::generator::GenerateContext};
@@ -48,7 +50,15 @@ pub fn generate_rendered_chunk(
   render_modules: FxHashMap<ModuleId, RenderedModule>,
   static_imports: &[StaticImport],
 ) -> RollupRenderedChunk {
-  let GenerateContext { chunk_idx, chunk_graph, chunk, link_output, resolved_paths, .. } = chunk;
+  let GenerateContext {
+    chunk_idx,
+    chunk_graph,
+    chunk,
+    link_output,
+    plugin_driver,
+    resolved_paths,
+    ..
+  } = chunk;
   let pre_rendered_chunk =
     chunk.pre_rendered_chunk.as_ref().expect("Should have pre-rendered chunk");
   RollupRenderedChunk {
@@ -90,13 +100,30 @@ pub fn generate_rendered_chunk(
           .clone()
       })
       .chain(chunk.dynamic_imports_from_external_modules.iter().map(|idx| {
-        link_output.module_table[*idx]
+        let external = link_output.module_table[*idx]
           .as_external()
-          .expect("dynamic_imports_from_external_modules should only contain external modules")
-          .get_file_name(*resolved_paths)
+          .expect("dynamic_imports_from_external_modules should only contain external modules");
+        external_dynamic_import_file_name(external, *resolved_paths, &plugin_driver.file_emitter)
       }))
       .collect(),
   }
+}
+
+/// Resolves the filename published in `chunk.dynamicImports` for an external dynamic import.
+/// Builtin `preserve` / `default-import` wasm source imports point at an internal placeholder id
+/// (`__ROLLDOWN_SOURCE_PHASE_WASM__#<ref>`); map that placeholder to the emitted asset filename so
+/// `renderChunk`, `generateBundle`, and returned chunks expose the actual output file.
+pub fn external_dynamic_import_file_name(
+  external: &ExternalModule,
+  resolved_paths: Option<&PathsOutputOption>,
+  file_emitter: &FileEmitter,
+) -> ArcStr {
+  if let Some(reference_id) = external.name.strip_prefix(SOURCE_PHASE_WASM_PREFIX)
+    && let Ok(filename) = file_emitter.get_file_name(reference_id)
+  {
+    return filename;
+  }
+  external.get_file_name(resolved_paths)
 }
 
 pub fn normalize_preserve_entry_signature(

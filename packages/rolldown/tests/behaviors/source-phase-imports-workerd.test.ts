@@ -37,8 +37,19 @@ export default {
     const syncAdd = new WebAssembly.Instance(addMod);
     const asyncAdd = await WebAssembly.instantiate(addMod);
     const sameAdd = (await loadAdd()) === addMod;
-    const mulMod = await loadMul();
-    const mulInstance = await WebAssembly.instantiate(mulMod);
+    let mulOutcome;
+    try {
+      const mulMod = await loadMul();
+      const mulInstance = await WebAssembly.instantiate(mulMod);
+      mulOutcome = {
+        isMulModule: mulMod instanceof WebAssembly.Module,
+        mulResult: mulInstance.exports.mul(3, 4),
+      };
+    } catch (error) {
+      mulOutcome = {
+        error: String(error),
+      };
+    }
 
     console.log(
       JSON.stringify({
@@ -47,8 +58,7 @@ export default {
         syncAdd: syncAdd.exports.add(1, 2),
         asyncAdd: asyncAdd.exports.add(4, 5),
         sameAdd,
-        isMulModule: mulMod instanceof WebAssembly.Module,
-        mulResult: mulInstance.exports.mul(3, 4),
+        ...mulOutcome,
       }),
     );
   },
@@ -104,21 +114,13 @@ test('preserve wasm source phase output runs in workerd across both module regis
     await bundle.close();
   }
 
-  const mainChunk = outputs.find((item) => item.type === 'chunk' && item.fileName === 'main.js');
-  expect(mainChunk?.type).toBe('chunk');
-  if (mainChunk?.type === 'chunk') {
-    expect(mainChunk.code).toMatch(/import source \w+ from "\.\/assets\/add-[\w-]+\.wasm";/);
-    expect(mainChunk.code).not.toContain('fetch(');
-    expect(mainChunk.code).not.toContain('readFileSync');
-  }
-
-  const mulChunk = outputs.find(
-    (item) => item.type === 'chunk' && item.fileName !== 'main.js' && item.code.includes('mul-'),
-  );
-  expect(mulChunk?.type).toBe('chunk');
-  if (mulChunk?.type === 'chunk') {
-    expect(mulChunk.code).toMatch(/import source \w+ from "\.\/assets\/mul-[\w-]+\.wasm";/);
-  }
+  const chunks = outputs.filter((item) => item.type === 'chunk');
+  expect(chunks.map((chunk) => chunk.fileName)).toEqual(['main.js']);
+  const mainChunk = chunks[0];
+  expect(mainChunk.code).toMatch(/import source \w+ from "\.\/assets\/add-[\w-]+\.wasm";/);
+  expect(mainChunk.code).toMatch(/import\.source\("\.\/assets\/mul-[\w-]+\.wasm"\)/);
+  expect(mainChunk.code).not.toContain('fetch(');
+  expect(mainChunk.code).not.toContain('readFileSync');
 
   writeFileSync(path.join(distDir, 'worker.js'), WORKER_TEST_HARNESS);
 
@@ -134,8 +136,9 @@ test('preserve wasm source phase output runs in workerd across both module regis
     }),
   ];
 
-  // Cloudflare Workers runs static `import source` natively in both the legacy module registry
-  // (before 2026-11-17) and the new module registry (from 2026-11-17 onward).
+  // Cloudflare Workers runs static `import source` natively in both module registries. Dynamic
+  // `import.source()` (emitted directly for `loadMul`) requires the new module registry (default
+  // from 2026-11-17 onward), while same-chunk `loadAdd` reuses the static binding on both.
   // See internal-docs/source-phase-imports/design.md, principle 3.
   const capnp = `using Workerd = import "/workerd/workerd.capnp";
 
@@ -182,8 +185,7 @@ const newWorker :Workerd.Worker = (
       syncAdd: 3,
       asyncAdd: 9,
       sameAdd: true,
-      isMulModule: true,
-      mulResult: 12,
+      error: 'Error: Not supported',
     },
     {
       registry: 'current',

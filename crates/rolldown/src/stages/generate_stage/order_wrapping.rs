@@ -17,8 +17,8 @@ use oxc_index::{IndexVec, index_vec};
 use rolldown_common::{
   Chunk, ChunkIdx, ChunkKind, ChunkMeta, EcmaViewMeta, EntryPointKind, ImportKind, ImportRecordIdx,
   ImportRecordMeta, IndexModules, ModuleIdx, ModuleNamespaceIncludedReason, OutputFormat,
-  PostChunkOptimizationOperation, RuntimeHelper, StmtInfoIdx, SymbolRef, SymbolRefDb,
-  UsedSymbolRefsBuilder, WrapKind,
+  PostChunkOptimizationOperation, RuntimeHelper, StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef,
+  SymbolRef, SymbolRefDb, UsedSymbolRefsBuilder, WrapKind,
 };
 use rolldown_ecmascript::EcmaAst;
 use rolldown_utils::concat_string;
@@ -536,6 +536,7 @@ pub(super) struct FrozenReexportUsage {
   root_paths: FxHashMap<(ModuleIdx, ImportRecordIdx), ConsumedReexportPath>,
   nested_records: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
   consumed_facades: FxHashSet<SymbolRef>,
+  unused_require_only_namespaces: FxHashSet<ModuleIdx>,
 }
 
 impl FrozenReexportUsage {
@@ -545,6 +546,12 @@ impl FrozenReexportUsage {
 
   pub(super) fn consumed_facades(&self) -> &FxHashSet<SymbolRef> {
     &self.consumed_facades
+  }
+
+  pub(super) fn into_consumed_reexport_state(
+    self,
+  ) -> (FxHashMap<(ModuleIdx, ImportRecordIdx), ConsumedReexportPath>, FxHashSet<ModuleIdx>) {
+    (self.root_paths, self.unused_require_only_namespaces)
   }
 }
 
@@ -1616,7 +1623,7 @@ fn lower_order_state(
   let Some(consumer_local_plan) = consumer_local_plan else { return };
   apply_consumer_local_reexport_plan(input, output, runtime_helper, consumer_local_plan);
 
-  let reexport_usage = collect_frozen_reexport_usage(input, output.state);
+  let reexport_usage = collect_frozen_reexport_usage(input, output.symbols, output.state);
   output.state.set_nested_reexport_records(reexport_usage.nested_records.clone());
   output.state.set_consumed_reexport_facades(reexport_usage.consumed_facades.clone());
 
@@ -1624,6 +1631,9 @@ fn lower_order_state(
   // projector passes the analysis-owned one instead of rebuilding per round.
   let reverse_static_imports = super::order_analysis::reverse_static_import_index(input.modules);
   populate_order_import_overlays(input, &reexport_usage, output.state, &reverse_static_imports);
+  let (root_paths, unused_require_only_namespaces) = reexport_usage.into_consumed_reexport_state();
+  output.state.set_consumed_reexport_paths(root_paths);
+  output.state.set_unused_require_only_namespaces(unused_require_only_namespaces);
 }
 
 /// Mint the per-record [`OrderImportOverlay`]s for the current plan: a wrapper-referencing overlay
@@ -1729,13 +1739,240 @@ pub(super) fn populate_order_import_overlays(
   }
 }
 
+/// Modules whose `namespace_object_ref` was included solely by `IsRequireUnused` `require()` calls
+/// (and transitively by their dead namespace objects). Link-stage tree-shaking keeps those
+/// namespace references so unused `require()` still reaches non-consumer-local barrels with
+/// unproven initializers, but consumer-local re-export routing must not treat them as live
+/// binding demand.
+fn collect_unused_require_only_namespaces(
+  input: &OrderLoweringInput<'_>,
+  symbols: &SymbolRefDb,
+) -> FxHashSet<ModuleIdx> {
+  let mut unused_require_targets = FxHashSet::default();
+  for (importer_idx, module) in input.modules.iter_enumerated() {
+    let importer_meta = &input.linking[importer_idx];
+    if !importer_meta.is_included {
+      continue;
+    }
+    let Some(importer) = module.as_normal() else {
+      continue;
+    };
+    for (stmt_idx, stmt_info) in input.statements[importer_idx].iter_enumerated() {
+      if !importer_meta.stmt_info_included.has_bit(stmt_idx) {
+        continue;
+      }
+      for &rec_idx in &stmt_info.import_records {
+        let rec = &importer.import_records[rec_idx];
+        if rec.kind == ImportKind::Require
+          && rec.meta.contains(ImportRecordMeta::IsRequireUnused)
+          && let Some(target_idx) = rec.resolved_module
+        {
+          let target_meta = &input.linking[target_idx];
+          if target_meta.is_included
+            && target_meta.namespace_included
+            && matches!(target_meta.wrap_kind(), WrapKind::Esm)
+          {
+            unused_require_targets.insert(target_idx);
+          }
+        }
+      }
+    }
+  }
+  if unused_require_targets.is_empty() {
+    return unused_require_targets;
+  }
+
+  let namespace_owner = |sym: SymbolRef| -> Option<ModuleIdx> {
+    let canonical = symbols.canonical_ref_for(sym);
+    input.modules[canonical.owner]
+      .as_normal()
+      .is_some_and(|m| m.namespace_object_ref == canonical)
+      .then_some(canonical.owner)
+  };
+
+  let mut ns_deps: FxHashMap<ModuleIdx, Vec<ModuleIdx>> = FxHashMap::default();
+  let mut observed = FxHashSet::default();
+  let mut stmt_unused_req_counts: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
+  let mut stmt_ns_ref_counts: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
+
+  for (importer_idx, module) in input.modules.iter_enumerated() {
+    let importer_meta = &input.linking[importer_idx];
+    if !importer_meta.is_included {
+      continue;
+    }
+    let Some(importer) = module.as_normal() else {
+      continue;
+    };
+    if importer_meta.namespace_included
+      && (importer_meta.module_namespace_included_reason != ModuleNamespaceIncludedReason::Unknown
+        || importer_meta.dynamic_defer_target
+        || importer_meta
+          .deferred_namespace_stmt_info
+          .is_some_and(|s| importer_meta.stmt_info_included.has_bit(s))
+        || importer.meta.has_eval())
+    {
+      observed.insert(importer_idx);
+    }
+    for &(sym, _) in &importer_meta.referenced_symbols_by_entry_point_chunk {
+      if let Some(owner) = namespace_owner(sym) {
+        observed.insert(owner);
+      }
+    }
+    for (stmt_idx, stmt_info) in input.statements[importer_idx].iter_enumerated() {
+      if !importer_meta.stmt_info_included.has_bit(stmt_idx) {
+        continue;
+      }
+      if stmt_idx == StmtInfos::NAMESPACE_STMT_IDX {
+        for reference in &stmt_info.referenced_symbols {
+          let sym = match reference {
+            SymbolOrMemberExprRef::Symbol(sym) => Some(*sym),
+            SymbolOrMemberExprRef::MemberExpr(member) => member
+              .resolution(&importer_meta.resolved_member_expr_refs)
+              .map_or(Some(member.object_ref), |res| res.resolved),
+          };
+          if let Some(owner) = sym.and_then(namespace_owner)
+            && owner != importer_idx
+          {
+            ns_deps.entry(importer_idx).or_default().push(owner);
+          }
+        }
+        continue;
+      }
+      stmt_unused_req_counts.clear();
+      stmt_ns_ref_counts.clear();
+      for &rec_idx in &stmt_info.import_records {
+        let rec = &importer.import_records[rec_idx];
+        if rec.kind == ImportKind::Require
+          && rec.meta.contains(ImportRecordMeta::IsRequireUnused)
+          && let Some(target_idx) = rec.resolved_module
+          && matches!(input.linking[target_idx].wrap_kind(), WrapKind::Esm)
+        {
+          *stmt_unused_req_counts.entry(target_idx).or_default() += 1;
+        }
+      }
+      for reference in &stmt_info.referenced_symbols {
+        let sym = match reference {
+          SymbolOrMemberExprRef::Symbol(sym) => Some(*sym),
+          SymbolOrMemberExprRef::MemberExpr(member) => member
+            .resolution(&importer_meta.resolved_member_expr_refs)
+            .map_or(Some(member.object_ref), |res| res.resolved),
+        };
+        if let Some(owner) = sym.and_then(namespace_owner) {
+          *stmt_ns_ref_counts.entry(owner).or_default() += 1;
+        }
+      }
+      for (owner, ref_count) in &stmt_ns_ref_counts {
+        if *ref_count > stmt_unused_req_counts.get(owner).copied().unwrap_or(0) {
+          observed.insert(*owner);
+        }
+      }
+    }
+  }
+
+  let mut observe_stack: Vec<ModuleIdx> = observed.iter().copied().collect();
+  while let Some(module_idx) = observe_stack.pop() {
+    if let Some(deps) = ns_deps.get(&module_idx) {
+      for &dep in deps {
+        if observed.insert(dep) {
+          observe_stack.push(dep);
+        }
+      }
+    }
+  }
+
+  let mut unused_only = FxHashSet::default();
+  let mut reach_stack: Vec<ModuleIdx> = unused_require_targets.into_iter().collect();
+  while let Some(module_idx) = reach_stack.pop() {
+    if observed.contains(&module_idx) {
+      continue;
+    }
+    let meta = &input.linking[module_idx];
+    if meta.is_included
+      && meta.namespace_included
+      && matches!(meta.wrap_kind(), WrapKind::Esm)
+      && unused_only.insert(module_idx)
+      && let Some(deps) = ns_deps.get(&module_idx)
+    {
+      reach_stack.extend(deps.iter().copied());
+    }
+  }
+  unused_only
+}
+
+fn collect_genuinely_used_symbols(
+  input: &OrderLoweringInput<'_>,
+  symbols: &SymbolRefDb,
+  unused_require_only: &FxHashSet<ModuleIdx>,
+) -> FxHashSet<SymbolRef> {
+  let mut used = FxHashSet::default();
+  let mut insert_sym = |sym: SymbolRef| {
+    used.insert(sym);
+    used.insert(symbols.canonical_ref_for(sym));
+  };
+  for (module_idx, module) in input.modules.iter_enumerated() {
+    let meta = &input.linking[module_idx];
+    if !meta.is_included {
+      continue;
+    }
+    for &(sym, _) in &meta.referenced_symbols_by_entry_point_chunk {
+      insert_sym(sym);
+    }
+    for &sym in &meta.included_commonjs_export_symbol {
+      insert_sym(sym);
+    }
+    let Some(normal) = module.as_normal() else {
+      continue;
+    };
+    if normal.meta.has_eval() {
+      for &sym in normal.named_imports.keys() {
+        insert_sym(sym);
+      }
+    }
+    for (stmt_idx, stmt_info) in input.statements[module_idx].iter_enumerated() {
+      if !meta.stmt_info_included.has_bit(stmt_idx) {
+        continue;
+      }
+      if stmt_idx == StmtInfos::NAMESPACE_STMT_IDX && unused_require_only.contains(&module_idx) {
+        continue;
+      }
+      for reference in &stmt_info.referenced_symbols {
+        match reference {
+          SymbolOrMemberExprRef::Symbol(sym) => insert_sym(*sym),
+          SymbolOrMemberExprRef::MemberExpr(member) => {
+            if let Some(resolution) = member.resolution(&meta.resolved_member_expr_refs) {
+              if let Some(resolved) = resolution.resolved {
+                insert_sym(resolved);
+              }
+              for &dep in &resolution.depended_refs {
+                insert_sym(dep);
+              }
+            } else {
+              insert_sym(member.object_ref);
+            }
+          }
+        }
+      }
+    }
+  }
+  used
+}
+
 pub(super) fn collect_frozen_reexport_usage(
   input: &OrderLoweringInput<'_>,
+  symbols: &SymbolRefDb,
   state: &OrderWrapState,
 ) -> FrozenReexportUsage {
+  let unused_require_only_namespaces = collect_unused_require_only_namespaces(input, symbols);
+  let genuinely_used_symbols = (!unused_require_only_namespaces.is_empty())
+    .then(|| collect_genuinely_used_symbols(input, symbols, &unused_require_only_namespaces));
+  let symbol_is_used = |symbol_ref: &SymbolRef| {
+    input.used_symbol_refs_builder.contains(symbol_ref)
+      && genuinely_used_symbols.as_ref().is_none_or(|used| used.contains(symbol_ref))
+  };
+
   let mut consumed_facades = FxHashSet::default();
   for (used_ref, chain) in input.export_chains {
-    if input.used_symbol_refs_builder.contains(used_ref) {
+    if symbol_is_used(used_ref) {
       consumed_facades.extend(chain.iter().copied());
     }
   }
@@ -1760,8 +1997,9 @@ pub(super) fn collect_frozen_reexport_usage(
       // than statically routed init forwarding. An opaque `import * as` consumer — the demand
       // this gate exists for — is a link-time fact the provisional pass already observes.
       input.linking[imported_as_ref.owner].namespace_included
+        && !unused_require_only_namespaces.contains(&imported_as_ref.owner)
     } else {
-      input.used_symbol_refs_builder.contains(&imported_as_ref)
+      symbol_is_used(&imported_as_ref)
         || consumed_facades.contains(&imported_as_ref)
         // An inlined constant read keeps no binding, but it still runs its declaring module.
         || input.kept_inlined_constant_reads.contains(&imported_as_ref)
@@ -1774,8 +2012,13 @@ pub(super) fn collect_frozen_reexport_usage(
 
   let mut root_paths = FxHashMap::<(ModuleIdx, ImportRecordIdx), ConsumedReexportPath>::default();
   let mut retain_path = |path: &[(ModuleIdx, ImportRecordIdx)],
+                         namespace_target: Option<ModuleIdx>,
                          root: (ModuleIdx, ImportRecordIdx)| {
-    root_paths.entry(root).or_default().records.extend(path.iter().copied());
+    let entry = root_paths.entry(root).or_default();
+    entry.records.extend(path.iter().copied());
+    if let Some(ns_target) = namespace_target {
+      entry.namespace_targets.push(ns_target);
+    }
     // An ancestor's excluded-hop traversal stops at the first init-owning barrel it meets and
     // delegates the rest of the chain to that barrel's own `init_*`
     // (`collect_order_wrap_esm_init_targets` pushes the owning wrapper without descending).
@@ -1784,7 +2027,11 @@ pub(super) fn collect_frozen_reexport_usage(
     // interior hop forwards nothing and the chain's pure leaf is never initialized.
     for (position, record) in path.iter().copied().enumerate().skip(1) {
       if record_owns_reexport_init(input, state, record.0, record.1) {
-        root_paths.entry(record).or_default().records.extend(path[position..].iter().copied());
+        let suffix = root_paths.entry(record).or_default();
+        suffix.records.extend(path[position..].iter().copied());
+        if let Some(ns_target) = namespace_target {
+          suffix.namespace_targets.push(ns_target);
+        }
       }
     }
   };
@@ -1794,7 +2041,7 @@ pub(super) fn collect_frozen_reexport_usage(
         continue;
       };
       if symbol_is_consumed(*imported_as_ref, root) {
-        retain_path(&path.records, root);
+        retain_path(&path.records, path.namespace_target, root);
       }
     }
   }
@@ -1809,7 +2056,7 @@ pub(super) fn collect_frozen_reexport_usage(
     if input.linking[reader_module].stmt_info_included.has_bit(reader_stmt)
       && symbol_is_consumed(member_read.resolved, root)
     {
-      retain_path(&member_read.path, root);
+      retain_path(&member_read.path, member_read.namespace_target, root);
     }
   }
 
@@ -1819,6 +2066,8 @@ pub(super) fn collect_frozen_reexport_usage(
       .records
       .sort_unstable_by_key(|(module_idx, rec_idx)| (module_idx.index(), rec_idx.index()));
     path.records.dedup();
+    path.namespace_targets.sort_unstable_by_key(|module_idx| module_idx.index());
+    path.namespace_targets.dedup();
     // A record is "nested" only when a wrapped ancestor barrel's traversal walks *through* its
     // importer to reach a deeper wrapped target, so the ancestor already owns that init and the
     // interior record must stay silent. That traversal stops at the first non-transparent wrapped
@@ -1830,7 +2079,12 @@ pub(super) fn collect_frozen_reexport_usage(
     ));
   }
 
-  FrozenReexportUsage { root_paths, nested_records, consumed_facades }
+  FrozenReexportUsage {
+    root_paths,
+    nested_records,
+    consumed_facades,
+    unused_require_only_namespaces,
+  }
 }
 
 /// A mixed module owns its local body but delegates eligible re-export records to consumers.

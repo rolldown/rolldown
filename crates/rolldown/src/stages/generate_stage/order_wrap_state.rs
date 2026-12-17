@@ -42,6 +42,8 @@ pub struct OrderWrapState {
   runtime_symbols: FxHashSet<SymbolRef>,
   nested_reexport_records: FxHashSet<(ModuleIdx, ImportRecordIdx)>,
   consumed_reexport_facades: FxHashSet<SymbolRef>,
+  consumed_reexport_paths: FxHashMap<(ModuleIdx, ImportRecordIdx), ConsumedReexportPath>,
+  unused_require_only_namespaces: FxHashSet<ModuleIdx>,
 }
 
 impl OrderWrapState {
@@ -174,6 +176,29 @@ impl OrderWrapState {
 
   pub(crate) fn is_consumed_reexport_facade(&self, symbol_ref: SymbolRef) -> bool {
     self.consumed_reexport_facades.contains(&symbol_ref)
+  }
+
+  pub(crate) fn set_consumed_reexport_paths(
+    &mut self,
+    paths: FxHashMap<(ModuleIdx, ImportRecordIdx), ConsumedReexportPath>,
+  ) {
+    self.consumed_reexport_paths = paths;
+  }
+
+  pub(crate) fn consumed_reexport_path(
+    &self,
+    module_idx: ModuleIdx,
+    rec_idx: ImportRecordIdx,
+  ) -> Option<&ConsumedReexportPath> {
+    self.consumed_reexport_paths.get(&(module_idx, rec_idx))
+  }
+
+  pub(crate) fn set_unused_require_only_namespaces(&mut self, modules: FxHashSet<ModuleIdx>) {
+    self.unused_require_only_namespaces = modules;
+  }
+
+  pub(crate) fn is_unused_require_only_namespace(&self, module_idx: ModuleIdx) -> bool {
+    self.unused_require_only_namespaces.contains(&module_idx)
   }
 
   /// The wrapper evaluates the module-owned body. Consumer-local re-exports require the
@@ -721,6 +746,7 @@ impl OrderWrapState {
 #[derive(Debug, Default)]
 pub struct ConsumedReexportPath {
   pub(crate) records: Vec<(ModuleIdx, ImportRecordIdx)>,
+  pub(crate) namespace_targets: Vec<ModuleIdx>,
 }
 
 #[derive(Debug, Default)]

@@ -260,9 +260,6 @@ catalogs:
     fast-glob:
       specifier: ^3.3.3
       version: 3.3.3
-    follow-redirects:
-      specifier: ^1.15.6
-      version: 1.16.3
     fresh-import:
       specifier: ^0.2.1
       version: 0.2.1
@@ -1278,9 +1275,6 @@ importers:
       fast-glob:
         specifier: 'catalog:'
         version: 3.3.3
-      follow-redirects:
-        specifier: 'catalog:'
-        version: 1.16.3(debug@4.4.3(supports-color@10.2.2))
       fs-extra:
         specifier: 'catalog:'
         version: 11.4.1
@@ -6677,15 +6671,6 @@ packages:
 
   focus-trap@8.2.4:
     resolution: {integrity: sha512-oy6dj7WZYgMbbpoOA29K5W++473F1zEzdI1oJgPb6x7yWT36YaWedUe6i6YPWEt5quSh0pRMohVyHLWXUxtdxg==}
-
-  follow-redirects@1.16.3:
-    resolution: {integrity: sha512-toOSoqN6d51Wjf1aOFJYcoVv1aND9rj/CwjLU0Vz40oDuSpWDayCeKe4JpL5NL0WdFvoOOCI3BRo69HahjbR1A==}
-    engines: {node: '>=4.0'}
-    peerDependencies:
-      debug: '*'
-    peerDependenciesMeta:
-      debug:
-        optional: true
 
   foreground-child@3.3.1:
     resolution: {integrity: sha512-gIXjKqtFuWEgzFRJA9WCQeSJLZDjgJUOMCMzxtvFq/37KojM1BFGufqsCy0r4qSQmYLsZYMeyRqzIWOMup03sw==}
@@ -13447,10 +13432,6 @@ snapshots:
   focus-trap@8.2.4:
     dependencies:
       tabbable: 6.5.0
-
-  follow-redirects@1.16.3(debug@4.4.3(supports-color@10.2.2)):
-    optionalDependencies:
-      debug: 4.4.3(supports-color@10.2.2)
 
   foreground-child@3.3.1:
     dependencies:

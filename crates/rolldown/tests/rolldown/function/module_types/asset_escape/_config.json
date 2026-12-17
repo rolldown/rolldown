@@ -1,0 +1,9 @@
+{
+  "config": {
+    "moduleTypes": {
+      ".txt": "asset"
+    },
+    "assetFilenames": "assets/[name]\"'\\n-[hash][extname]"
+  },
+  "writeToDisk": false
+}

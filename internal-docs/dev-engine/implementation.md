@@ -778,6 +778,25 @@ cache. Build watch mode clears before every rebuild instead
 (`crates/rolldown_watcher/src/watch_task.rs`). Per-path invalidation
 would need a new oxc_resolver API.
 
+`viteTransformPlugin` has its own resolver, which caches tsconfig files.
+`Bundler::clear_resolver_cache` does not clear it, so the plugin clears it
+itself (`crates/rolldown_plugin_vite_transform/src/lib.rs`):
+
+- in `build_start`, before every full or partial scan;
+- in `watch_change`, when the path is a tsconfig that the plugin passed to
+  `addWatchFile`. HMR and lazy compiles run no `build_start`.
+
+With Rolldown's own `tsconfig` option off, such a tsconfig is not a known
+tsconfig (§9b), so its edit takes the normal HMR path: the HMR stage
+fetches the modules that depend on it again. The test "a tsconfig edit
+gives an HMR patch and a rebuild with viteTransformPlugin" in
+`packages/rolldown/tests/dev/dev-watch.test.ts` covers this.
+
+Known gap: an HMR scan or a lazy compile can start after a tsconfig edit
+but before the task for its event runs. It then reads the old tsconfig, and
+the persistent cache can save that output under the key of the new
+tsconfig. Rolldown's own transform tsconfig cache has the same gap.
+
 ---
 
 ## 10. `BundlingTask` — executing one unit of work

@@ -5,7 +5,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import type { InputOptions, OutputOptions, RolldownOutput } from 'rolldown';
 import type { BindingHmrUpdate, DevEngine, DevOptions } from 'rolldown/experimental';
-import { dev as _dev } from 'rolldown/experimental';
+import { dev as _dev, viteTransformPlugin } from 'rolldown/experimental';
 import type * as DevRuntimeModule from 'rolldown/experimental/runtime';
 import { sleep } from 'rolldown-tests/utils';
 import { test, vi } from 'vitest';
@@ -1906,5 +1906,67 @@ test.concurrent(
         timeout: 20_000,
       })
       .toMatch(/["']after["']/);
+  },
+);
+
+test.concurrent(
+  'a tsconfig edit gives an HMR patch and a rebuild with viteTransformPlugin',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const tsconfig = (useDefineForClassFields: boolean) =>
+      JSON.stringify({ compilerOptions: { target: 'ESNext', useDefineForClassFields } });
+    const { dir: cwd } = createTestWithMultiFiles('dev-tsconfig-vite-transform', retryCount, {
+      'main.js': `import { Foo } from './foo.ts';\nconsole.log(new Foo());\n`,
+      'foo.ts': `export class Foo { bar = 1 }\nimport.meta.hot.accept();\n`,
+      'tsconfig.json': tsconfig(false),
+    });
+
+    const onHmrUpdates = vi.fn();
+    const outputs: RolldownOutput[] = [];
+    // The plugin finds the tsconfig with its own resolver, not with the `tsconfig` option.
+    const engine = await dev(
+      {
+        cwd,
+        input: './main.js',
+        tsconfig: false,
+        experimental: { devMode: true },
+        plugins: [viteTransformPlugin({ root: cwd })],
+      },
+      { dir: path.join(cwd, 'dist') },
+      {
+        rebuildStrategy: 'always',
+        onHmrUpdates,
+        onOutput: (result) => {
+          if (!(result instanceof Error)) outputs.push(result);
+        },
+      },
+    );
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
+    const chunkCode = (output: RolldownOutput) =>
+      output.output.flatMap((o) => (o.type === 'chunk' ? [o.code] : [])).join('\n');
+    await engine.run();
+    await expect.poll(() => outputs.length).toBeGreaterThan(0);
+    // `useDefineForClassFields: false` compiles the field to an assignment in the constructor.
+    expect(chunkCode(outputs[0])).toContain('this.bar = 1');
+    const client = await createClient(cwd);
+
+    await editFile(path.join(cwd, 'tsconfig.json'), tsconfig(true));
+
+    await expect.poll(() => changedUpdates(onHmrUpdates), { timeout: 20_000 }).not.toHaveLength(0);
+    const code = await pullLatestPatch(engine, client, onHmrUpdates, ['foo.ts']);
+    expect(code).toContain('bar = 1');
+    expect(code).not.toContain('this.bar = 1');
+
+    await expect.poll(() => outputs.length, { timeout: 20_000 }).toBeGreaterThan(1);
+    const rebuilt = chunkCode(outputs[outputs.length - 1]);
+    expect(rebuilt).not.toContain('this.bar = 1');
+    expect(rebuilt).toContain('bar = 1');
   },
 );

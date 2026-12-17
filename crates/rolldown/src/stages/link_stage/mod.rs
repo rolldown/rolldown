@@ -26,7 +26,7 @@ use crate::{
   type_alias::{IndexEcmaAst, IndexStmtInfos},
   types::{
     linking_metadata::{LinkingMetadata, LinkingMetadataVec},
-    member_read_star_reexport_path::MemberReadStarReexportPath,
+    member_read_star_reexport_path::{MemberReadStarReexportPath, StarReexportPath},
   },
 };
 
@@ -87,8 +87,7 @@ pub struct LinkStageOutput {
   pub entry_point_to_reference_ids: FxHashMap<EntryPoint, Vec<ArcStr>>,
   pub global_constant_symbol_map: FxHashMap<SymbolRef, ConstExportMeta>,
   pub normal_symbol_exports_chain_map: FxHashMap<SymbolRef, Vec<SymbolRef>>,
-  pub star_reexport_records_by_imported_symbol:
-    FxHashMap<SymbolRef, Vec<Vec<(ModuleIdx, rolldown_common::ImportRecordIdx)>>>,
+  pub star_reexport_records_by_imported_symbol: FxHashMap<SymbolRef, Vec<StarReexportPath>>,
   pub member_read_star_reexport_paths: Vec<MemberReadStarReexportPath>,
   /// See `IncludeContext::kept_inlined_constant_reads`.
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
@@ -128,8 +127,7 @@ pub struct LinkStage<'a> {
   /// Filled in by `create_exports_for_ecma_modules`.
   pub dynamic_import_exports_usage_map: FxHashMap<ModuleIdx, DynamicImportExportsUsage>,
   pub normal_symbol_exports_chain_map: FxHashMap<SymbolRef, Vec<SymbolRef>>,
-  pub star_reexport_records_by_imported_symbol:
-    FxHashMap<SymbolRef, Vec<Vec<(ModuleIdx, rolldown_common::ImportRecordIdx)>>>,
+  pub star_reexport_records_by_imported_symbol: FxHashMap<SymbolRef, Vec<StarReexportPath>>,
   pub member_read_star_reexport_paths: Vec<MemberReadStarReexportPath>,
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
   /// See `IncludeContext::inlined_constant_folded_owners`.

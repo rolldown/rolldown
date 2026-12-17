@@ -13,9 +13,9 @@ use itertools::{Itertools, multizip};
 use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
 use rolldown_common::{
-  ChunkIdx, ChunkKind, ChunkMeta, CrossChunkImportItem, EntryPointKind, ExportsKind, ImportKind,
-  ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx, ModuleNamespaceIncludedReason, NamedImport,
-  NormalModule, OutputExports, OutputFormat, PostChunkOptimizationOperation,
+  Chunk, ChunkIdx, ChunkKind, ChunkMeta, CrossChunkImportItem, EntryPointKind, ExportsKind,
+  ImportKind, ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx, ModuleNamespaceIncludedReason,
+  NamedImport, NormalModule, OutputExports, OutputFormat, PostChunkOptimizationOperation,
   PreserveEntrySignatures, RUNTIME_HELPER_NAMES, ResolvedExport, ResolvedImportRecord,
   RuntimeHelper, StaticImport, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
   UsedSymbolRefs, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
@@ -35,6 +35,7 @@ use std::{
     atomic::{AtomicBool, Ordering},
   },
 };
+use xxhash_rust::xxh3::Xxh3;
 
 type IndexChunkDependedSymbols = IndexVec<ChunkIdx, FxIndexSet<SymbolRef>>;
 type IndexChunkImportsFromExternalModules =
@@ -3059,6 +3060,16 @@ impl GenerateStage<'_> {
             });
           }
         }
+        if self.options.experimental.uses_stable_export_names() {
+          let chunk_exports = index_chunk_exported_symbols[chunk_id]
+            .keys()
+            .map(|symbol_ref| self.link_output.symbol_db.canonical_ref_for(*symbol_ref))
+            .filter(|symbol_ref| !processed_entry_exports.contains(symbol_ref))
+            .collect_vec();
+          self.assign_stable_export_names(chunk, &chunk_exports, used_names);
+          continue;
+        }
+
         for (chunk_export, _predefined_names) in index_chunk_exported_symbols[chunk_id]
           .iter()
           .sorted_unstable_by_key(|(symbol_ref, _predefined_names)| {
@@ -3193,6 +3204,50 @@ impl GenerateStage<'_> {
         };
         chunk.exports_to_other_chunks.entry(*chunk_export).or_default().push(chosen);
       }
+    }
+  }
+
+  /// Names every export after a hash of the export itself, so that a change to one export of a chunk
+  /// does not rename the others. See internal-docs/chunk-hash/implementation.md ("Stable Export Names").
+  fn assign_stable_export_names(
+    &self,
+    chunk: &mut Chunk,
+    chunk_exports: &[SymbolRef],
+    mut used_names: FxHashSet<CompactStr>,
+  ) {
+    let module_table = &self.link_output.module_table;
+    let symbol_db = &self.link_output.symbol_db;
+
+    let mut public_names: FxHashMap<SymbolRef, &str> = FxHashMap::default();
+    for owner in chunk_exports.iter().map(|symbol_ref| symbol_ref.owner).unique() {
+      let Some(module) = module_table[owner].as_normal() else { continue };
+      for (name, export) in &module.named_exports {
+        let symbol_ref = symbol_db.canonical_ref_for(export.referenced);
+        if symbol_ref.owner == owner {
+          let public_name = public_names.entry(symbol_ref).or_insert(name);
+          *public_name = (*public_name).min(name);
+        }
+      }
+    }
+
+    let sorted_exports = chunk_exports
+      .iter()
+      .map(|&symbol_ref| {
+        let module_id = module_table[symbol_ref.owner].stable_id();
+        // Wrappers and namespace objects are not exports of their module.
+        let name =
+          public_names.get(&symbol_ref).copied().unwrap_or_else(|| symbol_ref.name(symbol_db));
+        (module_id.without_install_path(), name, module_id.as_str(), symbol_ref)
+      })
+      .sorted_unstable_by_key(|&(path, name, module_id, symbol_ref)| {
+        (path, name, module_id, symbol_ref.symbol)
+      });
+    for (path, name, _, symbol_ref) in sorted_exports {
+      let export_name = stable_export_name(path, name, |candidate| {
+        !used_names.contains(candidate) && candidate != THENABLE_HAZARD_EXPORT_NAME
+      });
+      used_names.insert(export_name.clone());
+      chunk.exports_to_other_chunks.entry(symbol_ref).or_default().push(export_name);
     }
   }
 
@@ -4212,6 +4267,26 @@ fn generate_minified_names(mut value: u32) -> CompactStr {
   }
   // SAFETY: every byte written comes from `FREQUENT_CHARS`, which is ASCII.
   CompactStr::new(unsafe { std::str::from_utf8_unchecked(&buffer[..len]) })
+}
+
+/// Hashes an export to a name of up to three characters. When the name is taken, only this export
+/// hashes again, into a larger set of names.
+fn stable_export_name(module_path: &str, name: &str, is_free: impl Fn(&str) -> bool) -> CompactStr {
+  // `generate_minified_names` takes a `u32`, which holds all names of up to five characters.
+  const MAX_SPACE: u32 = FIRST_BASE * REST_BASE.pow(4);
+  let mut space = FIRST_BASE * REST_BASE.pow(2);
+  let mut seed = 0;
+  loop {
+    let mut hasher = Xxh3::with_seed(seed);
+    (module_path, name).hash(&mut hasher);
+    let slot = u32::try_from(hasher.digest() % u64::from(space)).expect("`space` is a `u32`");
+    let candidate = generate_minified_names(slot);
+    if is_free(&candidate) {
+      return candidate;
+    }
+    space = space.saturating_mul(REST_BASE).min(MAX_SPACE);
+    seed += 1;
+  }
 }
 
 /// External modules referenced by `__reExport(x_exports, <binding>)` in `module`'s namespace

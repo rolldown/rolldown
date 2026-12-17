@@ -43,6 +43,12 @@ impl ChunkImportMapPlugin {
   }
 }
 
+fn digest(seed: u64, key: impl Hash) -> u128 {
+  let mut hasher = Xxh3::with_seed(seed);
+  key.hash(&mut hasher);
+  hasher.digest128()
+}
+
 impl Plugin for ChunkImportMapPlugin {
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:chunk-import-map")
@@ -72,50 +78,49 @@ impl Plugin for ChunkImportMapPlugin {
       let mut map = FxHashMap::default();
       let base = args.options.hash_characters.base();
       let mut used_names = FxHashSet::default();
+      let mut used_digests = FxHashSet::default();
+      // The install path holds package versions. Without it, an upgrade keeps the stable names. When
+      // several versions of a package are installed, all but the first one need the full id.
+      let mut path_digest = |seed, path: &str, id: &str| {
+        let short = digest(seed, (true, path));
+        if used_digests.insert(short) { short } else { digest(seed, (true, id)) }
+      };
       for chunk in args.chunks.values() {
         let mut hash_placeholders =
           find_hash_placeholders(&chunk.filename, &HASH_PLACEHOLDER_LEFT_FINDER).peekable();
         if hash_placeholders.peek().is_none() || !self.is_included(&chunk.name) {
           continue;
         }
-        let hasher = match &chunk.facade_module_id {
-          Some(module_id) => {
-            let mut hasher = Xxh3::with_seed(0);
-            let is_path = module_id.is_path();
-            if is_path {
-              (is_path, module_id.stabilize(&args.options.cwd).as_str()).hash(&mut hasher);
-            } else {
-              (is_path, module_id.as_str()).hash(&mut hasher);
-            }
-            hasher
+        let digest = match &chunk.facade_module_id {
+          Some(module_id) if module_id.is_path() => {
+            let id = module_id.stabilize(&args.options.cwd);
+            path_digest(0, id.without_install_path(), id.as_str())
           }
+          Some(module_id) => digest(0, (false, module_id.as_str())),
+          None if used_names.insert(chunk.name.clone()) => digest(1, &chunk.name),
           None => {
-            let mut hasher = Xxh3::with_seed(1);
-            if used_names.contains(&chunk.name) {
-              // See internal-docs/inline-common-chunks/implementation.md.
-              let logical_chunk = &args.chunk_table[chunk.originate_from];
-              let Some(module_key) = logical_chunk
-                .modules
-                .iter()
-                .map(|&idx| {
-                  let module = &args.module_table[idx];
-                  let is_path = module.id().is_path();
-                  let id = if is_path { module.stable_id().as_str() } else { module.id().as_str() };
-                  (is_path, id)
-                })
-                .min()
-              else {
-                continue;
-              };
-              module_key.hash(&mut hasher);
-            } else {
-              used_names.insert(chunk.name.clone());
-              chunk.name.hash(&mut hasher);
-            }
-            hasher
+            // See internal-docs/inline-common-chunks/implementation.md.
+            let logical_chunk = &args.chunk_table[chunk.originate_from];
+            let Some((is_path, path, id)) = logical_chunk
+              .modules
+              .iter()
+              .map(|&idx| {
+                let module = &args.module_table[idx];
+                if module.id().is_path() {
+                  let id = module.stable_id();
+                  (true, id.without_install_path(), id.as_str())
+                } else {
+                  (false, module.id().as_str(), module.id().as_str())
+                }
+              })
+              .min()
+            else {
+              continue;
+            };
+            if is_path { path_digest(1, path, id) } else { digest(1, (false, id)) }
           }
         };
-        let hash = encode_hash_with_base(&hasher.digest128().to_le_bytes(), base);
+        let hash = encode_hash_with_base(&digest.to_le_bytes(), base);
         let mut chunk_id = chunk.filename.to_string();
         for (start, end, placeholder) in hash_placeholders {
           let hash = hash[..end - start].to_string();

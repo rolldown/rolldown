@@ -1,0 +1,30 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## assets/x-XuDzst3e.js
+
+## assets/y-X66xbeLH.js
+
+## main.js
+
+```js
+// x.js
+const x = "x";
+// main.js
+const xUrl = new URL("assets/x-XuDzst3e.js", import.meta.url);
+const yUrl = new URL("assets/y-X66xbeLH.js", import.meta.url);
+const loadY = () => import("./y.js");
+export { loadY, x, xUrl, yUrl };
+
+```
+
+## y.js
+
+```js
+// y.js
+const y = "y";
+export { y };
+
+```

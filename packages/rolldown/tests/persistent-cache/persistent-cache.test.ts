@@ -2,6 +2,8 @@ import { getDevWatchOptionsForCi } from '@rolldown/test-dev-server';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 import {
   type InputOptions,
   type OutputOptions,
@@ -13,10 +15,29 @@ import {
   watch,
 } from 'rolldown';
 import { dev } from 'rolldown/experimental';
+import type * as DevRuntimeModule from 'rolldown/experimental/runtime';
 import { sleep } from 'rolldown-tests/utils';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 type CacheOption = NonNullable<InputOptions['experimental']>['cache'];
+
+/**
+ * The query of a lazy `import()` of `lazy.js` by a tab that loaded the output `code` and holds
+ * nothing else.
+ */
+async function lazyQuery(code: string): Promise<string> {
+  const { DevRuntime }: typeof DevRuntimeModule = await import(
+    import.meta.resolve('rolldown/experimental/runtime')
+  );
+  const runtime = new DevRuntime();
+  runtime.hooks = { createModuleHotContext: () => ({}), onModuleCacheRemoval: () => {} };
+  for (const graph of code.match(/__rolldown_runtime__\.registerGraph\(\{[\s\S]*?\}\);/g) ?? []) {
+    vm.runInThisContext(`(__rolldown_runtime__) => {\n${graph}\n}`)(runtime);
+  }
+  const target = [...runtime.nums.keys()].find((id) => id.endsWith('lazy.js'));
+  if (target === undefined) throw new Error('the output does not name lazy.js');
+  return runtime.encodeHave(new Set(), new Set([target]));
+}
 
 let root: string;
 let src: string;
@@ -289,6 +310,96 @@ describe('persistent cache', () => {
     const out2 = await build({ plugins: [recordingPlugin(second, true)] });
     expect(second.sort()).toEqual(['recording.load:b.js', 'recording.transform:b.js']);
     expect(out2).toEqual(await cleanBuild(() => [recordingPlugin([], true)]));
+  });
+
+  test('the file of a module from a cached `load` hook is watched, also when the result is reused', async () => {
+    writeFiles({
+      'main.js': `import note from './note.txt';\nconsole.log(note);\n`,
+      'note.txt': 'NOTE-v1',
+    });
+    const note = path.join(src, 'note.txt');
+    const watchedNote = expect.stringContaining(`${path.basename(root)}/src/note.txt`);
+    async function buildNote(calls: string[]) {
+      const bundle = await rolldown({
+        input: path.join(src, 'main.js'),
+        cwd: root,
+        plugins: [
+          {
+            name: 'txt',
+            load: {
+              cache: true,
+              handler(id) {
+                if (!id.endsWith('.txt')) return null;
+                calls.push(rel(id));
+                return `export default ${JSON.stringify(fs.readFileSync(id, 'utf8'))};`;
+              },
+            },
+          },
+        ],
+        experimental: { cache: { dir: cacheDir } },
+      });
+      try {
+        const { output } = await bundle.generate({ format: 'esm' });
+        const watchFiles = (await bundle.watchFiles).map((f) => f.replace(/\\/g, '/'));
+        return { code: output[0].code, watchFiles };
+      } finally {
+        await bundle.close();
+      }
+    }
+
+    const first: string[] = [];
+    expect((await buildNote(first)).watchFiles).toContainEqual(watchedNote);
+    expect(first).toEqual(['note.txt']);
+
+    const second: string[] = [];
+    expect((await buildNote(second)).watchFiles).toContainEqual(watchedNote);
+    expect(second).toEqual([]);
+
+    writeOld(note, 'NOTE-v2');
+    const third: string[] = [];
+    const out3 = await buildNote(third);
+    expect(third).toEqual(['note.txt']);
+    expect(out3.code).toContain('NOTE-v2');
+  });
+
+  test('the originalFileName of an asset that a cached `transform` emits is watched, also when the result is reused', async () => {
+    writeFiles({ 'main.js': `console.log('main');\n`, 'asset.txt': 'ASSET' });
+    async function buildAsset(calls: string[]) {
+      const bundle = await rolldown({
+        input: path.join(src, 'main.js'),
+        cwd: root,
+        plugins: [
+          {
+            name: 'emit',
+            transform: {
+              cache: true,
+              handler(code, id) {
+                if (!id.startsWith(src)) return null;
+                calls.push(rel(id));
+                this.emitFile({ type: 'asset', originalFileName: 'src/asset.txt', source: 'a' });
+                return code;
+              },
+            },
+          },
+        ],
+        experimental: { cache: { dir: cacheDir } },
+      });
+      try {
+        await bundle.generate({ format: 'esm' });
+        return (await bundle.watchFiles).map((f) => f.replace(/\\/g, '/'));
+      } finally {
+        await bundle.close();
+      }
+    }
+    const watchedAsset = expect.stringContaining(`${path.basename(root)}/src/asset.txt`);
+
+    const first: string[] = [];
+    expect(await buildAsset(first)).toContainEqual(watchedAsset);
+    expect(first).toEqual(['main.js']);
+
+    const second: string[] = [];
+    expect(await buildAsset(second)).toContainEqual(watchedAsset);
+    expect(second).toEqual([]);
   });
 
   test('`this.markNotCacheable` gives the module of the hook call no saved result', async () => {
@@ -1036,7 +1147,7 @@ describe('persistent cache', () => {
               // `transform` ended long ago. Also a value that cannot be saved.
               keptInfo.meta.icons = ['home'];
               keptInfo.meta.late = new Set(['late']);
-              void keptInfo.moduleSideEffects;
+              expect(keptInfo.moduleSideEffects).toBe(true);
               keptInfo.moduleSideEffects = 'no-treeshake';
               keptGetModuleInfo(keptInfo.id)!.meta.fromKeptContext = true;
             },
@@ -1998,10 +2109,11 @@ describe('persistent cache', () => {
           },
         ];
         const compile = async (calls: string[], seen: unknown[]) => {
-          const { engine } = await startDev(makePlugins(calls, seen), { lazy: true });
+          const { engine, outputs } = await startDev(makePlugins(calls, seen), { lazy: true });
           try {
-            await engine.registerClient('c1');
-            return (await engine.compileEntry(`${lazy}?rolldown-lazy=1`, 'c1')).code;
+            const response = await engine.renderPatch(await lazyQuery(outputCode(outputs) ?? ''));
+            if (response.type !== 'Patch') throw new Error(`unexpected reload: ${response.reason}`);
+            return response.code;
           } finally {
             await engine.close();
           }
@@ -2020,6 +2132,131 @@ describe('persistent cache', () => {
         expect(await compile(calls, seen)).toContain('LAZY_VALUE');
         expect(calls).toEqual([]);
         expect(seen).toEqual(firstSeen);
+      }, 60_000);
+
+      /** Runs one dev build with the cache and returns its asset file names and code. */
+      async function devBuildOnce(
+        plugins: Plugin[],
+        options: Pick<InputOptions, 'moduleTypes'> & Pick<OutputOptions, 'assetFileNames'>,
+      ) {
+        const results: (RolldownOutput | Error)[] = [];
+        const engine = await dev(
+          {
+            input: main(),
+            cwd: root,
+            plugins,
+            moduleTypes: options.moduleTypes,
+            experimental: { cache: { dir: cacheDir }, devMode: true },
+          },
+          { dir: path.join(root, 'dist'), assetFileNames: options.assetFileNames },
+          {
+            watch: { watcher: getDevWatchOptionsForCi().watcher },
+            onOutput: (result) => {
+              results.push(result);
+            },
+          },
+        );
+        try {
+          await engine.run();
+          await vi.waitFor(() => expect(results.length).toBeGreaterThan(0));
+        } finally {
+          await engine.close();
+        }
+        const result = results.at(-1)!;
+        if (result instanceof Error) throw result;
+        const assets = result.output
+          .filter((file) => file.type === 'asset')
+          .map((file) => file.fileName)
+          .sort();
+        return { assets, code: outputCode([result])! };
+      }
+
+      test('in dev mode a warm build that replays asset emits keeps every name and reference id', async () => {
+        writeFiles({
+          'main.js': `import { pair } from './long.js';\nconsole.log(pair);\n`,
+          'long.js': `import { pair as aPair } from './a.js';\nconsole.log(aPair);\n`,
+          'a.js': ``,
+        });
+        // Both emitted assets have the same content. Each module exports its asset name, the name
+        // it read with `getFileName` (as Vite's bundled dev does for `new URL(..., import.meta.url)`),
+        // and `import.meta.ROLLUP_FILE_URL_<id>`, so its saved code also holds the reference id.
+        const makePlugins = (calls: string[]): Plugin[] => [
+          {
+            name: 'assets',
+            transform: {
+              cache: true,
+              filter: { id: /[\\/](long|a)\.js$/ },
+              handler(code, id) {
+                calls.push(`transform:${rel(id)}`);
+                const name = rel(id) === 'long.js' ? 'long-name.css' : 'a.css';
+                const ref = this.emitFile({ type: 'asset', name, source: 'same' });
+                const fileName = JSON.stringify(this.getFileName(ref));
+                return (
+                  code +
+                  `export const pair = [${JSON.stringify(name)}, ${fileName}, import.meta.ROLLUP_FILE_URL_${ref}];\n`
+                );
+              },
+            },
+          },
+        ];
+        const options = { assetFileNames: 'assets/[name][extname]' };
+        // Each name, the name read for it, and the URL of its id point at the same file.
+        const expectPairs = (code: string) => {
+          const compact = code.replace(/\s+/g, '');
+          for (const name of ['a.css', 'long-name.css']) {
+            const file = `assets/${name}`;
+            expect(compact).toContain(
+              `["${name}","${file}",newURL("${file}",import.meta.url).href]`,
+            );
+          }
+        };
+
+        const cold = await devBuildOnce(makePlugins([]), options);
+        expect(cold.assets).toEqual(['assets/a.css', 'assets/long-name.css']);
+        expectPairs(cold.code);
+
+        // `main.js` now imports `a.js` first. Both transforms are replayed from the cache.
+        writeFiles({
+          'main.js': `import { pair as aPair } from './a.js';\nimport { pair } from './long.js';\nconsole.log(aPair, pair);\n`,
+        });
+        const calls: string[] = [];
+        const warm = await devBuildOnce(makePlugins(calls), options);
+        expect(calls).toEqual([]);
+        expect(warm.assets).toEqual(cold.assets);
+        expectPairs(warm.code);
+      }, 60_000);
+
+      test('in dev mode a replayed asset module emit does not call `assetFileNames` again', async () => {
+        writeFiles({
+          'main.js': `import url from './logo.png';\nconsole.log(url);\n`,
+          'logo.png': 'a test logo',
+        });
+        // The function returns another template on the second run, which the cache key does not
+        // see. The replayed emit must render the name of the first run: the saved code of the
+        // asset module holds the reference id of that name.
+        let template = 'assets/[name]-[hash][extname]';
+        let calls = 0;
+        const options = {
+          moduleTypes: { '.png': 'asset' as const },
+          assetFileNames: () => {
+            calls++;
+            return template;
+          },
+        };
+
+        const cold = await devBuildOnce([], options);
+        expect(calls).toBe(1);
+        expect(cold.assets).toEqual([expect.stringMatching(/^assets\/logo-[\w-]+\.png$/)]);
+        expect(cold.code).toContain(cold.assets[0]);
+        expect(cold.code).not.toContain('__ROLLDOWN_ASSET__');
+
+        template = 'img/[name]-[hash][extname]';
+        calls = 0;
+        const warm = await devBuildOnce([], options);
+        expect(calls).toBe(0);
+        expect(warm.assets).toEqual(cold.assets);
+        expect(warm.code).toContain(cold.assets[0]);
+        expect(warm.code).not.toContain('__ROLLDOWN_ASSET__');
       }, 60_000);
     });
   });
@@ -2289,6 +2526,37 @@ describe('persistent cache', () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('experimental.cache'));
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  test('replayed asset modules rewrite their placeholder URL and emit the asset', async () => {
+    const entry = path.join(src, 'entry.mjs');
+    const logo = path.join(src, 'logo.png');
+    writeOld(entry, 'import url from "./logo.png";\nexport default url;\n');
+    writeOld(logo, 'a test logo');
+    const outDir = path.join(root, 'out');
+
+    for (let i = 0; i < 2; i++) {
+      const bundle = await rolldown({
+        cwd: root,
+        input: entry,
+        moduleTypes: { '.png': 'asset' },
+        experimental: { cache: { dir: cacheDir } },
+      });
+      const { output } = await bundle.write({
+        format: 'esm',
+        entryFileNames: 'bundle.mjs',
+        assetFileNames: '[name][extname]',
+        dir: outDir,
+      });
+      await bundle.close();
+
+      expect(output.map((item) => item.fileName).sort()).toEqual(['bundle.mjs', 'logo.png']);
+      expect(fs.existsSync(path.join(outDir, 'logo.png'))).toBe(true);
+      const exported = (
+        await import(`${pathToFileURL(path.join(outDir, 'bundle.mjs')).href}?i=${i}`)
+      ).default;
+      expect(exported).toBe('./logo.png');
     }
   });
 });

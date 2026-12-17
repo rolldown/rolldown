@@ -154,7 +154,10 @@ pub struct BindingTsconfigResult {
 
 impl From<TsConfig> for BindingTsconfigResult {
   fn from(tsconfig: TsConfig) -> Self {
-    let tsconfig_file_paths = vec![tsconfig.path.to_string_lossy().to_string()];
+    let tsconfig_file_paths = std::iter::once(&tsconfig.path)
+      .chain(tsconfig.extended_paths())
+      .map(|path| path.to_string_lossy().into_owned())
+      .collect();
     Self { tsconfig: tsconfig.into(), tsconfig_file_paths }
   }
 }
@@ -204,9 +207,9 @@ impl From<CompilerOptions> for BindingCompilerOptions {
     Self {
       base_url: options.base_url.map(|p| p.to_string_lossy().to_string()),
       paths: options.paths.map(|p| {
-        p.into_iter()
+        p.iter()
           .map(|(k, v)| {
-            (k, v.into_iter().map(|path_buf| path_buf.to_string_lossy().to_string()).collect())
+            (k.clone(), v.iter().map(|path_buf| path_buf.to_string_lossy().to_string()).collect())
           })
           .collect()
       }),

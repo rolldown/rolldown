@@ -1,0 +1,19 @@
+{
+  "config": {
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "preserve",
+      "preserveModules": true,
+      "_snapshot": false
+    },
+    {
+      "_configName": "strict",
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    }
+  ]
+}

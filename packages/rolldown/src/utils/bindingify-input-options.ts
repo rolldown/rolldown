@@ -197,6 +197,7 @@ function bindingifyExperimental(
     importAttributes: experimental?.importAttributes,
     importDefer: experimental?.importDefer,
     cache: bindingifyExperimentalCache(experimental?.cache, watchMode),
+    wasmSourcePhase: experimental?.wasmSourcePhase,
   };
 }
 

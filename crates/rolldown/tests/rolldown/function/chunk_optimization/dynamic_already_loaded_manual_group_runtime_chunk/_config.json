@@ -1,0 +1,12 @@
+{
+  "_comment": "`node.js` imports `flag.js` statically and lazily, so the fold drops the lazy entry from `flag.js` and both join the chunk of `main.js` and `cli.js`. The CommonJS module in the `vendor` group uses the runtime, whose bits are also those of that chunk. The runtime gets a chunk of its own, so `node.js` moving there closes no cycle, and `flag.js` stays in `node.js`.",
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "cli", "import": "./cli.js" }
+    ],
+    "codeSplitting": {
+      "groups": [{ "name": "vendor", "test": "[\\\\/]vendor[\\\\/]" }]
+    }
+  }
+}

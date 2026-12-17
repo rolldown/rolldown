@@ -1,0 +1,26 @@
+{
+  "_comment": "`ineffective_chunk_optimization_cycle` with a manual group. With groups, the fold runs once without them and once against the planned group chunks. The cycle rejects the moves of the first run, so the warning must come from that run.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ],
+    "preserveEntrySignatures": "allow-extension",
+    "codeSplitting": {
+      "groups": [
+        {
+          "name": "shared",
+          "test": "[\\\\/]shared\\.js$"
+        }
+      ]
+    },
+    "experimental": {
+      "chunkOptimization": {
+        "mergeCommonChunks": false,
+        "avoidRedundantChunkLoads": true
+      }
+    }
+  }
+}

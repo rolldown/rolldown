@@ -1,0 +1,70 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## g.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// shared.js
+const s = 1;
+// dyn.js
+var dyn_exports = /* @__PURE__ */ __exportAll({ own: () => own }, 2);
+import * as import_ext from "ext";
+__reExport(dyn_exports, import_ext);
+const own = 1;
+export { s as n, dyn_exports as t };
+
+```
+
+## main.js
+
+```js
+import { n as s } from "./g.js";
+// main.js
+const load = () => import("./g.js").then((n) => n.t);
+export { load, s };
+
+```
+
+# Variant: [format: Cjs]
+
+## Assets
+
+### g.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// shared.js
+const s = 1;
+// dyn.js
+var dyn_exports = /* @__PURE__ */ __exportAll({ own: () => own }, 2);
+__reExport(dyn_exports, require("ext"));
+const own = 1;
+Object.defineProperty(exports, "dyn_exports", {
+	enumerable: true,
+	get: function() {
+		return dyn_exports;
+	}
+});
+Object.defineProperty(exports, "s", {
+	enumerable: true,
+	get: function() {
+		return s;
+	}
+});
+
+```
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_g = require("./g.js");
+// main.js
+const load = () => Promise.resolve().then(() => require("./g.js")).then((n) => n.dyn_exports);
+exports.load = load;
+exports.s = require_g.s;
+
+```

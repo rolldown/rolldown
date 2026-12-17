@@ -3,11 +3,13 @@ source: crates/rolldown_testing/src/integration_test.rs
 ---
 # Assets
 
+## assets/worker-DRpqqhXV.js
+
 ## main.js
 
 ```js
 // main.js
-const workerUrl = new URL("./worker.js", import.meta.url);
+const workerUrl = new URL("assets/worker-DRpqqhXV.js", import.meta.url);
 export { workerUrl };
 
 ```

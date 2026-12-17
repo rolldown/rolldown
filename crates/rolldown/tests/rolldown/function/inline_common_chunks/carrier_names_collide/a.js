@@ -21,3 +21,5 @@ globalThis.events.push(
     vendorCount,
 );
 globalThis.markers.push(marker);
+// A second read keeps DCE from inlining these bindings before deconflicting.
+globalThis.entryNames = [helper, init_shared];

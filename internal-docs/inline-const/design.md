@@ -6,6 +6,12 @@
 
 Inlining assumes that a read runs after the declaration. [Reads before the declaration runs](#reads-before-the-declaration-runs) describes where Rolldown checks this.
 
+## Side effects of the declaring module
+
+A read of an inlined constant still evaluates the module that declares it. Tree-shaking keeps that module when it, or one of its dependencies, has side effects, including when `sideEffects` marks the module itself as free of them. The kept module runs its body, and a wrapped module is initialized by the reader.
+
+`inlineConst.pass` greater than 1 folds a constant that is itself built from other modules' constants, such as `export const composed = x + y` where `x` and `y` are imported. The declaration is not included, so the modules that declare `x` and `y` are not reached through that statement. Inclusion follows those constants and keeps each declaring module under the same rule. It visits each constant once, because several folded constants can name the same constant, and the number of paths through such a graph can grow exponentially. Inclusion records the kept modules for the inlined constant, not for the binding that was read: `ns.composed` resolves to the symbol of the module that declares `composed`, and tree-shaking can remove that module. Each module whose included code reads the constant, by name or as a namespace member, loads the kept modules. So the side effect still runs when the constants come from one module further than the value that was inlined.
+
 ## Reads before the declaration runs
 
 In ESM, reading a `let`, a `const` or an `export default` binding before its declaration runs throws a `ReferenceError`. Inlining such a read only changes programs that already fail, so these bindings are inlined without checking when they are read.
@@ -24,7 +30,12 @@ At link time, exported `var` bindings in a static-import cycle also get `ReadBef
 
 With tree-shaking on, the dead-code removal that runs on each module when it is parsed still folds a condition such as `if (flag)` in the declaring module when nothing in that module reads the `var` early, even with `optimization.inlineConst: false`.
 
+## CommonJS exports
+
+A CommonJS `exports.prop = <literal>` assignment is a property on a mutable object, not an immutable ESM binding. Besides local writes and tracked static ESM member writes (`cjs.prop = …`, `cjs[key] = …`, `ns.default.prop = …`), Rolldown drops a CommonJS module's exports from the constant map whenever its exports object is exposed outside static ESM imports: through a non-`DirectCjsReexport` `require()` whose return value is not discarded (`!ImportRecordMeta::IsRequireUnused`), through `import()`, through an entry point, or under `preserveModules` or dev mode. Exposure follows `DirectCjsReexport` chains (`module.exports = require(…)`), which forward the same object unchanged without exposing it on their own.
+
 ## Related
 
 - `docs/guide/troubleshooting.md` — "Avoid relying on Temporal Dead Zone (TDZ) errors", the user-facing description of inlined `let` and `const` reads
 - [../linking/module-execution-order/implementation.md](../linking/module-execution-order/implementation.md) — execution order and the import-cycle rule for link-time constant lookups
+- [../linking/commonjs-import-calls/implementation.md](../linking/commonjs-import-calls/implementation.md) — `DirectCjsReexport` forwarding and CommonJS exports exposure

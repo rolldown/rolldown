@@ -8,7 +8,7 @@ import {
   type RootResult,
 } from '../../src/inline-common-chunks/harness';
 
-// Generated module graphs and option sets, built with `experimentalInlineCommonChunks` off and
+// Generated module graphs and option sets, built with `inlineChunks` off and
 // on. Every entry runs as the root of a fresh Node process, alone and after each other entry, and
 // both builds must log, export and fail the same way. `INLINE_COMMON_CHUNKS_FUZZ_SEEDS=<n>` runs more seeds;
 // a failing seed is reproducible from its number alone.
@@ -34,7 +34,7 @@ function comparable(result: RootResult, minified: boolean): unknown {
   };
 }
 
-describe('experimentalInlineCommonChunks on generated graphs', () => {
+describe('inlineChunks on generated graphs', () => {
   test.each(seeds)(
     'seed %i',
     async (seed) => {

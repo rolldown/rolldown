@@ -62,13 +62,14 @@ impl GenerateStage<'_> {
       .iter()
       .map(|chunk| chunk.cross_chunk_dynamic_imports.iter().copied().collect())
       .collect();
+    let emitted_files = chunk_graph.emitted_chunk_reference_ids_by_file();
     let placement = compute_placement(
       &static_importees,
       &dynamic_importees,
       |chunk_idx| !chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx),
       |chunk_idx| {
         chunk_graph.chunk_table[chunk_idx].is_user_defined_entry()
-          || chunk_graph.chunk_idx_to_reference_ids.contains_key(&chunk_idx)
+          || emitted_files.contains_key(&chunk_idx)
       },
       |chunk_idx| chunk_graph.chunk_table[chunk_idx].exec_order,
       &records,

@@ -38,8 +38,9 @@ impl ExternalInteropUse {
 /// import binding merger. Importer-local bindings that link to them are not
 /// recorded — query with the canonical (linked) ref.
 ///
-/// Written only by the inclusion pass (`include_symbol`); read by output
-/// formats and chunk-level deconflicting.
+/// Written by the inclusion pass (`include_symbol`) and by cross-chunk linking
+/// (`mark_namespace_star_externals_used`) for live namespace-level external star
+/// re-exports in IIFE/UMD output; read by output formats and chunk-level deconflicting.
 #[derive(Debug, Default)]
 pub struct UsedExternalSymbols {
   inner: FxHashSet<SymbolRef>,

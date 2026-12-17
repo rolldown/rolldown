@@ -1,0 +1,180 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// direct.cjs
+var require_direct = /* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.events.push("direct.cjs");
+	exports.direct = "direct";
+}));
+// direct.js
+var direct_exports = /* @__PURE__ */ __exportAll({ direct: () => import_direct.direct });
+var import_direct;
+var init_direct = __esmMin((() => {
+	import_direct = require_direct();
+}));
+// inner.cjs
+var require_inner = /* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.events.push("inner.cjs");
+	exports.inner = "inner";
+}));
+var import_inner;
+function init_inner_cjs_0() {
+	return (init_inner_cjs_0 = __esmMin((() => {
+		import_inner = require_inner();
+	})))();
+}
+// outer.js
+var outer_exports = /* @__PURE__ */ __exportAll({ inner: () => import_inner.inner });
+var init_outer = __esmMin((() => {
+	init_inner_cjs_0();
+}));
+// main.js
+function init_main() {
+	return (init_main = __esmMin((() => {
+		globalThis.events.push("main");
+		globalThis.loaded = Promise.all([Promise.resolve().then(() => (init_direct(), direct_exports)), Promise.resolve().then(() => (init_outer(), outer_exports))]);
+	})))();
+}
+init_main();
+
+```
+
+# Variant: esm-on-demand: [on_demand_wrapping: true]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// direct.cjs
+var require_direct = /* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.events.push("direct.cjs");
+	exports.direct = "direct";
+}));
+// direct.js
+var direct_exports = /* @__PURE__ */ __exportAll({ direct: () => import_direct.direct });
+var import_direct;
+var init_direct = __esmMin((() => {
+	import_direct = require_direct();
+}));
+// inner.cjs
+var require_inner = /* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.events.push("inner.cjs");
+	exports.inner = "inner";
+}));
+// inner.js
+var import_inner;
+var init_inner = __esmMin((() => {
+	import_inner = require_inner();
+}));
+// outer.js
+var outer_exports = /* @__PURE__ */ __exportAll({ inner: () => import_inner.inner });
+var init_outer = __esmMin((() => {
+	init_inner();
+}));
+// main.js
+globalThis.events.push("main");
+globalThis.loaded = Promise.all([Promise.resolve().then(() => (init_direct(), direct_exports)), Promise.resolve().then(() => (init_outer(), outer_exports))]);
+
+```
+
+# Variant: cjs-wrap-all: [format: Cjs]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// direct.cjs
+var require_direct = /* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.events.push("direct.cjs");
+	exports.direct = "direct";
+}));
+// direct.js
+var direct_exports = /* @__PURE__ */ __exportAll({ direct: () => import_direct.direct });
+var import_direct;
+var init_direct = __esmMin((() => {
+	import_direct = require_direct();
+}));
+// inner.cjs
+var require_inner = /* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.events.push("inner.cjs");
+	exports.inner = "inner";
+}));
+var import_inner;
+function init_inner_cjs_0() {
+	return (init_inner_cjs_0 = __esmMin((() => {
+		import_inner = require_inner();
+	})))();
+}
+// outer.js
+var outer_exports = /* @__PURE__ */ __exportAll({ inner: () => import_inner.inner });
+var init_outer = __esmMin((() => {
+	init_inner_cjs_0();
+}));
+// main.js
+function init_main() {
+	return (init_main = __esmMin((() => {
+		globalThis.events.push("main");
+		globalThis.loaded = Promise.all([Promise.resolve().then(() => (init_direct(), direct_exports)), Promise.resolve().then(() => (init_outer(), outer_exports))]);
+	})))();
+}
+init_main();
+
+```
+
+# Variant: iife-wrap-all: [format: Iife]
+
+## Assets
+
+### main.js
+
+```js
+(function() {
+	// HIDDEN [\0rolldown/runtime.js]
+	// direct.cjs
+	var require_direct = /* @__PURE__ */ __commonJSMin(((exports) => {
+		globalThis.events.push("direct.cjs");
+		exports.direct = "direct";
+	}));
+	// direct.js
+	var direct_exports = /* @__PURE__ */ __exportAll({ direct: () => import_direct.direct });
+	var import_direct;
+	var init_direct = __esmMin((() => {
+		import_direct = require_direct();
+	}));
+	// inner.cjs
+	var require_inner = /* @__PURE__ */ __commonJSMin(((exports) => {
+		globalThis.events.push("inner.cjs");
+		exports.inner = "inner";
+	}));
+	var import_inner;
+	function init_inner_cjs_0() {
+		return (init_inner_cjs_0 = __esmMin((() => {
+			import_inner = require_inner();
+		})))();
+	}
+	// outer.js
+	var outer_exports = /* @__PURE__ */ __exportAll({ inner: () => import_inner.inner });
+	var init_outer = __esmMin((() => {
+		init_inner_cjs_0();
+	}));
+	// main.js
+	function init_main() {
+		return (init_main = __esmMin((() => {
+			globalThis.events.push("main");
+			globalThis.loaded = Promise.all([Promise.resolve().then(() => (init_direct(), direct_exports)), Promise.resolve().then(() => (init_outer(), outer_exports))]);
+		})))();
+	}
+	init_main();
+})();
+
+```

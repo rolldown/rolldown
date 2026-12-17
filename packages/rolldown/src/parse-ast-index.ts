@@ -1,12 +1,9 @@
 import type { Program } from '@oxc-project/types';
-import type {
-  ParseResult as BindingParseResult,
-  ParserOptions as BindingParserOptions,
-} from './binding.cjs';
+import type { ParseResult as BindingParseResult } from './binding.cjs';
 import { locate } from './log/locate-character';
 import { augmentCodeLocation, error, logParseError } from './log/logs';
 import { getCodeFrame } from './utils/code-frame';
-import { parse, parseSync } from './utils/parse';
+import { parse, parseSync, type ParserOptions as UtilsParserOptions } from './utils/parse';
 
 /**
  * @hidden
@@ -16,7 +13,7 @@ export type ParseResult = BindingParseResult;
 /**
  * @hidden
  */
-export type ParserOptions = BindingParserOptions;
+export type ParserOptions = UtilsParserOptions;
 
 function wrap(result: ParseResult, filename: string | undefined, sourceText: string) {
   if (result.errors.length > 0) {

@@ -1,17 +1,20 @@
 use std::{
   borrow::Cow,
   sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
   },
 };
 
 use arcstr::ArcStr;
-use rolldown::{AssetFilenamesOutputOption, Bundler, BundlerOptions, InputItem};
+use rolldown::{
+  AssetFilenamesOutputOption, Bundler, BundlerOptions, DevModeOptions, ExperimentalOptions,
+  InputItem,
+};
 use rolldown_common::{EmittedAsset, Output, OutputAsset};
 use rolldown_plugin::{
-  __inner::SharedPluginable, HookRenderChunkArgs, HookRenderChunkReturn, HookUsage, Plugin,
-  PluginContext,
+  __inner::SharedPluginable, HookRenderChunkArgs, HookRenderChunkReturn, HookTransformArgs,
+  HookTransformReturn, HookUsage, Plugin, PluginContext, SharedTransformPluginContext,
 };
 
 /// Identical content shared by every deduplicated asset; only the name varies.
@@ -233,6 +236,21 @@ async fn bundle_with_asset_filenames(
   plugin: SharedPluginable,
   asset_filenames: &str,
 ) -> Vec<Arc<OutputAsset>> {
+  bundle_with_options(plugin, asset_filenames, false).await
+}
+
+async fn bundle_in_dev_mode(
+  plugin: SharedPluginable,
+  asset_filenames: &str,
+) -> Vec<Arc<OutputAsset>> {
+  bundle_with_options(plugin, asset_filenames, true).await
+}
+
+async fn bundle_with_options(
+  plugin: SharedPluginable,
+  asset_filenames: &str,
+  dev_mode: bool,
+) -> Vec<Arc<OutputAsset>> {
   let mut bundler = Bundler::with_plugins(
     BundlerOptions {
       input: Some(vec![InputItem {
@@ -243,6 +261,10 @@ async fn bundle_with_asset_filenames(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rolldown/function/asset_dedup_filename").into(),
       ),
       asset_filenames: Some(AssetFilenamesOutputOption::String(asset_filenames.into())),
+      experimental: dev_mode.then(|| ExperimentalOptions {
+        dev_mode: Some(DevModeOptions::default()),
+        ..Default::default()
+      }),
       ..Default::default()
     },
     vec![plugin],
@@ -483,4 +505,156 @@ async fn failed_repick_keeps_current_filename_reserved() {
   assets.sort_by(|a, b| a.filename.cmp(&b.filename));
   let filenames: Vec<&str> = assets.iter().map(|asset| asset.filename.as_str()).collect();
   assert_eq!(filenames, ["assets/long-name-asset.svg", "assets/long-name-asset2.svg"]);
+}
+
+/// In the `transform` of `entry.js`, emits each of `emits` in order and reads its file name with
+/// `get_file_name`, like Vite's bundled dev does for `new URL(..., import.meta.url)`.
+/// `read_file_names` keeps every name it read.
+#[derive(Debug)]
+struct ReadNamesInTransformPlugin {
+  emits: Vec<Emit>,
+  read_file_names: Arc<Mutex<Vec<ArcStr>>>,
+}
+
+impl Plugin for ReadNamesInTransformPlugin {
+  fn name(&self) -> Cow<'static, str> {
+    "read-names-in-transform".into()
+  }
+
+  fn register_hook_usage(&self) -> HookUsage {
+    HookUsage::Transform
+  }
+
+  async fn transform(
+    &self,
+    ctx: SharedTransformPluginContext,
+    args: &HookTransformArgs<'_>,
+  ) -> HookTransformReturn {
+    if !args.id.ends_with("entry.js") {
+      return Ok(None);
+    }
+    for emit in &self.emits {
+      let reference_id = ctx.emit_file(emit.to_emitted(), None, None)?;
+      let file_name = ctx.get_file_name(&reference_id)?;
+      self.read_file_names.lock().unwrap().push(file_name);
+    }
+    Ok(None)
+  }
+}
+
+/// Emits and reads `emits` in dev mode. Returns each output file name with the names collected on
+/// it, sorted, and the names the plugin read.
+async fn emit_and_read_in_dev_mode(
+  emits: Vec<Emit>,
+  asset_filenames: &str,
+) -> (Vec<(String, Vec<String>)>, Vec<ArcStr>) {
+  let read_file_names = Arc::new(Mutex::new(Vec::new()));
+  let assets = bundle_in_dev_mode(
+    Plugin::new_shared(ReadNamesInTransformPlugin {
+      emits,
+      read_file_names: Arc::clone(&read_file_names),
+    }),
+    asset_filenames,
+  )
+  .await;
+  let mut files: Vec<_> =
+    assets.iter().map(|asset| (asset.filename.to_string(), asset.names.clone())).collect();
+  files.sort_unstable();
+  let read_file_names = read_file_names.lock().unwrap().clone();
+  (files, read_file_names)
+}
+
+/// In dev mode a shorter same-content emit after a read gets a file of its own, so the name the
+/// plugin read is still served.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_mode_keeps_a_read_name_served() {
+  let (files, read_file_names) = emit_and_read_in_dev_mode(
+    vec![Emit::dedup("long-name.css"), Emit::dedup("a.css")],
+    "assets/[name]-[hash][extname]",
+  )
+  .await;
+
+  for read in &read_file_names {
+    assert!(
+      files.iter().any(|(filename, _)| filename == read.as_str()),
+      "the plugin read {read}, but the output has {files:?}"
+    );
+  }
+  assert_eq!(read_file_names.len(), 2);
+  assert!(read_file_names[0].starts_with("assets/long-name-"));
+  assert!(read_file_names[1].starts_with("assets/a-"));
+}
+
+/// In dev mode each file name depends only on its own name and content, so both emit orders give
+/// the same files and every read name is served.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_mode_files_do_not_depend_on_emit_order() {
+  let template = "assets/[name][extname]";
+  let (forward, forward_read) =
+    emit_and_read_in_dev_mode(vec![Emit::dedup("long-name.css"), Emit::dedup("a.css")], template)
+      .await;
+  let (reversed, reversed_read) =
+    emit_and_read_in_dev_mode(vec![Emit::dedup("a.css"), Emit::dedup("long-name.css")], template)
+      .await;
+
+  let expected = [
+    ("assets/a.css".to_string(), vec!["a.css".to_string()]),
+    ("assets/long-name.css".to_string(), vec!["long-name.css".to_string()]),
+  ];
+  assert_eq!(forward, expected);
+  assert_eq!(reversed, expected);
+  assert_eq!(forward_read, ["assets/long-name.css", "assets/a.css"]);
+  assert_eq!(reversed_read, ["assets/a.css", "assets/long-name.css"]);
+}
+
+/// In dev mode emits with the same content and the same name share one file.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_mode_shares_a_file_for_the_same_content_and_name() {
+  let (files, read_file_names) = emit_and_read_in_dev_mode(
+    vec![Emit::dedup("a.css"), Emit::dedup("long-name.css"), Emit::dedup("a.css")],
+    "assets/[name][extname]",
+  )
+  .await;
+
+  assert_eq!(
+    files,
+    [
+      ("assets/a.css".to_string(), vec!["a.css".to_string(), "a.css".to_string()]),
+      ("assets/long-name.css".to_string(), vec!["long-name.css".to_string()]),
+    ]
+  );
+  assert_eq!(read_file_names, ["assets/a.css", "assets/long-name.css", "assets/a.css"]);
+}
+
+/// In dev mode, same-content emits with different names share one file when the template has no
+/// `[name]`, because they render the same file name.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_mode_shares_a_file_when_the_template_has_no_name() {
+  let (files, read_file_names) = emit_and_read_in_dev_mode(
+    vec![Emit::dedup("long-name.svg"), Emit::dedup("a.svg")],
+    "assets/[hash][extname]",
+  )
+  .await;
+
+  assert_eq!(files.len(), 1, "one file for one content: {files:?}");
+  assert_eq!(read_file_names, [files[0].0.as_str(), files[0].0.as_str()]);
+}
+
+/// In dev mode, same-content names that differ only in letter case render two file names that
+/// collide without case, so the later emit gets a suffix. Every name read is still served.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_mode_gives_a_suffix_to_a_name_that_differs_only_in_case() {
+  let (files, read_file_names) = emit_and_read_in_dev_mode(
+    vec![Emit::dedup("Logo.svg"), Emit::dedup("logo.svg")],
+    "assets/[name]-[hash][extname]",
+  )
+  .await;
+
+  assert_eq!(files.len(), 2, "{files:?}");
+  assert!(read_file_names[0].starts_with("assets/Logo-"), "{read_file_names:?}");
+  assert!(read_file_names[1].starts_with("assets/logo-"), "{read_file_names:?}");
+  assert!(read_file_names[1].ends_with("2.svg"), "{read_file_names:?}");
+  for read in &read_file_names {
+    assert!(files.iter().any(|(filename, _)| filename == read.as_str()), "{files:?}");
+  }
 }

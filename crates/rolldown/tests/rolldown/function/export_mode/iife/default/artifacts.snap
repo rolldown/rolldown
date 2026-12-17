@@ -8,18 +8,16 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 var module = (function() {
 	// HIDDEN [\0rolldown/runtime.js]
-	// mod.js
-	var default_exports = /* @__PURE__ */ __exportAll({
-		add: () => add,
-		subtract: () => subtract
-	});
 	function add(a, b) {
 		return a + b;
 	}
 	function subtract(a, b) {
 		return a - b;
 	}
-	return default_exports;
+	return /* @__PURE__ */ __exportAll({
+		add: () => add,
+		subtract: () => subtract
+	});
 })();
 
 ```

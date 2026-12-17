@@ -1,4 +1,4 @@
-use rolldown::BundlerOptions;
+use rolldown_common::BundlerOptions;
 use rolldown_plugin::Plugin;
 
 use rolldown_plugin_replace::{ReplaceOptions, ReplacePlugin};

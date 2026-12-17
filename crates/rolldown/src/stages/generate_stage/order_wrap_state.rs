@@ -312,7 +312,7 @@ impl OrderWrapState {
   }
 
   /// Register a runtime-helper demand that no module statement carries: the registry calls a
-  /// reading file prints for `experimentalInlineCommonChunks`. The synthetic statement
+  /// reading file prints for `inlineChunks`. The synthetic statement
   /// declares and references nothing; it only makes the helpers reach `required_runtime_helpers`
   /// (the sweep gate and the finalizer's runtime filter), the chunk's depended symbols (the import
   /// from the runtime chunk), and the runtime symbol closure.

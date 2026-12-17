@@ -22,18 +22,12 @@ self_cell!(
 );
 
 impl ProgramCell {
-  /// Safely visit `&mut Program` and other fields in the cell within a closure.
-  ///
-  /// ## Example
-  ///
-  /// ```ignore
-  /// let mut ast = OxcCompiler::parse("", SourceType::default());
-  /// ast.with_mut(|fields| {
-  ///   fields.source; // &Arc<str>
-  ///   fields.allocator; // &Allocator
-  ///   fields.program; // &mut Program
-  /// });
-  /// ```
+  #[inline]
+  pub fn program(&self) -> &Program<'_> {
+    &self.borrow_dependent().program
+  }
+
+  /// Visits the program together with the source and allocator it borrows from.
   pub fn with_mut<'outer, Ret>(
     &'outer mut self,
     func: impl for<'inner> ::core::ops::FnOnce(WithMutFields<'outer, 'inner>) -> Ret,

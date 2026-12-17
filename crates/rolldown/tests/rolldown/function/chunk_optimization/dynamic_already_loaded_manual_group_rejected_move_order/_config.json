@@ -1,0 +1,12 @@
+{
+  "_comment": "`m3.js` imports `m5.js` before `vendor/m6.js`, whose CommonJS dependency `c9.cjs` logs. Without the groups, the fold rejects moving `m3.js`, `vendor/m6.js` and `m7.js` to the bits of `m5.js`, since that closes a cycle through `c9.cjs` and the runtime. The `vendor` group takes `vendor/m6.js` and its dependencies, so the move of `m3.js` alone is acyclic against the plan. But it would put `m5.js` after the import of the `vendor` chunk, so `c9.cjs` would run first. The fold against the plan tries only the moves of the first run, so `m5.js` keeps a chunk of its own and runs first, as in Node.",
+  "config": {
+    "input": [
+      { "name": "e1", "import": "./e1.js" },
+      { "name": "e2", "import": "./e2.js" }
+    ],
+    "codeSplitting": {
+      "groups": [{ "name": "vendor", "test": "[\\\\/]vendor[\\\\/]" }]
+    }
+  }
+}

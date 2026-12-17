@@ -1,5 +1,6 @@
 use itertools::Itertools;
-use rolldown_common::{ExternalModule, ModuleIdx, OutputFormat};
+use oxc_str::CompactStr;
+use rolldown_common::{ExternalModule, ModuleIdx, OutputFormat, SymbolRef};
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::ecmascript::{escape_non_ascii, to_ecma_string_literal};
 
@@ -32,6 +33,29 @@ impl<'a> ExternalImportKind<'a> {
   }
 }
 
+pub fn external_import_kind<'a>(
+  ctx: &GenerateContext<'_>,
+  importee: &'a ExternalModule,
+  mut named_imports: impl Iterator<Item = SymbolRef>,
+) -> Option<ExternalImportKind<'a>> {
+  let used = match ctx.options.format {
+    // Merged external imports share a canonical binding across chunks, so check liveness on the
+    // original import binding. Re-exported imports that skip the merger use their local canonical
+    // binding.
+    OutputFormat::Esm => named_imports.any(|local| {
+      let canonical = ctx.link_output.symbol_db.canonical_ref_for(local);
+      let binding =
+        if ctx.link_output.module_table[canonical.owner].is_external() { local } else { canonical };
+      ctx.used_symbol_refs.contains(&binding)
+    }),
+    _ => ctx.link_output.used_external_symbols.contains(&importee.namespace_ref),
+  };
+  if used {
+    return Some(ExternalImportKind::Used(importee));
+  }
+  importee.side_effects.has_side_effects().then_some(ExternalImportKind::SideEffectOnly(importee))
+}
+
 pub fn render_factory_parameters(
   ctx: &GenerateContext<'_>,
   externals: &[&ExternalModule],
@@ -39,10 +63,16 @@ pub fn render_factory_parameters(
 ) -> String {
   let mut parameters: Vec<String> = if has_exports { vec!["exports".to_string()] } else { vec![] };
   externals.iter().for_each(|external| {
-    let symbol_name = ctx
-      .link_output
-      .symbol_db
-      .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names);
+    let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(external.namespace_ref);
+    let symbol_name = ctx.chunk.raw_external_ns_names.get(&canonical_ref).map_or_else(
+      || {
+        ctx
+          .link_output
+          .symbol_db
+          .canonical_name_for_or_original(external.namespace_ref, &ctx.chunk.canonical_names)
+      },
+      CompactStr::as_str,
+    );
     parameters.push(escape_non_ascii(symbol_name, ctx.options.charset.is_ascii()).into_owned());
   });
   parameters.join(", ")
@@ -69,7 +99,8 @@ pub fn render_chunk_external_imports<'a>(
       let external_module_symbol_name =
         escape_non_ascii(external_module_symbol_name, ctx.options.charset.is_ascii());
 
-      if ctx.link_output.used_external_symbols.contains(&importee.namespace_ref) {
+      let kind = external_import_kind(ctx, importee, std::iter::empty())?;
+      if kind.is_used() {
         // `named_imports` only covers imports written by modules that live in this chunk, so the
         // mode set also folds in what the inclusion pass recorded for observers landing here.
         // Deconflicting derives the mixed-mode binding names from this same call.
@@ -86,6 +117,13 @@ pub fn render_chunk_external_imports<'a>(
             &ctx.chunk.canonical_names,
           );
           let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(importee.namespace_ref);
+          let raw_name = ctx
+            .chunk
+            .raw_external_ns_names
+            .get(&canonical_ref)
+            .map(|name| escape_non_ascii(name, ctx.options.charset.is_ascii()));
+          let raw_source = raw_name.as_deref().unwrap_or(&external_module_symbol_name);
+          let decl_prefix = if raw_name.is_some() { "let " } else { "" };
 
           if let Some(node_mode_name) = ctx.chunk.node_mode_external_ns_names.get(&canonical_ref) {
             // Mixed-mode: emit two __toESM bindings
@@ -94,37 +132,35 @@ pub fn render_chunk_external_imports<'a>(
             import_code.push_str(" = ");
             import_code.push_str(to_esm_fn_name);
             import_code.push('(');
-            import_code.push_str(&external_module_symbol_name);
+            import_code.push_str(raw_source);
             import_code.push_str(", 1);\n");
 
+            import_code.push_str(decl_prefix);
             import_code.push_str(&external_module_symbol_name);
             import_code.push_str(" = ");
             import_code.push_str(to_esm_fn_name);
             import_code.push('(');
-            import_code.push_str(&external_module_symbol_name);
+            import_code.push_str(raw_source);
             import_code.push_str(");\n");
           } else {
             // Single-mode. Both flags can still be set: deconflicting suppresses the node binding
             // when no ESM-format module in the chunk would read it (`chunk_has_node_esm_reader`).
             // Those readers take this plain binding, so non-Node is the mode that matches them.
             let is_node_esm = interop_modes.node_esm && !interop_modes.non_node_esm;
+            import_code.push_str(decl_prefix);
             import_code.push_str(&external_module_symbol_name);
             import_code.push_str(" = ");
             import_code.push_str(to_esm_fn_name);
             import_code.push('(');
-            import_code.push_str(&external_module_symbol_name);
+            import_code.push_str(raw_source);
             if is_node_esm {
               import_code.push_str(", 1");
             }
             import_code.push_str(");\n");
           }
         }
-        Some(ExternalImportKind::Used(importee))
-      } else if importee.side_effects.has_side_effects() {
-        Some(ExternalImportKind::SideEffectOnly(importee))
-      } else {
-        None
       }
+      Some(kind)
     })
     .collect_vec();
 
@@ -162,24 +198,18 @@ pub(super) fn render_module_keep_names(
   }
 }
 
-pub fn render_modules_with_peek_runtime_module_at_first<'a>(
+pub fn render_modules_with_peek_runtime_module_at_first(
   ctx: &GenerateContext<'_>,
-  source_joiner: &mut SourceJoiner<'a>,
-  module_sources: &'a RenderedModuleSources,
+  source_joiner: &mut SourceJoiner<'_>,
+  module_sources: &mut RenderedModuleSources,
   import_code: String,
 ) {
-  let mut module_sources_peekable = module_sources.iter().peekable();
+  let mut module_sources_peekable = module_sources.iter_mut().peekable();
   match module_sources_peekable.peek() {
     Some(RenderedModuleSource { module_idx, .. })
       if *module_idx == ctx.link_output.runtime.id() =>
     {
-      if let RenderedModuleSource { sources: Some(emitted_sources), .. } =
-        module_sources_peekable.next().expect("Must have module")
-      {
-        for source in emitted_sources.iter() {
-          source_joiner.append_source(source);
-        }
-      }
+      module_sources_peekable.next().expect("Must have module").append_all_to(source_joiner);
     }
     _ => {}
   }
@@ -192,15 +222,9 @@ pub fn render_modules_with_peek_runtime_module_at_first<'a>(
   render_hoisted_keep_names(ctx, source_joiner);
 
   // chunk content
-  module_sources_peekable.for_each(
-    |RenderedModuleSource { sources: module_render_output, .. }| {
-      if let Some(emitted_sources) = module_render_output {
-        for source in emitted_sources.as_ref() {
-          source_joiner.append_source(source);
-        }
-      }
-    },
-  );
+  module_sources_peekable.for_each(|module_source| {
+    module_source.append_all_to(source_joiner);
+  });
 }
 
 pub fn render_chunk_directives<'a, T: Iterator<Item = &'a &'a str>>(directives: T) -> String {

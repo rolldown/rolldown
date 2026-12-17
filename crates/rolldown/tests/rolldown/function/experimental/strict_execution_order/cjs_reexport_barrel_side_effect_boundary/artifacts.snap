@@ -1,6 +1,22 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
+assertion_line: 777
 ---
+# warnings
+
+## INEFFECTIVE_CHUNK_OPTIMIZATION
+
+```text
+[INEFFECTIVE_CHUNK_OPTIMIZATION] `avoidRedundantChunkLoads` cannot fold modules into the chunks that already load them: the chunk graph it plans on has 1 import cycle(s) before any fold. A module loaded as an entry keeps every re-export, used or not, so an unused re-export still counts as an import. Break the cycle there: import the value from the module that declares it, or remove the re-export.
+  Cycle 1:
+    node_modules/inner-effectful-barrel/index.js re-exports from node_modules/pure-nested-leaf/index.js
+    node_modules/pure-boundary-barrel/index.js re-exports from node_modules/pure-boundary-barrel/cn.js
+    ancestor.js re-exports from node_modules/inner-effectful-barrel/index.js
+    node_modules/effectful-clone/index.cjs imports \0rolldown/runtime.js
+    main.js imports node_modules/pure-boundary-barrel/index.js
+
+```
+
 # Assets
 
 ## inner-effectful-barrel.js
@@ -106,6 +122,21 @@ export { value };
 ```
 
 # Variant: on-demand: [on_demand_wrapping: true]
+
+## warnings
+
+### INEFFECTIVE_CHUNK_OPTIMIZATION
+
+```text
+[INEFFECTIVE_CHUNK_OPTIMIZATION] `avoidRedundantChunkLoads` cannot fold modules into the chunks that already load them: the chunk graph it plans on has 1 import cycle(s) before any fold. A module loaded as an entry keeps every re-export, used or not, so an unused re-export still counts as an import. Break the cycle there: import the value from the module that declares it, or remove the re-export.
+  Cycle 1:
+    node_modules/inner-effectful-barrel/index.js re-exports from node_modules/pure-nested-leaf/index.js
+    node_modules/pure-boundary-barrel/index.js re-exports from node_modules/pure-boundary-barrel/cn.js
+    ancestor.js re-exports from node_modules/inner-effectful-barrel/index.js
+    node_modules/effectful-clone/index.cjs imports \0rolldown/runtime.js
+    main.js imports node_modules/pure-boundary-barrel/index.js
+
+```
 
 ## Assets
 

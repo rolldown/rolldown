@@ -46,7 +46,7 @@ bin/cli.mjs
 | `cli/arguments/utils.ts`          | `setNestedProperty`, `camelCaseToKebabCase`                                       |
 | `cli/commands/help.ts`            | Custom help text generation (reads `options` export)                              |
 | `cli/commands/bundle.ts`          | `bundleWithConfig`, `bundleWithCliOptions`, watch mode                            |
-| `cli/logger.ts`                   | consola logger, replaced with plain `console.log` when `ROLLDOWN_TEST=1`          |
+| `cli/logger.ts`                   | Console logger, replaced with plain `console.log` when `ROLLDOWN_TEST=1`          |
 | `utils/validator.ts`              | valibot schemas for all CLI options, `getCliSchemaInfo()`, input/output key lists |
 | `utils/flatten-valibot-schema.ts` | Recursively flattens valibot object schemas into `{ key: { type, description } }` |
 
@@ -178,9 +178,15 @@ After cac's `setDotProp`, parsed options already have nested structure. The obje
 
 `parseArgs` treats args after `--` as positionals. cac collects them into `options['--']` as a string array. Post-processing appends them to the earlier positionals before deleting this parser-specific key. Their order is preserved, and values beginning with `-` remain entry paths rather than options.
 
-### The JS API Does Not Load `cli/logger.ts`
+### `cli/logger.ts` Is a Small Console Logger
 
-The JS API reports option warnings as logs, like every other log, so `logLevel`, plugins' `onLog` hooks and the `onLog` / `onwarn` options apply to them. The codes follow Rollup: `UNKNOWN_OPTION` for unknown or removed keys, `INVALID_OPTION` for invalid values and ignored options, `DEPRECATED_FEATURE` for deprecated ones. Only the CLI prints with consola. consola is costly to load (it bundles `string-width`, which creates an `Intl.Segmenter` at load time), so keep `cli/logger.ts` out of the JS API's imports.
+The CLI used consola, which cost 8 to 11 ms per run. Its terminal reporter measures the width of every line with `string-width`, which creates an `Intl.Segmenter` and compiles a large emoji regex. rolldown never used that width.
+
+The logger prints one format everywhere, CI included: `✔` for success, `WARN` and `ERROR` badges, code in backticks in cyan, and error stacks with their causes. Colors follow `styleText` for each stream (TTY, `NO_COLOR`, `FORCE_COLOR`). Without colors, code keeps its backticks. The JS API uses it only for the deprecation warning of `isolatedDeclarationPlugin()`, which runs before a build exists to log to.
+
+### The JS API Reports Option Warnings as Logs
+
+Option warnings are logs, like every other log, so `logLevel`, plugins' `onLog` hooks and the `onLog` / `onwarn` options apply to them. The codes follow Rollup: `UNKNOWN_OPTION` for unknown or removed keys, `INVALID_OPTION` for invalid values and ignored options, `DEPRECATED_FEATURE` for deprecated ones.
 
 `validateOption` returns its warnings instead of logging them: `cli/arguments` imports `utils/validator.ts` statically, and logging them (`logOptionWarnings` in `plugin/plugin-driver.ts`) loads the binding, which must wait until `--environment` has been applied. It also builds them itself rather than with `log/logs.ts`: the docs load `utils/validator.ts` (through `cli/commands/help.ts`) with Vite's `native` config loader, which needs file extensions on every import (#10994). Like Rollup, `rolldown()` and `scan()` report them after the `options` hooks, through the options those hooks return. Unlike Rollup, the raw options are validated, not the returned ones.
 
@@ -279,3 +285,7 @@ The previous implementation used Node.js's built-in `parseArgs` with 16 hand-rol
 The three `reverse: true` options (`treeshake`, `externalLiveBindings`, `preserveEntrySignatures`) had `default` values that were dead code on main — the token loop only used `default` for `string`/`union` types passed without a value, and these are all `boolean`/`reverse` options. With `ignoreOptionDefaultValue()`, cac never applies defaults either.
 
 </details>
+
+### Output sizes
+
+The CLI prints the byte length of each final output after plugin edits. Native output objects expose their UTF-8 or binary byte length so reporting can leave chunk code, assets and source maps in Rust. Reading their JavaScript getters would copy the output solely to count its bytes.

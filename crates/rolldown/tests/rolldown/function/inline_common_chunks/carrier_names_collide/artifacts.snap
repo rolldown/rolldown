@@ -43,6 +43,7 @@ function init_a() {
 		init_shared = "entry-init";
 		globalThis.events.push("A " + (0, share_shared.t)() + " " + share_shared.n + " " + helper + " " + init_shared + " " + count$1() + " 100");
 		globalThis.markers.push(share_shared.i);
+		globalThis.entryNames = [helper, init_shared];
 	})))();
 }
 init_a();

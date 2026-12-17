@@ -11,7 +11,7 @@ Source: `crates/rolldown/src/stages/link_stage/sort_modules.rs`.
 The order is defined by a small set of rules, in precedence order:
 
 1. **Runtime module is always first.** `sorted_modules[0] == runtime.id()` is asserted at the end of the pass. Generated helpers (`__commonJS`, `__toESM`, etc.) must be defined before any module that references them.
-2. **User-defined entries execute in declaration order.** The order in which entries appear in `options.input` is preserved. Non-user entries (dynamic-import and emitted entries) are canonicalized earlier, in `LinkStage::new` (`crates/rolldown/src/stages/link_stage/mod.rs:142`), by sorting on `(item.kind, module.id().as_str())`. That sorted suffix is what this pass consumes — `sort_modules` itself does no entry reordering. (The `Module#debug_id` wording in the `sort_modules` source-code doc comment is stale; the authoritative key is the module id string.)
+2. **User-defined entries execute in declaration order.** The order in which entries appear in `options.input` is preserved. Dynamic-import and emitted entries are sorted earlier, in `LinkStage::new`, on `(item.kind, module.id().as_str())`. This pass walks them in that order, except that `entry_walk_order` walks a dynamic-import or emitted entry just before a dynamic-import entry that statically imports it and can only be loaded through it, under the conditions in its doc comment.
 3. **Dependencies execute before dependents, along acyclic edges.** For any non-back edge `A → B` that `sort_modules` traverses, `B.exec_order < A.exec_order`. Back edges in cycles are the exception: when the algorithm revisits an already-executed ancestor it is skipped (that's where cycle detection fires), so a module on a cycle can receive its `exec_order` before a transitive dependency further along the cycle. Downstream stages must not assume strict topological order across cycles.
 4. **`require(...)` is treated as a static import.** Because ES `import` statements are hoisted, required modules are placed after static imports. Among `require` calls, the first one encountered during AST scan wins — as the doc comment shows, for:
    ```js
@@ -30,6 +30,8 @@ The entry re-export fallback in `esm_init_obligations::collect_entry_reexported_
 Cross-module optimization checks binding initialization before it removes a call to a function that `export { fn }` or `export default fn` exports (`SymbolRefFlags::ExportedSeparately`). A function declaration is initialized before the module evaluates. An initializer for a local variable must precede the statement that reads it. For an imported variable, the exporter must precede the caller and the caller must first finish all static imports.
 
 The caller can start before a static import finishes if it is in a cycle. This applies even when it reads a binding from an exporter outside its own component. For example, `main.js` can import `a.js` and re-export `fn` from `b.js`. If `a.js` imports `fn` from `main.js`, loading `main.js` can evaluate `a.js` before `b.js`. An external module can complete a cycle through an emitted module. The initialization check treats all static paths to an external module as unknown.
+
+With `preserveModules` and ESM output, a CommonJS chunk exports the result of its wrapper call as its default. When a cycle can call back into a Node-style importer, the linker can bind the default import of a CommonJS dependency outside that cycle directly to its chunk's default export. A hoisted function can then read `module.exports` before the importer's body runs. Strict execution order uses its own initialization wrappers (fixture `issues/12220`).
 
 The linker checks binding reads in the entire statement, including arguments, before it relaxes the statement's side-effect flags. It also checks whether the result can run code, for example through coercion or destructuring. It keeps `while` and `do ... while` statements unless it can prove the test is false. The finalizer does not add a pure annotation for these calls, since the minifier does not have the linker's proof.
 
@@ -52,15 +54,15 @@ On its first real visit, a `ModuleIdx` goes through the `ToBeExecuted → WaitFo
 
 ```rust
 let mut execution_stack = self
-  .entries
-  .keys()
+  .entry_walk_order()
+  .into_iter()
   .rev()
-  .map(|&idx| Status::ToBeExecuted(idx))
+  .map(Status::ToBeExecuted)
   .chain(iter::once(Status::ToBeExecuted(self.runtime.id())))
   .collect();
 ```
 
-Entries are pushed **in reverse**, then the runtime is pushed **last** — because a `Vec` stack pops from the end, this makes the runtime pop first and entries pop in original declaration order. That single `.rev() + chain` pair is what pins down rules (1) and (2) above.
+Entries are pushed **in reverse**, then the runtime is pushed **last** — because a `Vec` stack pops from the end, this makes the runtime pop first and entries pop in the order `entry_walk_order` returns. The `.rev() + chain` pair pins down rule (1), and `entry_walk_order` pins down rule (2).
 
 ### Visiting dependencies
 
@@ -92,6 +94,8 @@ Cycles are deduplicated via `FxHashSet<Box<[ModuleIdx]>>` and emitted as `BuildD
 Each module has exactly one real visit — one `WaitForExit` push and one `exec_order` assignment. `ToBeExecuted` pushes, by contrast, are per-edge: the module is pushed once per incoming edge (static import, retained dynamic import when code splitting is disabled, or initial seed from the entry list / runtime), and any push past the first is popped and skipped cheaply via the `executed_ids` membership check. In a diamond `A → C, B → C`, C gets two `ToBeExecuted` pushes and one `WaitForExit` push.
 
 Overall work is O(N) real visits plus O(E) dependency pushes-and-skips, so total O(N + E), with constant-time hash set membership. `FxHashSet::with_capacity(module_count)` avoids rehashing on `executed_ids`.
+
+`entry_walk_order` adds one walk over the static imports of the entries, O(N + E) with a bit set. Only when the walk from a dynamic-import or emitted entry reaches another entry does it build the import graph and its dominator tree (petgraph's `simple_fast`, quadratic in the worst case), and then walk the static importers of the modules involved, O(N + E), once for each module that the walk reaches and that dominates the walked entry.
 
 ## Downstream Consumers
 

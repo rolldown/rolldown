@@ -1,0 +1,11 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "esm", "import": "./esm.js" }
+    ],
+    "preserveModules": true,
+    "preserveEntrySignatures": "strict"
+  },
+  "snapshot": false
+}

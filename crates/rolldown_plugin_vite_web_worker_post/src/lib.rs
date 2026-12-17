@@ -25,7 +25,8 @@ impl Plugin for ViteWebWorkerPostPlugin {
     _ctx: &rolldown_plugin::PluginContext,
     mut args: rolldown_plugin::HookTransformAstArgs<'_>,
   ) -> rolldown_plugin::HookTransformAstReturn {
-    args.ast.program.with_mut(|fields| {
+    // SAFETY: The visitor builds replacement nodes with the program allocator.
+    unsafe { args.ast.program_cell_mut() }.with_mut(|fields| {
       let ast_builder = AstBuilder::new(fields.allocator);
       let mut visitor = WebWorkerPostVisitor::new(ast_builder);
       visitor.visit_program(fields.program);

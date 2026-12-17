@@ -1,0 +1,66 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+import { r as get1 } from "./z1.js";
+import { r as get2 } from "./z2.js";
+// a.js
+const X = () => get1() + get2();
+export { X };
+
+```
+
+## main.js
+
+```js
+// main.js
+const z1 = await import("./z12.js");
+const z2 = await z1.loadZ2();
+const a = await z2.loadA();
+if (!(z1.v1 + z2.v2 + a.X() === "h1h2h1h2")) throw new Error("bad");
+
+```
+
+## z1.js
+
+```js
+// m1.js
+var helper1 = () => "h1";
+const get1 = () => v1;
+// z1.js
+const v1 = helper1();
+const loadZ2 = () => import("./z22.js");
+export { v1 as n, get1 as r, loadZ2 as t };
+
+```
+
+## z12.js
+
+```js
+export { t as loadZ2, n as v1 } from "./z1.js";
+
+```
+
+## z2.js
+
+```js
+// m2.js
+var helper2 = () => "h2";
+const get2 = () => v2;
+// z2.js
+const v2 = helper2();
+const loadA = () => import("./a.js");
+export { v2 as n, get2 as r, loadA as t };
+
+```
+
+## z22.js
+
+```js
+export { t as loadA, n as v2 } from "./z2.js";
+
+```

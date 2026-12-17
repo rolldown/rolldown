@@ -154,7 +154,7 @@ test.each<Mode>(['wrap-all', 'on-demand'])(
     if (mode === 'wrap-all') {
       await check(mode, {
         input: { preserveEntrySignatures: false },
-        output: { codeSplitting: { experimentalInlineCommonChunks: { maxSize: 10 * 1024 } } },
+        output: { codeSplitting: { inlineChunks: { maxSize: 10 * 1024 } } },
         modules: {
           './entry.js':
             "const bar = require('./req.js').bar; globalThis.result = import('./lib.js').then(({ Foo }) => ({ bar: bar.name, Foo }));",

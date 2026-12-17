@@ -1,0 +1,11 @@
+{
+  "_comment": "Entry `e0` (`export * from 'ext1'; export * from './m2.js'`) must still evaluate `ext1` before `ext0` even though shared chunk `m2` now imports `ext0` for entry `e2` (in ESM, CJS, and strictExecutionOrder).",
+  "config": {
+    "input": [
+      { "name": "e0", "import": "./e0.js" },
+      { "name": "e2", "import": "./e2.js" }
+    ],
+    "external": ["ext0", "ext1"]
+  },
+  "configVariants": [{ "format": "cjs" }, { "strictExecutionOrder": true }]
+}

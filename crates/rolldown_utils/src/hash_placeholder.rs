@@ -5,8 +5,6 @@ use memchr::memmem::Finder;
 use rolldown_error::{BuildDiagnostic, InvalidOptionType, SingleBuildResult};
 use rustc_hash::FxHashMap;
 
-use crate::indexmap::FxIndexSet;
-
 const HASH_PLACEHOLDER_LEFT: &str = "!~{";
 const HASH_PLACEHOLDER_RIGHT: &str = "}~";
 const HASH_PLACEHOLDER_OVERHEAD: usize = HASH_PLACEHOLDER_LEFT.len() + HASH_PLACEHOLDER_RIGHT.len();
@@ -190,13 +188,6 @@ pub fn replace_placeholder_with_hash<'a>(
   }
 
   Cow::Owned(result)
-}
-
-pub fn extract_hash_placeholders<'a>(
-  source: &'a str,
-  finder: &'a Finder<'static>,
-) -> FxIndexSet<&'a str> {
-  find_hash_placeholders(source, finder).map(|(_, _, placeholder)| placeholder).collect()
 }
 
 const NORMALIZED_PLACEHOLDER_INNER: [u8; MAX_HASH_SIZE] = [b'0'; MAX_HASH_SIZE];

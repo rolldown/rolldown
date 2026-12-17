@@ -1,20 +1,20 @@
 use derive_more::Debug;
-use rolldown_common::ClientHmrUpdate;
+use rolldown_common::HmrUpdate;
 use rolldown_error::BuildResult;
 use rolldown_utils::pattern_filter::StringOrRegex;
-use std::sync::Arc;
-
-#[cfg(feature = "deserialize_dev_options")]
-use schemars::JsonSchema;
-#[cfg(feature = "deserialize_dev_options")]
-use serde::Deserialize;
+use std::{future::Future, pin::Pin, sync::Arc};
 
 use super::bundle_output::BundleOutput;
 use super::dev_watch_options::DevWatchOptions;
 use super::rebuild_strategy::RebuildStrategy;
 
+/// Ends when the consumer has handled an update, for example sent it to the clients. The callback
+/// must start the delivery before it returns: the engine may drop this future without polling it.
+/// It awaits the future only to delay the rebuild that follows a `Changed` update.
+pub type HmrUpdatesHandled = Pin<Box<dyn Future<Output = ()> + Send>>;
+/// Receives one update for every client, with the changed files.
 pub type OnHmrUpdatesCallback =
-  Arc<dyn Fn(BuildResult<(Vec<ClientHmrUpdate>, Vec<String>)>) + Send + Sync>;
+  Arc<dyn Fn(BuildResult<(HmrUpdate, Vec<String>)>) -> HmrUpdatesHandled + Send + Sync>;
 pub type OnOutputCallback = Arc<dyn Fn(BuildResult<BundleOutput>) + Send + Sync>;
 /// Assets emitted while generating an HMR patch or compiling a lazy entry (e.g.
 /// an image newly imported by the changed/lazy module). A pure HMR patch and a
@@ -26,20 +26,12 @@ pub type OnOutputCallback = Arc<dyn Fn(BuildResult<BundleOutput>) + Send + Sync>
 pub type OnAdditionalAssetsCallback = Arc<dyn Fn(BundleOutput) + Send + Sync>;
 
 #[derive(Debug, Default)]
-#[cfg_attr(feature = "deserialize_dev_options", derive(Deserialize, JsonSchema))]
-#[cfg_attr(
-  feature = "deserialize_dev_options",
-  serde(rename_all = "camelCase", deny_unknown_fields)
-)]
 pub struct DevOptions {
   #[debug(skip)]
-  #[cfg_attr(feature = "deserialize_dev_options", serde(skip))]
   pub on_hmr_updates: Option<OnHmrUpdatesCallback>,
   #[debug(skip)]
-  #[cfg_attr(feature = "deserialize_dev_options", serde(skip))]
   pub on_output: Option<OnOutputCallback>,
   #[debug(skip)]
-  #[cfg_attr(feature = "deserialize_dev_options", serde(skip))]
   pub on_additional_assets: Option<OnAdditionalAssetsCallback>,
   pub rebuild_strategy: Option<RebuildStrategy>,
   pub watch: Option<DevWatchOptions>,

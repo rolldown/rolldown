@@ -1,7 +1,7 @@
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
-import type { ExperimentalInlineCommonChunksOptions, Plugin } from 'rolldown';
+import type { CodeSplittingOptions, InlineChunksOptions, InputOptions, Plugin } from 'rolldown';
 import { rolldown } from 'rolldown';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import {
   assertRegistrationOrder,
   buildBoth,
@@ -72,7 +72,7 @@ async function differential(name: string, options: CaseOptions) {
   return pair;
 }
 
-describe('experimentalInlineCommonChunks', () => {
+describe('inlineChunks', () => {
   test('two entries share one record, loaded in either order and interleaved', async () => {
     const pair = await differential('two-entries', {
       input: { a: './a.js', b: './b.js', 'a-then-b': './a-then-b.js', 'b-then-a': './b-then-a.js' },
@@ -84,6 +84,79 @@ describe('experimentalInlineCommonChunks', () => {
     expect(a.moduleIds).toEqual(['./a.js', './shared.js']);
     expect(Object.keys(a.modules)).toEqual(expect.arrayContaining(['./shared.js', './a.js']));
     expect(a.modules['./shared.js'].code).toContain('S body');
+  });
+
+  test('an eager import and a deferred read share one inlined evaluation', async () => {
+    const warnings: string[] = [];
+    const pair = await buildBoth('import-defer', {
+      input: { eager: './eager.js', deferred: './deferred.js' },
+      inputOptions: {
+        experimental: { importDefer: true },
+        preserveEntrySignatures: 'exports-only',
+        onLog(level, log) {
+          if (level === 'warn') warnings.push(log.message);
+        },
+      },
+      modules: {
+        ...shared,
+        './eager.js': `
+          import { marker } from './shared.js';
+          globalThis.__log('eager', __id(marker));
+        `,
+        './deferred.js': `
+          import defer * as ns from './shared.js';
+          globalThis.__log('deferred');
+          export function read() { globalThis.__log(ns.bump(), ns.count, __id(ns.marker)); }
+        `,
+      },
+      // Call the export independently of loading either entry.
+      files: { 'read.js': "import { read } from './deferred.js'; read(); read();" },
+    });
+    expectInlined(pair, 'shared.js');
+    expect(carriers(pair.on)).toHaveLength(2);
+    const body = 'S body:string';
+    const eager = 'eager:string #1:string';
+    const deferred = 'deferred:string';
+    const reads = [
+      'this:undefined:string 1:number #1:string',
+      'this:undefined:string 2:number #1:string',
+    ];
+    function check(roots: string[], logs: string[]) {
+      const result = runRoots(pair.on, roots);
+      expect(result, roots.join(' → ')).toMatchObject({ error: null, logs });
+      expect(result).toEqual(runRoots(pair.off, roots));
+    }
+    check(['eager.js'], [body, eager]);
+    check(['deferred.js'], [deferred]);
+    check(['deferred.js', 'read.js'], [deferred, body, ...reads]);
+    check(['eager.js', 'deferred.js', 'read.js'], [body, eager, deferred, ...reads]);
+    check(['deferred.js', 'eager.js', 'read.js'], [deferred, body, eager, ...reads]);
+    check(['deferred.js', 'read.js', 'eager.js'], [deferred, body, ...reads, eager]);
+    expect(warnings).toEqual([]);
+  });
+
+  test('import.defer() reads its deferred namespace from a file shared with an eager entry', async () => {
+    const pair = await differential('dynamic-defer', {
+      input: { eager: './eager.js', deferred: './deferred.js' },
+      inputOptions: { experimental: { importDefer: true } },
+      modules: {
+        ...shared,
+        './eager.js': `import { marker } from './shared.js'; globalThis.__log(__id(marker));`,
+        './deferred.js': `
+          globalThis.__chain = import.defer('./shared.js').then(ns => {
+            globalThis.__log('loaded');
+            globalThis.__log(__id(ns.marker));
+          });
+        `,
+      },
+    });
+    expectKeptAsFile(pair, 'shared.js');
+    expect(runRoots(pair.on, ['deferred.js', 'eager.js']).logs).toEqual([
+      'loaded:string',
+      'S body:string',
+      '#1:string',
+      '#1:string',
+    ]);
   });
 
   test('a record reading another record: readers carry the closure, one runtime import each', async () => {
@@ -963,7 +1036,7 @@ describe('experimentalInlineCommonChunks', () => {
         getOutputChunk(generated).map((chunk) => [chunk.fileName, chunk.code]),
       );
     };
-    const zero = await generate({ experimentalInlineCommonChunks: { maxSize: 0 } });
+    const zero = await generate({ inlineChunks: { maxSize: 0 } });
     const absent = await generate(undefined);
     expect(Object.keys(zero).length).toBeGreaterThan(2);
     expect(zero).toEqual(absent);
@@ -1115,7 +1188,7 @@ describe('experimentalInlineCommonChunks', () => {
 
   test('`exclude` accepts a string, a RegExp, a function and an array of them', async () => {
     const base: CaseOptions = { input: { a: './a.js', b: './b.js' }, modules: twoEntries };
-    const matchers: Array<[string, ExperimentalInlineCommonChunksOptions['exclude']]> = [
+    const matchers: Array<[string, InlineChunksOptions['exclude']]> = [
       ['string', 'shared\\.js$'],
       ['regexp', /shared\.js$/],
       ['function', (id: string) => id.endsWith('shared.js')],
@@ -1411,6 +1484,72 @@ describe('kept as a file', () => {
   });
 });
 
+describe('deprecated inline chunks option', () => {
+  const enabled = { maxSize: Infinity };
+  const ignored =
+    '`output.codeSplitting.experimentalInlineCommonChunks` option is ignored because `output.codeSplitting.inlineChunks` is set.';
+  const deprecated =
+    '`output.codeSplitting.experimentalInlineCommonChunks` is deprecated. Use `output.codeSplitting.inlineChunks`.';
+
+  test.each<
+    [string, CodeSplittingOptions, InputOptions['preserveEntrySignatures'], number, string]
+  >([
+    [
+      'a new zero threshold disables inlining',
+      { inlineChunks: { maxSize: 0 }, experimentalInlineCommonChunks: enabled },
+      'exports-only',
+      1,
+      ignored,
+    ],
+    [
+      'a new threshold skips the old callback',
+      {
+        inlineChunks: enabled,
+        experimentalInlineCommonChunks: {
+          ...enabled,
+          exclude() {
+            throw new Error('deprecated exclude ran');
+          },
+        },
+      },
+      false,
+      2,
+      ignored,
+    ],
+    [
+      'a new threshold skips the old regex',
+      { inlineChunks: enabled, experimentalInlineCommonChunks: { ...enabled, exclude: '[' } },
+      false,
+      2,
+      ignored,
+    ],
+    [
+      'an undefined new value falls back to the old threshold',
+      { inlineChunks: undefined, experimentalInlineCommonChunks: enabled },
+      false,
+      2,
+      deprecated,
+    ],
+  ])('%s', async (_name, codeSplitting, preserveEntrySignatures, sharedCopies, warning) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const bundle = await rolldown({
+      input: { a: './a.js', b: './b.js' },
+      plugins: [virtualPlugin(twoEntries)],
+      preserveEntrySignatures,
+    });
+    try {
+      const chunks = getOutputChunk(await bundle.generate({ codeSplitting }));
+      expect(chunks.filter((chunk) => chunk.moduleIds.includes('./shared.js'))).toHaveLength(
+        sharedCopies,
+      );
+      expect(warn.mock.calls).toEqual([[warning]]);
+    } finally {
+      warn.mockRestore();
+      await bundle.close();
+    }
+  });
+});
+
 describe('preconditions', () => {
   const inline = { maxSize: 4096 };
   const modules = twoEntries;
@@ -1425,7 +1564,7 @@ describe('preconditions', () => {
       const generated = await bundle.generate({
         format: 'esm',
         strictExecutionOrder: true,
-        codeSplitting: { experimentalInlineCommonChunks: inline },
+        codeSplitting: { inlineChunks: inline },
         ...output,
       });
       return getOutputChunk(generated);
@@ -1449,27 +1588,30 @@ describe('preconditions', () => {
       {},
       /preserveEntrySignatures/,
     ],
+    [
+      'preserveEntrySignatures allow-extension',
+      { preserveEntrySignatures: 'allow-extension' },
+      {},
+      /preserveEntrySignatures/,
+    ],
     ['preserveModules', {}, { preserveModules: true }, /preserveModules/],
     ['onDemandWrapping', { experimental: { onDemandWrapping: true } }, {}, /onDemandWrapping/],
   ])('%s is a configuration error', async (_label, input, output, message) => {
-    await expect(attempt(input, output)).rejects.toThrow(/experimentalInlineCommonChunks/);
+    await expect(attempt(input, output)).rejects.toThrow(/inlineChunks/);
     await expect(attempt(input, output)).rejects.toThrow(message);
   });
 
   test.each([-1, 1.5, Number.NaN, Number.NEGATIVE_INFINITY, 2 ** 53])(
     'maxSize %p is a configuration error',
     async (maxSize) => {
-      await expect(
-        attempt({}, { codeSplitting: { experimentalInlineCommonChunks: { maxSize } } }),
-      ).rejects.toThrow(/maxSize/);
+      await expect(attempt({}, { codeSplitting: { inlineChunks: { maxSize } } })).rejects.toThrow(
+        /output\.codeSplitting\.inlineChunks\.maxSize/,
+      );
     },
   );
 
   test('Infinity removes the size limit', async () => {
-    const chunks = await attempt(
-      {},
-      { codeSplitting: { experimentalInlineCommonChunks: { maxSize: Infinity } } },
-    );
+    const chunks = await attempt({}, { codeSplitting: { inlineChunks: { maxSize: Infinity } } });
     expect(chunks).toHaveLength(3);
     expect(chunks.filter((chunk) => chunk.moduleIds.includes('./shared.js'))).toHaveLength(2);
   });
@@ -1480,10 +1622,7 @@ describe('preconditions', () => {
   });
 
   test('`maxSize: 0` skips the preconditions', async () => {
-    await attempt(
-      {},
-      { format: 'cjs', codeSplitting: { experimentalInlineCommonChunks: { maxSize: 0 } } },
-    );
+    await attempt({}, { format: 'cjs', codeSplitting: { inlineChunks: { maxSize: 0 } } });
   });
 });
 

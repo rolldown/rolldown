@@ -45,7 +45,8 @@ pub enum TsconfigOption {
   /// Use the tsconfig at the provided path.
   Path(PathBuf),
   /// Use the provided tsconfig directly. A non-empty `path` (a config read from a file, e.g.
-  /// through `TsconfigCache`) is reported in `tsconfig_file_paths`.
+  /// through `TsconfigCache`) is reported in `tsconfig_file_paths`, together with the files it
+  /// inherits from through `extends`.
   Config(Arc<TsConfig>),
   /// Don't use tsconfig options.
   Disabled,
@@ -278,22 +279,18 @@ pub fn enhanced_transform(
     Some(TsconfigOption::Auto) | None => {
       let file_path = PathBuf::from(filename);
       let result = oxc_resolver::Resolver::new(oxc_resolver::ResolveOptions {
-        tsconfig: Some(oxc_resolver::TsconfigDiscovery::Auto),
+        tsconfig: Some(oxc_resolver::TsconfigDiscovery::AutoStrict),
         yarn_pnp,
         ..Default::default()
       })
       .find_tsconfig(file_path);
-      let found = match result {
+      match result {
         Ok(found) => found,
         Err(err) => {
           errors.push(BuildDiagnostic::tsconfig_error(err));
           return EnhancedTransformResult::new_for_error(errors, warnings, tsconfig_file_paths);
         }
-      };
-      if let Some(tsconfig) = &found {
-        tsconfig_file_paths.push(tsconfig.path.clone());
       }
-      found
     }
     Some(TsconfigOption::Path(config_file)) => {
       let file_path = PathBuf::from(filename);
@@ -306,27 +303,26 @@ pub fn enhanced_transform(
         ..Default::default()
       })
       .find_tsconfig(file_path);
-      let found = match result {
+      match result {
         Ok(found) => found,
         Err(err) => {
           errors.push(BuildDiagnostic::tsconfig_error(err));
           return EnhancedTransformResult::new_for_error(errors, warnings, tsconfig_file_paths);
         }
-      };
-      if let Some(tsconfig) = &found {
-        tsconfig_file_paths.push(tsconfig.path.clone());
       }
-      found
     }
-    Some(TsconfigOption::Config(config)) => {
-      // Empty for a raw config object, which was not read from a file.
-      if !config.path.as_os_str().is_empty() {
-        tsconfig_file_paths.push(config.path.clone());
-      }
-      Some(Arc::clone(config))
-    }
+    Some(TsconfigOption::Config(config)) => Some(Arc::clone(config)),
     Some(TsconfigOption::Disabled) => None,
   };
+  if let Some(tsconfig) = &tsconfig {
+    // The tsconfig itself first, then every file it inherits from through `extends`. A raw
+    // config object was not read from a file, so it reports no path.
+    if !tsconfig.path.as_os_str().is_empty() {
+      tsconfig_file_paths.push(tsconfig.path.clone());
+      tsconfig_file_paths.extend_from_slice(tsconfig.extended_paths());
+    }
+    warnings.extend(BuildDiagnostic::tsconfig_warnings(tsconfig));
+  }
   let enable_sourcemap = transform_options.sourcemap;
   let input_map = transform_options.input_map.clone();
   let define_options = transform_options.define.clone();
@@ -474,5 +470,86 @@ pub fn enhanced_transform(
     errors,
     warnings,
     tsconfig_file_paths,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::fs;
+
+  use super::*;
+
+  /// Writes a tsconfig that extends two files which both extend `base.json`.
+  fn write_diamond(root: &Path) {
+    for (name, content) in [
+      ("index.ts", "export const a: number = 1;"),
+      ("tsconfig.json", r#"{ "extends": ["./mid.json", "./other.json"] }"#),
+      ("mid.json", r#"{ "extends": "./base.json" }"#),
+      ("other.json", r#"{ "extends": "./base.json" }"#),
+      ("base.json", r#"{ "compilerOptions": { "useDefineForClassFields": false } }"#),
+    ] {
+      fs::write(root.join(name), content).unwrap();
+    }
+  }
+
+  fn tsconfig_file_paths(root: &Path, tsconfig: Option<TsconfigOption>) -> Vec<PathBuf> {
+    let filename = root.join("index.ts");
+    let options = EnhancedTransformOptions { tsconfig, ..Default::default() };
+    let result =
+      enhanced_transform(filename.to_str().unwrap(), "export const a: number = 1;", options, false);
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    result.tsconfig_file_paths
+  }
+
+  fn diamond_paths(root: &Path) -> [PathBuf; 4] {
+    ["tsconfig.json", "mid.json", "base.json", "other.json"].map(|name| root.join(name))
+  }
+
+  #[test]
+  fn reports_the_tsconfig_and_the_files_it_extends() {
+    let root = tempfile::tempdir().unwrap();
+    write_diamond(root.path());
+
+    assert_eq!(tsconfig_file_paths(root.path(), None), diamond_paths(root.path()));
+  }
+
+  #[test]
+  fn reports_the_files_extended_by_an_explicit_tsconfig() {
+    let root = tempfile::tempdir().unwrap();
+    write_diamond(root.path());
+    let explicit = root.path().join("tsconfig.json");
+
+    assert_eq!(
+      tsconfig_file_paths(root.path(), Some(TsconfigOption::Path(explicit))),
+      diamond_paths(root.path())
+    );
+  }
+
+  #[test]
+  fn reports_the_files_extended_by_a_resolved_tsconfig() {
+    let root = tempfile::tempdir().unwrap();
+    write_diamond(root.path());
+    let tsconfig = oxc_resolver::Resolver::new(oxc_resolver::ResolveOptions {
+      tsconfig: Some(oxc_resolver::TsconfigDiscovery::AutoStrict),
+      ..Default::default()
+    })
+    .find_tsconfig(root.path().join("index.ts"))
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(
+      tsconfig_file_paths(root.path(), Some(TsconfigOption::Config(tsconfig))),
+      diamond_paths(root.path())
+    );
+  }
+
+  #[test]
+  fn reports_no_paths_for_a_raw_tsconfig() {
+    let root = tempfile::tempdir().unwrap();
+
+    assert_eq!(
+      tsconfig_file_paths(root.path(), Some(TsconfigOption::Config(Arc::default()))),
+      Vec::<PathBuf>::new()
+    );
   }
 }

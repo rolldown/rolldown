@@ -43,6 +43,7 @@ pub struct ChecksOptions {
   pub deprecated_import_assertion: Option<bool>,
   pub invalid_import_attribute: Option<bool>,
   pub dropped_import_attribute: Option<bool>,
+  pub ineffective_chunk_optimization: Option<bool>,
 }
 impl From<ChecksOptions> for rolldown_error::EventKindSwitcher {
   fn from(value: ChecksOptions) -> Self {
@@ -154,6 +155,10 @@ impl From<ChecksOptions> for rolldown_error::EventKindSwitcher {
     flag.set(
       rolldown_error::EventKindSwitcher::DroppedImportAttribute,
       value.dropped_import_attribute.unwrap_or(true),
+    );
+    flag.set(
+      rolldown_error::EventKindSwitcher::IneffectiveChunkOptimization,
+      value.ineffective_chunk_optimization.unwrap_or(true),
     );
     flag
   }

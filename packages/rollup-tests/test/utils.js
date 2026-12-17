@@ -93,6 +93,10 @@ function normalizeError(error, locExpected) {
 		// but Rollup's `logFileNotFound` is thrown from the plugin driver and carries no id.
 		delete clone.id;
 	}
+	if (clone.code === 'NON_EXTERNAL_SOURCE_PHASE_IMPORT' || clone.code === 'SOURCE_PHASE_FORMAT_UNSUPPORTED') {
+		// Rolldown attaches the id of the importer to these errors, but Rollup's carry no id.
+		delete clone.id;
+	}
 	for (const key in clone) {
 		if (clone[key] === undefined) {
 			delete clone[key];
@@ -123,6 +127,7 @@ function normalizeExpectedError(error) {
 	if (clone.message) {
 		clone.message = '[message]';
 	}
+	delete clone.originalMessage
 
 	// Normalize position values since SWC and Oxc may report different locations
 	if (clone.pos === undefined) {

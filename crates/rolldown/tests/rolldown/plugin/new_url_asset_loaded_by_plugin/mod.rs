@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use rolldown::{BundleOutput, Bundler, BundlerOptions, InputItem};
 use rolldown_common::{ExperimentalOptions, ModuleType, Output};
+use rolldown_error::{BuildResult, EventKind};
 use rolldown_plugin::{
   __inner::SharedPluginable, HookLoadArgs, HookLoadOutput, HookLoadReturn, HookResolveIdArgs,
   HookResolveIdOutput, HookResolveIdReturn, HookUsage, Plugin, PluginContext,
@@ -36,7 +37,7 @@ impl Plugin for WasmLoader {
   }
 }
 
-/// Resolves `./m.wasm` to an id with no file on disk.
+/// Resolves `./m.wasm` to the given id.
 #[derive(Debug)]
 struct ResolveWasmTo(String);
 
@@ -61,7 +62,7 @@ impl Plugin for ResolveWasmTo {
   }
 }
 
-async fn generate(plugins: Vec<SharedPluginable>) -> BundleOutput {
+async fn generate(plugins: Vec<SharedPluginable>) -> BuildResult<BundleOutput> {
   Bundler::with_plugins(
     BundlerOptions {
       input: Some(vec![InputItem { name: Some("main".into()), import: "./main.js".into() }]),
@@ -77,7 +78,6 @@ async fn generate(plugins: Vec<SharedPluginable>) -> BundleOutput {
   .unwrap()
   .generate()
   .await
-  .unwrap()
 }
 
 fn chunk_code(output: &BundleOutput) -> &str {
@@ -91,8 +91,7 @@ fn chunk_code(output: &BundleOutput) -> &str {
     .unwrap()
 }
 
-async fn assert_asset_emitted(module_type: Option<ModuleType>) {
-  let output = generate(vec![Plugin::new_shared(WasmLoader(module_type))]).await;
+fn assert_asset_emitted(output: &BundleOutput) {
   let asset = output
     .assets
     .iter()
@@ -103,7 +102,7 @@ async fn assert_asset_emitted(module_type: Option<ModuleType>) {
     .expect("the wasm file was not emitted as an asset");
   assert_eq!(asset.source.as_bytes(), std::fs::read(format!("{CWD}/m.wasm")).unwrap());
 
-  let code = chunk_code(&output);
+  let code = chunk_code(output);
   assert!(
     code.contains(&format!("new URL(\"{}\", import.meta.url)", asset.filename)),
     "`new URL()` was not rewritten to the asset:\n{code}"
@@ -113,24 +112,37 @@ async fn assert_asset_emitted(module_type: Option<ModuleType>) {
 // https://github.com/rolldown/rolldown/issues/11325
 #[tokio::test(flavor = "multi_thread")]
 async fn new_url_asset_loaded_by_plugin() {
-  assert_asset_emitted(None).await;
+  assert_asset_emitted(&generate(vec![Plugin::new_shared(WasmLoader(None))]).await.unwrap());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn new_url_asset_loaded_by_plugin_with_module_type() {
-  assert_asset_emitted(Some(ModuleType::Js)).await;
+  assert_asset_emitted(
+    &generate(vec![Plugin::new_shared(WasmLoader(Some(ModuleType::Js)))]).await.unwrap(),
+  );
 }
 
-// A target with no file on disk has nothing to emit, so its URL is left as written.
+// A relative id is read from the working directory of the process, as a module is.
+#[tokio::test(flavor = "multi_thread")]
+async fn new_url_target_with_relative_id() {
+  let id = "tests/rolldown/plugin/new_url_asset_loaded_by_plugin/m.wasm".to_string();
+  assert_asset_emitted(&generate(vec![Plugin::new_shared(ResolveWasmTo(id))]).await.unwrap());
+}
+
+// The target is not loaded, so a plugin cannot provide a target with no file.
 #[tokio::test(flavor = "multi_thread")]
 async fn new_url_target_without_file_loaded_by_plugin() {
-  for id in ["virtual:m.wasm".to_string(), format!("{CWD}/missing.wasm")] {
-    let output = generate(vec![
-      Plugin::new_shared(ResolveWasmTo(id)),
+  for id in ["virtual:m.wasm".to_string(), "\0m.wasm".to_string(), format!("{CWD}/missing.wasm")] {
+    let Err(errors) = generate(vec![
+      Plugin::new_shared(ResolveWasmTo(id.clone())),
       Plugin::new_shared(WasmLoader(Some(ModuleType::Js))),
     ])
-    .await;
-    let code = chunk_code(&output);
-    assert!(code.contains("new URL(\"./m.wasm\", import.meta.url)"), "{code}");
+    .await
+    else {
+      panic!("`new URL()` of `{id}` built without its file");
+    };
+    for error in errors.iter() {
+      assert!(matches!(error.kind(), EventKind::UnloadableDependencyError), "{id}");
+    }
   }
 }

@@ -24,7 +24,7 @@ var init_required = __esmMin(() => {
 });
 // main.js
 function run() {
-	return [(init_lazy(true), value$1), (init_required(), __toCommonJS(required_exports)).value];
+	return [(init_lazy(true), value$1), (init_required(), __requireESM(required_exports)).value];
 }
 export { run };
 
@@ -55,7 +55,7 @@ var init_required = __esmMin(() => {
 });
 // main.js
 function run() {
-	return [(init_lazy(true), value$1), (init_required(), __toCommonJS(required_exports)).value];
+	return [(init_lazy(true), value$1), (init_required(), __requireESM(required_exports)).value];
 }
 export { run };
 

@@ -51,9 +51,7 @@ Object.defineProperty(exports, "default", {
 	}));
 	Object.defineProperty(exports, "default", {
 		enumerable: true,
-		get: function() {
-			return require_main();
-		}
+		get: () => require_main()
 	});
 })(this.module = this.module || {});
 

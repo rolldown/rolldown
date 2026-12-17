@@ -18,6 +18,7 @@ const yarnPnp = typeof process === 'object' && !!process.versions?.pnp;
  *
  * @category Utilities
  * @experimental
+ * @since 1.0.0-rc.4
  */
 export class TsconfigCache extends OriginalTsconfigCache {
   constructor(pathToTsconfig?: string) {

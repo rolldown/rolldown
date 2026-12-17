@@ -239,11 +239,11 @@ impl LinkStage<'_> {
     let symbol_stmts = |symbol_ref: &SymbolRef| {
       (symbol_ref.owner == module_idx)
         .then(|| {
-          let property_writes = stmt_infos.symbol_ref_to_referenced_stmt_idx().get(symbol_ref);
+          let property_writes = stmt_infos.referenced_stmts_by_symbol(symbol_ref);
           stmt_infos
             .declared_stmts_by_symbol(symbol_ref)
             .iter()
-            .chain(property_writes.into_iter().flatten())
+            .chain(property_writes.iter())
             .copied()
         })
         .into_iter()

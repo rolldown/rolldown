@@ -1,0 +1,35 @@
+{
+  "_comment": "Five deferred targets re-export through one removed side-effect-free tracked barrel to four leaves kept alive by a second entry. The linker emits a shared `eager_b` initializer (4 leaf calls instead of 5 * 4 = 20) while keeping `deps_b` separate so re-entrant reads during leaf evaluation still throw TypeError.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      },
+      {
+        "name": "other",
+        "import": "./other.js"
+      }
+    ],
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "_configName": "strict",
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    },
+    {
+      "_configName": "preserve",
+      "preserveModules": true,
+      "_snapshot": false
+    }
+  ]
+}

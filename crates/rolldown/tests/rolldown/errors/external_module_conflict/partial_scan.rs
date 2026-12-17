@@ -61,6 +61,7 @@ impl Plugin for LoadInvalidatedExternal {
           .load(
             &self.lib_id,
             ImportAttributes::default(),
+            false,
             None,
             ModuleDefFormat::Unknown,
             false,

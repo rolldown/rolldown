@@ -1,0 +1,18 @@
+{
+  "_comment": "`barrel.js` is a dynamic entry, so its unused re-export of `slug.js` counts as an import in the fold's cycle graph and closes a cycle with `splash.js`. The fold then rejects every move, and `INEFFECTIVE_CHUNK_OPTIMIZATION` names that re-export.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ],
+    "preserveEntrySignatures": "allow-extension",
+    "experimental": {
+      "chunkOptimization": {
+        "mergeCommonChunks": false,
+        "avoidRedundantChunkLoads": true
+      }
+    }
+  }
+}

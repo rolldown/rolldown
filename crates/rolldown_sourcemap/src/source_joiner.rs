@@ -8,6 +8,7 @@ pub struct SourceJoiner<'source> {
   inner: Vec<Box<dyn Source + Send + 'source>>,
   prepend_source: Vec<Box<dyn Source + Send + 'source>>,
   pub enable_sourcemap: bool,
+  content_len: usize,
   names_len: usize,
   sources_len: usize,
   tokens_len: usize,
@@ -15,38 +16,29 @@ pub struct SourceJoiner<'source> {
 }
 
 impl<'source> SourceJoiner<'source> {
+  pub fn with_capacity(capacity: usize) -> Self {
+    Self { inner: Vec::with_capacity(capacity), ..Self::default() }
+  }
+
   pub fn append_source<T: Source + Send + 'source>(&mut self, source: T) {
-    if let Some(sourcemap) = source.sourcemap() {
-      self.accumulate_sourcemap_data_size(sourcemap);
-    }
+    self.accumulate_source_size(&source);
     self.inner.push(Box::new(source));
   }
 
   pub fn append_source_dyn(&mut self, source: Box<dyn Source + Send + 'source>) {
-    if let Some(sourcemap) = source.sourcemap() {
-      self.accumulate_sourcemap_data_size(sourcemap);
-    }
+    self.accumulate_source_size(source.as_ref());
     self.inner.push(source);
   }
 
   pub fn prepend_source<T: Source + Send + 'source>(&mut self, source: T) {
-    if let Some(sourcemap) = source.sourcemap() {
-      self.accumulate_sourcemap_data_size(sourcemap);
-    }
+    self.accumulate_source_size(&source);
     self.prepend_source.push(Box::new(source));
   }
 
   pub fn join(&mut self) -> (String, Option<SourceMap>) {
     let sources_len = self.prepend_source.len() + self.inner.len();
-
-    let size_hint_of_ret_source = self
-      .prepend_source
-      .iter()
-      .chain(self.inner.iter())
-      .map(|source| source.content().len())
-      .sum::<usize>()
-      + sources_len;
-    let mut ret_source = String::with_capacity(size_hint_of_ret_source);
+    // Content bytes plus one byte per source, covering every newline separator.
+    let mut ret_source = String::with_capacity(self.content_len + sources_len);
 
     let mut sourcemap_builder = self.enable_sourcemap.then(|| {
       ConcatSourceMapBuilder::with_capacity(
@@ -80,14 +72,24 @@ impl<'source> SourceJoiner<'source> {
     } else {
       // Without a sourcemap there is no line offset to maintain. Avoid scanning
       // every source for newlines on this common path.
-      for (index, source) in self.prepend_source.iter().chain(self.inner.iter()).enumerate() {
+      for (index, source) in self.prepend_source.drain(..).chain(self.inner.drain(..)).enumerate() {
         ret_source.push_str(source.content());
         if index < sources_len - 1 {
           ret_source.push('\n');
         }
       }
     }
-    (ret_source, sourcemap_builder.map(|builder| builder.into_owned_sourcemap().into_inner()))
+    let out_map = sourcemap_builder.map(|builder| builder.into_owned_sourcemap().into_inner());
+    // Reset every accumulated field, so a reused joiner behaves as a fresh one.
+    *self = Self::default();
+    (ret_source, out_map)
+  }
+
+  fn accumulate_source_size<T: Source + ?Sized>(&mut self, source: &T) {
+    self.content_len += source.content().len();
+    if let Some(sourcemap) = source.sourcemap() {
+      self.accumulate_sourcemap_data_size(sourcemap);
+    }
   }
 
   fn accumulate_sourcemap_data_size(&mut self, hint: &SourceMap) {
@@ -194,4 +196,50 @@ fn test_concat_mixed_owned_and_borrowed_sourcemaps() {
   assert_eq!(map.get_token(0).and_then(|token| token.get_source_id()), Some(0));
   assert_eq!(map.get_token(1).map(|token| token.get_dst_line()), Some(1));
   assert_eq!(map.get_token(1).and_then(|token| token.get_source_id()), Some(1));
+}
+
+#[test]
+fn test_join_empty_and_mixed_sources() {
+  use std::borrow::Cow;
+
+  use crate::{SourceJoiner, SourceMap, SourceMapSource};
+  use oxc_sourcemap::Token;
+
+  let mut empty = SourceJoiner::default();
+  let (content, map) = empty.join();
+  assert_eq!(content, "");
+  assert!(map.is_none());
+
+  let mut single = SourceJoiner::default();
+  single.append_source("only();".to_string());
+  let (content, map) = single.join();
+  assert_eq!(content, "only();");
+  assert!(map.is_none());
+
+  let mut joiner = SourceJoiner::default();
+  joiner.prepend_source("// banner".to_string());
+  joiner.append_source("plain();".to_string());
+  joiner.append_source_dyn(Box::new(SourceMapSource::new(
+    "mapped();".to_string(),
+    SourceMap::new(
+      None,
+      vec![],
+      None,
+      vec![Some(Cow::Owned("mapped.js".to_string()))],
+      vec![Some(Cow::Owned("mapped source".to_string()))],
+      vec![Token::new(0, 0, 0, 0, Some(0), None)].into_boxed_slice(),
+      None,
+    ),
+  )));
+
+  let (content, map) = joiner.join();
+  assert_eq!(content, "// banner\nplain();\nmapped();");
+  let map = map.expect("the mapped source should produce a sourcemap");
+  assert_eq!(map.get_sources().collect::<Vec<_>>(), [Some("mapped.js")]);
+  assert_eq!(map.get_token(0).map(|token| token.get_dst_line()), Some(2));
+  assert_eq!(map.get_token(0).and_then(|token| token.get_source_id()), Some(0));
+  // `join` drains its sources, so a reused joiner starts empty again.
+  let (content, map) = joiner.join();
+  assert_eq!(content, "");
+  assert!(map.is_none());
 }

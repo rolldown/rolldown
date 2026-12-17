@@ -13,5 +13,6 @@ bitflags! {
         const ReExportDynamicExports = 1 << 1;
 
         const SimulateFacadeChunk = 1 << 2;
+        const InlinedDynamicImport = 1 << 3;
     }
 }

@@ -3226,6 +3226,7 @@ dependencies = [
  "memchr",
  "oxc",
  "oxc_sourcemap",
+ "rustc-hash",
  "sugar_path",
 ]
 

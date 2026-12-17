@@ -133,11 +133,23 @@ Null source slots retain their indices through preparation and placeholder subst
 
 `experimental.chunkImportMap` gives a chunk a **stable name**. It is the preliminary file name with the hash placeholder filled by a hash of the chunk's identity (facade module id or chunk name), not its content. `builtin:chunk-import-map` (`crates/rolldown_plugin_chunk_import_map`) computes the stable names in its `renderChunk` hook, which is pinned last, and writes them over the placeholders of mapped chunks in every chunk's code. After that a reference to a mapped chunk is plain bytes, so it is not a hash dependency and a content change in the mapped chunk does not rename its importers. The emitted import map points each stable name at the final file name.
 
+The identity leaves out the place where a package is installed (`StableModuleId::without_install_path`). pnpm puts the versions of a package and of its peers there, so a stable name with that path would change on every upgrade. Two installed versions of a package then have the same identity. The second one falls back to the full id.
+
 `renderStart` gives each output its own `OnceLock` in the plugin context because the plugin instance can outlive the build. The first `renderChunk` call fills it from the complete chunk list. Later calls and `generateBundle` read the same immutable map.
 
 `chunkImportMap.include` limits the mapped chunks by chunk name. A chunk outside the map keeps its placeholder, so it stays a normal hash dependency.
 
 Hashing needs nothing else, as long as every file name is in the code before hashing. A tool that lists chunk file names in another chunk, like Vite does for the files a dynamic import loads, has to write them in `renderChunk` by their preliminary file names. Their placeholders are then handled like the ones in import statements. A file name written in `generateBundle` is not covered by the hash. `include` makes this visible, because a mapped chunk on the import path cuts the chain of hash dependencies.
+
+### Stable Export Names
+
+An importer also holds the names of the exports it imports. `minifyInternalExports` normally hands out `t`, `n`, `r`, ... in order, so one export more or less renames the others and changes their importers. With `chunkImportMap`, `assign_stable_export_names` (`compute_cross_chunk_links.rs`) hashes the export itself:
+
+- The key is the module id without the install path, plus the public name of the export. The local name behind `export { local as api }` is not part of it. Wrappers (`init_x`, `require_x`) and namespace objects have no public name and use their symbol name.
+- The hash picks one of about 221,000 names of up to three characters. When the name is taken, only that export hashes again, to a longer name. The length does not depend on the number of exports, because a chunk that crosses a limit would rename all of them.
+- The exports are named in the order of their keys. With the execution order, a reordered import could swap the names of two exports that hash to the same one.
+
+Chunks outside `include` get these names too. They gain nothing from them, but `include` matches the final chunk name, which does not exist yet when the exports are named.
 
 ## Why Not Hash the Preliminary Filename Directly
 

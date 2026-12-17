@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main.js
 
 ```js
-import { LV as third, xt as first, zN as second } from "./shared.js";
+import { Vxh as second, W9N as first, tH3 as third } from "./shared.js";
 // main.js
 const main = [
 	first,
@@ -20,7 +20,7 @@ export { main };
 ## main2.js
 
 ```js
-import { zN as second } from "./shared.js";
+import { Vxh as second } from "./shared.js";
 // main2.js
 const main2 = second;
 export { main2 };
@@ -34,6 +34,6 @@ export { main2 };
 const first = "first";
 const second = "second";
 const third = "third";
-export { third as LV, first as xt, second as zN };
+export { second as Vxh, first as W9N, third as tH3 };
 
 ```

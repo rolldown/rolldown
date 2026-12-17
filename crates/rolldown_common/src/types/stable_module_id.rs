@@ -60,6 +60,14 @@ impl StableModuleId {
     &self.inner
   }
 
+  /// The id without the place where its package is installed. Package managers put versions into
+  /// that place, for example `node_modules/.pnpm/vue@3.5.0_typescript@5.9.0/node_modules/vue/`.
+  ///
+  /// This is not unique: two installed versions of a package give the same result.
+  pub fn without_install_path(&self) -> &str {
+    self.inner.rsplit_once("node_modules/").map_or(&self.inner, |(_, path)| path)
+  }
+
   pub fn as_arc_str(&self) -> &ArcStr {
     &self.inner
   }
@@ -119,5 +127,14 @@ mod tests {
 
     // virtual module
     assert_eq!(StableModuleId::with_str("\0foo", &cwd).as_str(), "\\0foo");
+  }
+
+  #[test]
+  fn test_without_install_path() {
+    let path =
+      |id: &'static str| StableModuleId { inner: id.into() }.without_install_path().to_string();
+    assert_eq!(path("src/main.js"), "src/main.js");
+    assert_eq!(path("node_modules/vue/index.js"), "vue/index.js");
+    assert_eq!(path("../node_modules/.pnpm/vue@3.5.0/node_modules/vue/index.js"), "vue/index.js");
   }
 }

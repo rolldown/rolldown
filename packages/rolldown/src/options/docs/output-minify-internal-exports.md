@@ -49,6 +49,6 @@ Even though it appears that setting this option to `true` makes the output large
 
 #### With `experimental.chunkImportMap`
 
-By default, minified names are handed out in order, so adding an export to a chunk can rename the exports after it and change every chunk that imports them. With [`experimental.chunkImportMap`](/reference/InputOptions.experimental) the import map already keeps importers unchanged when only an imported chunk's file name changes, so each minified name is instead derived from a hash of the exporting module and the export's declared name. An importer then only changes when something it uses changes.
+By default, the names are handed out in order. Adding or removing one export of a chunk can rename the others, which changes every chunk that imports them.
 
-These names are a little longer than order-assigned ones (up to 2 characters for up to 54 exports in a chunk, up to 3 characters for up to 3,456, and so on) and compress slightly worse.
+With [`experimental.chunkImportMap`](/reference/InputOptions.experimental), each name comes from a hash of the export instead, so a chunk does not change when another export of a chunk it imports is added or removed. These names are up to 3 characters long in most cases, so the output is slightly larger.

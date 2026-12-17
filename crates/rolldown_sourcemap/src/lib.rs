@@ -452,9 +452,10 @@ fn remap_tokens<const TRACK_NAMES: bool, const MARK_NAMES: bool>(
 }
 
 /// The general remap loop, for a map with an unmapped segment. `first` is the token the fast path
-/// stopped at, and `remapped` holds the tokens it emitted: one mapped token per token, so the
-/// per-line state resumes with the last one's line, a mapping that ends on a mapped token, and no
-/// leading unmapped segment.
+/// stopped at (already known not to trace), and `remapped` holds the tokens it emitted: one mapped
+/// token per token. Handling `first` up front — terminating the mapped range if it is on the same
+/// line as the last emitted token, or deferring it as a leading unmapped segment otherwise — avoids
+/// re-tracing `first` and lets the loop iterate the remaining `tokens` directly.
 ///
 /// Kept out of line so its state machine cannot slow the fast path down.
 #[inline(never)]
@@ -466,15 +467,21 @@ fn remap_tokens_with_unmapped<const TRACK_NAMES: bool, const MARK_NAMES: bool>(
   last_offset: u32,
   name_used: &mut [bool],
 ) {
-  let emitted = !remapped.is_empty();
-  let mut dst_line = remapped.last().map(Token::get_dst_line);
-  let mut has_mapping = emitted;
-  let mut is_mapped = emitted;
-  let mut leading_unmapped = None;
+  let mut dst_line = first.get_dst_line();
+  let first_unmapped = Token::new(dst_line, first.get_dst_col(), 0, 0, None, None);
+  let same_line = remapped.last().is_some_and(|token| token.get_dst_line() == dst_line);
+  let mut has_mapping = same_line;
+  let mut is_mapped = false;
+  let mut leading_unmapped = if same_line {
+    remapped.push(first_unmapped);
+    None
+  } else {
+    Some(first_unmapped)
+  };
 
-  for token in std::iter::once(first).chain(tokens) {
-    if dst_line != Some(token.get_dst_line()) {
-      dst_line = Some(token.get_dst_line());
+  for token in tokens {
+    if dst_line != token.get_dst_line() {
+      dst_line = token.get_dst_line();
       has_mapping = false;
       is_mapped = false;
       leading_unmapped = None;
@@ -1161,6 +1168,13 @@ fn test_remap_tokens_fast_path_handoff() {
       unmapped(2, 0),
     ]),
     [(0, 0, 5, 1, Some(0)), (0, 2, 0, 0, None), (1, 0, 0, 0, None), (1, 6, 5, 5, Some(0))]
+  );
+  // When `first` is the last token, an unmapped token on a new/empty line is dropped while one on
+  // the last mapped line still terminates the mapped range.
+  assert_eq!(remap(vec![unmapped(0, 0)]), []);
+  assert_eq!(
+    remap(vec![mapped(0, 0, 0, 0), unmapped(0, 3)]),
+    [(0, 0, 5, 1, Some(0)), (0, 3, 0, 0, None)]
   );
   // An empty last map emits nothing.
   assert_eq!(remap(vec![]), []);

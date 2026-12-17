@@ -6,7 +6,7 @@ use crate::{
   },
   type_alias::{IndexEcmaAst, IndexStmtInfos},
   types::{
-    linking_metadata::{LinkingMetadata, LinkingMetadataVec},
+    linking_metadata::{DeferredAccess, LinkingMetadata, LinkingMetadataVec},
     member_read_star_reexport_path::{MemberReadStarReexportPath, StarReexportPath},
   },
   utils::external_import_interop::import_record_needs_interop,
@@ -132,6 +132,7 @@ pub(super) fn consumer_local_reexport_plan(
   let mut cjs_routes = FxHashSet::default();
   let mut carriers = Vec::new();
   let independent_modules = independently_initialized_esm_modules(input);
+  let deferred_init_required = deferred_initializer_required_modules(input);
   // `require()` consumes an ESM module as an opaque namespace. The importer-local resolver does
   // not yet lower require call sites into a complete namespace-target sequence, so keep those
   // barrels on the existing monolithic wrapper path. This is intentionally module-wide and
@@ -170,8 +171,14 @@ pub(super) fn consumer_local_reexport_plan(
         continue;
       }
       let meta = &input.linking[module_idx];
+      // Modules whose own `init_*` wrapper is directly referenced by deferred evaluation
+      // (retained deferred member accesses, retained deferred namespace objects, dynamic
+      // `import.defer()` / lazy dynamic defer hosts, or live readiness / evaluation-state
+      // dependencies) must stay on the monolithic wrapper path so their `wrapper_ref` stays
+      // exported and initializes its dependencies.
       if meta.has_dynamic_exports
         || meta.is_tla_or_contains_tla_dependency
+        || deferred_init_required.contains(&module_idx)
         || !meta.shimmed_missing_exports.is_empty()
       {
         continue;
@@ -311,6 +318,72 @@ pub(super) fn consumer_local_reexport_plan(
 
   let records = consumer_local_reexport_records(input, &required_modules, &accepted_modules);
   ConsumerLocalReexportPlan { modules, carriers, records }
+}
+
+/// Modules whose own `init_*` wrapper is required by deferred evaluation.
+///
+/// Computed solely from immutable link-stage information so pre-chunk placement, on-demand
+/// projector probes, and final lowering reach the same routing decision.
+fn deferred_initializer_required_modules(input: &OrderLoweringInput<'_>) -> FxHashSet<ModuleIdx> {
+  if !input.linking.iter().any(|meta| meta.wrapped_by_import_defer) {
+    return FxHashSet::default();
+  }
+  let mut required = FxHashSet::default();
+  for (module_idx, meta) in input.linking.iter_enumerated() {
+    if !meta.is_included {
+      continue;
+    }
+    if meta.dynamic_defer_target
+      || meta.shared_deferred_deps.is_some()
+      || meta.shared_deferred_eager_init.is_some()
+      || meta
+        .deferred_namespace_stmt_info
+        .is_some_and(|stmt_idx| meta.stmt_info_included.has_bit(stmt_idx))
+    {
+      required.insert(module_idx);
+    }
+    if let Some(eager_init) = &meta.shared_deferred_eager_init {
+      required.extend(eager_init.targets.iter().copied());
+    }
+    if let Some(deps) = &meta.import_defer_tracked_deps
+      && (meta.has_included_wrapper() || meta.shared_deferred_deps.is_some())
+      && !deps.is_empty()
+    {
+      required.insert(module_idx);
+      required.extend(deps.iter().copied());
+    }
+    let Some(module) = input.modules[module_idx].as_normal() else {
+      continue;
+    };
+    let has_deferred_accesses = !meta.deferred_access_targets.is_empty();
+    for (stmt_idx, stmt_info) in input.statements[module_idx].iter_enumerated() {
+      if !meta.stmt_info_included.has_bit(stmt_idx) {
+        continue;
+      }
+      if has_deferred_accesses {
+        for reference in &stmt_info.referenced_symbols {
+          if let SymbolOrMemberExprRef::MemberExpr(member) = reference
+            && let Some(DeferredAccess::Esm(target)) =
+              meta.deferred_access_targets.get(&member.node_id)
+          {
+            required.insert(*target);
+          }
+        }
+      }
+      for &rec_idx in &stmt_info.import_records {
+        let rec = &module.import_records[rec_idx];
+        if rec.kind == ImportKind::DynamicImport
+          && !rec.meta.contains(ImportRecordMeta::DeadDynamicImport)
+          && let Some(target) = rec.resolved_module
+          && input.linking[target].wrapped_by_import_defer
+          && matches!(input.linking[target].wrap_kind(), WrapKind::Esm)
+        {
+          required.insert(target);
+        }
+      }
+    }
+  }
+  required
 }
 
 fn consumer_local_reexport_records(

@@ -1382,15 +1382,6 @@ impl GenerateStage<'_> {
           },
         );
 
-        // Track emitted chunks so their export names are preserved (not minified)
-        if chunk_meta.contains(ChunkMeta::EmittedChunk) {
-          chunk_graph
-            .common_chunk_preserve_export_names_modules
-            .entry(*to_chunk_idx)
-            .or_default()
-            .insert(*entry_module_idx);
-        }
-
         // If a chunk is not dynamically imported, we don't need to simulate a facade chunk.
         if !chunk_meta.contains(ChunkMeta::DynamicImported) {
           continue;
@@ -2396,17 +2387,6 @@ impl GenerateStage<'_> {
       {
         chunk_graph
           .common_chunk_exported_facade_chunk_namespace
-          .entry(merge.to_chunk_idx)
-          .or_default()
-          .extend(modules);
-      }
-
-      // Retarget preserved export names
-      if let Some(modules) =
-        chunk_graph.common_chunk_preserve_export_names_modules.remove(&merge.from_chunk_idx)
-      {
-        chunk_graph
-          .common_chunk_preserve_export_names_modules
           .entry(merge.to_chunk_idx)
           .or_default()
           .extend(modules);

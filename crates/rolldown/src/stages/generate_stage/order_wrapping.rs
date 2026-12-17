@@ -1373,9 +1373,8 @@ impl GenerateStage<'_> {
     // back from minification can still contribute one.
     if !self.options.preserve_modules && self.options.minify_internal_exports {
       return chunk_graph
-        .common_chunk_preserve_export_names_modules
-        .get(&host_chunk_idx)
-        .is_some_and(|modules| modules.iter().copied().any(module_can_expose_then));
+        .merged_emitted_entries()
+        .any(|(module, host)| host == host_chunk_idx && module_can_expose_then(module));
     }
 
     host_chunk.modules.iter().copied().any(module_can_expose_then)

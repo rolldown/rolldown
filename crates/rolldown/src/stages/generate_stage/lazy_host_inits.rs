@@ -743,12 +743,12 @@ impl GenerateStage<'_> {
       || (placement == HostPlacement::Together
         && moved.iter().any(|&module_idx| metas[module_idx].is_tla_or_contains_tla_dependency))
       || chunk_graph
-        .common_chunk_preserve_export_names_modules
+        .merged_emitted_entries()
+        .any(|(module_idx, host)| host == chunk_idx && moved_set.contains(&module_idx))
+      || chunk_graph
+        .common_chunk_exported_facade_chunk_namespace
         .get(&chunk_idx)
-        .into_iter()
-        .chain(chunk_graph.common_chunk_exported_facade_chunk_namespace.get(&chunk_idx))
-        .flatten()
-        .any(|module_idx| moved_set.contains(module_idx))
+        .is_some_and(|modules| !modules.is_disjoint(&moved_set))
     {
       return false;
     }
@@ -833,12 +833,12 @@ impl GenerateStage<'_> {
     if moved.is_empty()
       || metas[importer_idx].is_tla_or_contains_tla_dependency
       || chunk_graph
-        .common_chunk_preserve_export_names_modules
+        .merged_emitted_entries()
+        .any(|(module_idx, host)| host == chunk_idx && moved_set.contains(&module_idx))
+      || chunk_graph
+        .common_chunk_exported_facade_chunk_namespace
         .get(&chunk_idx)
-        .into_iter()
-        .chain(chunk_graph.common_chunk_exported_facade_chunk_namespace.get(&chunk_idx))
-        .flatten()
-        .any(|module_idx| moved_set.contains(module_idx))
+        .is_some_and(|modules| !modules.is_disjoint(&moved_set))
     {
       return None;
     }

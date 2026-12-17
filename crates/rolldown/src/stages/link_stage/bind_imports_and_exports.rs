@@ -1477,7 +1477,6 @@ impl LinkStage<'_> {
                     // A default-import alias starts the remaining member chain at the imported value.
                     if default_is_module_exports
                       && !is_default_import
-                      && !is_written
                       && let Some(next_prop) = member_expr_ref.prop_and_span_list.get(cursor + 1)
                     {
                       if let Some(property) = self.metas[cjs_idx]
@@ -1502,8 +1501,10 @@ impl LinkStage<'_> {
                           // because __copyProps copies them onto the __toESM target, so
                           // import_ns.foo = module.exports.foo.
                         } else {
-                          cursor += 1;
-                          target_commonjs_exported_symbol = Some((property.symbol_ref, false));
+                          if !is_written {
+                            cursor += 1;
+                          }
+                          target_commonjs_exported_symbol = Some((property.symbol_ref, is_written));
                           depended_refs.push(property.symbol_ref);
 
                           if member_expr_ref.is_write {
@@ -1515,6 +1516,7 @@ impl LinkStage<'_> {
                       // An unresolved CommonJS default access stays at runtime;
                       // include_statements keeps the CommonJS exports alive.
                       if member_expr_ref.is_write
+                        && is_default_import
                         && let Some(next_prop) = member_expr_ref.prop_and_span_list.get(cursor + 1)
                         && let Some(property) = self.metas[cjs_idx]
                           .resolved_exports

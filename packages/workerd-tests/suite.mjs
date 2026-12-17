@@ -1,8 +1,9 @@
 // End-to-end suite for `@rolldown/workerd` inside real workerd (Miniflare):
 // output equal to native Rolldown, with and without `nodejs_compat`, an
 // instance made at module scope or in a request, a result read after its
-// instance is disposed, overlapping builds, `transform()` / `minify()`, and
-// recovery from a memory cap.
+// instance is disposed, overlapping builds, `transform()` / `minify()`,
+// plugin `this.parse()` and binary assets, a build that outlives its
+// instance, and recovery from a memory cap.
 //
 // Runs against `packages/workerd/dist`; build it first with
 // `pnpm --filter rolldown build-workerd-pkg:release`.
@@ -180,6 +181,29 @@ test('transform() and minify()', async () => {
   }
 });
 
+test('this.parse() in a plugin', async () => {
+  const worker = startWorker({ eager: true });
+  try {
+    const result = await worker.call('parse');
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.result.type, 'Program');
+  } finally {
+    await worker.dispose();
+  }
+});
+
+// Without `nodejs_compat` there is no `Buffer`.
+test('a binary asset without compatibility flags', async () => {
+  const worker = startWorker({ eager: true });
+  try {
+    const result = await worker.call('binary-asset');
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(result.result.bytes, [1, 2, 3]);
+  } finally {
+    await worker.dispose();
+  }
+});
+
 test('dispose() fails a build that never ends, and a new instance works', async () => {
   const worker = startWorker({ eager: true });
   try {
@@ -193,6 +217,19 @@ test('dispose() fails a build that never ends, and a new instance works', async 
     const result = await worker.call('build', buildOptions);
     assert.equal(result.ok, true, result.error);
     assert.deepEqual(result.result.output, await nativeOutput(buildOptions));
+  } finally {
+    await worker.dispose();
+  }
+});
+
+test('a build disposed in its options hook does not run on the next instance', async () => {
+  const worker = startWorker({ eager: true });
+  try {
+    const result = await worker.call('dispose-in-options-hook');
+    assert.equal(result.ok, true, result.error);
+    assert.match(result.result.stale, /disposal has started/);
+    assert.equal(result.result.staleRan, false);
+    assert.equal(result.result.nextBuilt, true);
   } finally {
     await worker.dispose();
   }

@@ -79,7 +79,10 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
    throws "Another workerd Rolldown instance is currently active".
 2. **Operations.** `runOperation` enters the binding proxy synchronously,
    starts the call, and holds the instance until its result settles, so it
-   covers `closeBundle` and a failed build.
+   covers `closeBundle` and a failed build. The JS of an operation that
+   `dispose()` or a trap failed keeps running, and its binding calls go to the
+   instance active by then. The workerd `build()` adds a last `options` hook
+   that stops such a build before it creates a bundler there.
 3. **Dispose.** `dispose()` marks disposal as started. Operations still
    running reject, and the guard is closed so their wasm work stops where it
    is, as after a trap. Then it runs the loader's `dispose()`, closes the guard
@@ -132,10 +135,12 @@ hosted Tokio loop never woke the build again, and in workerd the request hung.
 - **Memory cap.** `maximumMemoryPages` gives the instance's exported memory an
   own `grow()` that throws past the cap. Emscripten treats a throwing `grow()`
   as a full heap, so `malloc` fails and Rust aborts, as at the module's own
-  maximum.
+  maximum. A cap below the memory the module starts with fails `createInstance()`.
 - **Instance.** The listener sets `broken` to an error naming the memory in use
-  and the cap, with the trap as `cause`, and rejects every running operation
-  with it. Every later call rejects with the same error.
+  and the cap, with the trap as `cause`, rejects every running operation
+  with it and releases it, as `dispose()` does: workerd never runs the
+  `finally` of an operation whose request has ended, so waiting for it would
+  keep the binding entered. Every later call rejects with the same error.
 
 ## Memory across builds
 

@@ -37,6 +37,32 @@ async function run(op, options) {
       return await transform('/input.tsx', files['/src/app.tsx'], { instance, ...options });
     case 'minify':
       return await minify('/input.js', files['/src/util.js'], { instance, ...options });
+    case 'parse': {
+      let type;
+      const plugin = {
+        name: 'parse',
+        transform(code) {
+          type = this.parse(code).type;
+        },
+      };
+      await build({ instance, input: '/src/util.js', cwd: '/', plugins: [...plugins, plugin] });
+      return { type };
+    }
+    case 'binary-asset': {
+      const plugin = {
+        name: 'binary-asset',
+        buildStart() {
+          this.emitFile({ type: 'asset', fileName: 'a.bin', source: new Uint8Array([1, 2, 3]) });
+        },
+      };
+      const { output } = await build({
+        instance,
+        input: '/src/util.js',
+        cwd: '/',
+        plugins: [...plugins, plugin],
+      });
+      return { bytes: Array.from(output.find((item) => item.fileName === 'a.bin').source) };
+    }
     case 'dispose':
       await instance.dispose();
       return { disposed: instance.disposed };
@@ -58,6 +84,58 @@ async function run(op, options) {
       await reached;
       await instance.dispose();
       return { stuck: await stuck, disposed: instance.disposed };
+    }
+    case 'dispose-in-options-hook': {
+      // A build waits in its `options` hook while its instance is disposed, and
+      // resumes while a build on the next instance is running.
+      let resume;
+      const resumed = new Promise((resolve) => (resume = resolve));
+      let waiting;
+      const reached = new Promise((resolve) => (waiting = resolve));
+      let staleBuildStarted;
+      const staleStarted = new Promise((resolve) => (staleBuildStarted = resolve));
+      let staleRan = false;
+      const stale = build({
+        instance,
+        input: '/src/util.js',
+        cwd: '/',
+        plugins: [
+          ...plugins,
+          { name: 'waits', options: () => (waiting(), resumed.then(() => {})) },
+          {
+            name: 'probe',
+            buildStart() {
+              staleRan = true;
+              staleBuildStarted();
+            },
+          },
+        ],
+      }).then(
+        () => 'built',
+        (error) => error.message,
+      );
+      await reached;
+      await instance.dispose();
+      instance = await createInstance(wasmModule);
+      const next = await build({
+        instance,
+        input: '/src/util.js',
+        cwd: '/',
+        plugins: [
+          ...plugins,
+          {
+            name: 'holds',
+            async buildStart() {
+              resume();
+              await Promise.race([
+                staleStarted,
+                new Promise((resolve) => setTimeout(resolve, 200)),
+              ]);
+            },
+          },
+        ],
+      });
+      return { stale: await stale, staleRan, nextBuilt: next.output.length > 0 };
     }
     default:
       throw new Error(`unknown op ${op}`);

@@ -46,8 +46,22 @@ export async function build(options: WorkerdBuildOptions): Promise<RolldownOutpu
     tsconfig = false,
     ...inputOptions
   }: Partial<WorkerdBuildOptions> = options ?? {};
-  return runOperation(instance, async () =>
-    toPlainOutput(await rolldownBuild({ ...inputOptions, tsconfig, output, write: false })),
+  return runOperation(instance, async (throwIfEnded) =>
+    toPlainOutput(
+      await rolldownBuild({
+        ...inputOptions,
+        plugins: [
+          inputOptions.plugins,
+          // An `options` hook can wait past a `dispose()` or trap that ends this
+          // build. Stop it then, before it creates its bundler on whichever
+          // instance is active by that time.
+          { name: 'rolldown:workerd-operation', options: { order: 'post', handler: throwIfEnded } },
+        ],
+        tsconfig,
+        output,
+        write: false,
+      }),
+    ),
   );
 }
 

@@ -100,11 +100,15 @@ function endOperation(state: InstanceState, fail: (error: Error) => void): void 
  * broken instance, make it the active binding of this module copy, and hold it
  * until the result settles. If the instance traps meanwhile, the result
  * rejects with the trap's error. `run` starts synchronously, so a `dispose()`
- * made right after this call is refused instead of starting first.
+ * made right after this call already sees the operation and fails it.
+ *
+ * `run` gets `throwIfEnded`, which throws once `dispose()` or a trap has failed
+ * the operation. Its code keeps running after that, and its binding calls then
+ * reach whichever instance is active.
  */
 export function runOperation<T>(
   instance: WorkerdRolldownInstance | undefined,
-  run: () => T | Promise<T>,
+  run: (throwIfEnded: () => void) => T | Promise<T>,
 ): Promise<T> {
   const state = stateOf(instance);
   // Throws while another instance is the active binding.
@@ -116,8 +120,11 @@ export function runOperation<T>(
     fail = reject;
     state.operations.add(fail);
     const settleError = (error: unknown) => reject(state.broken ?? releaseFrames(error));
+    const throwIfEnded = () => {
+      if (!state.operations.has(fail)) throw state.broken ?? new Error(DISPOSING);
+    };
     try {
-      Promise.resolve(run()).then(resolve, settleError);
+      Promise.resolve(run(throwIfEnded)).then(resolve, settleError);
     } catch (error) {
       settleError(error);
     }
@@ -233,7 +240,12 @@ export async function createInstance(
   guard.onTrap = (trap) => {
     const error = trapError(trap, maximumBytes);
     state.broken = error;
-    for (const fail of state.operations) fail(error);
+    // Release the binding here too: the `finally` in `runOperation` never runs
+    // for an operation whose request workerd already ended.
+    for (const fail of state.operations) {
+      fail(error);
+      endOperation(state, fail);
+    }
   };
   return instance;
 }

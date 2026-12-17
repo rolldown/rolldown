@@ -123,6 +123,12 @@ function guardTable(guard: Guard, table: WebAssembly.Table): void {
  * module's own maximum.
  */
 function capMemory(memory: WebAssembly.Memory, maximumBytes: number): void {
+  const pages = memory.buffer.byteLength / PAGE_BYTES;
+  if (pages * PAGE_BYTES > maximumBytes) {
+    throw new RangeError(
+      `\`maximumMemoryPages\` is below the ${pages} pages the Wasm memory starts with`,
+    );
+  }
   const grow = memory.grow.bind(memory);
   Object.defineProperty(memory, 'grow', {
     configurable: true,

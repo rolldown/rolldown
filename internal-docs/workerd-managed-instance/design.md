@@ -49,8 +49,9 @@ an instance with `createInstance(wasmModule)` and passes it to `build()`,
 - **A forwarding proxy for the binding.** The JS pipeline imports `binding.cjs`
   as one module-level object, so the bundle routes each export through a
   `Proxy` to the instance of the running call, and one instance can run at a
-  time. Giving the pipeline its binding as a value would remove both, but
-  touches every module that imports the binding.
+  time. It also means a failed build's JS, which keeps running, calls whichever
+  instance is active later. Giving the pipeline its binding as a value would
+  remove all three, but touches every module that imports the binding.
 - **The memory cap wraps `memory.grow`.** Emscripten grows the memory through
   that method, so a throw there fails an allocation like a full heap. A memory
   that the module imports, created with the cap as its `maximum`, would let

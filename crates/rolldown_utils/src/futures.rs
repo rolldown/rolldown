@@ -69,10 +69,6 @@ where
   R: Send + 'static,
 {
   match tokio::runtime::Handle::try_current() {
-    // Emscripten has no threads for Tokio's blocking pool; run it as a task on the loop.
-    #[cfg(target_os = "emscripten")]
-    Ok(handle) => Ok(handle.spawn(async move { f() })),
-    #[cfg(not(target_os = "emscripten"))]
     Ok(handle) => Ok(handle.spawn_blocking(f)),
     Err(_) => Err((SpawnError, f)),
   }

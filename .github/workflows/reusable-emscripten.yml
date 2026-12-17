@@ -33,13 +33,13 @@ jobs:
           yarn workspaces focus @napi-rs/cli
           yarn workspace @napi-rs/cli build
 
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+      - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
           version: '1.11.0'
           cache: true
 
       - name: Setup Rust
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           tools: just
           cache-key: emscripten-build
@@ -59,13 +59,15 @@ jobs:
         run: just build-rolldown
 
       # `pnpm run` checks the installed dependencies first (`verifyDepsBeforeRun`) and would put the
-      # released CLI back, so the scripts run with node.
+      # released CLI back, so that check is off here.
       - name: Build `@rolldown/workerd`
         working-directory: packages/rolldown
+        env:
+          pnpm_config_verify_deps_before_run: 'false'
         run: |
           ln -sfn "$RUNNER_TEMP/napi-rs/cli" node_modules/@napi-rs/cli
-          node --import @oxc-node/core/register ./build-binding.ts --profile release-wasi --target wasm32-unknown-emscripten
-          TARGET=workerd node --enable-source-maps --import @oxc-node/core/register -C dev ./build.ts
+          pnpm build-binding:emscripten:release
+          TARGET=workerd pnpm build-node
 
       - name: Test `@rolldown/workerd` in workerd
         working-directory: packages/workerd-tests

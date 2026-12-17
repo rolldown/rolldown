@@ -22,7 +22,8 @@ pub struct MemberExprRefResolution {
   /// If a symbol is reexport multiple times, we need to store the import record namespace, which
   /// link to the wrapper symbol, unlike es module, we could directly link to exported symbol.
   /// the first element is resolved commonjs export symbol
-  /// the second element is whether the exported symbol binds on `exports.default`
+  /// the second element is whether the access keeps `.default`: the exported symbol binds on
+  /// `exports.default`, or the access writes the export
   /// This is used to optimize interop between ESM and CommonJS.
   /// e.g.
   /// ```js

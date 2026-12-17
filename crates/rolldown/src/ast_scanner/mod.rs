@@ -994,9 +994,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     });
   }
 
-  /// Collects the top-level functions that are side-effect free (empty body or
-  /// `@__NO_SIDE_EFFECTS__`) but not declared with `export`, so that a later `export { fn }` or
-  /// `export default fn` can mark them the same way `export function fn` is marked.
+  /// Collects unexported top-level empty or annotated functions for subsequent export analysis.
+  /// Also records local const closure factories for guarded calls within the declaring module.
   fn collect_side_effect_free_functions(&mut self, program: &Program<'ast>) {
     for stmt in &program.body {
       match stmt {
@@ -1011,7 +1010,25 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         ast::Statement::VariableDeclaration(var_decl) => {
           for decl in &var_decl.declarations {
             let BindingPattern::BindingIdentifier(binding) = &decl.id else { continue };
-            let kind = match decl.init.as_ref().map(indirect_value) {
+            let initializer = decl.init.as_ref().map(indirect_value);
+            if var_decl.kind.is_const()
+              && let Some(Expression::ArrowFunctionExpression(func)) = initializer
+              && !func.pure
+              && arrow_returns_closure(func)
+              && !self
+                .result
+                .symbol_ref_db
+                .get_resolved_references(binding.symbol_id())
+                .any(Reference::is_write)
+            {
+              self.result.ecma_view_meta.insert(EcmaViewMeta::LocalClosureFactory);
+              self.result.symbol_ref_db.flags.entry(binding.symbol_id()).or_default().insert(
+                SymbolRefFlags::SideEffectsFreeFunction
+                  | SymbolRefFlags::ReturnsClosure
+                  | SymbolRefFlags::IsNotReassigned,
+              );
+            }
+            let kind = match initializer {
               Some(Expression::FunctionExpression(func)) => {
                 side_effect_free_function_kind(func.is_side_effect_free(), func.pure)
               }
@@ -1601,6 +1618,25 @@ fn indirect_value<'a, 'ast>(expr: &'a Expression<'ast>) -> &'a Expression<'ast> 
     }
     _ => expr,
   }
+}
+
+fn arrow_returns_closure(func: &ast::ArrowFunctionExpression) -> bool {
+  if func.r#async || !func.params.is_side_effect_free() {
+    return false;
+  }
+  let returned = func.body.as_expression().or_else(|| {
+    let [ast::Statement::ReturnStatement(ret)] =
+      func.body.as_function_body()?.statements.as_slice()
+    else {
+      return None;
+    };
+    ret.argument.as_ref()
+  });
+  // Evaluating a function expression doesn't execute its body or default parameters.
+  matches!(
+    returned.map(Expression::get_inner_expression),
+    Some(Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_))
+  )
 }
 
 fn returns_parameter(func: &ast::Function) -> bool {

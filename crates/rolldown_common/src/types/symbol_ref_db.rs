@@ -75,6 +75,9 @@ bitflags::bitflags! {
     /// On a named import, the linker allows member calls after the export and exposure
     /// checks or through the React package exception.
     const CjsFunctionNeverReadsThis = 1 << 11;
+    /// A local const function that only binds arguments and allocates a closure.
+    /// The returned closure can capture those arguments for later use.
+    const ReturnsClosure = 1 << 12;
   }
 }
 

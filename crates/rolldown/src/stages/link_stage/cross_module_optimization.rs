@@ -16,8 +16,8 @@ use oxc::{
 use oxc_ecmascript::ToBoolean;
 use rolldown_common::{
   AstScopes, ConstExportMeta, EcmaViewMeta, ExportsKind, FlatOptions, GetLocalDb, IndexModules,
-  MemberExprRefResolutionMap, ModuleIdx, SharedNormalizedBundlerOptions, Specifier, StmtEvalFlags,
-  StmtInfoIdx, SymbolRef, SymbolRefDb, SymbolRefFlags,
+  MemberExprRefResolutionMap, ModuleIdx, NormalModule, SharedNormalizedBundlerOptions, Specifier,
+  StmtEvalFlags, StmtInfoIdx, SymbolRef, SymbolRefDb, SymbolRefFlags, WrapKind,
 };
 use rolldown_ecmascript_utils::ExpressionExt;
 use rolldown_utils::{index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
@@ -58,25 +58,45 @@ impl CrossModuleOptimizationCtx {
 struct CrossModuleOptimizationConfig {
   pass: u32,
   inline_const_optimization: bool,
+  visit_all_modules: bool,
 }
 
 type ModuleIdxAndStmtIdxToDynamicImportExprNodeIdMap =
   FxHashMap<ModuleIdx, FxHashMap<StmtInfoIdx, FxHashSet<NodeId>>>;
 
+fn needs_local_closure_reanalysis(
+  module: &NormalModule,
+  wrap_kind: WrapKind,
+  options: &SharedNormalizedBundlerOptions,
+) -> bool {
+  // Strict-order wrapping is planned during generation, after this pass.
+  // See internal-docs/linking/reference-needed-symbols/implementation.md.
+  options.treeshake.is_some()
+    && module.meta.contains(EcmaViewMeta::LocalClosureFactory)
+    && (wrap_kind == WrapKind::Esm
+      || (options.is_strict_execution_order_enabled()
+        && module.exports_kind != ExportsKind::CommonJs))
+}
+
 impl LinkStage<'_> {
   fn prepare_cross_module_optimization(&self) -> CrossModuleOptimizationConfig {
-    let has_side_effect_free_functions = self.module_table.iter().any(|m| {
+    let has_exported_pure_functions = self.module_table.iter().any(|m| {
       m.as_normal()
         .is_some_and(|n| n.meta.contains(EcmaViewMeta::TopExportedSideEffectsFreeFunction))
     });
 
-    #[expect(clippy::bool_to_int_with_if)]
-    let other_optimization_pass = if has_side_effect_free_functions { 1 } else { 0 };
     let cross_module_inline_const_pass =
       self.options.optimization.inline_const_pass().saturating_sub(1);
+    let visit_all_modules = has_exported_pure_functions || cross_module_inline_const_pass >= 1;
+    let needs_stmt_reanalysis = has_exported_pure_functions
+      || (!visit_all_modules
+        && self.module_table.iter().filter_map(|m| m.as_normal()).any(|module| {
+          needs_local_closure_reanalysis(module, self.metas[module.idx].wrap_kind(), self.options)
+        }));
     CrossModuleOptimizationConfig {
-      pass: cross_module_inline_const_pass.max(other_optimization_pass),
+      pass: cross_module_inline_const_pass.max(u32::from(needs_stmt_reanalysis)),
       inline_const_optimization: cross_module_inline_const_pass >= 1,
+      visit_all_modules,
     }
   }
 
@@ -248,6 +268,13 @@ impl LinkStage<'_> {
         if module.exec_order == u32::MAX {
           return None;
         }
+        let optimize_local_closure_factories =
+          needs_local_closure_reanalysis(module, self.metas[module_idx].wrap_kind(), self.options);
+        if !cross_module_inline_const_ctx.config.visit_all_modules
+          && !optimize_local_closure_factories
+        {
+          return None;
+        }
         let ast = ast.as_mut().expect("ast should be set in a normal module");
         let constant_map = FxHashMap::default();
         ast.program_cell().with_dependent(|owner, dep| {
@@ -305,11 +332,12 @@ impl LinkStage<'_> {
             side_effect_free_call_expr_node_ids: FxHashSet::default(),
             pure_callee_node_ids: FxHashSet::default(),
             parameter_return_calls: Vec::new(),
-            has_separately_exported_call: false,
+            has_guarded_call: false,
             immutable_ctx: CrossModuleOptimizationImmutableCtx {
               eval_ctx: &eval_ctx,
               export_default_symbol: module.default_export_ref,
               module_idx,
+              optimize_local_closure_factories,
               config: &cross_module_inline_const_ctx.config,
               modules: &self.module_table.modules,
               import_cycles: &self.import_cycles,
@@ -382,6 +410,7 @@ struct CrossModuleOptimizationImmutableCtx<'a, 'ast: 'a> {
   eval_ctx: &'a ConstEvalCtx<'a, 'ast>,
   export_default_symbol: SymbolRef,
   module_idx: ModuleIdx,
+  optimize_local_closure_factories: bool,
   config: &'a CrossModuleOptimizationConfig,
   modules: &'a IndexModules,
   import_cycles: &'a ImportCycles,
@@ -408,7 +437,7 @@ struct CrossModuleOptimizationRunnerContext<'a, 'ast: 'a> {
   pure_callee_node_ids: FxHashSet<NodeId>,
   /// The call and callee node IDs of parameter-returning calls in the current top-level statement.
   parameter_return_calls: Vec<(NodeId, NodeId)>,
-  has_separately_exported_call: bool,
+  has_guarded_call: bool,
   immutable_ctx: CrossModuleOptimizationImmutableCtx<'a, 'ast>,
   /// Shared with the constant lookup of `eval_ctx`.
   toplevel_stmt_idx: &'a Cell<StmtInfoIdx>,
@@ -531,7 +560,7 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
     for (idx, stmt) in program.body.iter().enumerate() {
       let pre_node_id_len = self.side_effect_free_call_expr_node_ids.len();
       self.visit_statement(stmt);
-      let has_separately_exported_call = std::mem::take(&mut self.has_separately_exported_call);
+      let has_guarded_call = std::mem::take(&mut self.has_guarded_call);
       let parameter_return_calls = std::mem::take(&mut self.parameter_return_calls);
       let mut has_parameter_return = !parameter_return_calls.is_empty();
       if has_parameter_return && !StatementRemovalGuard::can_remove(self, stmt, true) {
@@ -571,7 +600,7 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
         .tree_shaking_flags();
         // Cross-module optimization only refreshes tree-shaking flags. Module-level
         // execution-order sensitivity is recorded during AST scanning.
-        let drops_effects = (has_separately_exported_call || has_parameter_return)
+        let drops_effects = (has_guarded_call || has_parameter_return)
           && !flags.contains(StmtEvalFlags::UnknownSideEffect)
           && self.stmt_infos[self.immutable_ctx.module_idx][stmt_info_idx]
             .eval_flags
@@ -617,11 +646,14 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
       && symbol_ref.is_not_reassigned(self.symbols)
     {
       let flags = symbol_ref.flags(self.symbols).copied().unwrap_or_default();
-      let exported_separately = flags.contains(SymbolRefFlags::ExportedSeparately);
       let returns_parameter = flags.contains(SymbolRefFlags::ReturnsParameter);
-      if (!exported_separately
+      let returns_closure = flags.contains(SymbolRefFlags::ReturnsClosure);
+      let requires_guard = flags.contains(SymbolRefFlags::ExportedSeparately) || returns_closure;
+      if (!requires_guard
         || (self.binding_is_initialized(symbol_ref) && call_result_runs_no_code(&self.visit_path)))
-        && (!returns_parameter
+        && (!returns_closure
+          || (self.optimize_local_closure_factories && symbol_ref.owner == self.module_idx))
+        && (!(returns_parameter || returns_closure)
           || (it.callee.as_identifier().is_some()
             && !it.arguments.iter().any(Argument::is_spread)
             && !self.arguments_read_global(it)
@@ -629,14 +661,17 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
             && !has_function_or_class_ancestor(&self.visit_path)))
       {
         self.side_effect_free_call_expr_node_ids.insert(it.node_id());
-        self.has_separately_exported_call |= exported_separately;
+        self.has_guarded_call |= requires_guard;
         if returns_parameter {
           self.pure_callee_node_ids.insert(it.callee.node_id());
           self.parameter_return_calls.push((it.node_id(), it.callee.node_id()));
         }
         // A truly empty function cannot invoke its callback arguments.
-        if !flags.intersects(SymbolRefFlags::PureAnnotationOnly | SymbolRefFlags::ReturnsParameter)
-          && !self.stmt_idx_to_dynamic_import_expr_node_ids.is_empty()
+        if !flags.intersects(
+          SymbolRefFlags::PureAnnotationOnly
+            | SymbolRefFlags::ReturnsParameter
+            | SymbolRefFlags::ReturnsClosure,
+        ) && !self.stmt_idx_to_dynamic_import_expr_node_ids.is_empty()
         {
           self.latest_side_effect_free_call_expr_node_id = Some(it.node_id());
         }

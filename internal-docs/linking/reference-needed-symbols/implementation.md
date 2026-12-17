@@ -17,6 +17,8 @@ Before this pass, cross-module optimization can re-analyze a statement that call
 
 A synchronous `export function` whose parameters have no effectful defaults and whose only statement returns one of its plain parameters is pure once the linker has resolved its stable binding. The call is not pure when an argument reads a global variable, because that read can run a getter on `globalThis` or throw a `ReferenceError`. The linker can discard a statement using this proof when it only stores or discards plain values, including object data properties, object methods with static keys, array elements and calls covered by the same proof. Creating an object method leaves its parameters and body unevaluated. A statement with a computed key, a spread, or an operator or other call that consumes the result is analyzed without the proof, because these can run conversion code. The return value can carry a callback, so this proof cannot make a dynamic import in that callback unreachable.
 
+Wrapped ESM needs this proof for local closure factories such as `const wrap = fn => () => fn()`. The finalizer can move the initializer into a wrapper, so the minifier no longer sees an immutable local function. The linker only re-analyzes direct calls after initialization, in the declaring module, with effect-free parameter bindings and a result that is merely stored, discarded, or tested. It preserves effectful argument reads and dynamic imports captured by a used result. Without another reason to walk all modules, it only revisits modules with a candidate that are already wrapped or eligible for strict-order wrapping during generation.
+
 ## Pipeline placement
 
 ```

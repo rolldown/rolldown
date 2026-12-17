@@ -58,7 +58,9 @@ impl SymbolRef {
     let Some(normal_module) = modules[self.owner].as_normal() else {
       return false;
     };
-    if !normal_module.meta.contains(EcmaViewMeta::TopExportedSideEffectsFreeFunction) {
+    if !normal_module.meta.intersects(
+      EcmaViewMeta::TopExportedSideEffectsFreeFunction | EcmaViewMeta::LocalClosureFactory,
+    ) {
       return false;
     }
     self.flags(db).is_some_and(|flag| flag.contains(SymbolRefFlags::SideEffectsFreeFunction))

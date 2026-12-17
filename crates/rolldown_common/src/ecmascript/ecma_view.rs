@@ -52,8 +52,7 @@ bitflags! {
         const SafelyTreeshakeCommonjs = 1 << 3;
         /// If a module has side effects or has top-level global variable access
         const ExecutionOrderSensitive = 1 << 4;
-        /// If the module has top-level empty function, if any module has top level empty function, we need
-        /// to apply cross module optimization.
+        /// Has an exported top-level function whose calls the linker can treat as side-effect-free.
         const TopExportedSideEffectsFreeFunction = 1 << 5;
         /// Module evaluation reads at least one imported binding.
         const TopLevelImportRead = 1 << 6;
@@ -61,6 +60,8 @@ bitflags! {
         const IndependentInitialization = 1 << 7;
         /// A plugin set `moduleSideEffects: false` for this module, including via `getModuleInfo`.
         const PluginSetModuleSideEffectsFalse = 1 << 8;
+        /// An immutable local function's body only creates and returns a closure.
+        const LocalClosureFactory = 1 << 9;
     }
 }
 

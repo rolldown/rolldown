@@ -46,19 +46,19 @@ It does not touch tree-shaking flags or the chunk graph. The only symbol it crea
 
 For each `(importer, importee, rec.kind)`:
 
-| `rec.kind`                 | `importee.exports_kind` | Effect                                                                                |
-| -------------------------- | ----------------------- | ------------------------------------------------------------------------------------- |
-| `Import`                   | `None` (non-lazy)       | Promote to `Esm`, unless a `Require` or no-split `DynamicImport` also loads it.       |
-| `Import`                   | `Esm` / `CommonJs`      | No-op. (CJS-imported-by-ESM is wrapping work handled in `wrap_modules`.)              |
-| `Require`                  | `Esm`                   | Mark importee `WrapKind::Esm` (to satisfy `require()` of an ESM module).              |
-| `Require`                  | `CommonJs`              | Mark importee `WrapKind::Cjs`.                                                        |
-| `Require`                  | `None`                  | Mark `WrapKind::Cjs` and promote `exports_kind` to `CommonJs`.                        |
-| `DynamicImport` (split)    | any                     | No-op. Code-splitting handles dynamic imports natively.                               |
-| `DynamicImport` (no split) | `Esm`                   | Mark `WrapKind::Esm`. `import()` lowers to `require + Promise.resolve(__toESM(...))`. |
-| `DynamicImport` (no split) | `CommonJs`              | Mark `WrapKind::Cjs`.                                                                 |
-| `DynamicImport` (no split) | `None`                  | Mark `WrapKind::Cjs` and promote to `CommonJs`.                                       |
-| `AtImport` / `UrlImport`   | —                       | `unreachable!` — see §"Why CSS import kinds are `unreachable!`".                      |
-| `NewUrl` / `HotAccept`     | —                       | No-op (asset reference / HMR metadata, not a module-shape signal).                    |
+| `rec.kind`                 | `importee.exports_kind` | Effect                                                                                                                                                                                                                           |
+| -------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Import`                   | `None` (non-lazy)       | Promote to `Esm`, unless a `Require` or no-split `DynamicImport` also loads it.                                                                                                                                                  |
+| `Import`                   | `Esm` / `CommonJs`      | No-op. (CJS-imported-by-ESM is wrapping work handled in `wrap_modules`.)                                                                                                                                                         |
+| `Require`                  | `Esm`                   | Mark importee `WrapKind::Esm` (to satisfy `require()` of an ESM module).                                                                                                                                                         |
+| `Require`                  | `CommonJs`              | Mark importee `WrapKind::Cjs`.                                                                                                                                                                                                   |
+| `Require`                  | `None`                  | Mark `WrapKind::Cjs` and promote `exports_kind` to `CommonJs`.                                                                                                                                                                   |
+| `DynamicImport` (split)    | any                     | No-op. Code-splitting handles dynamic imports natively.                                                                                                                                                                          |
+| `DynamicImport` (no split) | `Esm`                   | Mark `WrapKind::Esm`. `import()` lowers to `require + Promise.resolve(__toESM(...))`.                                                                                                                                            |
+| `DynamicImport` (no split) | `CommonJs`              | Mark `WrapKind::Cjs`.                                                                                                                                                                                                            |
+| `DynamicImport` (no split) | `None`                  | Mark `WrapKind::Cjs` and promote to `CommonJs`, except default-only JSON modules (`with { type: 'json' }`), which get `WrapKind::Esm` so `__toESM` does not expose top-level keys and the JSON payload stays lazily initialized. |
+| `AtImport` / `UrlImport`   | —                       | `unreachable!` — see §"Why CSS import kinds are `unreachable!`".                                                                                                                                                                 |
+| `NewUrl` / `HotAccept`     | —                       | No-op (asset reference / HMR metadata, not a module-shape signal).                                                                                                                                                               |
 
 The `Require` and no-split `DynamicImport` rows run in a pre-pass, before the walk over importers handles the `Import` rows. So a module with `ExportsKind::None` that is loaded both by `Import` and by `Require` (or no-split `DynamicImport`) becomes `CommonJs`, as in esbuild, and the `Import` arm then sees `CommonJs` and does nothing. Without the pre-pass, the result would depend on which importer the walk visits first. The walk follows module-table order, which follows load completion and differs between builds.
 

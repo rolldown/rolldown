@@ -19,15 +19,17 @@ function init_log() {
 var x_exports = /* @__PURE__ */ __exportAll({
 	nil: () => null,
 	obj: () => obj,
+	toString: () => toString,
 	value: () => 1,
 	zero: () => 0
 });
-var x_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_x), x_exports), x_exports), obj;
+var x_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_x), x_exports), x_exports), obj, toString;
 function init_x() {
 	return (init_x = __esmState((() => {
 		init_log(init_x);
 		log.push("x");
 		obj = { count: 1 };
+		toString = () => "x";
 	}), () => [init_log]))(arguments[0]);
 }
 // y.js
@@ -49,25 +51,52 @@ var require_cjs = /* @__PURE__ */ __commonJSMin(((exports) => {
 init_log();
 var import_cjs, cjs_deferred = /* @__PURE__ */ __deferNs(() => import_cjs || (import_cjs = /* @__PURE__ */ __toESM(require_cjs())));
 // before_error.js
-let beforeError = "none";
-try {
-	x_deferred.value = 0;
-} catch (e) {
-	beforeError = e.constructor === globalThis.TypeError ? "TypeError" : `other:${e.constructor.name}`;
-}
-// later_error.js
-const TypeError$1 = class TypeError extends Error {};
-// main.js
-const err = (fn) => {
+const key = "value";
+const beforeError = [() => x_deferred.value = 0, () => [x_deferred[key]] = [0]].map((fn) => {
 	try {
 		fn();
 		return "none";
 	} catch (e) {
 		return e.constructor === globalThis.TypeError ? "TypeError" : `other:${e.constructor.name}`;
 	}
-};
+});
+// later_error.js
+const TypeError$1 = class TypeError extends Error {};
+const Proxy$1 = class Proxy {};
+// main.js
+const dyn = [];
 const dynamicKey = "value";
+const k = (s) => s;
 const alias = x_deferred;
+const err = (fn) => {
+	try {
+		fn();
+		return "none";
+	} catch (e) {
+		return e.constructor === globalThis.TypeError ? "TypeError" : `other:${e.message || e.name}`;
+	}
+};
+const coerceKey = (trace, failAt, tag) => {
+	let n = 0;
+	return { [Symbol.toPrimitive]() {
+		trace.push(tag ? `c${++n}:${tag()}` : `c${++n}`);
+		if (n === failAt) throw new Error(`fail-${n}`);
+		return "missing";
+	} };
+};
+const setNs = (p, rhs) => err(() => x_deferred[p] = rhs());
+const destructNs = (p) => err(() => [x_deferred[p]] = [4]);
+const objDestructNs = (p, src, onDef) => err(() => ({value: x_deferred[p] = (onDef?.(), 0)} = src));
+const forOfNs = (getP, xs) => err(() => {
+	for (x_deferred[getP()] of xs) dyn.push("for-of");
+});
+const andNs = (p, t) => x_deferred[p] &&= (dyn.push(t), 2);
+const orNs = (p, rhs) => x_deferred[p] ||= rhs();
+const nullishNs = (p, t) => x_deferred[p] ??= (dyn.push(t), 2);
+const andY = (p, t) => y_deferred[p] &&= (dyn.push(t), 2);
+const delY = (p) => delete y_deferred[p];
+const delYOpt = (p) => delete y_deferred?.[p];
+const delCns = (p) => delete cjs_deferred[p];
 const results = {
 	beforeError,
 	set: err(() => x_deferred.value = (log.push("rhs"), 2)),
@@ -92,16 +121,92 @@ const results = {
 	reflectSet: Reflect.set(x_deferred, "value", 6),
 	reflectDeleteThen: Reflect.deleteProperty(y_deferred, "then"),
 	deleteThen: delete y_deferred.then,
+	dynamicPlain: [
+		setNs(dynamicKey, () => (dyn.push("rhs"), 7)),
+		setNs(Symbol.toStringTag, () => "x"),
+		err(() => [x_deferred[dyn.push("arr-key"), dynamicKey]] = [4]),
+		...[
+			"_",
+			"__proto__",
+			Symbol.toStringTag
+		].map(destructNs),
+		objDestructNs({ toString: () => (dyn.push("to-key"), "value") }, { value: 4 }),
+		forOfNs(() => (dyn.push("empty-key"), dynamicKey), []),
+		forOfNs(() => (dyn.push("key"), dynamicKey), [5]),
+		err(() => {
+			for (x_deferred[dynamicKey] in { k: 1 }) dyn.push("for-in");
+		}),
+		err(() => x_deferred[dynamicKey] = 10),
+		err(() => [x_deferred[dynamicKey]] = [10]),
+		err(() => cjs_deferred[k("foo")] = 10),
+		err(() => cjs_deferred[k("foo")] = 10),
+		delY("then"),
+		err(() => delY(Symbol.toStringTag)),
+		delY(Symbol.iterator)
+	],
+	dynamicDestructureOrder: (() => {
+		const obj = [], iter = [];
+		obj.push(objDestructNs(coerceKey(obj, 1), { get value() {
+			obj.push("get");
+		} }, () => obj.push("def")));
+		iter.push(err(() => {
+			[x_deferred[coerceKey(iter, 1)] = (iter.push("def"), 0)] = { [Symbol.iterator]: () => (iter.push("iter"), {
+				next: () => (iter.push("next"), {
+					value: void 0,
+					done: false
+				}),
+				return: () => (iter.push("close"), {})
+			}) };
+		}));
+		return {
+			obj,
+			iter
+		};
+	})(),
 	afterSet: [...log],
 	update: err(() => x_deferred.value += 1),
 	afterUpdate: [...log],
 	increment: err(() => x_deferred.value++),
+	dynamicUpdates: [
+		err(() => x_deferred[dynamicKey] += 1),
+		err(() => x_deferred[dynamicKey]++),
+		err(() => [x_deferred[__esmDefer(init_x), 1]] = [1])
+	],
 	andShort: x_deferred.zero &&= (log.push("and-short"), 2),
 	andAssign: err(() => x_deferred.value &&= (log.push("and-run"), 2)),
 	orShort: x_deferred.value ||= (log.push("or-short"), 2),
 	orAssign: err(() => x_deferred.zero ||= (log.push("or-run"), 2)),
 	nullishShort: x_deferred.zero ??= (log.push("nullish-short"), 2),
 	nullishAssign: err(() => x_deferred.nil ??= (log.push("nullish-run"), 2)),
+	dynamicLogical: [
+		andNs("zero", "and-short"),
+		err(() => andNs("value", "and")),
+		orNs("value", () => (dyn.push("or-short"), 2)),
+		err(() => orNs("zero", () => (dyn.push("or"), 2))),
+		nullishNs("zero", "nullish-short"),
+		err(() => nullishNs("nil", "nullish")),
+		y_deferred[Symbol.toStringTag] ||= (dyn.push("sym-short"), 2),
+		err(() => andY(Symbol.toStringTag, "sym")),
+		err(() => x_deferred[k("zero")] ||= (dyn.push("eager"), 2)),
+		x_deferred.value ||= (dyn.push("lit-short"), 2),
+		err(() => x_deferred.zero ||= (dyn.push("bracket"), 2)),
+		err(() => x_deferred["a-b"] ||= (dyn.push("non-ident"), 2))
+	],
+	dynamicLogicalOrder: (() => {
+		const esm = [], proto = [];
+		esm.push(err(() => orNs(coerceKey(esm, 2), () => (esm.push("rhs"), 1))));
+		Object.prototype.get = () => (proto.push("get"), 1);
+		try {
+			proto.push(err(() => proto.push(String(andY("then", "proto-rhs")))));
+		} finally {
+			delete Object.prototype.get;
+		}
+		return {
+			esm,
+			proto
+		};
+	})(),
+	yBeforeDelete: log.includes("y"),
 	deleteMissing: delete y_deferred.missing,
 	afterDeleteMissing: [...log],
 	negatedDeleteMissing: !delete y_deferred.missing,
@@ -111,27 +216,57 @@ const results = {
 	deleteExport: err(() => delete y_deferred.value),
 	deleteOptional: err(() => delete y_deferred?.value),
 	eagerDelete: err(() => delete x_deferred.value),
+	dynamicDeletes: [
+		delY("missing"),
+		delYOpt("missing"),
+		err(() => delY("value")),
+		err(() => delYOpt("value")),
+		err(() => delete x_deferred[dynamicKey]),
+		err(() => delete x_deferred?.[dynamicKey])
+	],
+	dynamicCjs: (() => {
+		const trace = [];
+		const hasCjs = () => log.includes("cjs");
+		trace.push(err(() => cjs_deferred[coerceKey(trace, 2, hasCjs)] ||= (trace.push(`rhs:${hasCjs()}`), 1)));
+		return [
+			trace,
+			err(() => cjs_deferred[k("foo")] += 1),
+			delCns("missing"),
+			err(() => delCns("foo")),
+			err(() => delete cjs_deferred[k("foo")])
+		];
+	})(),
 	reexportCjsUpdate: err(() => cjs_deferred.foo += 1),
 	reexportCjsDeleteMissing: delete cjs_deferred.missing,
 	reexportCjsDelete: err(() => delete cjs_deferred.foo),
 	eagerCjsDelete: err(() => delete cjs_deferred.foo),
-	deleteExportedProp: (x_deferred.obj.count = 2, x_deferred.obj.count += 1, x_deferred.obj.count += 1, x_deferred.obj.extra = 1, delete x_deferred.obj.extra),
+	deleteExportedProp: (x_deferred.obj.count = 2, x_deferred.obj.count += 1, x_deferred.obj.count += 1, x_deferred[k("obj")].count += 1, x_deferred.obj[k("count")] += 1, x_deferred.obj[k("count")] += 1, x_deferred.obj.extra = 1, delete x_deferred.obj.extra && (x_deferred[k("obj")].extra = 1, delete x_deferred[k("obj")].extra) && (x_deferred.obj[k("extra")] = 1, delete x_deferred.obj[k("extra")]) && (x_deferred.obj[k("extra")] = 1, delete x_deferred.obj[k("extra")])),
 	objCount: (__esmDefer(init_x), obj).count,
-	dynamicSet: err(() => x_deferred[dynamicKey] = 7),
-	aliasedSet: err(() => alias.value = 8),
+	namespaceAsKey: (() => {
+		const o = {};
+		o[x_deferred] = 1;
+		o[x_deferred] = 2;
+		return o.x === 2 && delete o[x_deferred] && !("x" in o);
+	})(),
+	aliasedSet: [err(() => alias.value = 8), err(() => alias[dynamicKey] = 8)],
 	value: (__esmDefer(init_x), 1),
 	yValue: (__esmDefer(init_y), 10),
 	cnsFoo: cjs_deferred.foo,
 	finalLog: [...log],
-	shadowedParam: ((TypeError) => {
+	dynLog: dyn,
+	shadowedParam: ((TypeError, Proxy) => Proxy !== globalThis.Proxy && [
+		() => x_deferred.value = 9,
+		() => [x_deferred[dynamicKey]] = [9],
+		() => x_deferred[k("zero")] ||= 9
+	].every((fn) => {
 		try {
-			x_deferred.value = 9;
+			fn();
+			return false;
 		} catch (e) {
 			return e.constructor === globalThis.TypeError && !(e instanceof TypeError) && !(e instanceof TypeError$1);
 		}
-		return false;
-	})(class LocalTypeError extends Error {}),
-	customTypeError: TypeError$1 !== globalThis.TypeError
+	}))(class LocalTypeError extends Error {}, class LocalProxy {}),
+	customGlobals: TypeError$1 !== globalThis.TypeError && Proxy$1 !== globalThis.Proxy
 };
 export { results };
 
@@ -158,15 +293,17 @@ function init_log() {
 var x_exports = /* @__PURE__ */ __exportAll({
 	nil: () => null,
 	obj: () => obj,
+	toString: () => toString,
 	value: () => 1,
 	zero: () => 0
 });
-var x_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_x), x_exports), x_exports), obj;
+var x_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_x), x_exports), x_exports), obj, toString;
 function init_x() {
 	return (init_x = __esmState((() => {
 		init_log(init_x);
 		log.push("x");
 		obj = { count: 1 };
+		toString = () => "x";
 	}), () => [init_log]))(arguments[0]);
 }
 // y.js
@@ -188,27 +325,102 @@ var require_cjs = /* @__PURE__ */ __commonJSMin(((exports) => {
 init_log();
 var import_cjs, cjs_deferred = /* @__PURE__ */ __deferNs(() => import_cjs || (import_cjs = /* @__PURE__ */ __toESM(require_cjs())));
 // before_error.js
-let beforeError = "none";
-try {
-	x_deferred.value = 0, (() => {
+const key = "value";
+const beforeError = [() => (x_deferred.value = 0, (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})()), () => [new Proxy({}, {
+	__proto__: null,
+	set: () => {
 		throw new TypeError("Cannot modify a module namespace object");
-	})();
-} catch (e) {
-	beforeError = e.constructor === globalThis.TypeError ? "TypeError" : `other:${e.constructor.name}`;
-}
-// later_error.js
-const TypeError$1 = class TypeError extends Error {};
-// main.js
-const err = (fn) => {
+	}
+})[key]] = [0]].map((fn) => {
 	try {
 		fn();
 		return "none";
 	} catch (e) {
 		return e.constructor === globalThis.TypeError ? "TypeError" : `other:${e.constructor.name}`;
 	}
-};
+});
+// later_error.js
+const TypeError$1 = class TypeError extends Error {};
+const Proxy$1 = class Proxy {};
+// main.js
+const dyn = [];
 const dynamicKey = "value";
+const k = (s) => s;
 const alias = x_deferred;
+const err = (fn) => {
+	try {
+		fn();
+		return "none";
+	} catch (e) {
+		return e.constructor === globalThis.TypeError ? "TypeError" : `other:${e.message || e.name}`;
+	}
+};
+const coerceKey = (trace, failAt, tag) => {
+	let n = 0;
+	return { [Symbol.toPrimitive]() {
+		trace.push(tag ? `c${++n}:${tag()}` : `c${++n}`);
+		if (n === failAt) throw new Error(`fail-${n}`);
+		return "missing";
+	} };
+};
+const setNs = (p, rhs) => err(() => (x_deferred[p] = rhs(), (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})()));
+const destructNs = (p) => err(() => [new Proxy({}, {
+	__proto__: null,
+	set: () => {
+		throw new TypeError("Cannot modify a module namespace object");
+	}
+})[p]] = [4]);
+const objDestructNs = (p, src, onDef) => err(() => ({value: new Proxy({}, {
+	__proto__: null,
+	set: () => {
+		throw new TypeError("Cannot modify a module namespace object");
+	}
+})[p] = (onDef?.(), 0)} = src));
+const forOfNs = (getP, xs) => err(() => {
+	for (new Proxy({}, {
+		__proto__: null,
+		set: () => {
+			throw new TypeError("Cannot modify a module namespace object");
+		}
+	})[getP()] of xs) dyn.push("for-of");
+});
+const andNs = (p, t) => new Proxy(x_deferred, {
+	__proto__: null,
+	set: () => {
+		throw new TypeError("Cannot modify a module namespace object");
+	}
+})[p] &&= (dyn.push(t), 2);
+const orNs = (p, rhs) => new Proxy(x_deferred, {
+	__proto__: null,
+	set: () => {
+		throw new TypeError("Cannot modify a module namespace object");
+	}
+})[p] ||= rhs();
+const nullishNs = (p, t) => new Proxy(x_deferred, {
+	__proto__: null,
+	set: () => {
+		throw new TypeError("Cannot modify a module namespace object");
+	}
+})[p] ??= (dyn.push(t), 2);
+const andY = (p, t) => new Proxy(y_deferred, {
+	__proto__: null,
+	set: () => {
+		throw new TypeError("Cannot modify a module namespace object");
+	}
+})[p] &&= (dyn.push(t), 2);
+const delY = (p) => delete y_deferred[p] || (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})();
+const delYOpt = (p) => delete y_deferred?.[p] || (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})();
+const delCns = (p) => delete cjs_deferred[p] || (() => {
+	throw new TypeError("Cannot modify a module namespace object");
+})();
 const results = {
 	beforeError,
 	set: err(() => (x_deferred.value = (log.push("rhs"), 2), (() => {
@@ -257,6 +469,74 @@ const results = {
 	deleteThen: delete y_deferred.then || (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})(),
+	dynamicPlain: [
+		setNs(dynamicKey, () => (dyn.push("rhs"), 7)),
+		setNs(Symbol.toStringTag, () => "x"),
+		err(() => [new Proxy({}, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[dyn.push("arr-key"), dynamicKey]] = [4]),
+		...[
+			"_",
+			"__proto__",
+			Symbol.toStringTag
+		].map(destructNs),
+		objDestructNs({ toString: () => (dyn.push("to-key"), "value") }, { value: 4 }),
+		forOfNs(() => (dyn.push("empty-key"), dynamicKey), []),
+		forOfNs(() => (dyn.push("key"), dynamicKey), [5]),
+		err(() => {
+			for (new Proxy({}, {
+				__proto__: null,
+				set: () => {
+					throw new TypeError("Cannot modify a module namespace object");
+				}
+			})[dynamicKey] in { k: 1 }) dyn.push("for-in");
+		}),
+		err(() => (x_deferred[dynamicKey] = 10, (() => {
+			throw new TypeError("Cannot modify a module namespace object");
+		})())),
+		err(() => [new Proxy({}, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[dynamicKey]] = [10]),
+		err(() => (cjs_deferred[k("foo")] = 10, (() => {
+			throw new TypeError("Cannot modify a module namespace object");
+		})())),
+		err(() => (cjs_deferred[k("foo")] = 10, (() => {
+			throw new TypeError("Cannot modify a module namespace object");
+		})())),
+		delY("then"),
+		err(() => delY(Symbol.toStringTag)),
+		delY(Symbol.iterator)
+	],
+	dynamicDestructureOrder: (() => {
+		const obj = [], iter = [];
+		obj.push(objDestructNs(coerceKey(obj, 1), { get value() {
+			obj.push("get");
+		} }, () => obj.push("def")));
+		iter.push(err(() => {
+			[new Proxy({}, {
+				__proto__: null,
+				set: () => {
+					throw new TypeError("Cannot modify a module namespace object");
+				}
+			})[coerceKey(iter, 1)] = (iter.push("def"), 0)] = { [Symbol.iterator]: () => (iter.push("iter"), {
+				next: () => (iter.push("next"), {
+					value: void 0,
+					done: false
+				}),
+				return: () => (iter.push("close"), {})
+			}) };
+		}));
+		return {
+			obj,
+			iter
+		};
+	})(),
 	afterSet: [...log],
 	update: err(() => (x_deferred.value += 1, (() => {
 		throw new TypeError("Cannot modify a module namespace object");
@@ -265,6 +545,20 @@ const results = {
 	increment: err(() => (x_deferred.value++, (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})())),
+	dynamicUpdates: [
+		err(() => (x_deferred[dynamicKey] += 1, (() => {
+			throw new TypeError("Cannot modify a module namespace object");
+		})())),
+		err(() => (x_deferred[dynamicKey]++, (() => {
+			throw new TypeError("Cannot modify a module namespace object");
+		})())),
+		err(() => [new Proxy({}, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[__esmDefer(init_x), 1]] = [1])
+	],
 	andShort: x_deferred.zero &&= (log.push("and-short"), (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})()),
@@ -283,6 +577,54 @@ const results = {
 	nullishAssign: err(() => x_deferred.nil ??= (log.push("nullish-run"), (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})())),
+	dynamicLogical: [
+		andNs("zero", "and-short"),
+		err(() => andNs("value", "and")),
+		orNs("value", () => (dyn.push("or-short"), 2)),
+		err(() => orNs("zero", () => (dyn.push("or"), 2))),
+		nullishNs("zero", "nullish-short"),
+		err(() => nullishNs("nil", "nullish")),
+		new Proxy(y_deferred, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[Symbol.toStringTag] ||= (dyn.push("sym-short"), 2),
+		err(() => andY(Symbol.toStringTag, "sym")),
+		err(() => new Proxy(x_deferred, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[k("zero")] ||= (dyn.push("eager"), 2)),
+		x_deferred.value ||= (dyn.push("lit-short"), (() => {
+			throw new TypeError("Cannot modify a module namespace object");
+		})()),
+		err(() => x_deferred.zero ||= (dyn.push("bracket"), (() => {
+			throw new TypeError("Cannot modify a module namespace object");
+		})())),
+		err(() => new Proxy(x_deferred, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})["a-b"] ||= (dyn.push("non-ident"), 2))
+	],
+	dynamicLogicalOrder: (() => {
+		const esm = [], proto = [];
+		esm.push(err(() => orNs(coerceKey(esm, 2), () => (esm.push("rhs"), 1))));
+		Object.prototype.get = () => (proto.push("get"), 1);
+		try {
+			proto.push(err(() => proto.push(String(andY("then", "proto-rhs")))));
+		} finally {
+			delete Object.prototype.get;
+		}
+		return {
+			esm,
+			proto
+		};
+	})(),
+	yBeforeDelete: log.includes("y"),
 	deleteMissing: delete y_deferred.missing || (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})(),
@@ -304,6 +646,39 @@ const results = {
 	eagerDelete: err(() => delete x_deferred.value || (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})()),
+	dynamicDeletes: [
+		delY("missing"),
+		delYOpt("missing"),
+		err(() => delY("value")),
+		err(() => delYOpt("value")),
+		err(() => delete x_deferred[dynamicKey] || (() => {
+			throw new TypeError("Cannot modify a module namespace object");
+		})()),
+		err(() => delete x_deferred?.[dynamicKey] || (() => {
+			throw new TypeError("Cannot modify a module namespace object");
+		})())
+	],
+	dynamicCjs: (() => {
+		const trace = [];
+		const hasCjs = () => log.includes("cjs");
+		trace.push(err(() => new Proxy(cjs_deferred, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[coerceKey(trace, 2, hasCjs)] ||= (trace.push(`rhs:${hasCjs()}`), 1)));
+		return [
+			trace,
+			err(() => (cjs_deferred[k("foo")] += 1, (() => {
+				throw new TypeError("Cannot modify a module namespace object");
+			})())),
+			delCns("missing"),
+			err(() => delCns("foo")),
+			err(() => delete cjs_deferred[k("foo")] || (() => {
+				throw new TypeError("Cannot modify a module namespace object");
+			})())
+		];
+	})(),
 	reexportCjsUpdate: err(() => (cjs_deferred.foo += 1, (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})())),
@@ -316,25 +691,45 @@ const results = {
 	eagerCjsDelete: err(() => delete cjs_deferred.foo || (() => {
 		throw new TypeError("Cannot modify a module namespace object");
 	})()),
-	deleteExportedProp: (x_deferred.obj.count = 2, x_deferred.obj.count += 1, x_deferred.obj.count += 1, x_deferred.obj.extra = 1, delete x_deferred.obj.extra),
+	deleteExportedProp: (x_deferred.obj.count = 2, x_deferred.obj.count += 1, x_deferred.obj.count += 1, x_deferred[k("obj")].count += 1, x_deferred.obj[k("count")] += 1, x_deferred.obj[k("count")] += 1, x_deferred.obj.extra = 1, delete x_deferred.obj.extra && (x_deferred[k("obj")].extra = 1, delete x_deferred[k("obj")].extra) && (x_deferred.obj[k("extra")] = 1, delete x_deferred.obj[k("extra")]) && (x_deferred.obj[k("extra")] = 1, delete x_deferred.obj[k("extra")])),
 	objCount: (__esmDefer(init_x), obj).count,
-	dynamicSet: err(() => x_deferred[dynamicKey] = 7),
-	aliasedSet: err(() => alias.value = 8),
+	namespaceAsKey: (() => {
+		const o = {};
+		o[x_deferred] = 1;
+		o[x_deferred] = 2;
+		return o.x === 2 && delete o[x_deferred] && !("x" in o);
+	})(),
+	aliasedSet: [err(() => alias.value = 8), err(() => alias[dynamicKey] = 8)],
 	value: (__esmDefer(init_x), 1),
 	yValue: (__esmDefer(init_y), 10),
 	cnsFoo: cjs_deferred.foo,
 	finalLog: [...log],
-	shadowedParam: ((TypeError$2) => {
-		try {
-			x_deferred.value = 9, (() => {
+	dynLog: dyn,
+	shadowedParam: ((TypeError$2, Proxy$2) => Proxy$2 !== globalThis.Proxy && [
+		() => (x_deferred.value = 9, (() => {
+			throw new TypeError("Cannot modify a module namespace object");
+		})()),
+		() => [new Proxy({}, {
+			__proto__: null,
+			set: () => {
 				throw new TypeError("Cannot modify a module namespace object");
-			})();
+			}
+		})[dynamicKey]] = [9],
+		() => new Proxy(x_deferred, {
+			__proto__: null,
+			set: () => {
+				throw new TypeError("Cannot modify a module namespace object");
+			}
+		})[k("zero")] ||= 9
+	].every((fn) => {
+		try {
+			fn();
+			return false;
 		} catch (e) {
 			return e.constructor === globalThis.TypeError && !(e instanceof TypeError$2) && !(e instanceof TypeError$1);
 		}
-		return false;
-	})(class LocalTypeError extends Error {}),
-	customTypeError: TypeError$1 !== globalThis.TypeError
+	}))(class LocalTypeError extends Error {}, class LocalProxy {}),
+	customGlobals: TypeError$1 !== globalThis.TypeError && Proxy$1 !== globalThis.Proxy
 };
 exports.results = results;
 

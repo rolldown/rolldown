@@ -412,10 +412,10 @@ pub fn fixed_names_in_module_body(
   {
     names.push("SyntaxError");
   }
-  // Lowered deferred namespace writes: `throw new TypeError(...)`.
+  // Lowered deferred namespace writes: `throw new TypeError(...)` and `new Proxy(...)`.
   // See internal-docs/import-defer/implementation.md.
   if !link_output.metas[module.idx].deferred_namespace_writes.is_empty() {
-    names.push("TypeError");
+    names.extend(["TypeError", "Proxy"]);
   }
   // `import.meta.ROLLDOWN_FILE_URL_*`: `new URL(...)`.
   if !module.ecma_view.rolldown_file_url_references.is_empty() {

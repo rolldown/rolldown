@@ -38,7 +38,7 @@ use crate::{
   SharedOptions,
   types::{
     linking_metadata::{DeferredAccess, LinkingMetadata, LinkingMetadataVec},
-    member_read_star_reexport_path::MemberReadStarReexportPath,
+    member_read_star_reexport_path::{MemberReadStarReexportPath, StarReexportPath},
   },
   utils::external_import_interop::specifier_needs_interop,
 };
@@ -1135,19 +1135,41 @@ impl LinkStage<'_> {
           let enforce_deferred_namespace_writes = import_defer
             && !self.options.format.is_esm()
             && !matches!(self.options.strict, StrictMode::Always);
+          let is_deferred_namespace_canonical = |sym: SymbolRef| {
+            let meta = &self.metas[sym.owner];
+            meta.deferred_namespace_ref == Some(sym)
+              || meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == sym)
+          };
+          if enforce_deferred_namespace_writes
+            && let Some(writes) = module.ecma_view.deferred_computed_member_writes.as_deref()
+          {
+            for &(object_ref, member_node_id, write_kind) in &writes.direct {
+              if deferred_cjs_namespace_imports.contains_key(&object_ref)
+                || is_deferred_namespace_canonical(self.symbols.canonical_ref_for(object_ref))
+              {
+                deferred_namespace_writes.insert(member_node_id, write_kind);
+              }
+            }
+          }
           // See internal-docs/import-defer/implementation.md.
           let mut record_deferred_write =
             |member_expr_ref: &MemberExprRef, prop_idx: usize, forwarded: Option<SymbolRef>| {
-              if enforce_deferred_namespace_writes
-                && prop_idx + 1 == member_expr_ref.prop_and_span_list.len()
+              if !enforce_deferred_namespace_writes
+                || !forwarded.is_none_or(&is_deferred_namespace_canonical)
+              {
+                return;
+              }
+              if prop_idx + 1 == member_expr_ref.prop_and_span_list.len()
                 && let Some(write_kind) = member_expr_ref.write_target
-                && forwarded.is_none_or(|sym| {
-                  let meta = &self.metas[sym.owner];
-                  meta.deferred_namespace_ref == Some(sym)
-                    || meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == sym)
-                })
               {
                 deferred_namespace_writes.insert(member_expr_ref.node_id, write_kind);
+              } else if forwarded.is_some()
+                && prop_idx == member_expr_ref.prop_and_span_list.len()
+                && let Some(writes) = module.ecma_view.deferred_computed_member_writes.as_deref()
+                && let Some(&(computed_node_id, write_kind)) =
+                  writes.on_member_chain.get(&member_expr_ref.node_id)
+              {
+                deferred_namespace_writes.insert(computed_node_id, write_kind);
               }
             };
           stmt_infos.iter_enumerated().for_each(|(stmt_info_idx, stmt_info)| {
@@ -1280,13 +1302,23 @@ impl LinkStage<'_> {
                 // gating at setup is sufficient — the loop never re-enters for a JSON module
                 // after the first iteration.
                 let is_json_import_ns = matches!(canonical_ref_owner.module_type, ModuleType::Json)
+                  && canonical_ref == canonical_ref_owner.default_export_ref
                   && member_expr_ref.object_ref_type == MemberExprObjectReferencedType::Default
                   && !member_expr_ref.is_write
                   && !non_splittable_json_defaults.contains(&canonical_ref)
-                  && member_expr_ref
-                    .prop_and_span_list
-                    .first()
-                    .is_none_or(|prop| prop.name.as_str() != "default");
+                  && if canonical_ref_owner.is_default_only_json_module() {
+                    // Splitting a default-only JSON property into a private binding requires a
+                    // cross-chunk export when the JSON module is preserved or an entry (including
+                    // dynamic entries), which would leak the private binding into its namespace.
+                    !self.options.preserve_modules
+                      && !self.entries.contains_key(&canonical_ref_owner.idx)
+                      && self.metas[canonical_ref_owner.idx].json_property_symbols.is_some()
+                  } else {
+                    member_expr_ref
+                      .prop_and_span_list
+                      .first()
+                      .is_none_or(|prop| prop.name.as_str() != "default")
+                  };
                 let mut is_namespace_ref = canonical_ref_owner.namespace_object_ref
                   == canonical_ref
                   || is_json_import_ns
@@ -1316,10 +1348,19 @@ impl LinkStage<'_> {
                     diagnostics.push(error);
                     break;
                   }
-                  let export_symbol = meta.resolved_exports.get(name).and_then(|resolved_export| {
-                    (!resolved_export.came_from_commonjs).then_some(resolved_export)
-                  });
-                  let Some(export_symbol) = export_symbol else {
+                  let (export_symbol_ref, from_json_property_map) = if is_json_import_ns
+                    && let Some(json_props) = meta.json_property_symbols.as_deref()
+                  {
+                    (json_props.get(name).copied(), true)
+                  } else {
+                    (
+                      meta.resolved_exports.get(name).and_then(|resolved_export| {
+                        (!resolved_export.came_from_commonjs).then_some(resolved_export.symbol_ref)
+                      }),
+                      false,
+                    )
+                  };
+                  let Some(export_symbol_ref) = export_symbol_ref else {
                     // when we try to resolve `a.b.c`, and found that `b` is not exported by module
                     // that `a` pointed to, convert the `a.b.c` into `void 0` if module `a` do not
                     // have any dynamic exports.
@@ -1352,7 +1393,9 @@ impl LinkStage<'_> {
                     }
                     break;
                   };
-                  if !meta.sorted_and_non_ambiguous_resolved_exports.contains_key(name) {
+                  if !from_json_property_map
+                    && !meta.sorted_and_non_ambiguous_resolved_exports.contains_key(name)
+                  {
                     resolved_map.insert(
                       member_expr_ref.node_id,
                       MemberExprRefResolution {
@@ -1367,13 +1410,11 @@ impl LinkStage<'_> {
                     return;
                   }
 
-                  if strict_execution_order {
+                  if strict_execution_order && !from_json_property_map {
                     star_reexport_steps.push((canonical_ref_owner.idx, name.clone()));
                   }
-                  depended_refs.push(export_symbol.symbol_ref);
-                  if let Some(chains) =
-                    normal_symbol_exports_chain_map.get(&export_symbol.symbol_ref)
-                  {
+                  depended_refs.push(export_symbol_ref);
+                  if let Some(chains) = normal_symbol_exports_chain_map.get(&export_symbol_ref) {
                     depended_refs.extend(chains);
                     for item in chains {
                       if side_effects_modules.contains(&item.owner) {
@@ -1381,7 +1422,7 @@ impl LinkStage<'_> {
                       }
                     }
                   }
-                  canonical_ref = self.symbols.canonical_ref_for(export_symbol.symbol_ref);
+                  canonical_ref = self.symbols.canonical_ref_for(export_symbol_ref);
                   // If the canonical ref points to an external module, we can't resolve
                   // further properties statically. Break out of the loop and let the
                   // remaining properties be accessed at runtime.
@@ -1863,8 +1904,7 @@ struct BindImportsAndExportsContext<'a> {
   pub external_import_source_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   pub side_effects_modules: &'a FxHashSet<ModuleIdx>,
   pub normal_symbol_exports_chain_map: &'a mut FxHashMap<SymbolRef, Vec<SymbolRef>>,
-  pub star_reexport_records_by_imported_symbol:
-    &'a mut FxHashMap<SymbolRef, Vec<Vec<(ModuleIdx, ImportRecordIdx)>>>,
+  pub star_reexport_records_by_imported_symbol: &'a mut FxHashMap<SymbolRef, Vec<StarReexportPath>>,
   pub lazy_barrel_uncertain_bindings: Vec<SymbolRef>,
 }
 
@@ -2620,14 +2660,15 @@ pub(super) fn record_star_reexport_path(
   imported_as_ref: SymbolRef,
   modules: &IndexModules,
   metas: &LinkingMetadataVec,
-  records_by_imported_symbol: &mut FxHashMap<SymbolRef, Vec<Vec<(ModuleIdx, ImportRecordIdx)>>>,
+  records_by_imported_symbol: &mut FxHashMap<SymbolRef, Vec<StarReexportPath>>,
 ) {
-  let mut path = vec![];
+  let mut records = vec![];
   let mut visited = FxHashSet::default();
-  collect_star_reexport_path(module_idx, export_name, modules, metas, &mut path, &mut visited);
-  if path.is_empty() {
+  collect_star_reexport_path(module_idx, export_name, modules, metas, &mut records, &mut visited);
+  if records.is_empty() {
     return;
   }
+  let path = StarReexportPath { records };
   let paths = records_by_imported_symbol.entry(imported_as_ref).or_default();
   if !paths.contains(&path) {
     paths.push(path);

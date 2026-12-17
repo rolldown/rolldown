@@ -35,6 +35,7 @@ use std::{
     atomic::{AtomicBool, Ordering},
   },
 };
+use xxhash_rust::xxh3::Xxh3;
 
 type IndexChunkDependedSymbols = IndexVec<ChunkIdx, FxIndexSet<SymbolRef>>;
 type IndexChunkImportsFromExternalModules =
@@ -246,7 +247,7 @@ impl GenerateStage<'_> {
 
     self.deconflict_exported_names(
       chunk_graph,
-      &index_chunk_exported_symbols,
+      index_chunk_exported_symbols,
       used_symbol_refs,
       &order_live_symbols,
     );
@@ -2670,11 +2671,27 @@ impl GenerateStage<'_> {
               // `preserveModules` emits a module's complete declared interface (#9934). A JSON
               // key that the finalizer folds into the default-export object has no `var`, so
               // `export { key }` would throw `SyntaxError: Export 'x' is not defined in module`
-              // (#10020).
-              if self.is_inlined_json_key(self.link_output.symbol_db.canonical_ref_for(symbol)) {
+              // (#10020). An unused export of a dynamic entry can also have no binding.
+              let canonical_ref = self.link_output.symbol_db.canonical_ref_for(symbol);
+              if self.is_inlined_json_key(canonical_ref)
+                || !self.cross_chunk_symbol_is_live(
+                  used_symbol_refs_view,
+                  order_live_symbols,
+                  symbol,
+                )
+              {
                 continue;
               }
-              index_chunk_exported_symbols[chunk_id].entry(symbol).or_default().push(name.clone());
+              index_chunk_exported_symbols[chunk_id]
+                .entry(canonical_ref)
+                .or_default()
+                .push(name.clone());
+            }
+            if let Some(default_ref) = meta.preserved_cjs_default_ref {
+              index_chunk_exported_symbols[chunk_id]
+                .entry(default_ref)
+                .or_default()
+                .push(CompactStr::new_const("default"));
             }
           }
         }
@@ -2997,202 +3014,123 @@ impl GenerateStage<'_> {
       });
   }
 
+  /// Names the exports of every chunk. Public names come first, because users rely on them. Then
+  /// each symbol that only other chunks import gets a name that is still free.
   fn deconflict_exported_names(
     &self,
     chunk_graph: &mut ChunkGraph,
-    index_chunk_exported_symbols: &IndexChunkExportedSymbols,
+    mut index_chunk_exported_symbols: IndexChunkExportedSymbols,
     used_symbol_refs: &UsedSymbolRefs,
     order_live_symbols: &FxHashSet<SymbolRef>,
   ) {
-    let is_preserve_modules_enabled = self.options.preserve_modules;
-    let allow_to_minify_internal_exports =
-      !is_preserve_modules_enabled && self.options.minify_internal_exports;
-    // Generate cross-chunk exports. These must be computed before cross-chunk
-    // imports because of export alias renaming, which must consider all export
-    // aliases simultaneously to avoid collisions.
-    let preserve_export_names_modules =
-      std::mem::take(&mut chunk_graph.common_chunk_preserve_export_names_modules);
-    for (chunk_id, chunk) in chunk_graph.chunk_table.iter_mut_enumerated() {
-      if allow_to_minify_internal_exports {
-        // Reference: https://github.com/rollup/rollup/blob/f76339428586620ff3e4c32fce48f923e7be7b05/src/utils/exportNames.ts#L5
-        let mut named_index = 0;
-        let mut used_names = FxHashSet::default();
+    let module_table = &self.link_output.module_table;
+    let symbol_db = &self.link_output.symbol_db;
+    let minify_internal_exports =
+      !self.options.preserve_modules && self.options.minify_internal_exports;
 
-        let mut processed_entry_exports = FxHashSet::default();
-        if let Some(entry_module_idx) = chunk.entry_module_idx() {
-          let exported_chunk_symbols = &index_chunk_exported_symbols[chunk_id];
-          // If this's an entry point, we need to make sure the entry modules' exports are not minified.
-          let entry_module = &self.link_output.metas[entry_module_idx];
-          entry_module.canonical_exports(false).for_each(|(name, export)| {
-            let export_ref = self.link_output.symbol_db.canonical_ref_for(export.symbol_ref);
-            if !exported_chunk_symbols.contains_key(&export.symbol_ref)
-              || !self.link_output.retained_export_symbols.contains(&export.symbol_ref)
-            {
-              // Rolldown supports tree-shaking on dynamic entries, so not all exports are used.
-              return;
-            }
-            used_names.insert(name.clone());
-            chunk.exports_to_other_chunks.entry(export_ref).or_default().push(name.clone());
-            processed_entry_exports.insert(export_ref);
-          });
-        }
-        // Also preserve exports from AllowExtension emitted chunks that were merged into this chunk
-        if let Some(modules) = preserve_export_names_modules.get(&chunk_id) {
-          let exported_chunk_symbols = &index_chunk_exported_symbols[chunk_id];
-          for &module_idx in modules {
-            let module_meta = &self.link_output.metas[module_idx];
-            module_meta.canonical_exports(false).for_each(|(name, export)| {
-              let export_ref = self.link_output.symbol_db.canonical_ref_for(export.symbol_ref);
-              // Use canonical ref for lookup since that's the key in exported_chunk_symbols
-              if !exported_chunk_symbols.contains_key(&export_ref)
-                || !self.link_output.retained_export_symbols.contains(&export_ref)
-              {
-                return;
-              }
-              // Skip if already processed (e.g., same symbol re-exported from multiple modules)
-              if processed_entry_exports.contains(&export_ref) {
-                return;
-              }
-              used_names.insert(name.clone());
-              chunk.exports_to_other_chunks.entry(export_ref).or_default().push(name.clone());
-              processed_entry_exports.insert(export_ref);
-            });
-          }
-        }
-        for (chunk_export, _predefined_names) in index_chunk_exported_symbols[chunk_id]
-          .iter()
-          .sorted_unstable_by_key(|(symbol_ref, _predefined_names)| {
-            // Canonical naming order — see `deconflict_order_key`.
-            deconflict_order_key(
-              **symbol_ref,
-              &self.link_output.module_table,
-              &self.link_output.symbol_db,
-            )
-          })
-        {
-          let export_ref = self.link_output.symbol_db.canonical_ref_for(*chunk_export);
-          if processed_entry_exports.contains(&export_ref) {
-            continue;
-          }
-
-          let mut export_name: CompactStr;
-          loop {
-            named_index += 1;
-            export_name = generate_minified_names(named_index);
-            // Unreachable in practice — the generator first produces the four-character `then`
-            // at value 443,179, i.e. after ~443k internal exports in one chunk — but it is the
-            // only other source of internal export names, so make it impossible rather than
-            // improbable.
-            if !used_names.contains(&export_name) && export_name != THENABLE_HAZARD_EXPORT_NAME {
-              break;
-            }
-          }
-          used_names.insert(export_name.clone());
-          chunk.exports_to_other_chunks.entry(export_ref).or_default().push(export_name);
-        }
-
-        continue;
-      }
-
-      // The symbols an `emitFile` consumer reaches under the name `then`. Unlike an entry
-      // signature they arrive with no predefined name, so they would otherwise be
-      // indistinguishable from a bundler-owned internal name below. Only the export name is the
-      // contract: a preserve-name module whose local `then` leaves under an alias goes through
-      // the resolver like everything else, so it can never hand `then` to the chunk.
-      //
-      // The carve-out below additionally requires the declaring symbol to be named `then`: with
-      // internal minification off this pass outputs declaring-symbol names, so export aliases are
-      // already not honored — a pre-existing defect tracked in #10500, whose fix (routing
-      // preserved names through the predefined-names path) also removes this set and the
-      // first-wins flag below.
-      let preserved_then_refs: FxHashSet<SymbolRef> = preserve_export_names_modules
-        .get(&chunk_id)
-        .map(|modules| {
-          modules
-            .iter()
-            .flat_map(|&module_idx| {
-              self.link_output.metas[module_idx]
-                .canonical_exports(false)
-                .filter(|(name, _)| name.as_str() == THENABLE_HAZARD_EXPORT_NAME)
-                .map(|(_, export)| self.link_output.symbol_db.canonical_ref_for(export.symbol_ref))
-            })
-            .collect()
-        })
-        .unwrap_or_default();
-      let mut preserved_then_taken = false;
-
-      let mut resolver =
-        ConflictResolver::with_capacity(index_chunk_exported_symbols[chunk_id].len());
-      // Names taken from source symbols can collide with `then`; reserving it up front deconflicts
-      // those to `then$1` like any other collision. See
-      // internal-docs/code-splitting/design.md ("Thenable chunk namespaces"). Predefined names take the `lst` branch below,
-      // which re-reserves (a no-op) and emits them verbatim, so a public `then` still stays `then`.
-      resolver.reserve(CompactStr::new_const(THENABLE_HAZARD_EXPORT_NAME));
-      for (chunk_export, predefined_names) in index_chunk_exported_symbols[chunk_id]
-        .iter()
-        .sorted_by_cached_key(|(symbol_ref, _predefined_names)| {
-          // Canonical naming order — see `deconflict_order_key`.
-          deconflict_order_key(
-            **symbol_ref,
-            &self.link_output.module_table,
-            &self.link_output.symbol_db,
+    for exports in &mut index_chunk_exported_symbols {
+      exports.retain(|symbol_ref, names| {
+        !names.is_empty()
+          || self.cross_chunk_symbol_is_live(
+            used_symbol_refs.view(),
+            order_live_symbols,
+            *symbol_ref,
           )
-        })
-      {
-        // Same liveness rule as the cross-chunk import loop above (dynamic entries
-        // register their namespace refs among the exported-symbol candidates).
-        if !self.cross_chunk_symbol_is_live(
-          used_symbol_refs.view(),
-          order_live_symbols,
-          *chunk_export,
-        ) {
+      });
+    }
+    for (module_idx, host) in chunk_graph
+      .merged_emitted_entries()
+      .sorted_unstable_by_key(|(module_idx, _)| module_table[*module_idx].exec_order())
+    {
+      let exports = &mut index_chunk_exported_symbols[host];
+      for (name, export) in self.link_output.metas[module_idx].canonical_exports(false) {
+        // The host can only export a value that it has.
+        if !exports.contains_key(&symbol_db.canonical_ref_resolving_namespace(export.symbol_ref)) {
           continue;
         }
-        let original_name: CompactStr = match predefined_names.as_slice() {
-          [] => CompactStr::new(chunk_export.name(&self.link_output.symbol_db)),
-          lst => {
-            for item in lst {
-              resolver.reserve(CompactStr::new(item));
-            }
-
-            chunk.exports_to_other_chunks.entry(*chunk_export).or_default().extend_from_slice(lst);
-            continue;
-          }
-        };
-        // A special case for `default` export when setting `preserve_modules`: the
-        // single default export per chunk must be named `default`. Otherwise use the
-        // `default_export_ref` representative name. The `&&` keeps the `entry_module`
-        // lookup guarded behind the `preserve_modules` check.
-        //
-        // `preserve_modules` emits one chunk per module, so a chunk normally carries the module it
-        // mirrors. Synthetic chunks are the exception: the shared `rolldown-runtime` chunk that
-        // strict execution order splits out mirrors no user module and is `ChunkKind::Common`, so
-        // it has no entry module and none of its exports can be a module's default export.
-        let base = if self.options.preserve_modules
-          && chunk
-            .entry_module(&self.link_output.module_table)
-            .is_some_and(|entry_module| entry_module.default_export_ref == *chunk_export)
-        {
-          CompactStr::new_const("default")
-        } else {
-          original_name
-        };
-        let chosen = if base == THENABLE_HAZARD_EXPORT_NAME
-          && !preserved_then_taken
-          && preserved_then_refs
-            .contains(&self.link_output.symbol_db.canonical_ref_for(*chunk_export))
-        {
-          // A name an `emitFile` consumer relies on is a contract, so it keeps `then`. The
-          // reservation above only fences off bundler-owned internal names. Two preserved
-          // modules both exporting the name `then` cannot both be honored — the second falls
-          // back to the resolver so the chunk at least stays parseable.
-          preserved_then_taken = true;
-          base
-        } else {
-          resolver.resolve(base, |_, _| true)
-        };
-        chunk.exports_to_other_chunks.entry(*chunk_export).or_default().push(chosen);
+        let names = exports.entry(symbol_db.canonical_ref_for(export.symbol_ref)).or_default();
+        if !names.contains(name) {
+          names.push(name.clone());
+        }
       }
+    }
+
+    for (chunk_idx, mut exports) in index_chunk_exported_symbols.into_iter_enumerated() {
+      let mut resolver = ConflictResolver::with_capacity(exports.len());
+      resolver.reserve(CompactStr::new_const(THENABLE_HAZARD_EXPORT_NAME));
+      for name in exports.values().flatten() {
+        resolver.reserve(name.clone());
+      }
+
+      let internal_exports =
+        exports.iter_mut().filter(|(_, names)| names.is_empty()).collect::<Vec<_>>();
+      if minify_internal_exports && self.options.experimental.uses_stable_export_names() {
+        self.assign_stable_export_names(internal_exports, &mut resolver);
+      } else {
+        // Reference: https://github.com/rollup/rollup/blob/f76339428586620ff3e4c32fce48f923e7be7b05/src/utils/exportNames.ts#L5
+        let mut minified_index = 0;
+        for (symbol_ref, names) in
+          internal_exports.into_iter().sorted_unstable_by_key(|(symbol_ref, _)| {
+            // Canonical naming order — see `deconflict_order_key`.
+            deconflict_order_key(**symbol_ref, module_table, symbol_db)
+          })
+        {
+          names.push(if minify_internal_exports {
+            loop {
+              minified_index += 1;
+              let name = generate_minified_names(minified_index);
+              if !resolver.contains(&name) {
+                break name;
+              }
+            }
+          } else {
+            resolver.resolve(CompactStr::new(symbol_ref.name(symbol_db)), |_, _| true)
+          });
+        }
+      }
+
+      chunk_graph.chunk_table[chunk_idx].exports_to_other_chunks = exports;
+    }
+  }
+
+  /// Names every export after a hash of the export itself, so that a change to one export of a chunk
+  /// does not rename the others. See internal-docs/chunk-hash/implementation.md ("Stable Export Names").
+  fn assign_stable_export_names(
+    &self,
+    internal_exports: Vec<(&SymbolRef, &mut Vec<CompactStr>)>,
+    resolver: &mut ConflictResolver,
+  ) {
+    let module_table = &self.link_output.module_table;
+    let symbol_db = &self.link_output.symbol_db;
+
+    let mut public_names: FxHashMap<SymbolRef, &str> = FxHashMap::default();
+    for owner in internal_exports.iter().map(|(symbol_ref, _)| symbol_ref.owner).unique() {
+      let Some(module) = module_table[owner].as_normal() else { continue };
+      for (name, export) in &module.named_exports {
+        let symbol_ref = symbol_db.canonical_ref_for(export.referenced);
+        if symbol_ref.owner == owner {
+          let public_name = public_names.entry(symbol_ref).or_insert(name);
+          *public_name = (*public_name).min(name);
+        }
+      }
+    }
+
+    let sorted_exports = internal_exports
+      .into_iter()
+      .map(|(symbol_ref, names)| {
+        let module_id = module_table[symbol_ref.owner].stable_id();
+        // Wrappers and namespace objects are not exports of their module.
+        let name =
+          public_names.get(symbol_ref).copied().unwrap_or_else(|| symbol_ref.name(symbol_db));
+        (module_id.without_install_path(), name, module_id.as_str(), symbol_ref.symbol, names)
+      })
+      .sorted_unstable_by_key(|&(path, name, module_id, symbol, _)| {
+        (path, name, module_id, symbol)
+      });
+    for (path, name, _, _, names) in sorted_exports {
+      let export_name = stable_export_name(path, name, |candidate| !resolver.contains(candidate));
+      resolver.reserve(export_name.clone());
+      names.push(export_name);
     }
   }
 
@@ -4212,6 +4150,26 @@ fn generate_minified_names(mut value: u32) -> CompactStr {
   }
   // SAFETY: every byte written comes from `FREQUENT_CHARS`, which is ASCII.
   CompactStr::new(unsafe { std::str::from_utf8_unchecked(&buffer[..len]) })
+}
+
+/// Hashes an export to a name of up to three characters. When the name is taken, only this export
+/// hashes again, into a larger set of names.
+fn stable_export_name(module_path: &str, name: &str, is_free: impl Fn(&str) -> bool) -> CompactStr {
+  // `generate_minified_names` takes a `u32`, which holds all names of up to five characters.
+  const MAX_SPACE: u32 = FIRST_BASE * REST_BASE.pow(4);
+  let mut space = FIRST_BASE * REST_BASE.pow(2);
+  let mut seed = 0;
+  loop {
+    let mut hasher = Xxh3::with_seed(seed);
+    (module_path, name).hash(&mut hasher);
+    let slot = u32::try_from(hasher.digest() % u64::from(space)).expect("`space` is a `u32`");
+    let candidate = generate_minified_names(slot);
+    if is_free(&candidate) {
+      return candidate;
+    }
+    space = space.saturating_mul(REST_BASE).min(MAX_SPACE);
+    seed += 1;
+  }
 }
 
 /// External modules referenced by `__reExport(x_exports, <binding>)` in `module`'s namespace

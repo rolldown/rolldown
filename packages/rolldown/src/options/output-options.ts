@@ -116,11 +116,12 @@ export interface ManglePropertiesOptions extends Omit<BindingManglePropertiesOpt
 
 export type MinifyOptions = Omit<BindingMinifyOptions, 'module' | 'sourcemap' | 'mangleProps'> & {
   /**
-   * Mangle matching property names. This currently requires a single JavaScript output chunk.
-   * Rolldown throws an error when this option is used with multiple JavaScript chunks.
+   * Mangle matching property names. Multiple chunks share one set of new names, and the names
+   * they export are kept.
    *
    * Reserve names accessed indirectly, through module namespace objects, or by code outside
-   * Rolldown's minification.
+   * Rolldown's minification, such as prebuilt chunks and code added by `postBanner`,
+   * `postFooter`, or `generateBundle`.
    * Numeric spellings, `__proto__`, `constructor`, and `prototype` are never mangled.
    *
    * @since 1.2.6

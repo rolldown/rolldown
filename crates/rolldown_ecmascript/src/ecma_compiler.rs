@@ -30,15 +30,25 @@ pub struct EcmaCompiler;
 
 impl EcmaCompiler {
   pub fn parse(id: &str, source: impl Into<ArcStr>, ty: SourceType) -> BuildResult<EcmaAst> {
+    let options = ParseOptions {
+      allow_return_outside_function: true,
+      preserve_parens: false,
+      ..ParseOptions::default()
+    };
+    Self::parse_with(id, source, ty, options)
+  }
+
+  pub fn parse_with(
+    id: &str,
+    source: impl Into<ArcStr>,
+    ty: SourceType,
+    options: ParseOptions,
+  ) -> BuildResult<EcmaAst> {
     let source: ArcStr = source.into();
     let allocator = allocator_for_source(&source);
     let inner =
       ProgramCell::try_new(ProgramCellOwner { source: source.clone(), allocator }, |owner| {
-        let parser = Parser::new(&owner.allocator, &owner.source, ty).with_options(ParseOptions {
-          allow_return_outside_function: true,
-          preserve_parens: false,
-          ..ParseOptions::default()
-        });
+        let parser = Parser::new(&owner.allocator, &owner.source, ty).with_options(options);
         let ret = parser.parse();
         if ret.fatal_error || !ret.diagnostics.is_empty() {
           Err(BuildDiagnostic::from_oxc_diagnostics(
@@ -149,12 +159,29 @@ impl EcmaCompiler {
       );
     }
     let mut program = ret.program;
+    Ok(Self::dce_or_minify_program(
+      allocator,
+      &mut program,
+      enable_sourcemap,
+      filename,
+      compress,
+      minify_options,
+      codegen_options,
+    ))
+  }
+
+  pub fn dce_or_minify_program<'a>(
+    allocator: &'a Allocator,
+    program: &mut Program<'a>,
+    enable_sourcemap: bool,
+    filename: &str,
+    compress: bool,
+    minify_options: MinifierOptions,
+    codegen_options: CodegenOptions,
+  ) -> (String, Option<SourceMap<'a>>, Option<ManglePropertyCache>) {
     let minifier = Minifier::new(minify_options);
-    let ret = if compress {
-      minifier.minify(allocator, &mut program)
-    } else {
-      minifier.dce(allocator, &mut program)
-    };
+    let ret =
+      if compress { minifier.minify(allocator, program) } else { minifier.dce(allocator, program) };
     if codegen_options.comments.jsdoc && codegen_options.comments.legal == LegalComment::None {
       // Oxc can retain legal JSDoc via the JSDoc printer even when legal comments are disabled.
       program.comments.retain(|comment| !comment.is_legal());
@@ -167,8 +194,8 @@ impl EcmaCompiler {
       })
       .with_scoping(ret.scoping)
       .with_private_member_mappings(ret.class_private_mappings)
-      .build(&program);
-    Ok((ret.code, ret.map, property_mangle_cache))
+      .build(program);
+    (ret.code, ret.map, property_mangle_cache)
   }
 }
 

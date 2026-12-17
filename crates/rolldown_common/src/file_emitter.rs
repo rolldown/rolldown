@@ -526,6 +526,7 @@ impl FileEmitter {
         dynamic_imports: vec![],
         code: value.code.clone(),
         map: value.map.clone(),
+        map_asset: None,
         sourcemap_filename: value.sourcemap_filename.clone(),
         preliminary_filename: value.file_name.to_string(),
       })));

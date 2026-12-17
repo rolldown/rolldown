@@ -27,16 +27,19 @@ export interface OutputsAccess {
 // objects, so the rest of the code reads both the same way. Like the binding methods, they return
 // a new array or object on each call, because a plugin can change a returned value in place.
 // `getMap()` and `getSource()` return the taken map and bytes themselves: they are read once.
+// A map that is the JSON of its `.map` asset is that asset's string.
 
 // Native identities are addresses, so negative numbers never match one.
 let lastCodeIdentity = 0;
 
 class PlainOutputChunk implements OutputChunkAccess {
   readonly #chunk: BindingOutputChunkData;
+  readonly #mapJson: string | null;
   readonly #codeIdentity = --lastCodeIdentity;
 
-  constructor(data: BindingOutputChunkData) {
+  constructor(data: BindingOutputChunkData, mapJson: string | null) {
     this.#chunk = data;
+    this.#mapJson = mapJson;
   }
 
   getIsEntry(): boolean {
@@ -103,8 +106,8 @@ class PlainOutputChunk implements OutputChunkAccess {
     return this.#codeIdentity;
   }
 
-  getMap(): BindingSourceMapData | null {
-    return this.#chunk.map;
+  getMap(): string | BindingSourceMapData | null {
+    return this.#mapJson ?? this.#chunk.map;
   }
 
   getSourcemapFileName(): string | null {
@@ -166,9 +169,23 @@ class PlainOutputAsset implements OutputAssetAccess {
  * the GC collects the objects. The binding objects cannot be read after this.
  */
 export function takeOutputs({ chunks, assets, mangleCache }: BindingOutputs): OutputsAccess {
+  const assetIndex = new Map(assets.map((asset, index) => [asset.getFileName(), index]));
+  // Before the assets: a chunk checks that the asset it gets still holds the JSON of its map.
+  const chunkData = chunks.map((chunk) => {
+    const mapFileName = chunk.getSourcemapFileName();
+    const index = mapFileName === null ? undefined : assetIndex.get(mapFileName);
+    return { data: chunk.takeData(index === undefined ? null : assets[index]), index };
+  });
+  const assetData = assets.map((asset) => asset.takeData());
   return {
-    chunks: chunks.map((chunk) => new PlainOutputChunk(chunk.takeData())),
-    assets: assets.map((asset) => new PlainOutputAsset(asset.takeData())),
+    chunks: chunkData.map(({ data, index }) => {
+      const json = data.mapInAsset ? assetData[index!].source.inner : null;
+      return new PlainOutputChunk(
+        data,
+        json === null || typeof json === 'string' ? json : new TextDecoder().decode(json),
+      );
+    }),
+    assets: assetData.map((data) => new PlainOutputAsset(data)),
     mangleCache,
   };
 }

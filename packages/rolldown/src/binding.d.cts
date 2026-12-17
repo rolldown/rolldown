@@ -2150,8 +2150,11 @@ export declare class BindingOutputChunk {
    * @internal Every field as plain data, for a caller that reads all of them now. This object
    * gives up the chunk, so its memory is freed when the data has reached JS, not when the GC
    * collects this object; a later read of this object fails.
+   *
+   * `mapAsset` is the asset named `sourcemapFileName`. When it holds the JSON of this map, the map
+   * stays out of JS, so that JS keeps it once.
    */
-  takeData(): BindingOutputChunkData
+  takeData(mapAsset?: BindingOutputAsset | undefined | null): BindingOutputChunkData
 }
 
 export declare class BindingPluginContext {
@@ -3170,6 +3173,8 @@ export interface BindingOutputChunkData {
   dynamicImports: Array<string>
   code: string
   map: BindingSourceMapData | null
+  /** The map is the JSON of the asset named `sourcemapFileName`, and `map` is `null`. */
+  mapInAsset: boolean
   sourcemapFileName: string | null
   preliminaryFileName: string
   immutable: boolean

@@ -1,11 +1,11 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use arcstr::ArcStr;
 use oxc_str::CompactStr;
 use rolldown_sourcemap::SourceMap;
 use rustc_hash::FxHashMap;
 
-use crate::ModuleId;
+use crate::{ModuleId, OutputAsset};
 
 use super::rendered_module::RenderedModule;
 
@@ -30,6 +30,10 @@ pub struct OutputChunk {
   pub immutable: bool,
   pub code: String,
   pub map: Option<SourceMap>,
+  /// The `.map` asset that the render wrote from `map`, while neither has changed: a new `map`
+  /// clears it, and a changed asset is a new allocation, which the `Weak` keeps from being reused.
+  /// See `internal-docs/bundler-data-lifecycle/implementation.md`.
+  pub map_asset: Option<Weak<OutputAsset>>,
   pub sourcemap_filename: Option<String>,
   pub preliminary_filename: String,
 }

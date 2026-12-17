@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use napi::bindgen_prelude::ObjectFinalize;
 use napi::{
@@ -31,6 +31,11 @@ impl BindingOutputAsset {
   /// while the output that the build returned keeps the same asset.
   pub fn for_hook(scope: &BuildScope, inner: &Arc<OutputAsset>) -> Self {
     Self { inner: DataRef::Weak(retained(scope, inner)), external_memory: ExternalMemory::new(0) }
+  }
+
+  /// Whether this object owns `asset`.
+  pub fn owns(&self, asset: &Weak<OutputAsset>) -> bool {
+    matches!(&self.inner, DataRef::Owned(inner) if std::ptr::eq(Arc::as_ptr(inner), asset.as_ptr()))
   }
 }
 

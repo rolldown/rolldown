@@ -2,7 +2,9 @@ use std::{borrow::Cow, sync::Arc};
 
 use napi::{
   Either, Env, JsString, JsValue,
-  bindgen_prelude::{JsObjectValue, Null, Object, ObjectFinalize, ToNapiValue, Unknown},
+  bindgen_prelude::{
+    ClassInstance, JsObjectValue, Null, Object, ObjectFinalize, ToNapiValue, Unknown,
+  },
 };
 use napi_derive::napi;
 use oxc_sourcemap::{Token, TokenChunk};
@@ -10,6 +12,7 @@ use rolldown_common::{BuildScope, Modules, OutputChunk};
 use rolldown_sourcemap::SourceMap;
 
 use super::{
+  binding_output_asset::BindingOutputAsset,
   binding_rendered_module::{
     BindingModulesData, module_code, module_keys, module_rendered_exports, module_rendered_length,
   },
@@ -164,6 +167,7 @@ impl BindingOutputChunk {
 /// All of an output chunk as plain data, for a caller that reads every field at once. See
 /// `BindingOutputChunk.takeData`.
 #[napi(object, object_from_js = false, use_nullable = true)]
+#[expect(clippy::struct_excessive_bools)]
 pub struct BindingOutputChunkData {
   pub name: String,
   pub is_entry: bool,
@@ -178,6 +182,8 @@ pub struct BindingOutputChunkData {
   pub dynamic_imports: Vec<String>,
   pub code: String,
   pub map: Option<BindingSourceMapData>,
+  /// The map is the JSON of the asset named `sourcemapFileName`, and `map` is `null`.
+  pub map_in_asset: bool,
   pub sourcemap_file_name: Option<String>,
   pub preliminary_file_name: String,
   pub immutable: bool,
@@ -303,13 +309,22 @@ impl BindingOutputChunk {
   /// @internal Every field as plain data, for a caller that reads all of them now. This object
   /// gives up the chunk, so its memory is freed when the data has reached JS, not when the GC
   /// collects this object; a later read of this object fails.
+  ///
+  /// `mapAsset` is the asset named `sourcemapFileName`. When it holds the JSON of this map, the map
+  /// stays out of JS, so that JS keeps it once.
   #[napi]
-  pub fn take_data(&mut self, env: &Env) -> napi::Result<BindingOutputChunkData> {
+  pub fn take_data(
+    &mut self,
+    env: &Env,
+    map_asset: Option<ClassInstance<BindingOutputAsset>>,
+  ) -> napi::Result<BindingOutputChunkData> {
     let inner = self.inner.release().ok_or_else(build_finished)?;
     self.external_memory.untrack(env)?;
     // After the build this object is the only owner, so `code` and `map` move to JS without a
     // copy and each is freed once converted.
     let chunk = Arc::unwrap_or_clone(inner);
+    let map_in_asset =
+      chunk.map_asset.as_ref().is_some_and(|link| map_asset.is_some_and(|asset| asset.owns(link)));
     Ok(BindingOutputChunkData {
       name: chunk.name.to_string(),
       is_entry: chunk.is_entry,
@@ -326,7 +341,8 @@ impl BindingOutputChunk {
       immutable: chunk.immutable,
       modules: PlainChunkModules(chunk.modules),
       code: chunk.code,
-      map: chunk.map.map(BindingSourceMapData::from),
+      map: chunk.map.filter(|_| !map_in_asset).map(BindingSourceMapData::from),
+      map_in_asset,
     })
   }
 }
@@ -371,6 +387,7 @@ pub fn update_output_chunk(
     }
     if let Some(map) = map {
       chunk.map = map;
+      chunk.map_asset = None;
     }
     if let Some(imports) = imports {
       chunk.imports = imports;
@@ -396,6 +413,7 @@ pub fn update_output_chunk(
       imports: imports.unwrap_or_else(|| old_chunk.imports.clone()),
       dynamic_imports: dynamic_imports.unwrap_or_else(|| old_chunk.dynamic_imports.clone()),
       code: js_chunk.code.unwrap_or_else(|| old_chunk.code.clone()),
+      map_asset: if map.is_some() { None } else { old_chunk.map_asset.clone() },
       map: map.unwrap_or_else(|| old_chunk.map.clone()),
       sourcemap_filename: old_chunk.sourcemap_filename.clone(),
       preliminary_filename: old_chunk.preliminary_filename.clone(),

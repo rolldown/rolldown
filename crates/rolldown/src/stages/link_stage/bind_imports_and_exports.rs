@@ -1280,6 +1280,7 @@ impl LinkStage<'_> {
                 // gating at setup is sufficient — the loop never re-enters for a JSON module
                 // after the first iteration.
                 let is_json_import_ns = matches!(canonical_ref_owner.module_type, ModuleType::Json)
+                  && canonical_ref == canonical_ref_owner.default_export_ref
                   && member_expr_ref.object_ref_type == MemberExprObjectReferencedType::Default
                   && !member_expr_ref.is_write
                   && !non_splittable_json_defaults.contains(&canonical_ref)

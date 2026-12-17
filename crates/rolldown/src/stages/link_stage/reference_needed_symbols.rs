@@ -379,9 +379,9 @@ impl LinkStage<'_> {
                       stmt_info
                         .referenced_symbols
                         .push(importee_linking_info.wrapper_ref.unwrap().into());
-                      stmt_info.referenced_symbols.push(importee.namespace_object_ref.into());
 
                       if !rec.meta.contains(ImportRecordMeta::IsRequireUnused) {
+                        stmt_info.referenced_symbols.push(importee.namespace_object_ref.into());
                         let helper = if !rec.meta.contains(ImportRecordMeta::JsonModule)
                           && !importee_linking_info.has_dynamic_exports
                           && !importee_linking_info.resolved_exports.contains_key("module.exports")

@@ -8,7 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 // leaf_a.js
-var leaf_a_exports = /* @__PURE__ */ __exportAll({ a: () => a });
 function a() {
 	return "a";
 }
@@ -16,24 +15,20 @@ var init_leaf_a = __esmMin((() => {
 	globalThis.__log.push("A");
 }));
 // leaf_b.js
-var leaf_b_exports = /* @__PURE__ */ __exportAll({ b: () => b });
-function b() {
-	return "b";
-}
 var init_leaf_b = __esmMin((() => {
 	globalThis.__log.push("B");
 }));
 // barrel.js
 init_leaf_a();
 init_leaf_b();
-export { leaf_a_exports as a, init_leaf_a as i, leaf_b_exports as n, a as r, init_leaf_b as t };
+export { a as n, init_leaf_a as r, init_leaf_b as t };
 
 ```
 
 ## main.js
 
 ```js
-import { i as init_leaf_a, r as a, t as init_leaf_b } from "./barrel.js";
+import { n as a, r as init_leaf_a, t as init_leaf_b } from "./barrel.js";
 // main.js
 init_leaf_a();
 globalThis.__log.push("BEFORE_REQUIRE:" + a());

@@ -19,7 +19,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 	// HIDDEN [\0rolldown/runtime.js]
 	// c.js
 	var require_c = /* @__PURE__ */ __commonJSMin((() => {}));
+	// b.js
 	var init_b = __esmMin((() => {}));
+	// a.js
 	var init_a = __esmMin((() => {}));
 	// entry.js
 	var require_entry = /* @__PURE__ */ __commonJSMin((() => {

@@ -14,10 +14,9 @@ export default require_node4();
 ## entry-2.js
 
 ```js
-import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
+import { n as __esmMin } from "./rolldown-runtime.js";
 import { t as require_node3 } from "./v.js";
 // node5.js
-var node5_exports = /* @__PURE__ */ __exportAll({ node_5: () => node_5 });
 var node_5;
 var init_node5 = __esmMin((() => {
 	globalThis.__issue_9993_5 = (globalThis.__issue_9993_5 || 0) + 1;
@@ -25,7 +24,7 @@ var init_node5 = __esmMin((() => {
 	node_5.value = 5;
 }));
 export default require_node3();
-export { node5_exports as n, init_node5 as t };
+export { init_node5 as t };
 
 ```
 
@@ -33,7 +32,7 @@ export { node5_exports as n, init_node5 as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __esmMin as n, __commonJSMin as t };
 
 ```
 

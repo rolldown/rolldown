@@ -14,14 +14,13 @@ export { __esmMin as n, __exportAll as r, __commonJSMin as t };
 ## shared.js
 
 ```js
-import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
+import { n as __esmMin } from "./rolldown-runtime.js";
 // shared.js
-var shared_exports = /* @__PURE__ */ __exportAll({ extend: () => extend });
 var extend;
 var init_shared = __esmMin((() => {
 	extend = Object.assign;
 }));
-export { init_shared as n, shared_exports as r, extend as t };
+export { init_shared as n, extend as t };
 
 ```
 

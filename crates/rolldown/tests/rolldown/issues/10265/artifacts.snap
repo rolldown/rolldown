@@ -18,6 +18,7 @@ var init_b = __esmMin((() => {
 function leaf() {
 	return "leaf";
 }
+// a.js
 function getA() {
 	return getB && leaf ? "a" : "unreachable";
 }
@@ -57,6 +58,7 @@ var init_b = __esmMin((() => {
 function leaf() {
 	return "leaf";
 }
+// a.js
 function getA() {
 	return getB && leaf ? "a" : "unreachable";
 }

@@ -77,20 +77,19 @@ init_main();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __esmMin as n, __commonJSMin as t };
 
 ```
 
 ## s.js
 
 ```js
-import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
+import { n as __esmMin } from "./rolldown-runtime.js";
 // s.mjs
-var s_exports = /* @__PURE__ */ __exportAll({});
 var init_s = __esmMin((() => {
 	console.log("S");
 }));
-export { s_exports as n, init_s as t };
+export { init_s as t };
 
 ```
 
@@ -172,19 +171,18 @@ init_main();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __esmMin as n, __commonJSMin as t };
 
 ```
 
 ### s.js
 
 ```js
-import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
+import { n as __esmMin } from "./rolldown-runtime.js";
 // s.mjs
-var s_exports = /* @__PURE__ */ __exportAll({});
 var init_s = __esmMin((() => {
 	console.log("S");
 }));
-export { s_exports as n, init_s as t };
+export { init_s as t };
 
 ```

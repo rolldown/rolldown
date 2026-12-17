@@ -8,10 +8,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 // createIcon.js
-var createIcon_exports = /* @__PURE__ */ __exportAll({
-	SvgIcon: () => SvgIcon,
-	createIcon: () => createIcon
-});
 function createIcon(name) {
 	return SvgIcon.muiName + "-" + name;
 }
@@ -20,13 +16,13 @@ var init_createIcon = __esmMin((() => {
 	SvgIcon = { muiName: "SvgIcon" };
 }));
 
-export { createIcon_exports as n, init_createIcon as r, createIcon as t };
+export { init_createIcon as n, createIcon as t };
 ```
 
 ## entry1.js
 
 ```js
-import { r as init_createIcon, t as createIcon } from "./createIcon.js";
+import { n as init_createIcon, t as createIcon } from "./createIcon.js";
 
 // entry1.js
 init_createIcon();
@@ -37,7 +33,7 @@ console.log(createIcon("Arrow"));
 ## entry2.js
 
 ```js
-import { n as createIcon_exports, r as init_createIcon } from "./createIcon.js";
+import { n as init_createIcon } from "./createIcon.js";
 
 // entry2.js
 init_createIcon();

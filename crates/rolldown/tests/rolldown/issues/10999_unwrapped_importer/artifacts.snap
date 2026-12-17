@@ -16,7 +16,6 @@ var init_w = __esmMin((() => {
 var data_default = {};
 
 // x.js
-var x_exports = /* @__PURE__ */ __exportAll({});
 var init_x = __esmMin((() => {
 	init_w();
 }));

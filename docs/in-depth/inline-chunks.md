@@ -45,9 +45,9 @@ When `maxSize` is greater than `0`, the build fails unless all of these conditio
 - ESM output ([`output.format: 'es'`](/reference/OutputOptions.format)).
 - [`preserveEntrySignatures`](/reference/InputOptions.preserveEntrySignatures) explicitly set to `false`, which lets Rolldown remove unused entry exports, or to `'exports-only'`, which keeps them.
 - [`output.preserveModules`](/reference/OutputOptions.preserveModules) and `experimental.onDemandWrapping` both off.
-- [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder) enabled.
 
-Inlining turns on `strictExecutionOrder` when you leave it unset.
+Inlining turns on [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder) when you leave it unset.
+An explicit `false` selects the restricted mode described under [Without strict execution order](#without-strict-execution-order).
 
 ::: info Extra files from strict execution order
 `strictExecutionOrder` can add files, whether or not inlining is on.
@@ -317,6 +317,16 @@ Direct `eval` and static cycles involving a chunk that is not inlined can also p
 
 An eager entry and an entry that uses static `import defer` can share an inlined module.
 The module evaluates once, when the eager entry loads or the deferred entry first reads an export, whichever comes first.
+
+### Without strict execution order
+
+An explicit [`strictExecutionOrder: false`](/reference/OutputOptions.strictExecutionOrder) keeps the option on but narrows which chunks qualify.
+A factory runs when its first reader starts, after that reader's earlier imports and, unlike the file it replaces, after its later ones too.
+Without strict order nothing wraps a module's top-level code, so a common chunk is inlined only when each of its modules is either wrapped (CommonJS, or ESM that is required) or has top-level statements that do no more than initialize the bindings it declares or imports, such as `const subject = new Subject()` or a bound import of a wrapped module.
+Those run once, when the first reader starts, which is the reordering the non-strict chunk graph already allows between independent modules.
+A statement that binds nothing, such as a bare `import './styles.css'`, a registration call or an `export * from`, runs for its effect alone and keeps the chunk a file.
+Only a module's own statements count: a dependency outside the chunk still runs before the chunk's reader.
+Chunks in any static import cycle stay files in this mode.
 
 ### Plugins
 

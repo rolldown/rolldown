@@ -39,6 +39,14 @@ export interface CodegenOptions {
    */
   asciiOnly?: boolean
   /**
+   * Preserve annotation and JSDoc comments. `true` enables both kinds;
+   * an object enables each kind individually. Regular comments are always removed.
+   * Legal comments are controlled separately by `legalComments`.
+   *
+   * @default false
+   */
+  comments?: boolean | CommentsOptions
+  /**
    * How to handle legal comments (comments containing `@license`, `@preserve`, or starting with `//!`/`/*!`).
    *
    * * `"none"` - Do not preserve any legal comments.
@@ -50,6 +58,23 @@ export interface CodegenOptions {
    * @default "none" (when minifying)
    */
   legalComments?: 'none' | 'inline' | 'eof' | 'external' | { linked: string }
+}
+
+export interface CommentsOptions {
+  /**
+   * Preserve annotation comments, e.g. `@__PURE__`, `#__PURE__`,
+   * `@__NO_SIDE_EFFECTS__`, `@__KEY__`, `webpackChunkName`, `@vite-ignore`,
+   * and coverage pragmas (`v8 ignore`, `c8 ignore`, `istanbul ignore`, …).
+   *
+   * @default false
+   */
+  annotation?: boolean
+  /**
+   * Preserve JSDoc comments.
+   *
+   * @default false
+   */
+  jsdoc?: boolean
 }
 
 export interface CompressOptions {
@@ -1152,10 +1177,6 @@ export interface DecoratorOptions {
    * target. Other target-selected transforms still run on unrelated syntax.
    * `legacy: true` takes precedence over this option.
    *
-   * With `helpers: { mode: "External" }`, the lowered output calls decorator helpers on
-   * `babelHelpers` that only `@oxc-project/runtime` provides, so the `Runtime` helper mode
-   * is recommended.
-   *
    * @default undefined
    */
   lower?: boolean
@@ -1191,6 +1212,12 @@ export interface Es2015Options {
 export type HelperMode = 'Runtime' | 'External'
 
 export interface Helpers {
+  /**
+   * How helper functions are loaded. Defaults to `Runtime`.
+   *
+   * Lowered decorators, legacy or standard, call helpers that only `@oxc-project/runtime`
+   * provides and Babel's helpers lack, so use the `Runtime` mode when decorators are lowered.
+   */
   mode?: HelperMode
 }
 

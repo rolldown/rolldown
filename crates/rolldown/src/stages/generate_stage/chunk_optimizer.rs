@@ -1689,15 +1689,8 @@ impl GenerateStage<'_> {
             )
           })
           .or_else(|| {
-            self
-              .find_consumer_dominator(
-                &consumer_chunks,
-                chunk_graph,
-                module_table,
-                &kept_static_imports,
-                &every_static_import,
-              )
-              .filter(|&target_chunk_idx| {
+            Self::find_consumer_dominator(&consumer_chunks, &kept_static_imports).filter(
+              |&target_chunk_idx| {
                 Self::runtime_merge_target_is_allowed(chunk_graph, target_chunk_idx)
                   && self.runtime_target_is_tla_safe(
                     chunk_graph,
@@ -1726,7 +1719,8 @@ impl GenerateStage<'_> {
                     used_symbol_refs_builder,
                     &mut import_edges,
                   )
-              })
+              },
+            )
           });
         (target_chunk_idx, Some(runtime_chunk_bits))
       }
@@ -2044,8 +2038,9 @@ impl GenerateStage<'_> {
         return true;
       }
       let standalone = chunk_evaluation_order(root, |import| static_imports(import, false));
-      // A chunk that does not load the host yet starts to load it for the helpers. The bitset and
-      // dominator checks decide whether that load is safe, so this check skips such a chunk.
+      // A chunk that does not load the host yet starts to load it for the helpers. Every consumer
+      // already loads a dominator host through kept imports, and the bitset checks decide whether
+      // the load of a bitset host is safe, so this check skips such a chunk.
       if !imports_host && !standalone.contains(&StaticImport::Chunk(host)) {
         return true;
       }
@@ -2332,118 +2327,28 @@ impl GenerateStage<'_> {
   /// there adds no new back-edges, so no cycle can form. Returns `None` when
   /// the set has no dominator (e.g. consumers sit in parallel sub-graphs).
   ///
-  /// Every consumer imports the dominator for helpers. The search has two steps:
-  /// 1. Follow only the imports that the output keeps (`push_kept_static_importees`, the rule of
-  ///    `chunk_import_ranks`). Every consumer already loads such a dominator, so the helper
-  ///    import adds no chunk load. `runtime_host_keeps_evaluation_order` checks that the helper
-  ///    import does not load it earlier.
-  /// 2. Follow every static import record, also a record that tree shaking drops, and accept the
-  ///    dominator only when its load is harmless (`runtime_host_load_is_harmless`). A consumer that
-  ///    reaches the dominator only through a dropped import does not load it yet, and the helper
-  ///    import then loads it for real. In `issues/10543`, `lab` reaches `w.js` only through a
-  ///    dropped import, but the `w.js` chunk runs nothing at load time, so the runtime stays there.
-  ///    In `code_splitting/runtime_host_dominator_tree_shaken_entry_import`, the dominator
-  ///    imports the external `server-only`, so the runtime stays standalone.
+  /// Every consumer imports the dominator for helpers, so the search follows only the imports that
+  /// the output keeps (`push_kept_static_importees`, the rule of `chunk_import_ranks`). Every
+  /// consumer already loads such a dominator, so the helper import adds no chunk load.
+  /// `runtime_host_keeps_evaluation_order` checks that the helper import does not load it earlier.
+  /// A chunk that a consumer reaches only through an import that tree shaking drops is not a
+  /// dominator: the consumer does not load it, and the helper import would load it before the
+  /// other imports of the consumer. In `code_splitting/runtime_host_dominator_reads_global`, `p2.js`
+  /// would then run before `p0.js` sets the global that it reads.
   ///
   /// See internal-docs/code-splitting/implementation.md.
   fn find_consumer_dominator(
-    &self,
     consumers: &FxHashSet<ChunkIdx>,
-    chunk_graph: &ChunkGraph,
-    module_table: &ModuleTable,
     kept_static_imports: &StaticChunkReachability,
-    every_static_import: &StaticChunkReachability,
   ) -> Option<ChunkIdx> {
     if consumers.len() <= 1 {
       return consumers.iter().copied().next();
     }
-    let dominates = |candidate: ChunkIdx, reachability: &StaticChunkReachability| {
-      consumers.iter().all(|&other| other == candidate || reachability.reaches(other, candidate))
-    };
-    consumers.iter().copied().find(|&candidate| dominates(candidate, kept_static_imports)).or_else(
-      || {
-        consumers
-          .iter()
-          .copied()
-          .filter(|&candidate| {
-            self.runtime_host_load_is_harmless(candidate, chunk_graph, module_table)
-          })
-          .find(|&candidate| dominates(candidate, every_static_import))
-      },
-    )
-  }
-
-  /// Whether a consumer may import `target_chunk_idx` for helpers although it does not load the
-  /// chunk yet. The load is harmless when it runs nothing observable. In the chunk, and in every
-  /// chunk that it imports through kept edges, each module must be the runtime, be wrapped (its
-  /// body runs only in `init_*()`), or have no side effects. No module there may keep an import of
-  /// an external module: external imports run at load time also for wrapped modules. In an entry
-  /// chunk the entry module runs at load time and can call the wrappers, so wrapping does not count
-  /// there. A module without side effects by the `moduleSideEffects` option counts as harmless:
-  /// that is the contract of the option.
-  fn runtime_host_load_is_harmless(
-    &self,
-    target_chunk_idx: ChunkIdx,
-    chunk_graph: &ChunkGraph,
-    module_table: &ModuleTable,
-  ) -> bool {
-    let runtime_idx = self.link_output.runtime.id();
-    let mut visited = FxHashSet::default();
-    let mut queue = VecDeque::from([target_chunk_idx]);
-    let mut targets = vec![];
-    while let Some(current) = queue.pop_front() {
-      if !visited.insert(current) {
-        continue;
-      }
-      let chunk = &chunk_graph.chunk_table[current];
-      let mut is_entry_chunk = false;
-      if let ChunkKind::EntryPoint { module: entry_module_idx, .. } = chunk.kind {
-        is_entry_chunk = true;
-        if module_table[entry_module_idx].side_effects().has_side_effects() {
-          return false;
-        }
-        if let Some(entry_module_chunk) = chunk_graph.module_to_chunk[entry_module_idx]
-          && entry_module_chunk != current
-          && !chunk_graph.post_chunk_optimization_operations.contains_key(&entry_module_chunk)
-        {
-          queue.push_back(entry_module_chunk);
-        }
-      }
-      for &module_idx in &chunk.modules {
-        if module_idx == runtime_idx {
-          continue;
-        }
-        let meta = &self.link_output.metas[module_idx];
-        let wrapped = !is_entry_chunk && !matches!(meta.wrap_kind(), WrapKind::None);
-        if !wrapped && module_table[module_idx].side_effects().has_side_effects() {
-          return false;
-        }
-        let Some(module) = module_table[module_idx].as_normal() else {
-          continue;
-        };
-        let keeps_external_import = module
-          .import_records
-          .iter()
-          .filter(|rec| rec.kind.is_static())
-          .filter_map(|rec| rec.resolved_module)
-          .any(|dep_idx| {
-            module_table[dep_idx].is_external() && meta.load_dependencies.contains(&dep_idx)
-          });
-        if keeps_external_import {
-          return false;
-        }
-        self.push_kept_static_importees(module_idx, &mut targets);
-        queue.extend(
-          targets.drain(..).filter_map(|target| chunk_graph.module_to_chunk[target]).filter(
-            |&target_chunk| {
-              target_chunk != current
-                && !chunk_graph.post_chunk_optimization_operations.contains_key(&target_chunk)
-            },
-          ),
-        );
-      }
-    }
-    true
+    consumers.iter().copied().find(|&candidate| {
+      consumers
+        .iter()
+        .all(|&other| other == candidate || kept_static_imports.reaches(other, candidate))
+    })
   }
 
   /// Move modules from common chunks into facade entry chunks, then retarget
@@ -2517,8 +2422,8 @@ impl GenerateStage<'_> {
 
 /// Reachability over the static chunk-loading edges of the chunk graph, for the runtime-merge
 /// cycle and dominator checks. `module_targets` pushes the modules that a module imports
-/// statically: the dominator search's first step follows only the imports that the output keeps,
-/// the cycle check and its second step every static import record.
+/// statically: the dominator search follows only the imports that the output keeps, the cycle
+/// check every static import record.
 ///
 /// Edge filtering rationale:
 /// - Dynamic imports are not followed. Static imports and `require()` can

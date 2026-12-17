@@ -382,8 +382,9 @@ enum OrderInitTraversalItem {
 /// discharges ([`forwarder_discharged_targets`]), owning only the difference — instead of the
 /// module-wide all-or-nothing an earlier boolean forced (one unrelated excluded hop made the caller
 /// re-own every binding). Full delegation is still an early-out when the forwarder discharges *all*
-/// its hops. Off-strict, the caller keeps the targets whose owners the forwarder's run does not
-/// initialize ([`modules_initialized_by_eager_forwarder`]).
+/// its hops. Off-strict, the caller initializes all its targets, in Rolldown's execution order
+/// (`exec_order`), unless the forwarder's run initializes every one of them
+/// ([`modules_initialized_by_eager_forwarder`]).
 pub fn collect_wrapped_esm_init_targets_for_import_record(
   ctx: &WrappedEsmInitTargetContext<'_>,
   rec_idx: ImportRecordIdx,
@@ -602,8 +603,10 @@ fn collect_esm_init_targets_for_record(
 
   // Strict-mode per-obligation delegation to a *partial* forwarder: reaching here with an eager
   // forwarder means it does not discharge all its hops, so subtract exactly the targets it does
-  // discharge and keep the rest. Off-strict, keep only the targets running the forwarder leaves
-  // uninitialized.
+  // discharge and keep the rest. Off-strict, the walk over-counts, so a target it counts may be
+  // initialized only later (by the entry's prelude, for example): leaving only some targets to the
+  // forwarder could run them out of order. Either leave all of them to it, or initialize all of them
+  // here in Rolldown's execution order (`exec_order`).
   if importee_is_eager_forwarder && ctx.strict_execution_order {
     let discharged = forwarder_discharged_targets(
       ctx,
@@ -618,7 +621,11 @@ fn collect_esm_init_targets_for_record(
     let initialized = ctx.order_wrap_state.eager_forwarder_inits(importee_idx, || {
       modules_initialized_by_eager_forwarder(ctx, importee_idx)
     });
-    targets.retain(|target| !initialized.contains(&target.owner()));
+    if targets.iter().all(|target| initialized.contains(&target.owner())) {
+      targets.clear();
+    } else {
+      targets.sort_by_key(|target| ctx.modules[target.owner()].exec_order());
+    }
   }
 
   if route_through_transparent_wrapper || routes_reexport_records {
@@ -1097,10 +1104,8 @@ fn wrapped_esm_target_is_reachable(
 /// Off-strict, an included unwrapped forwarder owns the inits of what it forwards, but emits them
 /// only at its included statements: a binding forwarded through an excluded statement into a module
 /// tree shaking removed reaches no `init_*()` (#10294). Return the modules running the forwarder
-/// initializes. What it runs is over-approximated, so the consumer never repeats an init the
-/// forwarder's run makes: only an excluded statement of plain included code into a removed module
-/// breaks the walk, and everything behind a wrapped module, a removed one, or an included statement
-/// counts.
+/// initializes, over-approximated: the forwarder's excluded statements initialize nothing, and
+/// everything behind its included statements counts.
 fn modules_initialized_by_eager_forwarder(
   ctx: &WrappedEsmInitTargetContext<'_>,
   forwarder_idx: ModuleIdx,
@@ -1116,16 +1121,10 @@ fn modules_initialized_by_eager_forwarder(
       let stmt_included = ctx.metas[module_idx].stmt_info_included.has_bit(stmt_idx);
       for rec in stmt_info.import_records.iter().map(|rec_idx| &module.import_records[*rec_idx]) {
         let Some(importee_idx) = rec.resolved_module else { continue };
-        let importee_meta = &ctx.metas[importee_idx];
-        if !rec.kind.is_static()
-          || rec.is_defer_phase()
-          || (!owned && !stmt_included && !importee_meta.is_included)
-        {
+        if !rec.kind.is_static() || rec.is_defer_phase() || (!owned && !stmt_included) {
           continue;
         }
-        let plain =
-          importee_meta.is_included && matches!(importee_meta.wrap_kind(), WrapKind::None);
-        stack.push((importee_idx, owned || stmt_included || !plain));
+        stack.push((importee_idx, true));
       }
     }
   }

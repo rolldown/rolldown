@@ -1,0 +1,29 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## entry.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// lib/a.mjs
+var a;
+var init_a = __esmMin((() => {
+	a = globalThis.answer ?? 0;
+}));
+// b.mjs
+var b;
+var init_b = __esmMin((() => {
+	b = globalThis.answer = 42;
+}));
+// lib/other.mjs
+const other = () => "other";
+// shared.mjs
+globalThis.setup = other();
+const local = () => 0;
+// entry.mjs
+init_a(), init_b();
+export { a, b, local };
+
+```

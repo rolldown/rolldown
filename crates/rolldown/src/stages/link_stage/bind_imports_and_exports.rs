@@ -1470,9 +1470,14 @@ impl LinkStage<'_> {
                       is_node_esm || !importee_has_es_module_flag
                     };
 
+                    // `import_x.default.foo` can be read as `import_x.foo`, but `import_x` only has
+                    // getters, so a write has to go through `import_x.default`.
+                    let is_written = member_expr_ref.write_target.is_some();
+
                     // A default-import alias starts the remaining member chain at the imported value.
                     if default_is_module_exports
                       && !is_default_import
+                      && !is_written
                       && let Some(next_prop) = member_expr_ref.prop_and_span_list.get(cursor + 1)
                     {
                       if let Some(property) = self.metas[cjs_idx]
@@ -1510,7 +1515,6 @@ impl LinkStage<'_> {
                       // An unresolved CommonJS default access stays at runtime;
                       // include_statements keeps the CommonJS exports alive.
                       if member_expr_ref.is_write
-                        && is_default_import
                         && let Some(next_prop) = member_expr_ref.prop_and_span_list.get(cursor + 1)
                         && let Some(property) = self.metas[cjs_idx]
                           .resolved_exports
@@ -1520,7 +1524,8 @@ impl LinkStage<'_> {
                         written_cjs_exports.push(property.symbol_ref);
                       }
                     } else {
-                      target_commonjs_exported_symbol = Some((m.symbol_ref, is_default));
+                      target_commonjs_exported_symbol =
+                        Some((m.symbol_ref, is_default || is_written));
                     }
                     depended_refs.push(m.symbol_ref);
                     // If this member expression is a write (e.g. `cjs.c = 'abcd'`), the

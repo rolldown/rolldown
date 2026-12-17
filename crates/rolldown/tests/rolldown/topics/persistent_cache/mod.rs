@@ -517,6 +517,30 @@ async fn a_changed_tsconfig_makes_its_modules_run_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_changed_extended_tsconfig_makes_its_modules_run_again() {
+  let project = basic_project();
+  project.write("tsconfig.json", r#"{ "extends": "./tsconfig.base.json" }"#);
+  project.write("tsconfig.base.json", r#"{ "extends": "./tsconfig.root.json" }"#);
+  project.write(
+    "tsconfig.root.json",
+    r#"{ "compilerOptions": { "allowJs": true, "target": "es2020" } }"#,
+  );
+  let (plugin, calls) = Recorder::new("p", Some(true));
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  calls.take();
+
+  project.write(
+    "tsconfig.root.json",
+    r#"{ "compilerOptions": { "allowJs": true, "target": "es2022" } }"#,
+  );
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  assert_eq!(calls.take().len(), 8, "every module under the tsconfig runs again");
+
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  assert_eq!(calls.take(), Vec::<String>::new(), "nothing changed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn options_cache_key_and_build_dependencies_change_every_key() {
   let project = basic_project();
   project.write("rolldown.config.js", "export default {}");

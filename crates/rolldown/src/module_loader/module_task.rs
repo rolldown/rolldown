@@ -445,10 +445,11 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     Ok(())
   }
 
-  /// Watches the module file and the tsconfig that governs the module. The module file is watched
-  /// when Rolldown read it from disk, or when a `load` hook gave the code and the module id is the
-  /// path of a file: the hook result goes stale when the file changes.
-  /// The tsconfig is also a transform dependency: it affects `resolveId` and the
+  /// Watches the module file, the tsconfig that governs the module, and the files that tsconfig
+  /// extends. The module file is watched when Rolldown read it from disk, or when a `load` hook
+  /// gave the code and the module id is the path of a file: the hook result goes stale when the
+  /// file changes.
+  /// The tsconfig files are also transform dependencies: they affect `resolveId` and the
   /// `transform` hooks, which a restart with the persistent cache skips. This is done also
   /// without the cache, so that a build with the cache watches the same files as one without it.
   /// `records` is true when the task records its hooks to save a result. `has_module_key` is true
@@ -470,7 +471,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         watch_files.insert_if_file(watch_id);
       }
     }
-    if let Some(tsconfig_path) = self.governing_tsconfig() {
+    for tsconfig_path in self.governing_tsconfig_files() {
       if records && let Some(session) = &self.ctx.persistent_cache {
         session.register_dependency(&self.ctx.fs, self.resolved_id.id.as_arc_str(), &tsconfig_path);
       }
@@ -543,9 +544,13 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     Arc::new(ModuleCacheRecorder::new(self.resolved_id.id.as_arc_str().clone(), observer))
   }
 
-  fn governing_tsconfig(&self) -> Option<ArcStr> {
-    let path = self.resolved_id.id.as_path()?;
-    self.ctx.options.transform_options.discover_tsconfig_file(path)
+  fn governing_tsconfig_files(&self) -> Vec<ArcStr> {
+    self
+      .resolved_id
+      .id
+      .as_path()
+      .map(|path| self.ctx.options.transform_options.discover_tsconfig_files(path))
+      .unwrap_or_default()
   }
 
   fn save_to_cache(
@@ -582,9 +587,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         _ => None,
       })
       .collect();
-    if let Some(tsconfig_path) = self.governing_tsconfig() {
-      dependencies.push(tsconfig_path.to_string());
-    }
+    dependencies.extend(self.governing_tsconfig_files().iter().map(ToString::to_string));
     // A `load` hook reads the module file by itself, after Rolldown read it for the module key.
     let module_file = (!is_read_from_disk).then(|| self.resolved_id.id.raw_id().to_string());
     let saved = SavedResult {

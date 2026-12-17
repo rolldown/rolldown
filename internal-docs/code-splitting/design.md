@@ -107,12 +107,10 @@ in source, where importing a module never exposes a sibling's exports.
 
 The defense splits by who owns the export name:
 
-- **Bundler-owned names are never `then`.** `deconflict_exported_names` reserves it before naming
-  internal exports — a source symbol named `then` deconflicts to `then$1` like any collision — and
-  minified names skip the literal `then` (names in order would reach it at value 443,179, and a
-  hashed name can hit it too). An `emitFile`-promised export keeps `then` only when `then` is the
-  promised name itself; #10500 tracks routing those through the predefined-names path, which
-  removes that carve-out.
+- **Bundler-owned names are never `then`.** `deconflict_exported_names` writes the public names
+  first: the entry signature and the names an `emitFile` consumer relies on. It then reserves them
+  and `then`, and names the internal exports with what is left. A source symbol named `then`
+  becomes `then$1` like any collision, and minified and hashed names skip the literal `then`.
 - **User-observable names cannot be renamed, so the collapse is refused instead**: an entry's own
   public exports, `emitFile`-promised names, and whatever an `export * from` chain reaching an
   external module supplies at runtime. `order_wrap_host_can_expose_then_export` guards the restore

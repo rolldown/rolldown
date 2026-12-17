@@ -278,7 +278,7 @@ Only the first module of the chunk body takes part in the plan, because an init 
 The importer is the first module of the body, in execution order, with a kept eager import of a deferred module in another chunk (`first_deferred_import_host`). The moved modules are the modules of the body before the importer. A bare `import './x.js'` keeps no statement, so the scan reads the kept records from `load_dependencies`. A chunk splits only when the moved modules cannot read the chunk at load, and when they keep their order among the other imports of the chunk (`modules_before_deferred_import`):
 
 - Each moved module has no top-level await and uses no runtime helper. It has no dynamic import of a module of the chunk, and it imports no module of the chunk that stays.
-- No moved module is in `common_chunk_preserve_export_names_modules` or `common_chunk_exported_facade_chunk_namespace` of the chunk.
+- No moved module is in `merged_emitted_entries` or `common_chunk_exported_facade_chunk_namespace` of the chunk.
 - The importer has no top-level await.
 - Each import of the importer before the host runs at load after the split: a moved module, an external module, or a module with no wrapper in another chunk. A deferred import of a module with top-level await before the host stops the split, as it stops the plan.
 - A later import of the importer runs code at load: an import of an external module, or of a chunk that is not the host. A later import of a module of the chunk needs no split, because `ensure_lazy_module_initialization_order` already moves `init_a()` before that module.
@@ -292,7 +292,7 @@ A common host can also hold a module `w.js` that runs at load, for example an ea
 - Each later deferred module of the host comes before all moved modules or after all of them, in execution order. The importers load the new chunk at one place, so no init can run between two moved modules.
 - No module that stays imports a moved module. Else the host loads the new chunk.
 - No dynamic import goes from one part to the other.
-- The moved modules have no top-level await, and the chunk does not keep their exports for a facade (`common_chunk_preserve_export_names_modules`, `common_chunk_exported_facade_chunk_namespace`).
+- The moved modules have no top-level await, and the chunk does not keep their exports for a facade (`merged_emitted_entries`, `common_chunk_exported_facade_chunk_namespace`).
 
 A second deferred module of the host can come after `w.js` in the imports of `b.js`: `import './a.js'; import './w.js'; import './a2.js'`. Its init then follows the import of the new chunk (see "Init after the import of a host").
 
@@ -466,7 +466,7 @@ function init_first() {
    - A module that its chunk runs at load has an eager importer, so the next step keeps the wrappers of the module and of its static imports. Thus the module gets no members, and its check is only a guard.
 3. `modules_that_keep_wrapper`: entries, modules with a deferred namespace (`deferred_namespace_ref`), modules with a state record (the ready checks of their tracked importers call the wrapper, so such a module can be a root but not a member), `DeferredAccess::Esm` targets, the modules that eager code reaches through static records, all modules of an inline common chunk record, the modules that `ensure_lazy_module_initialization_order` moves an init call to or from (`remove_map`, `insert_map`), and each module whose wrapper a chunk exports.
    - Why the last rule: the cross-chunk links add the wrapper of the owner of each symbol that a chunk imports (`add_depended_symbol_with_wrapped_esm_init`), also when the importing chunk does not call it. Without the rule, a member loses its declaration, but its chunk still exports it, and Node does not load the chunk (`SyntaxError: Export 'init_x' is not defined in module`).
-   - The rule reads the keys of `exports_to_other_chunks` and compares canonical refs, because only one branch of `deconflict_exported_names` stores canonical keys. The table also has the entry exports.
+   - The rule reads the keys of `exports_to_other_chunks`, which are canonical refs. The table also has the entry exports.
    - The same set goes into `commonjs_modules_of_groups`, so an exported `require_x` stays at the top level.
    - A module that keeps its wrapper is a root. Thus the rule can split a group: the module keeps its own private members.
 4. Callers. An import record of an included module, or a restored init call (`transitive_init_targets`), is a call. A call is plain if it is a non-defer `ImportKind::Import` record (or a restored call) from a module of the same chunk.

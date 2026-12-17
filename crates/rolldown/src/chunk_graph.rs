@@ -41,9 +41,6 @@ pub struct ChunkGraph {
   /// Chunks that expose a module namespace for a rewritten dynamic import. The exporting chunk
   /// can be the implementation chunk or a retained dynamic facade that re-exports the namespace.
   pub common_chunk_exported_facade_chunk_namespace: FxHashMap<ChunkIdx, FxHashSet<ModuleIdx>>,
-  /// Modules from emitted chunks with AllowExtension that were merged into common chunks.
-  /// Their export names should be preserved (not minified).
-  pub common_chunk_preserve_export_names_modules: FxHashMap<ChunkIdx, FxHashSet<ModuleIdx>>,
   /// Tracks chunks that have been removed during post-optimization of code splitting.
   ///
   /// Since chunks are stored in an `IndexVec`, we have two options when removing chunks:
@@ -157,13 +154,7 @@ impl LazyHostInits {
     let host = &chunk_graph.chunk_table[host_idx];
     let symbol_db = &link_output.symbol_db;
     let wrapper_ref = symbol_db.canonical_ref_for(link_output.metas[module_idx].wrapper_ref?);
-    host
-      .exports_to_other_chunks
-      .iter()
-      .filter(|(export_ref, _)| symbol_db.canonical_ref_for(**export_ref) == wrapper_ref)
-      .flat_map(|(_, names)| names)
-      .min_by(|a, b| a.as_str().cmp(b.as_str()))
-      .cloned()
+    host.exports_to_other_chunks.get(&wrapper_ref)?.first().cloned()
   }
 }
 
@@ -179,7 +170,6 @@ impl ChunkGraph {
       merged_deferred_cjs_namespace_refs: FxHashSet::default(),
       chunk_idx_to_reference_ids: FxHashMap::default(),
       common_chunk_exported_facade_chunk_namespace: FxHashMap::default(),
-      common_chunk_preserve_export_names_modules: FxHashMap::default(),
       post_chunk_optimization_operations: FxHashMap::default(),
       lazy_host_inits: LazyHostInits::default(),
       async_consumer_layers: FxHashMap::default(),
@@ -277,6 +267,18 @@ impl ChunkGraph {
         .extend(reference_ids.iter().cloned());
     }
     reference_ids_by_file
+  }
+
+  /// The entry modules of the removed emitted chunks, with the chunk that replaces each of them.
+  /// That chunk keeps the export names of the entry module.
+  pub fn merged_emitted_entries(&self) -> impl Iterator<Item = (ModuleIdx, ChunkIdx)> + '_ {
+    self.post_chunk_optimization_operations.iter().filter_map(|(chunk_idx, operation)| {
+      if !matches!(operation, PostChunkOptimizationOperation::RemovedWithPreservedExports) {
+        return None;
+      }
+      let module = self.chunk_table[*chunk_idx].entry_module_idx()?;
+      Some((module, *self.entry_module_to_entry_chunk.get(&module)?))
+    })
   }
 
   pub fn add_chunk(&mut self, chunk: Chunk) -> ChunkIdx {

@@ -1,0 +1,11 @@
+{
+  "_comment": "https://github.com/rolldown/rolldown/issues/12266 follow-up: `entry1.mjs` and `entry2.mjs` import `m6.cjs` before `m2.mjs`, and `m2.mjs` requires `m1.cjs` first. `m6.cjs` must initialize before `m1.cjs`, even though `entry3.mjs` imports only `m6.cjs` and `m6.cjs` lives in its own shared chunk.",
+  "config": {
+    "input": [
+      { "name": "entry1", "import": "entry1.mjs" },
+      { "name": "entry2", "import": "entry2.mjs" },
+      { "name": "entry3", "import": "entry3.mjs" }
+    ]
+  },
+  "snapshot": false
+}

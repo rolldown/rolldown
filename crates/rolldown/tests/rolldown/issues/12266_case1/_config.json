@@ -1,0 +1,10 @@
+{
+  "_comment": "https://github.com/rolldown/rolldown/issues/12266 case 1: `setup.cjs` runs before `n.mjs` in Node.js, but the shared chunk called `require_setup()` after `n.mjs` read the global it sets.",
+  "config": {
+    "input": [
+      { "name": "entry1", "import": "entry1.mjs" },
+      { "name": "entry2", "import": "entry2.mjs" }
+    ]
+  },
+  "snapshot": false
+}

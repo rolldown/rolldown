@@ -1,6 +1,6 @@
-//! Lazy-init ordering moves `init_second()` (wrapped ESM) and
-//! `var import_first = __toESM(require_first())` (CJS) from `main.js` to the front of
-//! `consumer.js`. The moved statements are AST fragments prepended to the recipient's AST.
+//! Lazy-init ordering moves `var import_first = __toESM(require_first())` (CJS) and
+//! `init_second()` (wrapped ESM) from `main.js` to the front of `consumer.js`. The moved
+//! statements are AST fragments prepended to the recipient's AST.
 //! See internal-docs/ast-mutation/implementation.md.
 //!
 //! Checks the serialized-and-reparsed sourcemap: the moved statements are unmapped, while the
@@ -132,11 +132,12 @@ async fn transferred_imports_are_unmapped_and_keep_neighbour_mappings() {
 
     let recipient = line_of(code, "// consumer.js");
     let moved = [
-      line_of(code, "init_second();"),
       line_of(code, "var import_first = /* @__PURE__ */ __toESM(require_first());"),
+      line_of(code, "init_second();"),
     ];
     let recipient_own = line_of(code, "function consumerHelper(input) {");
-    // Prepended to the recipient in `insert_map` order, with the recipient's indentation.
+    // Prepended to the recipient in `insert_map` order: `first.cjs` requires `second.js`, so
+    // `require_first()` starts the chain before `init_second()`, with the recipient's indentation.
     assert!(recipient.0 < moved[0].0 && moved[0].0 < moved[1].0 && moved[1].0 < recipient_own.0);
     assert!(moved.iter().all(|line| line.1 == recipient_own.1), "{code}");
     // Unmapped: attributed neither to the recipient's source nor to the donor's offsets.

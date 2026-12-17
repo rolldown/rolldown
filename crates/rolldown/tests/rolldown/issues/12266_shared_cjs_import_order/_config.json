@@ -1,0 +1,10 @@
+{
+  "_comment": "https://github.com/rolldown/rolldown/issues/12266 follow-up, repro 2: `m2.mjs` imports `m0.cjs` before `m1.mjs`, so `m0.cjs` must run first even though the shared chunk lays `m1.mjs` out ahead of it.",
+  "config": {
+    "input": [
+      { "name": "entry1", "import": "entry1.mjs" },
+      { "name": "entry2", "import": "entry2.mjs" }
+    ]
+  },
+  "snapshot": false
+}

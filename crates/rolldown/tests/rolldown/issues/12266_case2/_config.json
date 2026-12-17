@@ -1,0 +1,10 @@
+{
+  "_comment": "https://github.com/rolldown/rolldown/issues/12266 case 2: Node.js enters the `m1.cjs`/`m2.cjs` require cycle at `m1.cjs`, but the shared chunk hoisted `require_m2()` ahead of `require_m1()`.",
+  "config": {
+    "input": [
+      { "name": "entry1", "import": "entry1.mjs" },
+      { "name": "entry2", "import": "entry2.mjs" }
+    ]
+  },
+  "snapshot": false
+}

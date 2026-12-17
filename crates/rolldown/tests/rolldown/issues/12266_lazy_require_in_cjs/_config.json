@@ -1,0 +1,7 @@
+{
+  "_comment": "https://github.com/rolldown/rolldown/issues/12266: `m.cjs` has an included lazy `require('./inner.cjs')` inside a function. Calling `require_m()` does not initialize `inner.cjs`, so the shared chunk must still move `inner.cjs` ahead of `u.mjs`.",
+  "config": {
+    "input": [{ "name": "main", "import": "main.mjs" }]
+  },
+  "snapshot": false
+}

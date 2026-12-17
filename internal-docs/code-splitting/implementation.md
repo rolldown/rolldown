@@ -607,6 +607,10 @@ The function iterates over every chunk in the `ChunkGraph` and performs six step
 
 **Step 1 — Find DFS roots.** Entry chunks use the entry module. In a common chunk, a static `ImportKind::Import` edge removes its target from the roots if the target has a lower execution order than its importer. A back edge revisits a module already on the evaluation stack, so the module that started a cycle can still be a root. Roots are sorted by execution order for deterministic traversal.
 
+A module that the consumers of a chunk reach it through is the exception: the consumer chunks decide when that module runs in this chunk, which the internal importer's order does not capture. Each chunk importing the chunk imports one of its modules first; when they all import the same module first, that module stays a root. Consumers that start at different modules disagree, and no single entry serves them all, so the chunk's own importers keep deciding there.
+
+The first module a consumer imports is found in the consumer's own evaluation order: a depth-first walk of its static imports from the consumer's roots, in import order, so an import that leaves the chunk is seen where the evaluation enters it, not where the consumer's last module sits in execution order. A common chunk is walked after the chunks importing it, so its walk starts at the module its consumers agree on.
+
 **Step 2 — Build execution order map.** Collects execution order for all modules in the chunk, plus any wrapped modules from other chunks whose symbols are imported. This cross-chunk awareness is needed because a wrapped module in another chunk still requires its init call to run before dependents in this chunk.
 
 **Step 3 — Classify modules via DFS (`js_import_order`).** Runs iterative DFS from roots, following only `ImportKind::Import` edges (skipping `require()` and `import()` since those are inherently lazy). Each visited module is classified:
@@ -633,11 +637,24 @@ When the build keeps a deferral of `import defer`, the walk of Step 3 also skips
 
 A guard prevents transferring init calls from a lower-exec-order module to a higher one, which would incorrectly reorder execution.
 
+The unwrapped module takes its wrapped candidates in the order an eager walk ranks them, not in execution order: `exec_order` numbers a module when the walk leaves it, so on its own it starts a `require` cycle at the inner member, while the walk starts the cycle at the member the entry enters first (case 2 of [#12266](https://github.com/rolldown/rolldown/issues/12266)). A chunk runs where its consumers reach it, so the walk starts at the entry module of an entry chunk, or at the entry modules of the entry chunks that reach a common chunk; an import a consumer makes ahead of the chunk therefore ranks before the chunk's own imports. Entries of one build can demand opposite orders for the same chunk; the first root decides and the later ones only rank the candidates it never reaches. Candidates no walk reaches keep their execution order, because the sort is stable. When an init call moves to an unwrapped module that has its own wrapped imports, the earlier imports of that module move ahead of it into `insert_map` too, so the moved call keeps its place after them (case 4 of the same issue).
+
 Tree shaking can remove the start record of a CommonJS module. The source runs the module at that record, so its init call goes to the importer of the record (the site) instead, when the site has no wrapper and runs no later than the unwrapped module. The init call goes to the start of the site. The init calls of the earlier imports of the site move there too, so they still run before it. The loop handles the modules in execution order, but a `require()` can give a later import of the site a lower execution order. So the calls for a site join `insert_map` after the loop, sorted by their records in the site, after the calls that the site gets as an unwrapped module. Step 3 still follows the removed record for this reason: a later module can read the binding through a cycle. Without the site, the init runs after the body of the site, so it reads a state that the source does not see.
 
 The site is the start record, not the first import in chunk order: an importer runs after the modules of its later imports, but it starts its first import before them. When the entry imports the CommonJS module first, a removed import in a later module is not the site. All three cases are in `crates/rolldown/tests/rolldown/issues/12222` (`order.mjs`).
 
 Some sites cannot take the init. A site with a wrapper runs its body in its own init call. For an earlier `export *` record, the finalizer writes the init call (`init_x()`, or `__reExport(..., require_x())`) in place, so that call cannot move with the init. For these sites, the pass keeps the result that it gives without the tree-shaken filter of Step 5: when a tree-shaken record comes first in the scan, the init does not move (that record moved nothing), and otherwise the init moves to the unwrapped module (`star.mjs` in the same fixture). A site that runs after the unwrapped module is a module that the source runs the CommonJS module before, so the init moves to the unwrapped module.
+
+### Helper: `RankWalker`
+
+Pruned, early-stopping preorder DFS over eager imports for candidate ranking when a module has more than one wrapped candidate to sort. It follows every static record (`ImportKind::is_static()`: `import`, `require()`, `@import`, `url()`, `new URL()`), plus dynamic `import()` records when code splitting is disabled, and does not skip deferred records. Unlike `js_import_order()`, which follows only `ImportKind::Import` inside the chunk, a `require()` edge counts here because a `require` cycle has to start at the member the walk enters.
+
+To avoid `O(entries × modules)` time and memory on multi-entry builds with shared CommonJS chunks:
+
+- Builds with no wrapped modules return immediately; `RankWalker` and a common chunk's reaching entry list (`walk_roots`) are only constructed lazily when a chunk actually has more than one candidate to rank.
+- `FirstImportState` tracks per-chunk consumer entry agreement in `O(chunks)` memory via Kahn's topological order rather than retaining per-consumer maps.
+- Each walk restricts traversal to chunks in the backward-reachable closure of the remaining unvisited target chunks (shrinking dynamically and unwinding finished subtrees whenever the last target in a chunk is visited) and stops as soon as all targets are found. Vertices outside that backward-reachable closure cannot reach any vertex inside it, so skipping them preserves the exact relative preorder of every target.
+- Only the first reaching entry's ranks for the current chunk are cached in a single reusable `O(modules)` buffer; later entries are only walked for candidates the first entry did not reach, and iteration stops as soon as all candidates are ranked.
 
 ### Helper: `js_import_order()`
 

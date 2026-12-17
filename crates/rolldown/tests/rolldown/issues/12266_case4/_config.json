@@ -1,0 +1,10 @@
+{
+  "_comment": "https://github.com/rolldown/rolldown/issues/12266 case 4: `m3.cjs` must run before `m1.cjs`, but the shared chunk ran the `m1.cjs` initializer moved into `m4.mjs` ahead of `m4.mjs`'s own `m3.cjs` import.",
+  "config": {
+    "input": [
+      { "name": "entry1", "import": "entry1.mjs" },
+      { "name": "entry2", "import": "entry2.mjs" }
+    ]
+  },
+  "snapshot": false
+}

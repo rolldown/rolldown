@@ -1,0 +1,10 @@
+{
+  "_comment": "https://github.com/rolldown/rolldown/issues/12266 follow-up: `entry1.mjs` imports `m0.mjs` first, while `entry2.mjs` imports `m4.mjs` directly. The shared chunk must not treat `m4.mjs` as the module `entry1.mjs` enters it through just because `m2.mjs` imports `m4.mjs` and finishes before `entry1.mjs` in execution order.",
+  "config": {
+    "input": [
+      { "name": "entry1", "import": "entry1.mjs" },
+      { "name": "entry2", "import": "entry2.mjs" }
+    ]
+  },
+  "snapshot": false
+}

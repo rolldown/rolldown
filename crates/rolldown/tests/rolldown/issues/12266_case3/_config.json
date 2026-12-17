@@ -1,0 +1,11 @@
+{
+  "_comment": "https://github.com/rolldown/rolldown/issues/12266 case 3: the first input `entry1.mjs` imports `w.cjs`, so its execution order is lowest. `entry2.mjs` and `entry3.mjs` load `n.mjs` before `a.mjs` imports `w.cjs`, so they must run `n.mjs` first.",
+  "config": {
+    "input": [
+      { "name": "entry1", "import": "entry1.mjs" },
+      { "name": "entry2", "import": "entry2.mjs" },
+      { "name": "entry3", "import": "entry3.mjs" }
+    ]
+  },
+  "snapshot": false
+}

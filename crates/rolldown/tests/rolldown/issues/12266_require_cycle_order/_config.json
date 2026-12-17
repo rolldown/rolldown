@@ -1,0 +1,7 @@
+{
+  "_comment": "https://github.com/rolldown/rolldown/issues/12266: `m1.cjs` and `m2.cjs` require each other, and `u.mjs` needs both before its body. Neither module is imported at or before `u.mjs` in execution order, so both init calls move into `u.mjs`; the cycle must start at `m1.cjs` as the entry's import order does.",
+  "config": {
+    "input": [{ "name": "main", "import": "main.mjs" }]
+  },
+  "snapshot": false
+}

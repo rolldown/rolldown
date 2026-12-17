@@ -385,9 +385,310 @@ impl GenerateStage<'_> {
 
   #[expect(clippy::too_many_lines)]
   pub fn ensure_lazy_module_initialization_order(&self, chunk_graph: &mut ChunkGraph) {
+    // Prepends `init` to `recipient`, keeping the recipient's own wrapped imports that run before
+    // it ahead of the moved call.
+    fn push_init(
+      recipient: ModuleIdx,
+      init: (ModuleIdx, ImportRecordIdx),
+      self_inserts: &mut Vec<(ModuleIdx, ImportRecordIdx)>,
+      insert_map: &mut FxHashMap<ModuleIdx, Vec<(ModuleIdx, ImportRecordIdx)>>,
+      remove_map: &mut FxHashMap<ModuleIdx, Vec<ImportRecordIdx>>,
+    ) {
+      for (donor, rec_idx) in self_inserts.drain(..) {
+        insert_map.entry(recipient).or_default().push((donor, rec_idx));
+        remove_map.entry(donor).or_default().push(rec_idx);
+      }
+      insert_map.entry(recipient).or_default().push(init);
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum FirstImportState {
+      Unseen,
+      Single(ModuleIdx),
+      Conflict,
+    }
+
+    impl FirstImportState {
+      fn record(&mut self, module: ModuleIdx) {
+        *self = match *self {
+          Self::Unseen => Self::Single(module),
+          Self::Single(existing) if existing == module => Self::Single(existing),
+          Self::Single(_) | Self::Conflict => Self::Conflict,
+        };
+      }
+
+      fn single(self) -> Option<ModuleIdx> {
+        match self {
+          Self::Single(module) => Some(module),
+          Self::Unseen | Self::Conflict => None,
+        }
+      }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum CachedWalkScope {
+      None,
+      SelfChunk(ChunkIdx),
+      FullChunk(ChunkIdx),
+    }
+
+    // Pruned, early-stopping preorder DFS over eager imports for candidate ranking.
+    // Restricts traversal to chunks that can still reach an unvisited target (preserving exact
+    // preorder among targets because vertices outside that backward-reachable closure cannot reach
+    // any vertex inside it) and reuses flat O(M + C) buffers across all chunks.
+    struct RankWalker {
+      unassigned_chunk: ChunkIdx,
+      eager_consumers: IndexVec<ChunkIdx, Vec<ChunkIdx>>,
+      allowed_chunk_gen: IndexVec<ChunkIdx, u32>,
+      allowed_stamp: u32,
+      chunk_target_counts: IndexVec<ChunkIdx, u32>,
+      target_chunks: Vec<ChunkIdx>,
+      bfs_queue: Vec<ChunkIdx>,
+      visited_gen: IndexVec<ModuleIdx, u32>,
+      visit_stamp: u32,
+      target_gen: IndexVec<ModuleIdx, u32>,
+      target_stamp: u32,
+      dfs_stack: Vec<(ModuleIdx, usize)>,
+      cached_scope: CachedWalkScope,
+      cached_stamp: u32,
+    }
+
+    impl RankWalker {
+      fn new(chunk_graph: &ChunkGraph, modules: &IndexModules, dynamic_is_eager: bool) -> Self {
+        let chunk_count = chunk_graph.chunk_table.len();
+        let unassigned_chunk = ChunkIdx::new(chunk_count);
+        let module_to_chunk = &chunk_graph.module_to_chunk;
+        let mut eager_consumers: IndexVec<ChunkIdx, Vec<ChunkIdx>> =
+          index_vec![Vec::new(); chunk_count + 1];
+        let mut seen_dst_gen: IndexVec<ChunkIdx, u32> = index_vec![0; chunk_count + 1];
+        let mut stamp = 0u32;
+
+        let mut add_edges_from_module =
+          |src: ChunkIdx,
+           module_idx: ModuleIdx,
+           stamp: u32,
+           seen_dst_gen: &mut IndexVec<ChunkIdx, u32>| {
+            let Some(module) = modules[module_idx].as_normal() else { return };
+            for rec in &module.import_records {
+              if !(rec.kind.is_static() || (dynamic_is_eager && rec.kind.is_dynamic())) {
+                continue;
+              }
+              let Some(target) = rec.resolved_module else { continue };
+              if !matches!(modules[target], Module::Normal(_)) {
+                continue;
+              }
+              let dst = module_to_chunk[target].unwrap_or(unassigned_chunk);
+              if src != dst && seen_dst_gen[dst] != stamp {
+                seen_dst_gen[dst] = stamp;
+                eager_consumers[dst].push(src);
+              }
+            }
+          };
+
+        for (src, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+          stamp += 1;
+          for &module_idx in &chunk.modules {
+            add_edges_from_module(src, module_idx, stamp, &mut seen_dst_gen);
+          }
+        }
+        stamp += 1;
+        for (module_idx, assigned_chunk) in module_to_chunk.iter_enumerated() {
+          if assigned_chunk.is_none() {
+            add_edges_from_module(unassigned_chunk, module_idx, stamp, &mut seen_dst_gen);
+          }
+        }
+
+        Self {
+          unassigned_chunk,
+          eager_consumers,
+          allowed_chunk_gen: index_vec![0; chunk_count + 1],
+          allowed_stamp: 0,
+          chunk_target_counts: index_vec![0; chunk_count + 1],
+          target_chunks: Vec::new(),
+          bfs_queue: Vec::new(),
+          visited_gen: index_vec![0; modules.len()],
+          visit_stamp: 0,
+          target_gen: index_vec![0; modules.len()],
+          target_stamp: 0,
+          dfs_stack: Vec::new(),
+          cached_scope: CachedWalkScope::None,
+          cached_stamp: 0,
+        }
+      }
+
+      #[inline]
+      fn chunk_of(
+        &self,
+        module_idx: ModuleIdx,
+        module_to_chunk: &IndexVec<ModuleIdx, Option<ChunkIdx>>,
+      ) -> ChunkIdx {
+        module_to_chunk[module_idx].unwrap_or(self.unassigned_chunk)
+      }
+
+      fn mark_allowed_chunks(&mut self) {
+        self.allowed_stamp += 1;
+        let stamp = self.allowed_stamp;
+        self.bfs_queue.clear();
+        for &chunk_idx in &self.target_chunks {
+          if self.chunk_target_counts[chunk_idx] > 0 && self.allowed_chunk_gen[chunk_idx] != stamp {
+            self.allowed_chunk_gen[chunk_idx] = stamp;
+            self.bfs_queue.push(chunk_idx);
+          }
+        }
+        while let Some(current) = self.bfs_queue.pop() {
+          for &consumer in &self.eager_consumers[current] {
+            if self.allowed_chunk_gen[consumer] != stamp {
+              self.allowed_chunk_gen[consumer] = stamp;
+              self.bfs_queue.push(consumer);
+            }
+          }
+        }
+      }
+
+      fn reset_target_counts(&mut self) {
+        for &chunk_idx in &self.target_chunks {
+          self.chunk_target_counts[chunk_idx] = 0;
+        }
+      }
+
+      // Walks static (and, when code splitting is disabled, dynamic) imports in preorder from
+      // `root`, calling `on_target(module, rank)` for each module in `targets` reached.
+      // `exec_order` numbers a module when the walk leaves it, which puts the inner member of a
+      // cycle first, while a `require` cycle starts at the member the walk enters first.
+      fn walk_from_root<I, F>(
+        &mut self,
+        root: ModuleIdx,
+        targets: I,
+        modules: &IndexModules,
+        module_to_chunk: &IndexVec<ModuleIdx, Option<ChunkIdx>>,
+        dynamic_is_eager: bool,
+        mut on_target: F,
+      ) where
+        I: IntoIterator<Item = ModuleIdx>,
+        F: FnMut(ModuleIdx, u32),
+      {
+        self.target_stamp += 1;
+        let target_stamp = self.target_stamp;
+        self.target_chunks.clear();
+        let mut remaining = 0usize;
+        for target in targets {
+          if self.target_gen[target] != target_stamp {
+            self.target_gen[target] = target_stamp;
+            remaining += 1;
+            let c = self.chunk_of(target, module_to_chunk);
+            if self.chunk_target_counts[c] == 0 {
+              self.target_chunks.push(c);
+            }
+            self.chunk_target_counts[c] += 1;
+          }
+        }
+        if remaining == 0 {
+          return;
+        }
+
+        self.mark_allowed_chunks();
+        let root_chunk = self.chunk_of(root, module_to_chunk);
+        if self.allowed_chunk_gen[root_chunk] != self.allowed_stamp {
+          self.reset_target_counts();
+          return;
+        }
+
+        self.visit_stamp += 1;
+        let visit_stamp = self.visit_stamp;
+        self.visited_gen[root] = visit_stamp;
+        let mut next_rank = 1u32;
+        if self.target_gen[root] == target_stamp {
+          on_target(root, 0);
+          remaining -= 1;
+          self.chunk_target_counts[root_chunk] -= 1;
+          if remaining == 0 {
+            self.reset_target_counts();
+            return;
+          }
+          if self.chunk_target_counts[root_chunk] == 0 {
+            self.mark_allowed_chunks();
+            if self.allowed_chunk_gen[root_chunk] != self.allowed_stamp {
+              self.reset_target_counts();
+              return;
+            }
+          }
+        }
+
+        self.dfs_stack.clear();
+        self.dfs_stack.push((root, 0));
+        while let Some(&(idx, mut next_rec)) = self.dfs_stack.last() {
+          let Some(module) = modules[idx].as_normal() else {
+            self.dfs_stack.pop();
+            continue;
+          };
+          let mut child = None;
+          let mut shrunk = false;
+          while next_rec < module.import_records.len() {
+            let rec = &module.import_records[ImportRecordIdx::new(next_rec)];
+            next_rec += 1;
+            if !(rec.kind.is_static() || (dynamic_is_eager && rec.kind.is_dynamic())) {
+              continue;
+            }
+            let Some(target) = rec.resolved_module else { continue };
+            if !matches!(modules[target], Module::Normal(_)) {
+              continue;
+            }
+            let target_chunk = self.chunk_of(target, module_to_chunk);
+            if self.allowed_chunk_gen[target_chunk] != self.allowed_stamp
+              || self.visited_gen[target] == visit_stamp
+            {
+              continue;
+            }
+            self.visited_gen[target] = visit_stamp;
+            let rank = next_rank;
+            next_rank += 1;
+            if self.target_gen[target] == target_stamp {
+              on_target(target, rank);
+              remaining -= 1;
+              self.chunk_target_counts[target_chunk] -= 1;
+              if remaining == 0 {
+                self.dfs_stack.clear();
+                self.reset_target_counts();
+                return;
+              }
+              if self.chunk_target_counts[target_chunk] == 0 {
+                self.mark_allowed_chunks();
+                shrunk = true;
+              }
+            }
+            child = Some((target, target_chunk));
+            break;
+          }
+          let top = self.dfs_stack.len() - 1;
+          self.dfs_stack[top].1 = next_rec;
+          match child {
+            Some((child, child_chunk)) => {
+              if self.allowed_chunk_gen[child_chunk] == self.allowed_stamp {
+                self.dfs_stack.push((child, 0));
+              } else if shrunk {
+                while self.dfs_stack.last().is_some_and(|&(f_idx, _)| {
+                  self.allowed_chunk_gen[self.chunk_of(f_idx, module_to_chunk)]
+                    != self.allowed_stamp
+                }) {
+                  self.dfs_stack.pop();
+                }
+              }
+            }
+            None => {
+              self.dfs_stack.pop();
+            }
+          }
+        }
+        self.reset_target_counts();
+      }
+    }
+
     if self.options.is_strict_execution_order_enabled() {
       // If `strict_execution_order` is enabled, the lazy module initialization order is already
       // guaranteed.
+      return;
+    }
+    if !self.link_output.metas.iter().any(|meta| !meta.wrap_kind().is_none()) {
       return;
     }
     // A build that keeps the deferral of `import defer` wraps each module of a deferred closure. A
@@ -396,32 +697,245 @@ impl GenerateStage<'_> {
     // walk. See `js_import_order`.
     let keeps_deferral = self.options.experimental.is_import_defer_enabled()
       && self.link_output.metas.iter().any(|meta| meta.wrapped_by_import_defer);
-    chunk_graph.chunk_table.iter_mut().for_each(|chunk| {
-      let roots: Vec<ModuleIdx> = match &chunk.kind {
-        ChunkKind::EntryPoint { module, .. } => vec![*module],
-        ChunkKind::Common => {
-          let mut roots: FxHashSet<ModuleIdx> = chunk.modules.iter().copied().collect();
-          for &idx in &chunk.modules {
-            let Some(importer) = self.link_output.module_table[idx].as_normal() else { continue };
-            for rec in &importer.import_records {
-              // A back edge revisits a module already being evaluated. Counting it as a
-              // parent would remove the entry into a cycle from the chunk's roots.
-              if rec.kind == ImportKind::Import
-                && let Some(target) = rec.resolved_module
-                && self.link_output.module_table[target].exec_order() < importer.exec_order
-              {
-                roots.remove(&target);
+    let modules = &self.link_output.module_table.modules;
+    let chunk_count = chunk_graph.chunk_table.len();
+    let module_count = modules.len();
+    let mut module_seen_gen: IndexVec<ModuleIdx, u32> = index_vec![0; module_count];
+    let mut mod_gen = 0u32;
+    let common_roots = |chunk: &Chunk,
+                        entry: Option<ModuleIdx>,
+                        module_seen_gen: &mut IndexVec<ModuleIdx, u32>,
+                        mod_gen: &mut u32|
+     -> Vec<ModuleIdx> {
+      *mod_gen += 1;
+      let stamp = *mod_gen;
+      for &idx in &chunk.modules {
+        let Some(importer) = modules[idx].as_normal() else { continue };
+        for rec in &importer.import_records {
+          // A back edge revisits a module already being evaluated. Counting it as a
+          // parent would remove the entry into a cycle from the chunk's roots.
+          if rec.kind == ImportKind::Import
+            && let Some(target) = rec.resolved_module
+            && entry != Some(target)
+            && modules[target].exec_order() < importer.exec_order
+          {
+            module_seen_gen[target] = stamp;
+          }
+        }
+      }
+      let mut roots: Vec<ModuleIdx> =
+        chunk.modules.iter().copied().filter(|&idx| module_seen_gen[idx] != stamp).collect();
+      roots.sort_unstable_by_key(|idx| modules[*idx].exec_order());
+      roots
+    };
+
+    // The chunks that statically import one of a chunk's modules (sorted and deduplicated).
+    let mut consumers: IndexVec<ChunkIdx, Vec<ChunkIdx>> = index_vec![Vec::new(); chunk_count];
+    let mut imports_chunks: IndexVec<ChunkIdx, Vec<ChunkIdx>> = index_vec![Vec::new(); chunk_count];
+    let mut in_degree: IndexVec<ChunkIdx, u32> = index_vec![0; chunk_count];
+    let mut chunk_seen_gen: IndexVec<ChunkIdx, u32> = index_vec![0; chunk_count];
+    let mut chunk_gen = 0u32;
+    let entry_chunk_module: IndexVec<ChunkIdx, Option<ModuleIdx>> = chunk_graph
+      .chunk_table
+      .iter()
+      .map(|chunk| match chunk.kind {
+        ChunkKind::EntryPoint { module, .. } => Some(module),
+        ChunkKind::Common => None,
+      })
+      .collect();
+    for (consumer_idx, consumer) in chunk_graph.chunk_table.iter_enumerated() {
+      if !chunk_graph.chunk_is_live(consumer_idx) {
+        continue;
+      }
+      chunk_gen += 1;
+      for &module_idx in &consumer.modules {
+        let Some(module) = modules[module_idx].as_normal() else { continue };
+        for rec in &module.import_records {
+          if rec.kind != ImportKind::Import {
+            continue;
+          }
+          let Some(target) = rec.resolved_module else { continue };
+          let Some(target_chunk) = chunk_graph.module_to_chunk[target] else { continue };
+          if target_chunk != consumer_idx && chunk_seen_gen[target_chunk] != chunk_gen {
+            chunk_seen_gen[target_chunk] = chunk_gen;
+            consumers[target_chunk].push(consumer_idx);
+            imports_chunks[consumer_idx].push(target_chunk);
+            in_degree[target_chunk] += 1;
+          }
+        }
+      }
+    }
+
+    // The module that every chunk importing a chunk imports first is an entry of that chunk: the
+    // eager walk of the chunk starts there, even when a module of the chunk also imports it. A
+    // chunk that reaches a module directly decides when that module runs in this chunk, which the
+    // internal importer's order does not capture.
+    let mut chunk_roots: IndexVec<ChunkIdx, Vec<ModuleIdx>> = index_vec![Vec::new(); chunk_count];
+    {
+      // Records, for each chunk a chunk's static imports leave for, the first module of that chunk
+      // the walk reaches. The walk follows the chunk's own modules from its roots, depth-first in
+      // import order, so an import that leaves the chunk is seen where the evaluation enters it.
+      #[expect(clippy::too_many_arguments)]
+      fn record_first_imports(
+        chunk_idx: ChunkIdx,
+        roots: &[ModuleIdx],
+        modules: &IndexModules,
+        module_to_chunk: &IndexVec<ModuleIdx, Option<ChunkIdx>>,
+        first_import: &mut IndexVec<ChunkIdx, FirstImportState>,
+        visited_gen: &mut IndexVec<ModuleIdx, u32>,
+        visit_stamp: u32,
+        seen_target_gen: &mut IndexVec<ChunkIdx, u32>,
+        target_stamp: u32,
+        stack: &mut Vec<(ModuleIdx, usize)>,
+      ) {
+        stack.clear();
+        for &root in roots {
+          if visited_gen[root] == visit_stamp {
+            continue;
+          }
+          visited_gen[root] = visit_stamp;
+          stack.push((root, 0));
+          while let Some(&(idx, mut next_rec)) = stack.last() {
+            let Some(module) = modules[idx].as_normal() else {
+              stack.pop();
+              continue;
+            };
+            let mut child = None;
+            while next_rec < module.import_records.len() {
+              let rec = &module.import_records[ImportRecordIdx::new(next_rec)];
+              next_rec += 1;
+              if rec.kind != ImportKind::Import {
+                continue;
+              }
+              let Some(target) = rec.resolved_module else { continue };
+              let Some(target_chunk) = module_to_chunk[target] else { continue };
+              if target_chunk == chunk_idx {
+                if visited_gen[target] != visit_stamp {
+                  visited_gen[target] = visit_stamp;
+                  child = Some(target);
+                  break;
+                }
+              } else if seen_target_gen[target_chunk] != target_stamp {
+                seen_target_gen[target_chunk] = target_stamp;
+                first_import[target_chunk].record(target);
+              }
+            }
+            let top = stack.len() - 1;
+            stack[top].1 = next_rec;
+            match child {
+              Some(child) => stack.push((child, 0)),
+              None => {
+                stack.pop();
               }
             }
           }
-          let mut roots = roots.into_iter().collect_vec();
-          roots.sort_unstable_by_key(|idx| self.link_output.module_table[*idx].exec_order());
-          roots
         }
-      };
+      }
+
+      let mut first_import: IndexVec<ChunkIdx, FirstImportState> =
+        index_vec![FirstImportState::Unseen; chunk_count];
+      let mut walked: IndexVec<ChunkIdx, bool> = index_vec![false; chunk_count];
+      let mut queue: VecDeque<ChunkIdx> = VecDeque::new();
+      let mut stack: Vec<(ModuleIdx, usize)> = Vec::new();
+      for chunk_idx in (0..chunk_count).map(ChunkIdx::new) {
+        if chunk_graph.chunk_is_live(chunk_idx) && in_degree[chunk_idx] == 0 {
+          queue.push_back(chunk_idx);
+        }
+      }
+      // A common chunk starts at the module its consumers enter it through, so walk a chunk after
+      // the chunks that import it (Kahn's topological order).
+      while let Some(chunk_idx) = queue.pop_front() {
+        walked[chunk_idx] = true;
+        let chunk = &chunk_graph.chunk_table[chunk_idx];
+        let roots = match entry_chunk_module[chunk_idx] {
+          Some(module) => vec![module],
+          None => common_roots(
+            chunk,
+            first_import[chunk_idx].single(),
+            &mut module_seen_gen,
+            &mut mod_gen,
+          ),
+        };
+        mod_gen += 1;
+        chunk_gen += 1;
+        record_first_imports(
+          chunk_idx,
+          &roots,
+          modules,
+          &chunk_graph.module_to_chunk,
+          &mut first_import,
+          &mut module_seen_gen,
+          mod_gen,
+          &mut chunk_seen_gen,
+          chunk_gen,
+          &mut stack,
+        );
+        chunk_roots[chunk_idx] = roots;
+        for &target_chunk in &imports_chunks[chunk_idx] {
+          in_degree[target_chunk] -= 1;
+          if in_degree[target_chunk] == 0 && chunk_graph.chunk_is_live(target_chunk) {
+            queue.push_back(target_chunk);
+          }
+        }
+      }
+      // Chunks whose importers form a cycle keep the roots of their own modules while walking, then
+      // adopt an agreed entry module if every consumer starts at the same module.
+      let mut cycle_chunks = Vec::new();
+      for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+        if !chunk_graph.chunk_is_live(chunk_idx) || walked[chunk_idx] {
+          continue;
+        }
+        walked[chunk_idx] = true;
+        cycle_chunks.push(chunk_idx);
+        let roots = match entry_chunk_module[chunk_idx] {
+          Some(module) => vec![module],
+          None => common_roots(chunk, None, &mut module_seen_gen, &mut mod_gen),
+        };
+        mod_gen += 1;
+        chunk_gen += 1;
+        record_first_imports(
+          chunk_idx,
+          &roots,
+          modules,
+          &chunk_graph.module_to_chunk,
+          &mut first_import,
+          &mut module_seen_gen,
+          mod_gen,
+          &mut chunk_seen_gen,
+          chunk_gen,
+          &mut stack,
+        );
+        chunk_roots[chunk_idx] = roots;
+      }
+      for chunk_idx in cycle_chunks {
+        if entry_chunk_module[chunk_idx].is_none()
+          && let Some(entry) = first_import[chunk_idx].single()
+        {
+          chunk_roots[chunk_idx] = common_roots(
+            &chunk_graph.chunk_table[chunk_idx],
+            Some(entry),
+            &mut module_seen_gen,
+            &mut mod_gen,
+          );
+        }
+      }
+    }
+    drop(imports_chunks);
+    drop(in_degree);
+
+    let dynamic_is_eager = self.options.code_splitting.is_disabled();
+    let mut rank_walker: Option<RankWalker> = None;
+    let mut cached_ranks: IndexVec<ModuleIdx, u32> = IndexVec::new();
+    let mut cached_ranks_gen: IndexVec<ModuleIdx, u32> = IndexVec::new();
+    let mut wrapped_pos: IndexVec<ModuleIdx, usize> = index_vec![0; module_count];
+    let mut wrapped_pos_gen: IndexVec<ModuleIdx, u32> = index_vec![0; module_count];
+    let mut wrapped_pos_stamp = 0u32;
+
+    for chunk_idx in (0..chunk_count).map(ChunkIdx::new) {
+      let roots = &chunk_roots[chunk_idx];
 
       if roots.is_empty() {
-        return;
+        continue;
       }
 
       // After modules in chunk is sorted, it is always sorted by execution order whatever the
@@ -429,12 +943,14 @@ impl GenerateStage<'_> {
       // by `module_id` for side effects free leaf modules, those should always execute first and
       // has no wrapping.
       let mut wrapped_modules = vec![];
+      wrapped_pos_stamp += 1;
       // If a none wrapped module has higher execution order than a wrapped module
       // we called the none wrapped module depended on the wrapped module(e.g. the none wrapped
       // module may depended on a global variable initialization in the wrapped module, however
       // the wrapped module are usually lazy evaluate). So we need to adjust the initialization
       // order
       // manually.
+      let chunk = &chunk_graph.chunk_table[chunk_idx];
       let imported_symbol_owner_from_other_chunk = chunk
         .imports_from_other_chunks
         .iter()
@@ -460,7 +976,7 @@ impl GenerateStage<'_> {
       // when getting all depended wrapped modules, just use wrapped_modules[0..none_wrapped_module_to_wrapped_dependency_length[none_wrap_module_idx]].
       let mut none_wrapped_module_to_wrapped_dependency_length = FxHashMap::default();
       let (js_import_order, start_records) =
-        self.js_import_order(&roots, &chunk_module_to_exec_order, keeps_deferral);
+        self.js_import_order(roots, &chunk_module_to_exec_order, keeps_deferral);
       for idx in js_import_order {
         match self.link_output.metas[idx].wrap_kind() {
           WrapKind::None => {
@@ -476,6 +992,8 @@ impl GenerateStage<'_> {
             }
           }
           WrapKind::Cjs | WrapKind::Esm => {
+            wrapped_pos_gen[idx] = wrapped_pos_stamp;
+            wrapped_pos[idx] = wrapped_modules.len();
             wrapped_modules.push(idx);
           }
         }
@@ -492,7 +1010,7 @@ impl GenerateStage<'_> {
       if modules_need_to_check.is_empty() {
         // No wrapped modules or none wrapped modules that depends on wrapped modules, so we can
         // skip the initialization order check.
-        return;
+        continue;
       }
 
       // Record each module in `modules_need_to_check` first init position.
@@ -552,18 +1070,141 @@ impl GenerateStage<'_> {
       // The init calls that go to the start of a site, each with the record of the site that
       // runs it in the source. They join `insert_map` in record order after the loop.
       let mut site_inserts: FxHashMap<ModuleIdx, Vec<_>> = FxHashMap::default();
+      // Computed lazily on the first unwrapped module in this chunk with > 1 candidate.
+      let mut lazy_common_walk_roots: Option<Vec<ModuleIdx>> = None;
       for (module_idx, (importer_idx, rec_idx)) in module_init_position {
         match self.link_output.metas[module_idx].wrap_kind() {
           WrapKind::None => {
             if let Some(deps_length) =
               none_wrapped_module_to_wrapped_dependency_length.get(&module_idx)
             {
-              let transfer_item = pending_transfer
-                .extract_if(0.., |(midx, _, _)| wrapped_modules[0..*deps_length].contains(midx));
-              for (midx, iidx, ridx) in transfer_item {
+              let mut candidates = pending_transfer
+                .extract_if(0.., |(midx, _, _)| {
+                  wrapped_pos_gen[*midx] == wrapped_pos_stamp && wrapped_pos[*midx] < *deps_length
+                })
+                .collect_vec();
+              // The init calls run in the order the eager walk reaches the modules. `exec_order`
+              // numbers a module when the walk leaves it, so on its own it starts a `require` cycle
+              // at the inner member. A chunk runs where its consumers reach it, so the walk starts
+              // at the entries of the entry chunks that import it: an import a consumer already
+              // made ranks ahead of one the chunk's own modules make.
+              if candidates.len() > 1 {
+                let single_entry_root = entry_chunk_module[chunk_idx].map(|m| [m]);
+                let walk_roots: &[ModuleIdx] = if let Some(ref single) = single_entry_root {
+                  single.as_slice()
+                } else {
+                  lazy_common_walk_roots
+                    .get_or_insert_with(|| {
+                      chunk_gen += 1;
+                      let stamp = chunk_gen;
+                      let mut pending = vec![chunk_idx];
+                      let mut entries = vec![];
+                      while let Some(current) = pending.pop() {
+                        for &consumer in &consumers[current] {
+                          if chunk_seen_gen[consumer] == stamp {
+                            continue;
+                          }
+                          chunk_seen_gen[consumer] = stamp;
+                          if let Some(module) = entry_chunk_module[consumer] {
+                            entries.push((consumer, module));
+                          } else {
+                            pending.push(consumer);
+                          }
+                        }
+                      }
+                      entries.sort_unstable_by_key(|(consumer, _)| *consumer);
+                      entries.into_iter().map(|(_, module)| module).collect_vec()
+                    })
+                    .as_slice()
+                };
+                if let Some(&first_root) = walk_roots.first() {
+                  let walker = rank_walker.get_or_insert_with(|| {
+                    cached_ranks = index_vec![0; module_count];
+                    cached_ranks_gen = index_vec![0; module_count];
+                    RankWalker::new(chunk_graph, modules, dynamic_is_eager)
+                  });
+                  let module_to_chunk = &chunk_graph.module_to_chunk;
+                  let all_in_self_chunk =
+                    candidates.iter().all(|(midx, _, _)| module_to_chunk[*midx] == Some(chunk_idx));
+                  let need_walk = match walker.cached_scope {
+                    CachedWalkScope::FullChunk(c) if c == chunk_idx => false,
+                    CachedWalkScope::SelfChunk(c) if c == chunk_idx && all_in_self_chunk => false,
+                    _ => true,
+                  };
+                  if need_walk {
+                    walker.cached_stamp += 1;
+                    let stamp = walker.cached_stamp;
+                    let targets = wrapped_modules[0..max_length]
+                      .iter()
+                      .copied()
+                      .filter(|&m| !all_in_self_chunk || module_to_chunk[m] == Some(chunk_idx));
+                    walker.walk_from_root(
+                      first_root,
+                      targets,
+                      modules,
+                      module_to_chunk,
+                      dynamic_is_eager,
+                      |midx, rank| {
+                        cached_ranks_gen[midx] = stamp;
+                        cached_ranks[midx] = rank;
+                      },
+                    );
+                    walker.cached_scope = if all_in_self_chunk {
+                      CachedWalkScope::SelfChunk(chunk_idx)
+                    } else {
+                      CachedWalkScope::FullChunk(chunk_idx)
+                    };
+                  }
+                  let stamp = walker.cached_stamp;
+                  let mut candidate_ranks = Vec::with_capacity(candidates.len());
+                  let mut unranked = Vec::new();
+                  for (i, &(midx, _, _)) in candidates.iter().enumerate() {
+                    if cached_ranks_gen[midx] == stamp {
+                      candidate_ranks.push((0usize, cached_ranks[midx]));
+                    } else {
+                      candidate_ranks.push((usize::MAX, u32::MAX));
+                      unranked.push(i);
+                    }
+                  }
+                  if !unranked.is_empty() && walk_roots.len() > 1 {
+                    for (root_idx, &root) in walk_roots.iter().enumerate().skip(1) {
+                      let targets = unranked.iter().map(|&i| candidates[i].0);
+                      walker.walk_from_root(
+                        root,
+                        targets,
+                        modules,
+                        module_to_chunk,
+                        dynamic_is_eager,
+                        |midx, rank| {
+                          for &i in &unranked {
+                            if candidates[i].0 == midx {
+                              candidate_ranks[i] = (root_idx, rank);
+                              break;
+                            }
+                          }
+                        },
+                      );
+                      unranked.retain(|&i| candidate_ranks[i].0 == usize::MAX);
+                      if unranked.is_empty() {
+                        break;
+                      }
+                    }
+                  }
+                  if candidate_ranks.iter().any(|&(root_idx, _)| root_idx != usize::MAX) {
+                    let mut indexed: Vec<_> = candidates.into_iter().zip(candidate_ranks).collect();
+                    indexed.sort_by_key(|&(_, rank)| rank);
+                    candidates = indexed.into_iter().map(|(c, _)| c).collect();
+                  }
+                }
+              }
+              let mut self_inserts = Vec::new();
+              for (midx, iidx, ridx) in candidates {
                 // Should always avoid transfer any initialization from a low execution order module to a high execution order module.
                 if chunk_module_to_exec_order[&iidx] <= chunk_module_to_exec_order[&module_idx] {
                   // If the module is the same, we can skip the transfer.
+                  if iidx == module_idx {
+                    self_inserts.push((iidx, ridx));
+                  }
                   continue;
                 }
                 // When tree shaking removed the record that starts the CommonJS module, the source
@@ -589,7 +1230,13 @@ impl GenerateStage<'_> {
                     if tree_shaken_first.contains(&midx) {
                       continue;
                     }
-                    insert_map.entry(module_idx).or_default().push((iidx, ridx));
+                    push_init(
+                      module_idx,
+                      (iidx, ridx),
+                      &mut self_inserts,
+                      &mut insert_map,
+                      &mut remove_map,
+                    );
                   }
                   Some((site_module, site_rec))
                     if chunk_module_to_exec_order[&site_module.idx]
@@ -618,7 +1265,13 @@ impl GenerateStage<'_> {
                     }
                     inserts.push((site_rec, (iidx, ridx)));
                   }
-                  _ => insert_map.entry(module_idx).or_default().push((iidx, ridx)),
+                  _ => push_init(
+                    module_idx,
+                    (iidx, ridx),
+                    &mut self_inserts,
+                    &mut insert_map,
+                    &mut remove_map,
+                  ),
                 }
                 remove_map.entry(iidx).or_default().push(ridx);
               }
@@ -652,9 +1305,10 @@ impl GenerateStage<'_> {
           }
         }
       }
+      let chunk = &mut chunk_graph.chunk_table[chunk_idx];
       chunk.insert_map = insert_map;
       chunk.remove_map = remove_map;
-    });
+    }
   }
 
   /// The walk of the eager imports of a chunk: both `require()` and `import()` are lazy

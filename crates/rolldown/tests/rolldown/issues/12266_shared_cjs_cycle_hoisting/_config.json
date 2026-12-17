@@ -1,0 +1,10 @@
+{
+  "_comment": "https://github.com/rolldown/rolldown/issues/12266 follow-up, repro 1: `m1.cjs` must run before `m0.mjs` calls `read()` from `m2.mjs` through the cycle `m2.mjs` -> `m0.mjs` -> `m2.mjs`. The shared chunk ran `m0.mjs` ahead of the CommonJS initializer that declares `import_m1`.",
+  "config": {
+    "input": [
+      { "name": "entry1", "import": "entry1.mjs" },
+      { "name": "entry2", "import": "entry2.mjs" }
+    ]
+  },
+  "snapshot": false
+}

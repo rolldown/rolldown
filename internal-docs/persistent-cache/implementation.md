@@ -125,9 +125,9 @@ handle this.
 calls `TransformDependencyObserver::registered` for each
 `RecordedAction::TransformDependency`. The observer of a module task is a
 `DependencyStateReader`, which calls `ScanCacheSession::register_dependency`.
-`ModuleTask::watch_module_files` registers the governing tsconfig in the same
-way. `register_dependency` keeps a `Registered` value for the module in
-`registered`, by module id. It takes the first of these that exists:
+`ModuleTask::watch_module_files` registers the governing tsconfig and the files
+it extends in the same way. `register_dependency` keeps a `Registered` value for
+the module in `registered`, by module id. It takes the first of these that exists:
 
 1. `Registered::Stat` with the earlier stat of the path in this scan, from
    `stats`. A read after that stat could see a change that the stat shows.

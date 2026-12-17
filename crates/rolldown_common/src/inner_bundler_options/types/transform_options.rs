@@ -63,10 +63,12 @@ impl RawTransformOptions {
     file_path: &Path,
   ) -> Result<Option<Arc<oxc_resolver::TsConfig>>, oxc_resolver::ResolveError> {
     let found = self.resolver.find_tsconfig(file_path)?;
-    if let Some(tsconfig) = &found
-      && !self.known_tsconfig_paths.contains(&tsconfig.path)
-    {
-      self.known_tsconfig_paths.insert(tsconfig.path.clone());
+    if let Some(tsconfig) = &found {
+      for path in std::iter::once(&tsconfig.path).chain(tsconfig.extended_paths()) {
+        if !self.known_tsconfig_paths.contains(path) {
+          self.known_tsconfig_paths.insert(path.clone());
+        }
+      }
     }
     Ok(found)
   }
@@ -219,15 +221,20 @@ impl TransformOptions {
     }
   }
 
-  /// Find the tsconfig governing `file_path` so callers can watch it.
-  /// Discovery errors are ignored because they surface later in
-  /// `options_for_file`.
-  pub fn discover_tsconfig_file(&self, file_path: &Path) -> Option<ArcStr> {
+  /// Find the tsconfig governing `file_path` and the files it extends, so
+  /// callers can watch them. Discovery errors are ignored because they surface
+  /// later in `options_for_file`.
+  pub fn discover_tsconfig_files(&self, file_path: &Path) -> Vec<ArcStr> {
     let TransformOptionsInner::Raw(raw) = &self.inner else {
-      return None;
+      return vec![];
     };
-    let tsconfig = raw.find_tsconfig(file_path).ok().flatten()?;
-    Some(tsconfig.path.to_string_lossy().as_ref().into())
+    let Ok(Some(tsconfig)) = raw.find_tsconfig(file_path) else {
+      return vec![];
+    };
+    std::iter::once(&tsconfig.path)
+      .chain(tsconfig.extended_paths())
+      .map(|path| path.to_string_lossy().as_ref().into())
+      .collect()
   }
 
   /// Whether `path` was discovered as a tsconfig file by an earlier build.

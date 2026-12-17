@@ -3060,7 +3060,7 @@ impl GenerateStage<'_> {
             });
           }
         }
-        if self.options.experimental.chunk_import_map.is_some() {
+        if self.options.experimental.uses_stable_export_names() {
           let chunk_exports = index_chunk_exported_symbols[chunk_id]
             .keys()
             .map(|symbol_ref| self.link_output.symbol_db.canonical_ref_for(*symbol_ref))

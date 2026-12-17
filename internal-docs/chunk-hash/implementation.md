@@ -143,7 +143,7 @@ Hashing needs nothing else, as long as every file name is in the code before has
 
 ### Stable Export Names
 
-An importer also holds the names of the exports it imports. `minifyInternalExports` normally hands out `t`, `n`, `r`, ... in order, so one export more or less renames the others and changes their importers. With `chunkImportMap`, `assign_stable_export_names` (`compute_cross_chunk_links.rs`) hashes the export itself:
+An importer also holds the names of the exports it imports. `minifyInternalExports` normally hands out `t`, `n`, `r`, ... in order, so one export more or less renames the others and changes their importers. With `chunkImportMap` (`ExperimentalOptions::uses_stable_export_names`), `assign_stable_export_names` (`compute_cross_chunk_links.rs`) hashes the export itself:
 
 - The key is the module id without the install path, plus the public name of the export. The local name behind `export { local as api }` is not part of it. Wrappers (`init_x`, `require_x`) and namespace objects have no public name and use their symbol name.
 - The hash picks one of about 221,000 names of up to three characters. When the name is taken, only that export hashes again, to a longer name. The length does not depend on the number of exports, because a chunk that crosses a limit would rename all of them.

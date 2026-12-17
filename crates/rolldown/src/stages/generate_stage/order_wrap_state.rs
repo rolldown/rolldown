@@ -719,6 +719,11 @@ impl OrderWrapState {
 }
 
 #[derive(Debug, Default)]
+pub struct ConsumedReexportPath {
+  pub(crate) records: Vec<(ModuleIdx, ImportRecordIdx)>,
+}
+
+#[derive(Debug, Default)]
 struct SimulatedFacadeNamespaceRequirement {
   live_importers: FxIndexSet<ModuleIdx>,
   export_names: FxHashSet<CompactStr>,

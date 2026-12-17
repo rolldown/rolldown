@@ -38,7 +38,7 @@ use crate::{
   SharedOptions,
   types::{
     linking_metadata::{DeferredAccess, LinkingMetadata, LinkingMetadataVec},
-    member_read_star_reexport_path::MemberReadStarReexportPath,
+    member_read_star_reexport_path::{MemberReadStarReexportPath, StarReexportPath},
   },
   utils::external_import_interop::specifier_needs_interop,
 };
@@ -1904,8 +1904,7 @@ struct BindImportsAndExportsContext<'a> {
   pub external_import_source_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   pub side_effects_modules: &'a FxHashSet<ModuleIdx>,
   pub normal_symbol_exports_chain_map: &'a mut FxHashMap<SymbolRef, Vec<SymbolRef>>,
-  pub star_reexport_records_by_imported_symbol:
-    &'a mut FxHashMap<SymbolRef, Vec<Vec<(ModuleIdx, ImportRecordIdx)>>>,
+  pub star_reexport_records_by_imported_symbol: &'a mut FxHashMap<SymbolRef, Vec<StarReexportPath>>,
   pub lazy_barrel_uncertain_bindings: Vec<SymbolRef>,
 }
 
@@ -2661,14 +2660,15 @@ pub(super) fn record_star_reexport_path(
   imported_as_ref: SymbolRef,
   modules: &IndexModules,
   metas: &LinkingMetadataVec,
-  records_by_imported_symbol: &mut FxHashMap<SymbolRef, Vec<Vec<(ModuleIdx, ImportRecordIdx)>>>,
+  records_by_imported_symbol: &mut FxHashMap<SymbolRef, Vec<StarReexportPath>>,
 ) {
-  let mut path = vec![];
+  let mut records = vec![];
   let mut visited = FxHashSet::default();
-  collect_star_reexport_path(module_idx, export_name, modules, metas, &mut path, &mut visited);
-  if path.is_empty() {
+  collect_star_reexport_path(module_idx, export_name, modules, metas, &mut records, &mut visited);
+  if records.is_empty() {
     return;
   }
+  let path = StarReexportPath { records };
   let paths = records_by_imported_symbol.entry(imported_as_ref).or_default();
   if !paths.contains(&path) {
     paths.push(path);

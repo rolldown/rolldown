@@ -2,14 +2,30 @@ use std::borrow::Cow;
 
 use crate::owned;
 
+#[cfg(not(any(
+  all(target_arch = "aarch64", target_feature = "crc"),
+  all(target_arch = "x86_64", target_feature = "sse4.2"),
+)))]
 const HASH_SEED1: u64 = 0x243f_6a88_85a3_08d3;
+#[cfg(not(any(
+  all(target_arch = "aarch64", target_feature = "crc"),
+  all(target_arch = "x86_64", target_feature = "sse4.2"),
+)))]
 const HASH_SEED2: u64 = 0x1319_8a2e_0370_7344;
+#[cfg(not(any(
+  all(target_arch = "aarch64", target_feature = "crc"),
+  all(target_arch = "x86_64", target_feature = "sse4.2"),
+)))]
 const HASH_MIX: u64 = 0xa409_3822_299f_31d0;
 
 const U32_ID_MASK: u32 = 0x00ff_ffff;
 const U32_TAG_MASK: u32 = 0xff00_0000;
 pub const MAX_U32_SLOT_NAMES: usize = U32_ID_MASK as usize;
 
+#[cfg(not(any(
+  all(target_arch = "aarch64", target_feature = "crc"),
+  all(target_arch = "x86_64", target_feature = "sse4.2"),
+)))]
 #[inline]
 fn multiply_mix(x: u64, y: u64) -> u64 {
   #[cfg(any(
@@ -44,9 +60,108 @@ fn multiply_mix(x: u64, y: u64) -> u64 {
   }
 }
 
+/// Hardware CRC32 string hash on `aarch64` targets with static `crc` support (e.g. Apple Silicon).
+/// Mixes both halves into the high 32 bits (slot tag) and low 32 bits (bucket index).
+#[cfg(all(target_arch = "aarch64", target_feature = "crc"))]
+#[inline]
+fn hash_name(name: &str) -> u64 {
+  use std::arch::aarch64::{__crc32cb, __crc32cd, __crc32cw};
+  const SEED: u32 = 0x9e37_79b9;
+  let bytes = name.as_bytes();
+  let len = bytes.len();
+  #[expect(clippy::cast_possible_truncation)]
+  let len_u32 = len as u32;
+  // SAFETY: Statically guarded by `cfg(all(target_arch = "aarch64", target_feature = "crc"))`.
+  let (c1, c2) = unsafe {
+    if len <= 16 {
+      if len >= 8 {
+        let lo = u64::from_ne_bytes(bytes[..8].try_into().expect("len >= 8"));
+        let hi = u64::from_ne_bytes(bytes[len - 8..].try_into().expect("len >= 8"));
+        (__crc32cd(len_u32, lo), __crc32cd(SEED, hi))
+      } else if len >= 4 {
+        let lo = u32::from_ne_bytes(bytes[..4].try_into().expect("len >= 4"));
+        let hi = u32::from_ne_bytes(bytes[len - 4..].try_into().expect("len >= 4"));
+        (__crc32cw(len_u32, lo), __crc32cw(SEED, hi))
+      } else if len > 0 {
+        let mut c = __crc32cb(len_u32, bytes[0]);
+        c = __crc32cb(c, bytes[len >> 1]);
+        c = __crc32cb(c, bytes[len - 1]);
+        (c, __crc32cw(SEED, c))
+      } else {
+        (0, 0)
+      }
+    } else {
+      let mut c = len_u32;
+      for chunk in bytes.as_chunks::<8>().0 {
+        c = __crc32cd(c, u64::from_ne_bytes(*chunk));
+      }
+      let tail = u64::from_ne_bytes(bytes[len - 8..].try_into().expect("len > 16"));
+      let head = u64::from_ne_bytes(bytes[..8].try_into().expect("len > 16"));
+      (__crc32cd(c, tail), __crc32cd(SEED, head ^ tail))
+    }
+  };
+  (u64::from(c1 ^ c2) << 32) | u64::from(c1.rotate_left(15) ^ c2)
+}
+
+/// Hardware CRC32 string hash on `x86_64` targets with static `sse4.2` support.
+#[cfg(all(target_arch = "x86_64", target_feature = "sse4.2"))]
+#[inline]
+fn hash_name(name: &str) -> u64 {
+  use std::arch::x86_64::{_mm_crc32_u8, _mm_crc32_u32, _mm_crc32_u64};
+  const SEED_U32: u32 = 0x9e37_79b9;
+  const SEED: u64 = SEED_U32 as u64;
+  let bytes = name.as_bytes();
+  let len = bytes.len();
+  let len_u64 = len as u64;
+  #[expect(clippy::cast_possible_truncation)]
+  let len_u32 = len as u32;
+  // SAFETY: Statically guarded by `cfg(all(target_arch = "x86_64", target_feature = "sse4.2"))`.
+  let (c1, c2) = unsafe {
+    if len <= 16 {
+      if len >= 8 {
+        let lo = u64::from_ne_bytes(bytes[..8].try_into().expect("len >= 8"));
+        let hi = u64::from_ne_bytes(bytes[len - 8..].try_into().expect("len >= 8"));
+        #[expect(clippy::cast_possible_truncation)]
+        let a = _mm_crc32_u64(len_u64, lo) as u32;
+        #[expect(clippy::cast_possible_truncation)]
+        let b = _mm_crc32_u64(SEED, hi) as u32;
+        (a, b)
+      } else if len >= 4 {
+        let lo = u32::from_ne_bytes(bytes[..4].try_into().expect("len >= 4"));
+        let hi = u32::from_ne_bytes(bytes[len - 4..].try_into().expect("len >= 4"));
+        (_mm_crc32_u32(len_u32, lo), _mm_crc32_u32(SEED_U32, hi))
+      } else if len > 0 {
+        let mut c = _mm_crc32_u8(len_u32, bytes[0]);
+        c = _mm_crc32_u8(c, bytes[len >> 1]);
+        c = _mm_crc32_u8(c, bytes[len - 1]);
+        (c, _mm_crc32_u32(SEED_U32, c))
+      } else {
+        (0, 0)
+      }
+    } else {
+      let mut c = len_u64;
+      for chunk in bytes.as_chunks::<8>().0 {
+        c = _mm_crc32_u64(c, u64::from_ne_bytes(*chunk));
+      }
+      let tail = u64::from_ne_bytes(bytes[len - 8..].try_into().expect("len > 16"));
+      let head = u64::from_ne_bytes(bytes[..8].try_into().expect("len > 16"));
+      #[expect(clippy::cast_possible_truncation)]
+      let a = _mm_crc32_u64(c, tail) as u32;
+      #[expect(clippy::cast_possible_truncation)]
+      let b = _mm_crc32_u64(SEED, head ^ tail) as u32;
+      (a, b)
+    }
+  };
+  (u64::from(c1 ^ c2) << 32) | u64::from(c1.rotate_left(15) ^ c2)
+}
+
 /// Portable single-mix string hash (wyhash-style core matching `rustc-hash`'s byte mixer without
 /// the extra outer `FxHasher` multiply/rotate step). Full 64-bit output has strong avalanche across
 /// both low bits (bucket index) and high bits (slot tag).
+#[cfg(not(any(
+  all(target_arch = "aarch64", target_feature = "crc"),
+  all(target_arch = "x86_64", target_feature = "sse4.2"),
+)))]
 #[inline]
 fn hash_name(name: &str) -> u64 {
   let bytes = name.as_bytes();

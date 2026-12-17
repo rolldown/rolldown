@@ -548,9 +548,9 @@ fn collect_esm_init_targets_for_record(
       );
     }
   } else {
-    for (imported_as_ref, named_import) in
-      ctx.importer.named_imports.iter().filter(|(_, item)| item.record_idx == rec_idx)
-    {
+    let named_imports_by_record = ctx.order_wrap_state.named_imports_by_record(ctx.importer);
+    for imported_as_ref in named_imports_by_record.get(&rec_idx).into_iter().flatten() {
+      let named_import = &ctx.importer.named_imports[imported_as_ref];
       match &named_import.imported {
         Specifier::Star => {
           add_wrapped_esm_init_targets_for_namespace_consumer(

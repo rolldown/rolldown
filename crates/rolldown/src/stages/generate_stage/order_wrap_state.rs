@@ -1,9 +1,9 @@
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
-  ChunkIdx, ImportKind, ImportRecordIdx, ImportRecordMeta, ModuleIdx, RUNTIME_HELPER_NAMES,
-  RuntimeHelper, RuntimeModuleBrief, StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef, SymbolRef,
-  SymbolRefDb, TaggedSymbolRef, WrapKind,
+  ChunkIdx, ImportKind, ImportRecordIdx, ImportRecordMeta, ModuleIdx, NormalModule,
+  RUNTIME_HELPER_NAMES, RuntimeHelper, RuntimeModuleBrief, StmtInfoIdx, StmtInfos,
+  SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, TaggedSymbolRef, WrapKind,
 };
 use rolldown_utils::indexmap::FxIndexSet;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -13,6 +13,9 @@ use crate::esm_init_obligations::WrappedEsmInitTarget;
 oxc_index::define_index_type! {
   pub struct OrderSyntheticStmtIdx = u32;
 }
+
+/// The local bindings of a module's named imports by import record.
+type NamedImportsByRecord = FxHashMap<ImportRecordIdx, Vec<SymbolRef>>;
 
 #[derive(Debug, Default)]
 pub struct OrderWrapState {
@@ -46,6 +49,10 @@ pub struct OrderWrapState {
   /// each pass).
   eager_forwarder_inits:
     std::sync::Mutex<FxHashMap<ModuleIdx, std::sync::Arc<FxHashSet<ModuleIdx>>>>,
+  /// Per importer, the local bindings of its named imports by import record (built on first use
+  /// for each pass).
+  named_imports_by_record:
+    std::sync::Mutex<FxHashMap<ModuleIdx, std::sync::Arc<NamedImportsByRecord>>>,
 }
 
 impl OrderWrapState {
@@ -60,6 +67,23 @@ impl OrderWrapState {
     let inits = std::sync::Arc::new(compute());
     std::sync::Arc::clone(
       self.eager_forwarder_inits.lock().unwrap().entry(forwarder).or_insert(inits),
+    )
+  }
+
+  pub(crate) fn named_imports_by_record(
+    &self,
+    importer: &NormalModule,
+  ) -> std::sync::Arc<NamedImportsByRecord> {
+    if let Some(index) = self.named_imports_by_record.lock().unwrap().get(&importer.idx) {
+      return std::sync::Arc::clone(index);
+    }
+    let mut index = NamedImportsByRecord::default();
+    for (imported_as, named_import) in &importer.named_imports {
+      index.entry(named_import.record_idx).or_default().push(*imported_as);
+    }
+    let index = std::sync::Arc::new(index);
+    std::sync::Arc::clone(
+      self.named_imports_by_record.lock().unwrap().entry(importer.idx).or_insert(index),
     )
   }
 

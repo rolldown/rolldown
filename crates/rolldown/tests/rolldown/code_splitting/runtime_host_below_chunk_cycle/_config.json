@@ -1,0 +1,17 @@
+{
+  "_comment": "The chunks of `e.js` and `d.js` import each other, and `e.js` also imports `c.js`. `d.js` runs first and calls `f` through `g`, before the chunk of `c.js` runs. `f` uses `__require`, so the chunks of the cycle must load the runtime first, although they use no helper. With `preserveModules`, the circular modules give the same chunk cycle without groups.",
+  "config": {
+    "platform": "neutral",
+    "external": ["ext", "node:assert"],
+    "preserveEntrySignatures": "allow-extension",
+    "codeSplitting": {
+      "includeDependenciesRecursively": false,
+      "groups": [
+        { "name": "c", "test": "c\\.js$" },
+        { "name": "d", "test": "d\\.js$" },
+        { "name": "e", "test": "e\\.js$" }
+      ]
+    }
+  },
+  "configVariants": [{ "preserveModules": true }]
+}

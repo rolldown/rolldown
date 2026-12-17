@@ -1,0 +1,15 @@
+{
+  "_comment": "The chunks of `c.js` and `d.js` import each other, so `d.js` calls `f` before the chunk of `c.js` runs. `f` uses `__require`, so the runtime must not be in that chunk, although no other chunk uses a helper.",
+  "config": {
+    "platform": "neutral",
+    "external": ["ext", "node:assert"],
+    "preserveEntrySignatures": "allow-extension",
+    "codeSplitting": {
+      "includeDependenciesRecursively": false,
+      "groups": [
+        { "name": "c", "test": "c\\.js$" },
+        { "name": "d", "test": "d\\.js$" }
+      ]
+    }
+  }
+}

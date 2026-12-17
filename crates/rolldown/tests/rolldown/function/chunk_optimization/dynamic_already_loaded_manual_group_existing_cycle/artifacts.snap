@@ -28,8 +28,8 @@ To fix:
 ## main.js
 
 ```js
+import { t as __exportAll } from "./rolldown-runtime.js";
 import "./vendor.js";
-// HIDDEN [\0rolldown/runtime.js]
 // setup.js
 globalThis.existingCycleLog.push("setup");
 // lib.js
@@ -42,9 +42,18 @@ export { load };
 
 ```
 
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as t };
+
+```
+
 ## vendor.js
 
 ```js
+import "./rolldown-runtime.js";
 import "./main.js";
 
 ```

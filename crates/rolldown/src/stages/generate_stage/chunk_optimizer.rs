@@ -28,6 +28,7 @@ use super::{
   code_splitting::IndexSplittingInfo, compute_cross_chunk_links::chunk_evaluation_order,
   compute_cross_chunk_links::interleave_static_imports,
   compute_cross_chunk_links::sort_chunk_importees_by,
+  compute_cross_chunk_links::static_cycles_reaching,
   dynamic_entry_namespace::is_pure_dynamic_entry_chunk,
   simulated_facade_inclusion::include_simulated_facade_namespace,
 };
@@ -1722,19 +1723,18 @@ impl GenerateStage<'_> {
     if target_chunk_idx == runtime_chunk_idx {
       return;
     }
-    if self.options.experimental.is_import_defer_enabled()
-      && chunk_graph.chunk_table[target_chunk_idx]
-        .modules
-        .iter()
-        .any(|&idx| self.link_output.metas[idx].wrapped_by_import_defer)
-      && Self::runtime_host_is_cyclic(
-        target_chunk_idx,
-        import_edges.get_or_insert_with(|| {
-          self.predicted_static_import_edges(chunk_graph, used_symbol_refs_builder)
-        }),
-      )
-    {
-      return;
+    // The code of a chunk cycle can use a helper before the host runs. So the runtime stays in its
+    // own chunk, and `load_runtime_before_chunk_cycles` loads it first.
+    if self.chunk_cycles_run_code_early() {
+      let import_edges = import_edges.get_or_insert_with(|| {
+        self.predicted_static_import_edges(chunk_graph, used_symbol_refs_builder)
+      });
+      let import_edges = import_edges.iter_enumerated().flat_map(|(chunk_idx, importees)| {
+        importees.iter().map(move |&importee| (chunk_idx, importee))
+      });
+      if !static_cycles_reaching(import_edges, consumer_chunks.iter().copied()).is_empty() {
+        return;
+      }
     }
     // Declaration plugins discard generated runtime statements in `renderChunk`, so these
     // chunks cannot host executable helpers. Check every merge path, including a sole consumer.
@@ -1762,26 +1762,6 @@ impl GenerateStage<'_> {
     chunk_graph
       .post_chunk_optimization_operations
       .insert(runtime_chunk_idx, PostChunkOptimizationOperation::Removed);
-  }
-
-  /// A cyclic importer can call a hoisted deferred initializer before its host evaluates.
-  /// Keep its helpers in a separate dependency that evaluates before the cycle.
-  /// See internal-docs/code-splitting/implementation.md ("Runtime module placement").
-  fn runtime_host_is_cyclic(
-    host: ChunkIdx,
-    edges: &IndexVec<ChunkIdx, FxHashSet<ChunkIdx>>,
-  ) -> bool {
-    let mut pending: Vec<_> = edges[host].iter().copied().collect();
-    let mut seen = FxHashSet::default();
-    while let Some(chunk) = pending.pop() {
-      if chunk == host {
-        return true;
-      }
-      if seen.insert(chunk) {
-        pending.extend(&edges[chunk]);
-      }
-    }
-    false
   }
 
   fn find_single_runtime_consumer(

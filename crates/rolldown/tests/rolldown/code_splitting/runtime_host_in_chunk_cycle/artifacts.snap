@@ -1,0 +1,44 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## c.js
+
+```js
+import { t as __require } from "./rolldown-runtime.js";
+import "./d.js";
+// c.js
+function f() {
+	return __require("ext");
+}
+export { f as t };
+
+```
+
+## d.js
+
+```js
+import "./rolldown-runtime.js";
+import assert from "node:assert";
+import { t as f } from "./c.js";
+// d.js
+globalThis.require = (id) => id;
+assert.strictEqual(f(), "ext");
+
+```
+
+## main.js
+
+```js
+import "./c.js";
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __require as t };
+
+```

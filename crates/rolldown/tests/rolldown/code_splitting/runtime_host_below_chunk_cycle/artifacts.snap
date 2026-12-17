@@ -1,0 +1,114 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## c.js
+
+```js
+import { t as __require } from "./rolldown-runtime.js";
+// c.js
+function f() {
+	return __require("ext");
+}
+export { f as t };
+
+```
+
+## d.js
+
+```js
+import "./rolldown-runtime.js";
+import assert from "node:assert";
+import { t as g } from "./e.js";
+// d.js
+globalThis.require = (id) => id;
+assert.strictEqual(g(), "ext");
+
+```
+
+## e.js
+
+```js
+import "./rolldown-runtime.js";
+import "./d.js";
+import { t as f } from "./c.js";
+// e.js
+function g() {
+	return f();
+}
+export { g as t };
+
+```
+
+## main.js
+
+```js
+import "./e.js";
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __require as t };
+
+```
+
+# Variant: [preserve_modules: true]
+
+## Assets
+
+### _virtual/_rolldown/runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __require };
+
+```
+
+### c.js
+
+```js
+import { __require } from "./_virtual/_rolldown/runtime.js";
+// c.js
+function f() {
+	return __require("ext");
+}
+export { f };
+
+```
+
+### d.js
+
+```js
+import "./_virtual/_rolldown/runtime.js";
+import assert from "node:assert";
+import { g } from "./e.js";
+// d.js
+globalThis.require = (id) => id;
+assert.strictEqual(g(), "ext");
+
+```
+
+### e.js
+
+```js
+import "./_virtual/_rolldown/runtime.js";
+import "./d.js";
+import { f } from "./c.js";
+// e.js
+function g() {
+	return f();
+}
+export { g };
+
+```
+
+### main.js
+
+```js
+import "./e.js";
+
+```

@@ -12,6 +12,10 @@ use crate::utils::external_import_interop::external_import_needs_interop;
 use itertools::{Itertools, multizip};
 use oxc_index::{IndexVec, index_vec};
 use oxc_str::CompactStr;
+use petgraph::{
+  algo::tarjan_scc,
+  graph::{DiGraph, NodeIndex},
+};
 use rolldown_common::{
   ChunkIdx, ChunkKind, ChunkMeta, CrossChunkImportItem, EntryPointKind, ExportsKind, ImportKind,
   ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx, ModuleNamespaceIncludedReason, NamedImport,
@@ -68,6 +72,28 @@ pub(super) struct ChunkImportRanks {
 /// Names the user can observe — an entry chunk's public exports and the export names an
 /// `emitFile` consumer relies on — are a contract and keep whatever they declare.
 const THENABLE_HAZARD_EXPORT_NAME: &str = "then";
+
+/// The chunks of each static import cycle that contains one of `targets` or loads one of them.
+pub(super) fn static_cycles_reaching(
+  import_edges: impl Iterator<Item = (ChunkIdx, ChunkIdx)>,
+  targets: impl Iterator<Item = ChunkIdx>,
+) -> Vec<ChunkIdx> {
+  let graph = DiGraph::<(), ()>::from_edges(import_edges.map(|(from, to)| (from.raw(), to.raw())));
+  let mut reaching = targets.map(|chunk| NodeIndex::new(chunk.index())).collect::<FxHashSet<_>>();
+  let mut chunks = vec![];
+  // `tarjan_scc` returns a component after all components that it can reach.
+  for component in tarjan_scc(&graph) {
+    if component.iter().any(|&node| {
+      reaching.contains(&node) || graph.neighbors(node).any(|to| reaching.contains(&to))
+    }) {
+      reaching.extend(&component);
+      if component.len() > 1 {
+        chunks.extend(component.iter().map(|node| ChunkIdx::from_usize(node.index())));
+      }
+    }
+  }
+  chunks
+}
 
 pub(super) struct CrossChunkLinkState {
   pub(super) index_chunk_exported_symbols: IndexChunkExportedSymbols,
@@ -1321,8 +1347,9 @@ impl GenerateStage<'_> {
         }
       }
       for (importee_chunk_idx, items) in &index_imports_from_other_chunks[chunk_idx] {
-        let runtime_requested_only =
-          !items.is_empty() && items.iter().all(|item| item.import_ref.owner == runtime_idx);
+        let runtime_requested_only = chunk_graph.chunk_table[*importee_chunk_idx].modules
+          == [runtime_idx]
+          || (!items.is_empty() && items.iter().all(|item| item.import_ref.owner == runtime_idx));
         debug_assert!(
           runtime_requested_only || predicted.contains_key(importee_chunk_idx),
           "emitted static import {chunk_idx:?} -> {importee_chunk_idx:?} was not predicted; the \
@@ -1424,7 +1451,7 @@ impl GenerateStage<'_> {
       &symbol_chunk_table,
     );
 
-    CrossChunkLinkState {
+    let mut state = CrossChunkLinkState {
       index_chunk_exported_symbols,
       index_chunk_direct_imports_from_external_modules,
       index_chunk_indirect_imports_from_external_modules,
@@ -1435,6 +1462,47 @@ impl GenerateStage<'_> {
       order_live_symbols,
       symbol_chunk_table,
       inlined_constant_chunks,
+    };
+    self.load_runtime_before_chunk_cycles(chunk_graph, &mut state);
+    state
+  }
+
+  /// Whether the code of a chunk in a static import cycle can call a function of a chunk that has
+  /// not run yet. With `strictExecutionOrder`, the modules of a cycle only run from `init_*()`
+  /// calls, after all its chunks are loaded. In CJS output, such a chunk has no exports yet.
+  pub(super) fn chunk_cycles_run_code_early(&self) -> bool {
+    matches!(self.options.format, OutputFormat::Esm)
+      && !self.options.is_strict_execution_order_enabled()
+  }
+
+  /// Adds an import of the runtime chunk to each chunk of a static import cycle that contains or
+  /// loads a runtime consumer. The runtime chunk is the first import of a chunk, so the helpers are
+  /// ready before any code of the cycle runs.
+  /// See internal-docs/code-splitting/implementation.md#runtime-module-placement.
+  fn load_runtime_before_chunk_cycles(
+    &self,
+    chunk_graph: &ChunkGraph,
+    state: &mut CrossChunkLinkState,
+  ) {
+    let runtime_idx = self.link_output.runtime.id();
+    if !self.chunk_cycles_run_code_early() {
+      return;
+    }
+    let Some(runtime_chunk) = chunk_graph.module_to_chunk[runtime_idx]
+      .filter(|&chunk_idx| chunk_graph.chunk_table[chunk_idx].modules == [runtime_idx])
+    else {
+      return;
+    };
+    let import_edges =
+      state.index_cross_chunk_imports.iter_enumerated().flat_map(|(chunk_idx, importees)| {
+        importees
+          .iter()
+          .chain(chunk_graph.chunk_table[chunk_idx].imports_from_other_chunks.keys())
+          .map(move |&importee| (chunk_idx, importee))
+      });
+    for chunk_idx in static_cycles_reaching(import_edges, std::iter::once(runtime_chunk)) {
+      state.index_cross_chunk_imports[chunk_idx].insert(runtime_chunk);
+      state.index_imports_from_other_chunks[chunk_idx].entry(runtime_chunk).or_default();
     }
   }
 

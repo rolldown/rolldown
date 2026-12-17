@@ -17,7 +17,7 @@ on:
 jobs:
   run:
     name: Browser
-    # all three suites live in packages/browser-tests and need the same wasm build, so they share one job.
+    # all four suites live in packages/browser-tests and need the same wasm build, so they share one job.
     # A PR can carry the `ci: webcontainer` label without touching node code, hence the `or`.
     if: ${{ inputs.changed || inputs.webcontainer }}
     runs-on: ubuntu-latest

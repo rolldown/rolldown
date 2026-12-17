@@ -806,7 +806,7 @@ importers:
         specifier: 'catalog:'
         version: 4.23.15
       workerd:
-        specifier: 1.20261208.1
+        specifier: ^1.20261208.1
         version: 1.20261208.1
 
   packages/rolldown/tests/fixtures/resolve/issue-5846:

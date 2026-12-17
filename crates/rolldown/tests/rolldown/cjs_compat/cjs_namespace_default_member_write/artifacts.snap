@@ -1,0 +1,21 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+// HIDDEN [\0rolldown/runtime.js]
+// main.js
+var import_lib = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.a = { b: 1 };
+	exports.default = "own";
+})))());
+import_lib.default.a.b = 2;
+assert.equal(import_lib.a.b, 2);
+import_lib.default.a = 3;
+assert.equal(import_lib.a, 3);
+
+```

@@ -3,7 +3,7 @@
     "moduleTypes": {
       ".txt": "asset"
     },
-    "assetFilenames": "assets/[name]\"'\\n-[hash][extname]"
+    "assetFilenames": "assets/[name]\"'-[hash][extname]"
   },
   "writeToDisk": false
 }

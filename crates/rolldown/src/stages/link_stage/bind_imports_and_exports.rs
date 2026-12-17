@@ -1470,6 +1470,10 @@ impl LinkStage<'_> {
                       is_node_esm || !importee_has_es_module_flag
                     };
 
+                    // `import_x.default.foo` can be read as `import_x.foo`, but `import_x` only has
+                    // getters, so a write has to go through `import_x.default`.
+                    let is_written = member_expr_ref.write_target.is_some();
+
                     // A default-import alias starts the remaining member chain at the imported value.
                     if default_is_module_exports
                       && !is_default_import
@@ -1497,8 +1501,10 @@ impl LinkStage<'_> {
                           // because __copyProps copies them onto the __toESM target, so
                           // import_ns.foo = module.exports.foo.
                         } else {
-                          cursor += 1;
-                          target_commonjs_exported_symbol = Some((property.symbol_ref, false));
+                          if !is_written {
+                            cursor += 1;
+                          }
+                          target_commonjs_exported_symbol = Some((property.symbol_ref, is_written));
                           depended_refs.push(property.symbol_ref);
 
                           if member_expr_ref.is_write {
@@ -1520,7 +1526,8 @@ impl LinkStage<'_> {
                         written_cjs_exports.push(property.symbol_ref);
                       }
                     } else {
-                      target_commonjs_exported_symbol = Some((m.symbol_ref, is_default));
+                      target_commonjs_exported_symbol =
+                        Some((m.symbol_ref, is_default || is_written));
                     }
                     depended_refs.push(m.symbol_ref);
                     // If this member expression is a write (e.g. `cjs.c = 'abcd'`), the

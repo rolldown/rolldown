@@ -1283,10 +1283,19 @@ impl LinkStage<'_> {
                   && member_expr_ref.object_ref_type == MemberExprObjectReferencedType::Default
                   && !member_expr_ref.is_write
                   && !non_splittable_json_defaults.contains(&canonical_ref)
-                  && member_expr_ref
-                    .prop_and_span_list
-                    .first()
-                    .is_none_or(|prop| prop.name.as_str() != "default");
+                  && if canonical_ref_owner.is_default_only_json_module() {
+                    // Splitting a default-only JSON property into a private binding requires a
+                    // cross-chunk export when the JSON module is preserved or an entry (including
+                    // dynamic entries), which would leak the private binding into its namespace.
+                    !self.options.preserve_modules
+                      && !self.entries.contains_key(&canonical_ref_owner.idx)
+                      && self.metas[canonical_ref_owner.idx].json_property_symbols.is_some()
+                  } else {
+                    member_expr_ref
+                      .prop_and_span_list
+                      .first()
+                      .is_none_or(|prop| prop.name.as_str() != "default")
+                  };
                 let mut is_namespace_ref = canonical_ref_owner.namespace_object_ref
                   == canonical_ref
                   || is_json_import_ns
@@ -1316,10 +1325,19 @@ impl LinkStage<'_> {
                     diagnostics.push(error);
                     break;
                   }
-                  let export_symbol = meta.resolved_exports.get(name).and_then(|resolved_export| {
-                    (!resolved_export.came_from_commonjs).then_some(resolved_export)
-                  });
-                  let Some(export_symbol) = export_symbol else {
+                  let (export_symbol_ref, from_json_property_map) = if is_json_import_ns
+                    && let Some(json_props) = meta.json_property_symbols.as_deref()
+                  {
+                    (json_props.get(name).copied(), true)
+                  } else {
+                    (
+                      meta.resolved_exports.get(name).and_then(|resolved_export| {
+                        (!resolved_export.came_from_commonjs).then_some(resolved_export.symbol_ref)
+                      }),
+                      false,
+                    )
+                  };
+                  let Some(export_symbol_ref) = export_symbol_ref else {
                     // when we try to resolve `a.b.c`, and found that `b` is not exported by module
                     // that `a` pointed to, convert the `a.b.c` into `void 0` if module `a` do not
                     // have any dynamic exports.
@@ -1352,7 +1370,9 @@ impl LinkStage<'_> {
                     }
                     break;
                   };
-                  if !meta.sorted_and_non_ambiguous_resolved_exports.contains_key(name) {
+                  if !from_json_property_map
+                    && !meta.sorted_and_non_ambiguous_resolved_exports.contains_key(name)
+                  {
                     resolved_map.insert(
                       member_expr_ref.node_id,
                       MemberExprRefResolution {
@@ -1367,13 +1387,11 @@ impl LinkStage<'_> {
                     return;
                   }
 
-                  if strict_execution_order {
+                  if strict_execution_order && !from_json_property_map {
                     star_reexport_steps.push((canonical_ref_owner.idx, name.clone()));
                   }
-                  depended_refs.push(export_symbol.symbol_ref);
-                  if let Some(chains) =
-                    normal_symbol_exports_chain_map.get(&export_symbol.symbol_ref)
-                  {
+                  depended_refs.push(export_symbol_ref);
+                  if let Some(chains) = normal_symbol_exports_chain_map.get(&export_symbol_ref) {
                     depended_refs.extend(chains);
                     for item in chains {
                       if side_effects_modules.contains(&item.owner) {
@@ -1381,7 +1399,7 @@ impl LinkStage<'_> {
                       }
                     }
                   }
-                  canonical_ref = self.symbols.canonical_ref_for(export_symbol.symbol_ref);
+                  canonical_ref = self.symbols.canonical_ref_for(export_symbol_ref);
                   // If the canonical ref points to an external module, we can't resolve
                   // further properties statically. Break out of the loop and let the
                   // remaining properties be accessed at runtime.

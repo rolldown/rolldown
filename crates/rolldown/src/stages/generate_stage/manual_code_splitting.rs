@@ -490,7 +490,8 @@ impl GroupPlanner<'_, '_> {
   /// leave the groups after it, which can then fall below `minSize`.
   fn select_emitted_groups(&self, mut module_groups: Vec<ModuleGroup>) -> Vec<ModuleGroup> {
     let mut emitted = vec![];
-    while let Some(group) = module_groups.pop() {
+    while let Some(mut group) = module_groups.pop() {
+      self.keep_async_group_boundaries(&mut group);
       if group.modules.is_empty() {
         continue;
       }
@@ -527,6 +528,53 @@ impl GroupPlanner<'_, '_> {
       emitted.push(group);
     }
     emitted
+  }
+
+  /// A dynamic entry must be able to load its dependencies independently of the
+  /// chunk that may be awaiting it. See internal-docs/manual-code-splitting/implementation.md.
+  fn keep_async_group_boundaries(&self, group: &mut ModuleGroup) {
+    let link = &self.stage.link_output;
+    if !group.modules.iter().any(|&idx| link.metas[idx].is_tla_or_contains_tla_dependency) {
+      return;
+    }
+    let mut independent_entries = vec![];
+    let mut has_target_outside_group = false;
+    // Use the same entry order as init_entry_point and determine_reachable_modules_for_entry.
+    for (bit, (&target, entry)) in link
+      .entries
+      .iter()
+      .flat_map(|(idx, entries)| entries.iter().map(move |entry| (idx, entry)))
+      .enumerate()
+    {
+      let bit = u32::try_from(bit).expect("Too many entries, u32 overflowed.");
+      if entry.kind.is_dynamic_import()
+        && entry.related_stmt_infos.iter().any(|&(importer, stmt, _, record)| {
+          group.modules.contains(&importer)
+            && link.metas[importer].is_tla_or_contains_tla_dependency
+            && !self.index_splitting_info[importer].bits.has_bit(bit)
+            && self.stage.is_included_dynamic_import_record(importer, stmt, record, target)
+        })
+      {
+        independent_entries.push(bit);
+        has_target_outside_group |= !group.modules.contains(&target);
+      }
+    }
+    // An import whose target is already in the group can be lowered by final chunk planning.
+    // Only restrict the group when it also needs to load an independent chunk.
+    if !has_target_outside_group {
+      return;
+    }
+    let independent = group
+      .modules
+      .iter()
+      .copied()
+      .filter(|&idx| {
+        independent_entries.iter().any(|&bit| self.index_splitting_info[idx].bits.has_bit(bit))
+      })
+      .collect_vec();
+    for idx in independent {
+      group.remove_module(idx, &link.module_table);
+    }
   }
 
   fn try_split_oversized_group(

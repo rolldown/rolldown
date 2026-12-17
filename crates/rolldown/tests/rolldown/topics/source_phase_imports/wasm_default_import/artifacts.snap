@@ -21,7 +21,7 @@ import wasm from "./assets/add-DkMAU0Nf.wasm";
 // add.wasm?phase=source
 var add_default = wasm;
 // main.js
-const loadWasm = () => Promise.resolve().then(() => add_default);
+const loadWasm = () => Promise.resolve().then(() => wasm);
 export { loadWasm, add_default as wasm };
 
 ```

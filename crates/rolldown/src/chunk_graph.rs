@@ -88,9 +88,10 @@ pub struct ChunkGraph {
   /// chunk optimization, symbol deconfliction, and finalization share one decision.
   pub direct_same_chunk_source_phase_defaults: FxHashMap<ModuleIdx, SymbolRef>,
   /// Redirected dynamic `import.source()` calls `(importer_idx, rec_idx)` whose builtin
-  /// `preserve`/`default-import` wrapper is already statically included and unwrapped in the same
-  /// chunk, so finalization reuses that chunk's `default` binding (`Promise.resolve().then(() =>
-  /// source)`) instead of emitting an extra dynamic import of the asset.
+  /// `preserve`/`default-import` wrapper is already statically included in the same chunk, mapping
+  /// to the wrapper's hoisted static import binding (`import source wasm` / `import wasm`) so
+  /// finalization reuses it (`Promise.resolve().then(() => wasm)`) instead of emitting a redundant
+  /// dynamic import.
   pub direct_wasm_source_same_chunk_defaults: FxHashMap<(ModuleIdx, ImportRecordIdx), SymbolRef>,
 }
 

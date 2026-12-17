@@ -27,20 +27,17 @@ pub(super) struct FinalizedChunkPlan {
 
 impl GenerateStage<'_> {
   /// Records redirected builtin `preserve` / `default-import` dynamic `import.source()` calls
-  /// whose original wrapper module is already statically included and unwrapped in the same chunk,
-  /// so symbol deconfliction, cross-chunk linking, and finalization reuse that chunk's `default`
-  /// binding (`Promise.resolve().then(() => source)`) instead of emitting a redundant dynamic
-  /// import. Calls whose wrapper is absent, wrapped, or in another chunk stay on the direct
-  /// dynamic asset import form (`import.source("./assets/...")` / `import("./assets/...").then(...)`).
+  /// whose original wrapper module is already statically included in the same chunk and emits a
+  /// hoisted top-level static import of the `.wasm` asset (`import source wasm` / `import wasm`).
+  /// Reusing that hoisted import binding (`Promise.resolve().then(() => wasm)`) avoids emitting a
+  /// redundant dynamic import (including under `strictExecutionOrder`) and is always initialized
+  /// before any module body or sibling top-level `await` runs.
   fn record_same_chunk_direct_wasm_source_defaults(
     &self,
     chunk_graph: &mut ChunkGraph,
     used_symbol_refs: UsedSymbolRefsView<'_>,
-    order_state: &OrderWrapState,
   ) {
-    if self.link_output.direct_wasm_source_dynamic_imports.is_empty()
-      || self.options.is_strict_execution_order_enabled()
-    {
+    if self.link_output.direct_wasm_source_dynamic_imports.is_empty() {
       return;
     }
     let symbol_db = &self.link_output.symbol_db;
@@ -62,34 +59,30 @@ impl GenerateStage<'_> {
           .as_ref()
           .is_some_and(|info| !importer_meta.stmt_info_included.has_bit(info.stmt_info_idx))
         || chunk_graph.module_to_chunk[wrapper_idx] != Some(host_chunk)
+        || !self.link_output.metas[wrapper_idx].is_included
       {
         continue;
       }
-      let wrapper_meta = &self.link_output.metas[wrapper_idx];
-      let Some(default_export) = wrapper_meta
-        .resolved_exports
-        .get("default")
-        .filter(|export| export.potentially_ambiguous_symbol_refs.is_none())
-      else {
+      let Some(wrapper) = self.link_output.module_table[wrapper_idx].as_normal() else {
         continue;
       };
-      let canonical_ref = symbol_db.canonical_ref_for(default_export.symbol_ref);
-      if !wrapper_meta.is_included
-        || !wrapper_meta.wrap_kind().is_none()
-        || wrapper_meta.dynamic_defer_target
-        || order_state.esm_init_target(wrapper_idx, wrapper_meta).is_some()
-        || order_state.consumer_local_namespace_targets(wrapper_idx).is_some()
-        || chunk_graph.dynamic_import_reads_defer_bindings(wrapper_idx, wrapper_meta, false)
-        || symbol_db.canonical_ref_resolving_namespace(default_export.symbol_ref) != canonical_ref
-        || chunk_graph.module_to_chunk[canonical_ref.owner] != Some(host_chunk)
-        || !used_symbol_refs.contains(&canonical_ref)
-      {
+      let Some((&imported_as, _)) = wrapper.named_imports.iter().next() else {
+        continue;
+      };
+      let canonical_ref = symbol_db.canonical_ref_for(imported_as);
+      let is_live_import = if self.link_output.module_table[canonical_ref.owner].is_external() {
+        used_symbol_refs.contains(&imported_as)
+          && self.link_output.used_external_symbols.contains(&canonical_ref)
+      } else {
+        chunk_graph.module_to_chunk[canonical_ref.owner] == Some(host_chunk)
+          && used_symbol_refs.contains(&canonical_ref)
+      };
+      if !is_live_import {
         continue;
       }
-      chunk_graph.direct_same_chunk_source_phase_defaults.insert(wrapper_idx, canonical_ref);
       chunk_graph
         .direct_wasm_source_same_chunk_defaults
-        .insert((importer_idx, rec_idx), canonical_ref);
+        .insert((importer_idx, rec_idx), imported_as);
     }
   }
 
@@ -171,11 +164,8 @@ impl GenerateStage<'_> {
       }
     }
 
-    self.record_same_chunk_direct_wasm_source_defaults(
-      chunk_graph,
-      used_symbol_refs_builder.view(),
-      &order_state,
-    );
+    self
+      .record_same_chunk_direct_wasm_source_defaults(chunk_graph, used_symbol_refs_builder.view());
 
     let (mut final_esm_init_metadata, mut link_state) =
       self.compute_final_chunk_links(chunk_graph, used_symbol_refs_builder.view(), &order_state);

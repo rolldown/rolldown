@@ -73,56 +73,12 @@ afterAll(() => {
   }
 });
 
-test('preserve wasm source phase output runs in workerd across both module registries', async () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'rolldown-wasm-source-phase-workerd-'));
-  tempDirs.push(root);
-
-  writeFileSync(path.join(root, 'add.wasm'), ADD_WASM);
-  writeFileSync(path.join(root, 'mul.wasm'), MUL_WASM);
-  writeFileSync(
-    path.join(root, 'main.js'),
-    [
-      "import source addMod from './add.wasm';",
-      'export { addMod };',
-      "export const loadAdd = () => import.source('./add.wasm');",
-      "export const loadMul = () => import.source('./mul.wasm');",
-      '',
-    ].join('\n'),
-  );
-
-  const distDir = path.join(root, 'dist');
-  const bundle = await rolldown({
-    cwd: root,
-    input: path.join(root, 'main.js'),
-    platform: 'neutral',
-    experimental: {
-      wasmSourcePhase: 'preserve',
-    },
-    onwarn(warning, defaultHandler) {
-      if (warning.code === 'INEFFECTIVE_DYNAMIC_IMPORT') return;
-      defaultHandler(warning);
-    },
-  });
-
-  let outputs;
-  try {
-    ({ output: outputs } = await bundle.write({
-      dir: distDir,
-      format: 'esm',
-    }));
-  } finally {
-    await bundle.close();
-  }
-
-  const chunks = outputs.filter((item) => item.type === 'chunk');
-  expect(chunks.map((chunk) => chunk.fileName)).toEqual(['main.js']);
-  const mainChunk = chunks[0];
-  expect(mainChunk.code).toMatch(/import source \w+ from "\.\/assets\/add-[\w-]+\.wasm";/);
-  expect(mainChunk.code).toMatch(/import\.source\("\.\/assets\/mul-[\w-]+\.wasm"\)/);
-  expect(mainChunk.code).not.toContain('fetch(');
-  expect(mainChunk.code).not.toContain('readFileSync');
-
-  writeFileSync(path.join(distDir, 'worker.js'), WORKER_TEST_HARNESS);
+async function runWorkerdAcrossRegistries(
+  distDir: string,
+  outputs: Array<{ type: 'chunk' | 'asset'; fileName: string }>,
+  harness: string,
+) {
+  writeFileSync(path.join(distDir, 'worker.js'), harness);
 
   const moduleEntries = [
     `(name = "worker.js", esModule = embed "worker.js")`,
@@ -173,10 +129,62 @@ const newWorker :Workerd.Worker = (
     timeout: 15_000,
   });
 
-  const results = stdout
+  return stdout
     .trim()
     .split(/\r?\n/)
     .map((line) => JSON.parse(line));
+}
+
+test('preserve wasm source phase output runs in workerd across both module registries', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rolldown-wasm-source-phase-workerd-'));
+  tempDirs.push(root);
+
+  writeFileSync(path.join(root, 'add.wasm'), ADD_WASM);
+  writeFileSync(path.join(root, 'mul.wasm'), MUL_WASM);
+  writeFileSync(
+    path.join(root, 'main.js'),
+    [
+      "import source addMod from './add.wasm';",
+      'export { addMod };',
+      "export const loadAdd = () => import.source('./add.wasm');",
+      "export const loadMul = () => import.source('./mul.wasm');",
+      '',
+    ].join('\n'),
+  );
+
+  const distDir = path.join(root, 'dist');
+  const bundle = await rolldown({
+    cwd: root,
+    input: path.join(root, 'main.js'),
+    platform: 'neutral',
+    experimental: {
+      wasmSourcePhase: 'preserve',
+    },
+    onwarn(warning, defaultHandler) {
+      if (warning.code === 'INEFFECTIVE_DYNAMIC_IMPORT') return;
+      defaultHandler(warning);
+    },
+  });
+
+  let outputs;
+  try {
+    ({ output: outputs } = await bundle.write({
+      dir: distDir,
+      format: 'esm',
+    }));
+  } finally {
+    await bundle.close();
+  }
+
+  const chunks = outputs.filter((item) => item.type === 'chunk');
+  expect(chunks.map((chunk) => chunk.fileName)).toEqual(['main.js']);
+  const mainChunk = chunks[0];
+  expect(mainChunk.code).toMatch(/import source \w+ from "\.\/assets\/add-[\w-]+\.wasm";/);
+  expect(mainChunk.code).toMatch(/import\.source\("\.\/assets\/mul-[\w-]+\.wasm"\)/);
+  expect(mainChunk.code).not.toContain('fetch(');
+  expect(mainChunk.code).not.toContain('readFileSync');
+
+  const results = await runWorkerdAcrossRegistries(distDir, outputs, WORKER_TEST_HARNESS);
 
   expect(results).toEqual([
     {
@@ -197,4 +205,77 @@ const newWorker :Workerd.Worker = (
       mulResult: 12,
     },
   ]);
+});
+
+test('same-chunk default-import TLA and preserve strictExecutionOrder work in both workerd registries', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rolldown-wasm-source-phase-workerd-same-chunk-'));
+  tempDirs.push(root);
+
+  writeFileSync(path.join(root, 'add.wasm'), ADD_WASM);
+  writeFileSync(
+    path.join(root, 'early.js'),
+    "export const earlyAdd = import.source('./add.wasm');\nawait Promise.resolve();\n",
+  );
+  writeFileSync(
+    path.join(root, 'main.js'),
+    [
+      "import { earlyAdd } from './early.js';",
+      "import source addMod from './add.wasm';",
+      'export { earlyAdd, addMod };',
+      "export const loadAdd = () => import.source('./add.wasm');",
+      '',
+    ].join('\n'),
+  );
+
+  const harness = `
+import { earlyAdd, addMod, loadAdd } from './main.js';
+export default {
+  async test(_ctrl, env) {
+    const earlyMod = await earlyAdd;
+    const lazyMod = await loadAdd();
+    console.log(JSON.stringify({
+      registry: env.REGISTRY,
+      earlyType: typeof earlyMod,
+      earlySame: earlyMod === addMod,
+      lazySame: lazyMod === addMod,
+      sum: new WebAssembly.Instance(earlyMod).exports.add(1, 2),
+    }));
+  },
+};
+`;
+
+  for (const [name, wasmSourcePhase, strictExecutionOrder] of [
+    ['default-import-tla', 'default-import', false],
+    ['preserve-strict', 'preserve', true],
+  ] as const) {
+    for (const codeSplitting of [true, false]) {
+      const distDir = path.join(root, `dist-${name}-${codeSplitting}`);
+      const bundle = await rolldown({
+        cwd: root,
+        input: path.join(root, 'main.js'),
+        platform: 'neutral',
+        experimental: { wasmSourcePhase },
+        onwarn(warning, defaultHandler) {
+          if (warning.code === 'INEFFECTIVE_DYNAMIC_IMPORT') return;
+          defaultHandler(warning);
+        },
+      });
+      let outputs;
+      try {
+        ({ output: outputs } = await bundle.write({
+          dir: distDir,
+          format: 'esm',
+          codeSplitting,
+          strictExecutionOrder,
+        }));
+      } finally {
+        await bundle.close();
+      }
+      const results = await runWorkerdAcrossRegistries(distDir, outputs, harness);
+      expect(results, `${name} split=${codeSplitting}`).toEqual([
+        { registry: 'legacy', earlyType: 'object', earlySame: true, lazySame: true, sum: 3 },
+        { registry: 'current', earlyType: 'object', earlySame: true, lazySame: true, sum: 3 },
+      ]);
+    }
+  }
 });

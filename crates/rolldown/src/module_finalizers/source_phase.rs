@@ -59,10 +59,11 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
             .direct_wasm_source_same_chunk_defaults
             .get(&(self.ctx.idx, rec_idx))
           {
-            debug_assert_eq!(
-              self.ctx.chunk_graph.module_to_chunk
-                [self.ctx.symbol_db.canonical_ref_for(default_ref).owner],
-              Some(self.ctx.chunk_idx)
+            let canonical_ref = self.ctx.symbol_db.canonical_ref_for(default_ref);
+            debug_assert!(
+              self.ctx.modules[canonical_ref.owner].is_external()
+                || self.ctx.chunk_graph.module_to_chunk[canonical_ref.owner]
+                  == Some(self.ctx.chunk_idx)
             );
             let (source_expr, _) = self.finalized_expr_for_symbol_ref(default_ref, false, false);
             *node = Expression::new_promise_resolve_then(source_expr, self);

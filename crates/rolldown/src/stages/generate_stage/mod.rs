@@ -292,6 +292,7 @@ impl<'a> GenerateStage<'a> {
       let direct_same_chunk_source_phase_defaults = chunk_graph
         .direct_same_chunk_source_phase_defaults
         .values()
+        .chain(chunk_graph.direct_wasm_source_same_chunk_defaults.values())
         .map(|&default_ref| self.link_output.symbol_db.canonical_ref_for(default_ref))
         .collect::<FxHashSet<_>>();
       // Borrow the chunk table mutably alongside the assignment tables it does not touch, so

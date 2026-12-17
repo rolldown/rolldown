@@ -575,3 +575,76 @@ async fn wasm_dynamic_preserve_and_default_import() {
     run_node_esm(&dist, script, &format!("override {name}"));
   }
 }
+
+// Same-chunk `preserve` / `default-import` dynamic calls reuse the hoisted static import binding
+// (`import source wasm$1` / `import wasm$1`, deconflicted from shadowed locals) so sibling TLA
+// under `default-import` and `strictExecutionOrder: true` under `preserve` both work regardless
+// of `codeSplitting`.
+#[tokio::test(flavor = "multi_thread")]
+async fn wasm_same_chunk_reuses_hoisted_import_binding() {
+  struct TempDir(PathBuf);
+  impl Drop for TempDir {
+    fn drop(&mut self) {
+      let _ = std::fs::remove_dir_all(&self.0);
+    }
+  }
+
+  let dir = std::env::temp_dir()
+    .join(format!("rolldown-source-phase-same-chunk-hoisted-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&dir);
+  std::fs::create_dir_all(&dir).unwrap();
+  let _guard = TempDir(dir.clone());
+
+  std::fs::write(dir.join("add.wasm"), include_bytes!("wasm_dynamic/add.wasm")).unwrap();
+  std::fs::write(
+    dir.join("early.js"),
+    "export const early = import.source('./add.wasm');\nawait Promise.resolve();\n",
+  )
+  .unwrap();
+  std::fs::write(
+    dir.join("main.js"),
+    "import { early } from './early.js';\nimport source addMod from './add.wasm';\nexport const loadShadowed = (wasm) => [wasm, import.source('./add.wasm')];\nexport { early, addMod };\n",
+  )
+  .unwrap();
+  let cwd = dunce::canonicalize(&dir).unwrap();
+
+  for code_splitting in [true, false] {
+    for strict_execution_order in [false, true] {
+      for (strategy, import_decl, forbidden_dynamic) in [
+        (
+          WasmSourcePhase::DefaultImport,
+          "import wasm$1 from \"./assets/add-DkMAU0Nf.wasm\";",
+          "import(\"./assets/add-",
+        ),
+        (
+          WasmSourcePhase::Preserve,
+          "import source wasm$1 from \"./assets/add-DkMAU0Nf.wasm\";",
+          "import.source(",
+        ),
+      ] {
+        let dist =
+          cwd.join(format!("dist-{}-{code_splitting}-{strict_execution_order}", strategy.as_str()));
+        let output = bundle_wasm_case(&cwd, Some(&dist), "./main.js", strategy, None, |o| {
+          o.code_splitting = Some(CodeSplittingMode::Bool(code_splitting));
+          o.strict_execution_order = Some(strict_execution_order);
+        })
+        .await;
+        let chunks = output_chunks(&output);
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].dynamic_imports.len(), 0);
+        let code = &chunks[0].code;
+        assert!(code.contains(import_decl), "{strategy:?}:\n{code}");
+        assert!(code.contains("Promise.resolve().then(() => wasm$1)"), "{strategy:?}:\n{code}");
+        assert!(!code.contains("Promise.resolve().then(() => add_default)"), "\n{code}");
+        assert!(!code.contains(forbidden_dynamic), "{strategy:?}:\n{code}");
+        if strategy == WasmSourcePhase::Preserve {
+          run_node_esm(
+            &dist,
+            "const mod = await import('./main.js'); assert.equal(await mod.early, mod.addMod); const [arg, p] = mod.loadShadowed('x'); assert.equal(arg, 'x'); assert.equal(await p, mod.addMod); assert.equal((await WebAssembly.instantiate(mod.addMod)).exports.add(1, 2), 3);",
+            &format!("same-chunk preserve split={code_splitting} strict={strict_execution_order}"),
+          );
+        }
+      }
+    }
+  }
+}

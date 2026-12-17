@@ -21,7 +21,10 @@ use crate::{
 #[cfg_attr(target_family = "wasm", allow(unused))]
 use crate::{
   options::plugin::JsPlugin,
-  types::{binding_rendered_chunk::BindingRenderedChunk, js_callback::MaybeAsyncJsCallbackExt},
+  types::{
+    binding_rendered_chunk::BindingRenderedChunk, build_scope::upgrade,
+    js_callback::MaybeAsyncJsCallbackExt,
+  },
 };
 use napi::bindgen_prelude::{Either, Either3, FnArgs};
 use oxc::{codegen::LegalComment, transformer::EngineTargets};
@@ -74,11 +77,12 @@ fn normalize_addon_option(
     // Dynamic function
     Either::B(fn_js) => {
       let fn_js = callbacks.track(fn_js);
-      AddonOutputOption::Fn(Arc::new(move |chunk| {
+      AddonOutputOption::Fn(Arc::new(move |chunk, build| {
         let fn_js = fn_js.clone();
         Box::pin(async move {
+          upgrade(&build)?.retain(&chunk);
           fn_js
-            .await_call(FnArgs { data: (BindingRenderedChunk::new(chunk),) })
+            .await_call(FnArgs { data: (BindingRenderedChunk::new(&chunk),) })
             .await
             .context(name)
             .map_err(anyhow::Error::from)
@@ -487,7 +491,7 @@ fn normalize_code_splitting(
                         Box::pin(async move {
                           func
                             .invoke_async(
-                              (module_ids, BindingChunkingContext::new(owned_ctx)).into(),
+                              (module_ids, BindingChunkingContext::new(&owned_ctx)).into(),
                             )
                             .await
                             .context("advancedChunks group name option")

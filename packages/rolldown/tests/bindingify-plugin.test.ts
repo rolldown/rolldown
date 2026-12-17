@@ -9,8 +9,10 @@ vi.mock('../src/binding.cjs', async () => {
 });
 
 // These are the arguments the native side supplies. The hooks below only use
-// the plain data and inner context, so no active native bundler is needed.
-const ctx = { inner: () => ({}) };
+// the plain data, so no active native bundler is needed. The context is one of a
+// single hook call: `ack()` returns `false`, so each call gets it again.
+const ctx = { ack: () => false };
+const transformCtx = {};
 const opts = { comments: {} };
 const chunk = {};
 const bundle = { chunks: [], assets: [] };
@@ -23,9 +25,9 @@ const cases = [
   ['buildEnd', [ctx, undefined], 'ignored', undefined],
   ['resolveId', [ctx, 'entry', null, {}], id, { id, normalizeExternalId: false }],
   ['resolveDynamicImport', [ctx, 'entry', null, {}], id, { id }],
-  ['load', [ctx, id, undefined], code, { code }],
-  ['transform', [ctx, code, id, { moduleType: 'js' }], code, { code }],
-  ['moduleParsed', [ctx, { id }], 'ignored', undefined],
+  ['load', [ctx, 0, id, undefined], code, { code }],
+  ['transform', [transformCtx, code, id, { moduleType: 'js' }, ctx], code, { code }],
+  ['moduleParsed', [ctx, id, 0], 'ignored', undefined],
   ['renderStart', [ctx, opts], 'ignored', undefined],
   ['renderChunk', [ctx, code, chunk, opts, { chunks: {} }], code, { code }],
   ['augmentChunkHash', [ctx, chunk], 'hash', 'hash'],
@@ -126,4 +128,54 @@ describe.each([false, true])('native hook callbacks with timings=%s', (measureTi
     expect(invoke).toThrow(invalidThen);
     expect(invalidThen).toMatchObject(metadata);
   });
+});
+
+// A `this.load` that nobody awaits can settle after its build has finished. It must not read from
+// the build then, or its rejection goes unhandled: the key comes with the load, and the module info
+// reads the build only when a field is read.
+test('this.load does not read from a build that finished before it settled', async () => {
+  const FINISHED =
+    'This plugin context or build data can no longer be used because its build has finished';
+  const finished = () => Object.assign(new Error(FINISHED), { code: 'Closing' });
+  let buildFinished = false;
+  let settleLoad!: (key: number) => void;
+  const ctx = {
+    ack: () => false,
+    getModuleInfoKey: () => {
+      if (buildFinished) throw finished();
+      return null;
+    },
+    getModuleInfoField: () => {
+      throw finished();
+    },
+    load: () => new Promise<number>((resolve) => (settleLoad = resolve)),
+    isCacheRecording: () => false,
+  };
+  let loading!: Promise<{ id: string; code: string | null }>;
+  const plugin = {
+    name: 'test',
+    load: vi.fn(function (this: { load: (options: { id: string }) => typeof loading }) {
+      loading = this.load({ id: '/dep.js' });
+      return null;
+    }),
+  };
+  const onLog = vi.fn();
+  const binding = bindingifyPlugin(
+    plugin,
+    {},
+    {},
+    new PluginContextData(onLog, {}, [plugin], []),
+    [],
+    onLog,
+    'info',
+    false,
+    undefined,
+  );
+  await (binding.load as (...args: any[]) => unknown)(ctx, 0, id, undefined);
+
+  buildFinished = true;
+  settleLoad(7);
+  const info = await loading;
+  expect(info.id).toBe('/dep.js');
+  expect(() => info.code).toThrow(FINISHED);
 });

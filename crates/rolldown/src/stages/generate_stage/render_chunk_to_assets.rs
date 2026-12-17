@@ -1,4 +1,9 @@
-use std::{ops::Deref, sync::Arc};
+use std::{
+  ops::Deref,
+  sync::{Arc, Weak},
+};
+
+use arcstr::ArcStr;
 
 use futures::future::try_join_all;
 use oxc_index::{IndexVec, index_vec};
@@ -128,7 +133,7 @@ impl GenerateStage<'_> {
                 rc.is_entry,
                 rc.is_dynamic_entry,
                 rc.facade_module_id.clone(),
-                rc.modules.clone(),
+                Arc::clone(&rc.modules),
                 rc.exports.clone(),
                 rc.module_ids.clone(),
               ),
@@ -147,6 +152,7 @@ impl GenerateStage<'_> {
             imports: ecma_meta.imports,
             dynamic_imports: ecma_meta.dynamic_imports,
             map,
+            map_asset: None,
             sourcemap_filename: ecma_meta.sourcemap_filename,
             preliminary_filename,
           })));
@@ -160,6 +166,24 @@ impl GenerateStage<'_> {
             names: sourcemap_meta.names,
           })));
         }
+      }
+    }
+
+    // Every asset so far is the `.map` of a chunk.
+    let map_assets: FxHashMap<ArcStr, Weak<OutputAsset>> = output
+      .iter()
+      .filter_map(|output| match output {
+        Output::Asset(asset) => Some((asset.filename.clone(), Arc::downgrade(asset))),
+        Output::Chunk(_) => None,
+      })
+      .collect();
+    for output in &mut output {
+      if let Output::Chunk(chunk) = output
+        && let Some(asset) =
+          chunk.sourcemap_filename.as_deref().and_then(|name| map_assets.get(name))
+        && let Some(chunk) = Arc::get_mut(chunk)
+      {
+        chunk.map_asset = Some(Weak::clone(asset));
       }
     }
 

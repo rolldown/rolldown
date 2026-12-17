@@ -2,6 +2,7 @@ import type {
   BindingOutputAsset,
   BindingOutputChunk,
   BindingOutputs,
+  BindingSourceMapData,
   JsChangedOutputs,
   JsOutputAsset,
   JsOutputChunk,
@@ -15,10 +16,12 @@ import { OutputChunkImpl } from '../types/output-chunk-impl';
 import type { OutputAsset, OutputChunk, RolldownOutput, SourceMap } from '../types/rolldown-output';
 import { bindingifySourcemap } from '../types/sourcemap';
 import { type AssetSource, bindingAssetSource, transformAssetSource } from './asset-source';
+import type { OutputAssetAccess, OutputChunkAccess, OutputsAccess } from './plain-output-data';
 import { transformChunkModules } from './transform-rendered-chunk';
 
-export function transformToRollupSourceMap(map: string): SourceMap {
-  const parsed: Omit<SourceMap, 'toString' | 'toUrl'> = JSON.parse(map);
+export function transformToRollupSourceMap(map: string | BindingSourceMapData): SourceMap {
+  const parsed: Omit<SourceMap, 'toString' | 'toUrl'> =
+    typeof map === 'string' ? JSON.parse(map) : (map as Omit<SourceMap, 'toString' | 'toUrl'>);
   const obj: SourceMap = {
     ...parsed,
     toString() {
@@ -51,7 +54,7 @@ export function transformToRollupSourceMap(map: string): SourceMap {
   return obj;
 }
 
-function transformToRollupOutputChunk(bindingChunk: BindingOutputChunk): OutputChunk {
+function transformToRollupOutputChunk(bindingChunk: OutputChunkAccess): OutputChunk {
   return new OutputChunkImpl(bindingChunk);
 }
 
@@ -69,7 +72,7 @@ function transformToMutableRollupOutputChunk(
       const hit = codeCache.get(fileName);
       if (hit && hit.identity === identity) return hit.code;
       const code = bindingChunk.getCode();
-      codeCache.set(fileName, { identity, holder: bindingChunk, code });
+      codeCache.set(fileName, { identity, code });
       return code;
     },
     get immutable() {
@@ -83,7 +86,7 @@ function transformToMutableRollupOutputChunk(
       return bindingChunk.getName();
     },
     get modules() {
-      return transformChunkModules(bindingChunk.getModules());
+      return transformChunkModules(bindingChunk);
     },
     get imports() {
       return bindingChunk.getImports();
@@ -242,7 +245,7 @@ function isSameStrings(value: unknown, original: string[]): boolean {
   return true;
 }
 
-function transformToRollupOutputAsset(bindingAsset: BindingOutputAsset): OutputAsset {
+function transformToRollupOutputAsset(bindingAsset: OutputAssetAccess): OutputAsset {
   return new OutputAssetImpl(bindingAsset);
 }
 
@@ -300,7 +303,7 @@ function transformToMutableRollupOutputAsset(
   });
 }
 
-export function transformToRollupOutput(output: BindingOutputs): RolldownOutput {
+export function transformToRollupOutput(output: OutputsAccess): RolldownOutput {
   const { chunks, assets } = output;
   const transformed = {
     output: [

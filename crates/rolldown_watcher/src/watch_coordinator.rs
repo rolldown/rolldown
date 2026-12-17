@@ -336,9 +336,7 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
 
       // Close all bundlers
       for task in &self.tasks {
-        if let Err(e) = task.close().await {
-          tracing::error!("Error closing bundler: {e:?}");
-        }
+        task.close().await;
       }
 
       self.handler.on_close().await;

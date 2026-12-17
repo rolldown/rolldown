@@ -12,7 +12,9 @@ impl Bundler {
   #[expect(clippy::needless_pass_by_ref_mut)]
   async fn ensure_last_bundle_closed(&mut self) -> BuildResult<()> {
     if let Some(handle) = &self.last_bundle_handle {
-      handle.close().await?;
+      let result = handle.close().await;
+      handle.finish();
+      result?;
     }
     Ok(())
   }
@@ -65,7 +67,9 @@ impl Bundler {
       persistent_cache.wait_for_flush(&self.bundle_factory.options).await;
     }
     if let Some(handle) = &self.last_bundle_handle {
-      handle.close().await?;
+      let result = handle.close().await;
+      handle.finish();
+      result?;
     }
     Ok(())
   }

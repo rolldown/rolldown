@@ -1,14 +1,20 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
-use napi::Either;
+use napi::{Either, Env, bindgen_prelude::Unknown};
 use napi_derive::napi;
 use rolldown_common::{ExportsKind, side_effects::DeterminedSideEffects};
 
-use crate::options::plugin::types::binding_shared_string::BindingSharedString;
+use crate::{
+  options::plugin::types::binding_shared_string::BindingSharedString,
+  types::build_scope::{to_unknown, upgrade},
+};
 
+/// A module info of the dev engine's module graph. Its fields are copied when it is made; `code`
+/// is read from the engine while the engine keeps this version of the module, so a kept info does
+/// not keep the code until the GC collects it.
 #[napi]
 pub struct BindingModuleInfo {
-  inner: Arc<rolldown_common::ModuleInfo>,
+  inner: Weak<rolldown_common::ModuleInfo>,
   #[napi(ts_type = "string")]
   pub id: BindingSharedString,
   #[napi(ts_type = "Array<string>")]
@@ -28,11 +34,7 @@ pub struct BindingModuleInfo {
 #[napi]
 impl BindingModuleInfo {
   pub fn new(inner: Arc<rolldown_common::ModuleInfo>) -> Self {
-    let input_format = match inner.input_format {
-      ExportsKind::Esm => "es",
-      ExportsKind::CommonJs => "cjs",
-      ExportsKind::None => "unknown",
-    };
+    let input_format = input_format(inner.input_format);
     Self {
       id: BindingSharedString::from(inner.id.as_arc_str().clone()),
       importers: inner
@@ -58,13 +60,59 @@ impl BindingModuleInfo {
       is_entry: inner.is_entry,
       exports: inner.exports.iter().map(ToString::to_string).collect(),
       input_format: input_format.to_string(),
-      inner,
+      inner: Arc::downgrade(&inner),
     }
   }
 
-  #[napi(getter)]
-  pub fn code(&self) -> Option<&str> {
-    self.inner.code.as_deref()
+  #[napi(getter, ts_return_type = "string | null")]
+  pub fn code<'env>(&self, env: &'env Env) -> napi::Result<Unknown<'env>> {
+    to_unknown(env, upgrade(&self.inner)?.code.as_deref())
+  }
+}
+
+/// A field of `ModuleInfo` that JS reads through `getModuleInfoField` of a plugin context or a
+/// chunking context.
+#[napi]
+pub enum BindingModuleInfoField {
+  Code,
+  Importers,
+  DynamicImporters,
+  ImportedIds,
+  DynamicallyImportedIds,
+  Exports,
+  IsEntry,
+  InputFormat,
+}
+
+/// `field` of `info` as a JS value, or `undefined` without `info`.
+pub fn module_info_field<'env>(
+  env: &'env Env,
+  info: Option<&rolldown_common::ModuleInfo>,
+  field: BindingModuleInfoField,
+) -> napi::Result<Unknown<'env>> {
+  let Some(info) = info else { return to_unknown(env, ()) };
+  let ids = |ids: &rolldown_common::ModuleIdList| {
+    to_unknown(env, ids.iter().map(AsRef::as_ref).collect::<Vec<&str>>())
+  };
+  match field {
+    BindingModuleInfoField::Code => to_unknown(env, info.code.as_deref()),
+    BindingModuleInfoField::Importers => ids(&info.importers),
+    BindingModuleInfoField::DynamicImporters => ids(&info.dynamic_importers),
+    BindingModuleInfoField::ImportedIds => ids(&info.imported_ids),
+    BindingModuleInfoField::DynamicallyImportedIds => ids(&info.dynamically_imported_ids),
+    BindingModuleInfoField::Exports => {
+      to_unknown(env, info.exports.iter().map(AsRef::as_ref).collect::<Vec<&str>>())
+    }
+    BindingModuleInfoField::IsEntry => to_unknown(env, info.is_entry),
+    BindingModuleInfoField::InputFormat => to_unknown(env, input_format(info.input_format)),
+  }
+}
+
+fn input_format(kind: ExportsKind) -> &'static str {
+  match kind {
+    ExportsKind::Esm => "es",
+    ExportsKind::CommonJs => "cjs",
+    ExportsKind::None => "unknown",
   }
 }
 

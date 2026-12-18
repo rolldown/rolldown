@@ -35,8 +35,8 @@ The shared invariant across passes:
 Important constraints:
 
 - `NodeId` is only unique within a single AST. Any table that combines records from multiple modules must key by `(ModuleIdx, NodeId)`.
-- `NodeId` is meaningful only after semantic analysis has assigned ids. Rolldown's normal scan path is post-semantic, so scan-created records are valid.
-- Synthetic/default nodes use `NodeId::DUMMY` unless ids are assigned later. Do not insert cross-pass side-table records for synthetic `DUMMY` nodes.
+- The parser and builders assign IDs, but semantic analysis may reassign them. Record IDs only after the final semantic build for scan.
+- Builders attached to the program allocate fresh IDs beyond the scanned range. Detached nodes and plain clones can have `NodeId::DUMMY`; never record these in cross-pass tables.
 - `NodeId::DUMMY` equals `NodeId::ROOT` (both are `0`, the `Program` node's id). `DUMMY` probes from synthesized nodes only miss because no side table records a `Program`-level entry — never add a `Program`-keyed entry to a per-module `NodeId` table.
 - Cloned post-semantic nodes can preserve the original node id unless the clone is reset or semantic information is rebuilt. Treat cloned nodes as identity-sensitive.
 
@@ -71,7 +71,7 @@ The main cross-pass side tables keyed by `NodeId` are:
 - `DynamicImportExprInfo::node_id` records the dynamic `import()` node within its own module; `EntryPoint::related_stmt_infos` then carries `(ModuleIdx, …, NodeId, …)` tuples so a dynamic-import entry can be traced back across the module graph.
 - Cross-module optimization state, which comes in two shapes: a per-module set of side-effect-free call expressions (bare `NodeId`, only consumed within the same module's traversal) and a graph-wide set of unreachable dynamic imports keyed by `(ModuleIdx, NodeId)` because it aggregates records from every module.
 
-This means finalizer-generated nodes that keep the default `NodeId::DUMMY` do not accidentally match scan-time records. `Span` no longer needs to double as the key for these rewrite decisions.
+This means finalizer-generated nodes with fresh IDs do not accidentally match scan-time records. `Span` no longer needs to double as the key for these rewrite decisions.
 
 ## Where Span Still Belongs
 
@@ -98,12 +98,12 @@ Do not add a cross-pass node side table keyed only by `Span`. If a later pass ne
 
 `PreProcessor` does not rewrite spans for identity anymore. Pairwise span uniqueness does not back any identity table after the `NodeId` migration, so ordinary duplicate spans are left alone, and nodes created during pre-scan rewrites can keep the reserved synthetic span (`SPAN`, `0..0`).
 
-Later passes must not use `span.is_unspanned()` to decide whether a scanner-visible node has a cross-pass record. For example, finalizing a `require()` call now relies on `EcmaView::imports.get(call_expr.node_id())`: pre-scan-created calls have semantic `NodeId`s and can hit, while finalizer-created calls keep `NodeId::DUMMY` and miss.
+Later passes must not use `span.is_unspanned()` to decide whether a scanner-visible node has a cross-pass record. For example, finalizing a `require()` call now relies on `EcmaView::imports.get(call_expr.node_id())`: pre-scan-created calls have semantic `NodeId`s and can hit, while finalizer-created calls receive fresh IDs and miss.
 
 The practical rule is simple: treat `Span` as location, `NodeId` as same-AST node identity, and `(ModuleIdx, NodeId)` as cross-module node identity.
 
 ## Related
 
-- [ast-construction](../ast-construction/implementation.md) — how rolldown builds the nodes whose identity this contract tracks; the synthetic-`SPAN` / dummy-`NodeId` discipline for synthesized nodes is shared with that doc
+- [ast-construction](../ast-construction/implementation.md) — how rolldown builds the nodes whose identity this contract tracks; the synthetic-`SPAN` / fresh-`NodeId` discipline for synthesized nodes is shared with that doc
 - [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md)
 - [module-id](../module-id/implementation.md)

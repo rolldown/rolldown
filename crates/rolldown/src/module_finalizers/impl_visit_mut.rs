@@ -1,10 +1,9 @@
 use oxc::ast::AstType;
 use oxc::ast::ast::{AssignmentTarget, JSXMemberExpression};
 use oxc::{
-  allocator::{self, GetAllocator, ReplaceWith, TakeIn},
+  allocator::{self, ReplaceWith, TakeIn},
   ast::{
     ast::{self, BindingPattern, Expression, SimpleAssignmentTarget, Statement},
-    builder::AstBuilder,
     match_member_expression,
   },
   ast_visit::{VisitJsMut, walk_js_mut},
@@ -224,7 +223,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     let carrier_keys =
       self.ctx.order_wrap_state.order_cjs_carriers_for_importee(self.ctx.idx).to_vec();
     for key in carrier_keys {
-      let ast_builder = AstBuilder::new(self.ast_builder.allocator());
+      let ast_builder = &self.ast_builder;
       let carrier =
         self.ctx.order_wrap_state.order_cjs_carrier(key).expect("order CJS carrier should exist");
       let wrapper_ref = carrier.wrapper_ref;
@@ -235,7 +234,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       debug_assert_eq!(importee, self.ctx.idx);
 
       let namespace_name = self.canonical_name_for(namespace_ref);
-      program.body.push(Statement::new_var_decl_no_init(namespace_name, &ast_builder));
+      program.body.push(Statement::new_var_decl_no_init(namespace_name, ast_builder));
 
       let importee_wrapper_ref =
         self.ctx.linking_info.wrapper_ref.expect("carrier importee should have a CJS wrapper");
@@ -250,14 +249,14 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         None,
         [],
         false,
-        &ast_builder,
+        ast_builder,
       );
       let init_expr = if needs_to_esm {
         Expression::new_to_esm_wrapper(
           self.finalized_expr_for_runtime_symbol("__toESM"),
           require_call,
           is_node_mode,
-          &ast_builder,
+          ast_builder,
         )
       } else {
         require_call
@@ -267,15 +266,15 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         ast::AssignmentOperator::Assign,
         ast::AssignmentTarget::new_assignment_target_identifier(
           SPAN,
-          oxc::ast::ast::Str::from_str_in(namespace_name, &ast_builder),
-          &ast_builder,
+          oxc::ast::ast::Str::from_str_in(namespace_name, ast_builder),
+          ast_builder,
         ),
         init_expr,
-        &ast_builder,
+        ast_builder,
       );
       let mut statements: allocator::Vec<'ast, Statement<'ast>> =
-        allocator::Vec::new_in(&ast_builder);
-      statements.push(Statement::new_expression_statement(SPAN, assignment, &ast_builder));
+        allocator::Vec::new_in(ast_builder);
+      statements.push(Statement::new_expression_statement(SPAN, assignment, ast_builder));
 
       let esm_ref = if self.ctx.options.profiler_names {
         self.canonical_ref_for_runtime("__esm")
@@ -301,9 +300,9 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           body_kind: EsmWrapperBodyKind::Sync,
           decl_kind: EsmWrapperDeclKind::HoistedFunction,
           state: None,
-          async_deps: allocator::Vec::new_in(&ast_builder),
+          async_deps: allocator::Vec::new_in(ast_builder),
         },
-        &ast_builder,
+        ast_builder,
       ));
     }
   }
@@ -768,7 +767,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
             }
             Expression::StaticMemberExpression(member_expr) => {
               *it = ast::JSXElementName::MemberExpression(oxc::allocator::Box::new_in(
-                JSXMemberExpression::from_ast(member_expr.unbox(), self.allocator()).unwrap(),
+                JSXMemberExpression::from_ast(member_expr.unbox(), &self.ast_builder).unwrap(),
                 self,
               ));
             }
@@ -804,7 +803,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
                     // TODO: Currently only support `StaticMemberExpression`, `ThisExpression` and `IdentifierReference`.
                     // In most of scenarios, it should be enough. The ultimate solution is create
                     // an extra binding for the cjs property access then *Uppercase* the binding.
-                    JSXMemberExpression::from_ast(member_expr.unbox(), self.allocator()).unwrap(),
+                    JSXMemberExpression::from_ast(member_expr.unbox(), &self.ast_builder).unwrap(),
                     self,
                   )),
                 );

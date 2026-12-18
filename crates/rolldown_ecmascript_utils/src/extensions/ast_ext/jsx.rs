@@ -6,10 +6,7 @@ use oxc::ast::builder::AstBuilder;
 
 pub trait JsxExt<'ast> {
   type AstKind;
-  fn from_ast(
-    member_expr: Self::AstKind,
-    allocator: &'ast oxc::allocator::Allocator,
-  ) -> Option<Self>
+  fn from_ast(member_expr: Self::AstKind, builder: &AstBuilder<'ast>) -> Option<Self>
   where
     Self: Sized;
 }
@@ -39,16 +36,13 @@ impl<'ast> JsxMemberExpressionObjectExt<'ast> for JSXMemberExpressionObject<'ast
 impl<'ast> JsxExt<'ast> for JSXMemberExpressionObject<'ast> {
   type AstKind = Expression<'ast>;
 
-  fn from_ast(
-    member_expr: Expression<'ast>,
-    allocator: &'ast oxc::allocator::Allocator,
-  ) -> Option<Self> {
+  fn from_ast(member_expr: Expression<'ast>, builder: &AstBuilder<'ast>) -> Option<Self> {
     match member_expr {
       Expression::Identifier(ident) => Some(JSXMemberExpressionObject::IdentifierReference(ident)),
       Expression::StaticMemberExpression(member_expr) => {
         Some(JSXMemberExpressionObject::MemberExpression(Box::new_in(
-          JSXMemberExpression::from_ast(member_expr.unbox(), allocator)?,
-          &allocator,
+          JSXMemberExpression::from_ast(member_expr.unbox(), builder)?,
+          builder,
         )))
       }
       Expression::ThisExpression(expr) => Some(JSXMemberExpressionObject::ThisExpression(expr)),
@@ -60,19 +54,15 @@ impl<'ast> JsxExt<'ast> for JSXMemberExpressionObject<'ast> {
 impl<'ast> JsxExt<'ast> for JSXMemberExpression<'ast> {
   type AstKind = StaticMemberExpression<'ast>;
 
-  fn from_ast(
-    member_expr: StaticMemberExpression<'ast>,
-    allocator: &'ast oxc::allocator::Allocator,
-  ) -> Option<Self>
+  fn from_ast(member_expr: StaticMemberExpression<'ast>, builder: &AstBuilder<'ast>) -> Option<Self>
   where
     Self: Sized,
   {
-    let builder = AstBuilder::new(allocator);
     Some(JSXMemberExpression::new(
       member_expr.span,
-      JSXMemberExpressionObject::from_ast(member_expr.object, allocator)?,
-      JSXIdentifier::new(member_expr.span, member_expr.property.name, &builder),
-      &builder,
+      JSXMemberExpressionObject::from_ast(member_expr.object, builder)?,
+      JSXIdentifier::new(member_expr.span, member_expr.property.name, builder),
+      builder,
     ))
   }
 }

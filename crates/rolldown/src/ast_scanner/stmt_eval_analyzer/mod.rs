@@ -8,7 +8,7 @@ use oxc::ast::ast::{
   Expression, IdentifierReference, LogicalOperator, SpreadElement, UnaryOperator,
   VariableDeclarationKind,
 };
-use oxc::ast::builder::AstBuilder;
+use oxc::ast::builder::DummyAstBuilder;
 use oxc::ast::match_member_expression;
 use oxc::ast_visit::{VisitJs, walk_js};
 use oxc::semantic::{NodeId, ReferenceId, ScopeFlags, SymbolId};
@@ -355,7 +355,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
     // 1-level: `globalThis.File`, `globalThis.RegExp`, `globalThis.undefined`, ...
     if self.is_unresolved_global_this(obj) {
       let allocator = Allocator::default();
-      let ast_builder = AstBuilder::new(&allocator);
+      let ast_builder = DummyAstBuilder::new(&allocator);
       let ident = IdentifierReference::new(SPAN, prop, &ast_builder);
       return !ident.may_have_side_effects(&KnownGlobalProbeContext);
     }
@@ -370,7 +370,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
     let parent_obj = parent_member.object().get_inner_expression();
     if self.is_unresolved_global_this(parent_obj) {
       let allocator = Allocator::with_capacity(256);
-      let ast_builder = AstBuilder::new(&allocator);
+      let ast_builder = DummyAstBuilder::new(&allocator);
       let member = ast::StaticMemberExpression::new(
         SPAN,
         Expression::new_identifier(SPAN, parent_prop, &ast_builder),
@@ -390,7 +390,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
     };
     if self.is_unresolved_global_this(grandparent_member.object()) {
       let allocator = Allocator::with_capacity(256);
-      let ast_builder = AstBuilder::new(&allocator);
+      let ast_builder = DummyAstBuilder::new(&allocator);
       let inner = Expression::new_static_member_expression(
         SPAN,
         Expression::new_identifier(SPAN, grandparent_prop, &ast_builder),

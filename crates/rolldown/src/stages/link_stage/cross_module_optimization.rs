@@ -8,7 +8,7 @@ use oxc::{
       Expression, Function, IdentifierReference, MemberExpression, ObjectMethodProperty, Statement,
       VariableDeclarator,
     },
-    builder::AstBuilder,
+    builder::DummyAstBuilder,
   },
   ast_visit::{VisitJs, walk_js},
   semantic::{NodeId, ScopeFlags, SymbolId},
@@ -256,7 +256,7 @@ impl LinkStage<'_> {
           // `0` is preserved for namespace stmt
           let toplevel_stmt_idx = Cell::new(StmtInfoIdx::from_raw_unchecked(1));
           let eval_ctx = ConstEvalCtx {
-            ast: AstBuilder::new(&owner.allocator),
+            ast: DummyAstBuilder::new(&owner.allocator),
             scope: module_symbol_table.scoping(),
             overrode_get_constant_value_from_reference_id: Some(&|reference_id| {
               let reference = module_symbol_table.scoping().get_reference(reference_id);

@@ -291,6 +291,7 @@ impl PreProcessEcmaAst {
       .with_mut(|WithMutFields { program, allocator, .. }| {
         let mut pre_processor = PreProcessor::new(
           allocator,
+          program,
           Some(&bundle_options.drop_labels),
           bundle_options.experimental.is_import_defer_enabled(),
         );
@@ -402,7 +403,7 @@ fn run_module_dce<'ast>(
   let readers = local_tdz_readers(program, &scoping);
   let protect_readers = !readers.is_empty();
   if protect_readers {
-    let builder = AstBuilder::new(allocator);
+    let builder = AstBuilder::from_program(allocator, program);
     let specifiers = oxc::allocator::Vec::from_iter_in(
       readers.into_iter().map(|id| {
         let symbol = id.symbol_id();

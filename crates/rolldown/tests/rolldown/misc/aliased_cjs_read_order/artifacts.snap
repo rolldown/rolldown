@@ -16,13 +16,15 @@ var import_lazy = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	});
 })))();
 let live = 0;
+let zz = 0;
 function update() {
 	live++;
+	zz++;
 }
 var a = import_lazy.a;
 var a = import_lazy.a;
 var b = import_lazy.b;
-export { a, a as z, b, live, update };
+export { a, a as z, b, live, update, zz };
 
 ```
 
@@ -70,8 +72,10 @@ var import_lazy = (/* @__PURE__ */ require("./rolldown-runtime.js").__commonJSMi
 	});
 })))();
 let live = 0;
+let zz = 0;
 function update() {
 	live++;
+	zz++;
 }
 exports.a = void 0;
 exports.b = void 0;
@@ -88,6 +92,12 @@ Object.defineProperty(exports, "live", {
 	}
 });
 exports.update = update;
+Object.defineProperty(exports, "zz", {
+	enumerable: true,
+	get: function() {
+		return zz;
+	}
+});
 
 ```
 

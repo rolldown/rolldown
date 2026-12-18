@@ -330,14 +330,14 @@ pub fn render_chunk_exports(
             let is_namespace = matches!(options.format, OutputFormat::Cjs)
               && matches!(module.exports_kind, ExportsKind::Esm)
               && (chunk.is_async_entry() || link_output.metas[module.idx].native_chunk_namespace);
-            let mut reserved_keys = false;
+            let mut first_unreserved = None;
             if !is_lazy_defer_host
               && matches!(export_mode, Some(OutputExports::Named))
               && has_multiple_eager_namespace_reads(ctx, &export_items)
             {
               sort_snapshot_reads(&mut export_items, |item| (item.0.as_str(), item.1));
               if is_namespace {
-                reserved_keys = reserve_namespace_keys(&mut s, &export_items, ascii_only);
+                first_unreserved = reserve_namespace_keys(&mut s, &export_items, ascii_only);
               }
             } else if is_namespace {
               export_items
@@ -384,13 +384,17 @@ pub fn render_chunk_exports(
                        export branch (`exports.{exported_name} = {exported_value}`): it would \
                        freeze the pre-rebind function and re-run the module body",
                     );
+                    let was_reserved = || {
+                      first_unreserved
+                        .is_some_and(|end| exported_name.encode_utf16().lt(end.encode_utf16()))
+                    };
                     if is_order_wrapper_ref || keep_live_binding || is_lazy_defer_host {
                       render_object_define_property(
                         exported_name,
                         &exported_value,
                         ascii_only,
                         options.format,
-                        reserved_keys,
+                        was_reserved(),
                       )
                     } else if exported_name.as_str() == "__proto__" {
                       // `__proto__` has special semantics - assigning to it sets the prototype
@@ -400,7 +404,7 @@ pub fn render_chunk_exports(
                         exported_name,
                         &exported_value,
                         ascii_only,
-                        reserved_keys,
+                        was_reserved(),
                       )
                     } else {
                       concat_string!(
@@ -557,7 +561,7 @@ pub fn render_object_define_property(
   value: &str,
   ascii_only: bool,
   format: OutputFormat,
-  reserved_keys: bool,
+  was_reserved: bool,
 ) -> String {
   let key = to_ecma_string_literal(key, ascii_only);
   // Keep the function-expression getter syntax supported by Node's CommonJS lexer.
@@ -570,7 +574,7 @@ pub fn render_object_define_property(
     "Object.defineProperty(exports, ",
     key,
     ", {",
-    if reserved_keys { "\n  configurable: false," } else { "" },
+    if was_reserved { "\n  configurable: false," } else { "" },
     "
   enumerable: true,
   get: ",
@@ -587,14 +591,14 @@ pub fn render_object_define_property_value(
   key: &str,
   value: &str,
   ascii_only: bool,
-  reserved_keys: bool,
+  was_reserved: bool,
 ) -> String {
   let key = to_ecma_string_literal(key, ascii_only);
   concat_string!(
     "Object.defineProperty(exports, ",
     key,
     ", {",
-    if reserved_keys { "\n  configurable: false," } else { "" },
+    if was_reserved { "\n  configurable: false," } else { "" },
     "
   enumerable: true,
   value: ",
@@ -637,13 +641,13 @@ fn sort_snapshot_reads<'a, T: Copy>(items: &mut Vec<T>, key: impl Fn(&T) -> (&'a
   *items = groups.concat();
 }
 
-fn reserve_namespace_keys(
+fn reserve_namespace_keys<'a>(
   s: &mut String,
-  items: &[(&CompactStr, SymbolRef)],
+  items: &[(&'a CompactStr, SymbolRef)],
   ascii_only: bool,
-) -> bool {
+) -> Option<&'a str> {
   if items.is_sorted_by(|left, right| left.0.encode_utf16().le(right.0.encode_utf16())) {
-    return false;
+    return None;
   }
   let mut names = items.iter().map(|item| item.0.as_str()).collect::<Vec<_>>();
   names.sort_unstable_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
@@ -660,7 +664,7 @@ fn reserve_namespace_keys(
       s.push_str(" = void 0;\n");
     }
   }
-  true
+  Some(names[last_mismatch])
 }
 
 fn has_multiple_eager_namespace_reads(

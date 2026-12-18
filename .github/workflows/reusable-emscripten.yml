@@ -74,3 +74,8 @@ jobs:
       - name: Test `@rolldown/workerd` in workerd
         working-directory: packages/workerd-tests
         run: node suite.mjs
+
+      # A web page and a Web Worker without cross-origin isolation, in the runner's system Chrome.
+      - name: Test `@rolldown/workerd` in Chrome
+        working-directory: packages/workerd-tests
+        run: node web.mjs

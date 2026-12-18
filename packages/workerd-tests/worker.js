@@ -27,6 +27,16 @@ async function run(op, options) {
       instance = undefined;
       return { output: plainOutput(output) };
     }
+    case 'build-waiting': {
+      // Every `load` hook waits on a timer of this request first.
+      const { waitMs, ...rest } = options;
+      const wait = {
+        name: 'wait',
+        load: () => new Promise((resolve) => setTimeout(() => resolve(null), waitMs)),
+      };
+      const { output } = await build({ instance, plugins: [wait, ...plugins], ...rest });
+      return { output: plainOutput(output) };
+    }
     case 'concurrent': {
       const results = await Promise.all(
         [0, 1, 2].map(() => build({ instance, plugins, ...options })),

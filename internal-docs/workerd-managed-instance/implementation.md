@@ -49,7 +49,10 @@ owns an Emscripten module, an emnapi context and a linear memory.
   builds, which a release publishes, keep the released crates of `Cargo.lock`.
   The patched build resolves into its own lock file under the target directory,
   made from `Cargo.lock` with the patched crates updated: a patch is not used
-  while the lock file has a newer version of its crate. The resolve of std
+  while the lock file has a newer version of its crate. Crates that only the
+  patches need get their newest release. The lock is kept per hash of
+  `Cargo.lock` and the patches, so a later build reuses it, and
+  `build-binding.ts` fails when Cargo did not use a patch. The resolve of std
   (`-Zbuild-std`) also gets the patches and warns that they are not used there.
 - `bundleWorkerdEntry()` in `build.ts` bundles `src/workerd.ts` into one
   `workerd.mjs` with the loader, the glue and `@emnapi/runtime` inlined, and
@@ -91,7 +94,10 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
    covers `closeBundle` and a failed build. The JS of an operation that
    `dispose()` or a trap failed keeps running, and its binding calls go to the
    instance active by then. The workerd `build()` adds a last `options` hook
-   that stops such a build before it creates a bundler there.
+   that stops such a build before it creates a bundler there. Once the bundler
+   exists, the build calls the objects of its own instance, whose closed guard
+   stops them; only a function that keeps no state, such as the parser of
+   `this.parse()`, can still run on the active instance.
 3. **Dispose.** `dispose()` marks disposal as started. Operations still
    running reject, and the guard is closed so their wasm work stops where it
    is, as after a trap. Then it runs the loader's `dispose()`, closes the guard
@@ -137,7 +143,8 @@ hosted Tokio loop never woke the build again, and in workerd the request hung.
   outermost one returns `undefined` to its caller (an emnapi turn, an
   immediate, a plugin), so nothing reaches the host as an uncaught exception.
   After the latch, or after `close()`, no guarded call enters wasm. A trap during the loader's
-  registration makes `createInstance()` throw.
+  registration makes `createInstance()` dispose the loader and throw. A failed instantiation
+  rejects the promise that `instantiateWasm` returns, and the loader rejects with it.
 - **Out of memory.** `printErr` keeps the tail of stderr, where Rust prints
   "memory allocation of N bytes failed" and an arena that cannot grow panics
   with "out of memory". The error then says the instance ran out of memory.
@@ -168,12 +175,17 @@ ends, which keeps the same builds at 70 MiB.
 `packages/workerd-tests/suite.mjs` runs `packages/workerd/dist` in workerd
 (Miniflare): output equal to native Rolldown with and without `nodejs_compat`,
 an instance made at module scope and in a request, a result read after its
-instance is disposed, overlapping builds, `transform()` and `minify()`,
-`dispose()` during a build whose hook never settles, and a
-10 MiB cap that breaks the instance, after which a new instance builds again. The `Emscripten` CI job
-(`.github/workflows/reusable-emscripten.yml`) builds the package and runs this
-suite; it builds the CLI of napi-rs/napi-rs#3781 at the revision
-`.cargo/emscripten.toml` pins until that CLI is released.
+instance is disposed, overlapping builds, also from two requests whose hooks
+wait on timers, `devtools`, `transform()` and `minify()`, `this.parse()`
+in a plugin, a binary asset, `dispose()` during a build whose hook never
+settles, a build disposed in its `options` hook, and a 10 MiB cap that breaks
+the instance, after which a new instance builds again.
+`packages/workerd-tests/web.mjs` builds in a Chrome page and in a Web Worker,
+both without cross-origin isolation.
+
+The `Emscripten` CI job (`.github/workflows/reusable-emscripten.yml`) builds
+the package and runs both; it builds the CLI of napi-rs/napi-rs#3781 at the
+revision `.cargo/emscripten.toml` pins until that CLI is released.
 
 ## Related
 

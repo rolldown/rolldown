@@ -171,8 +171,6 @@ function guardInstance(
 interface GuardedModule {
   guard: Guard;
   overrides: Record<string, unknown>;
-  /** Rejects if instantiating the module fails. */
-  failed: Promise<never>;
 }
 
 /**
@@ -185,28 +183,20 @@ export function guardedModule(
   maximumBytes: number | undefined,
 ): GuardedModule {
   const guard = new Guard();
-  let fail: (error: unknown) => void = () => {};
-  const failed = new Promise<never>((_, reject) => {
-    fail = reject;
-  });
-  // Unhandled only if nobody races it, which createInstance always does.
-  failed.catch(() => {});
   const overrides = {
+    // The napi-rs loader fails `createInstance` when this rejects.
     instantiateWasm(
       imports: WebAssembly.Imports,
       receiveInstance: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
-    ): object {
-      WebAssembly.instantiate(wasmModule, imports)
-        .then((instance) =>
-          receiveInstance(guardInstance(guard, instance, maximumBytes), wasmModule),
-        )
-        .catch(fail);
-      return {};
+    ): Promise<void> {
+      return WebAssembly.instantiate(wasmModule, imports).then((instance) => {
+        receiveInstance(guardInstance(guard, instance, maximumBytes), wasmModule);
+      });
     },
     printErr(text: string): void {
       guard.recordStderr(text);
       console.error(text);
     },
   };
-  return { guard, overrides, failed };
+  return { guard, overrides };
 }

@@ -186,10 +186,13 @@ export async function createInstance(
   }
   const maximumBytes = maximumPages === undefined ? undefined : maximumPages * PAGE_BYTES;
   const wasmModule = await compiledModule(wasmInput);
-  const { guard, overrides, failed } = guardedModule(wasmModule, maximumBytes);
-  const loader = await Promise.race([createDeferredInstance(wasmModule, overrides), failed]);
+  const { guard, overrides } = guardedModule(wasmModule, maximumBytes);
+  const loader = await createDeferredInstance(wasmModule, overrides);
   // The guard swallowed a trap in the loader's registration calls.
-  if (guard.trap !== undefined) throw guard.trap.error;
+  if (guard.trap !== undefined) {
+    await loader.dispose().catch(() => {});
+    throw guard.trap.error;
+  }
   const state: InstanceState = {
     loader,
     guard,

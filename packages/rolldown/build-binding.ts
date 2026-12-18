@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -86,29 +87,58 @@ function configureEmscriptenStd(options: {
 // `.cargo/emscripten.toml` patches crates that are not released yet, for this target only. They are
 // resolved into a lock file of this build, made from `Cargo.lock`, so the build does not change
 // `Cargo.lock`. A patch is not used while the lock file has a newer version of its crate, so the
-// patched crates are updated: Cargo then picks the patch.
+// patched crates are updated: Cargo then picks the patch, and the newest release of each crate
+// that only the patches need. The lock file is kept by its inputs and made once for them.
 function configureEmscriptenPatches(options: { target?: string }): string[] {
   if (options.target !== EMSCRIPTEN_TARGET) return [];
   const config = join(ROOT_DIR, '.cargo/emscripten.toml');
+  const patches = readFileSync(config, 'utf8');
+  const rootLock = readFileSync(join(ROOT_DIR, 'Cargo.lock'), 'utf8');
+  const patched = Array.from(patches.matchAll(/^([\w-]+) = \{ git = /gm), ([, name]) => name);
+  const napiRevs = new Set(
+    Array.from(
+      patches.matchAll(/git = "https:\/\/github\.com\/napi-rs\/napi-rs", rev = "(\w+)"/g),
+      ([, rev]) => rev,
+    ),
+  );
+  if (patched.length === 0 || napiRevs.size !== 1) {
+    throw new Error(`${config} must patch the napi crates at one revision, one crate per line`);
+  }
+  const inputs = createHash('sha256').update(rootLock).update(patches).digest('hex').slice(0, 16);
   const targetDir = resolve(process.env.CARGO_TARGET_DIR ?? join(ROOT_DIR, 'target'));
-  const lockfile = join(targetDir, EMSCRIPTEN_TARGET, 'Cargo.lock');
-  mkdirSync(dirname(lockfile), { recursive: true });
-  copyFileSync(join(ROOT_DIR, 'Cargo.lock'), lockfile);
-  const cargoOptions = [
+  const lockDir = join(targetDir, EMSCRIPTEN_TARGET, 'lock', inputs);
+  const lockfile = join(lockDir, 'Cargo.lock');
+  const optionsFor = (path: string) => [
     '--config',
-    `resolver.lockfile-path=${JSON.stringify(lockfile)}`,
+    `resolver.lockfile-path=${JSON.stringify(path)}`,
     '--config',
     config,
   ];
-  const patched = Array.from(
-    readFileSync(config, 'utf8').matchAll(/^([\w-]+) = \{ git = /gm),
-    ([, name]) => name,
-  );
-  execFileSync('cargo', ['update', ...cargoOptions, ...patched], {
-    cwd: ROOT_DIR,
-    stdio: 'inherit',
-  });
-  return cargoOptions;
+  if (existsSync(lockfile)) return optionsFor(lockfile);
+  // Made in a directory of its own, so a build that runs at the same time never reads it half done.
+  const draftDir = `${lockDir}.${process.pid}`;
+  const draft = join(draftDir, 'Cargo.lock');
+  mkdirSync(draftDir, { recursive: true });
+  try {
+    writeFileSync(draft, rootLock);
+    execFileSync('cargo', ['update', ...optionsFor(draft), ...patched], {
+      cwd: ROOT_DIR,
+      stdio: 'inherit',
+    });
+    // Cargo only warns about a patch it does not use.
+    const resolved = readFileSync(draft, 'utf8');
+    const unused = patched.filter(
+      (name) =>
+        !new RegExp(`^name = "${name}"\\nversion = "[^"]*"\\nsource = "git\\+`, 'm').test(resolved),
+    );
+    if (unused.length > 0) {
+      throw new Error(`Cargo did not use the patches in ${config} for: ${unused.join(', ')}`);
+    }
+    if (!existsSync(lockfile)) renameSync(draftDir, lockDir);
+  } finally {
+    rmSync(draftDir, { force: true, recursive: true });
+  }
+  return optionsFor(lockfile);
 }
 
 function configureWasiRustc(target: unknown): void {

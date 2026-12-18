@@ -4,11 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:suite": "node ./suite.mjs"
+    "test:suite": "node ./suite.mjs",
+    "test:web": "node ./web.mjs"
   },
   "devDependencies": {
     "@rolldown/workerd": "workspace:*",
-    "miniflare": "5.20261201.0-beta",
+    "miniflare": "5.20261208.1",
+    "playwright": "^1.66.0",
     "rolldown": "workspace:*"
   }
 }

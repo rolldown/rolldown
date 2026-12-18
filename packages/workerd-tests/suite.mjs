@@ -1,84 +1,20 @@
 // End-to-end suite for `@rolldown/workerd` inside real workerd (Miniflare):
 // output equal to native Rolldown, with and without `nodejs_compat`, an
 // instance made at module scope or in a request, a result read after its
-// instance is disposed, overlapping builds, `transform()` / `minify()`,
-// plugin `this.parse()` and binary assets, a build that outlives its
-// instance, and recovery from a memory cap.
+// instance is disposed, overlapping builds, also from overlapping requests,
+// `devtools`, `transform()` / `minify()`, plugin `this.parse()` and binary
+// assets, a build that outlives its instance, and recovery from a memory cap.
 //
 // Runs against `packages/workerd/dist`; build it first with
 // `pnpm --filter rolldown build-workerd-pkg:release`.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import { Miniflare } from 'miniflare';
-import { build as nativeBuild } from 'rolldown';
 
-import { plainOutput, virtualFiles } from './virtual-files.js';
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const distDir = path.resolve(here, '../workerd/dist');
-const entry = path.join(distDir, 'workerd.mjs');
-const wasm = path.join(distDir, 'rolldown-binding.wasm32-emscripten.wasm');
-for (const file of [entry, wasm]) {
-  if (!existsSync(file)) {
-    throw new Error(
-      `Missing ${path.relative(process.cwd(), file)}; build it with ` +
-        '`pnpm --filter rolldown build-workerd-pkg:release`',
-    );
-  }
-}
-
-const files = {
-  '/src/main.ts': [
-    "import { App } from './app';",
-    "import { sum, unused } from './util';",
-    'interface Options { size: number }',
-    'export const options: Options = { size: sum(1, 2) };',
-    'export { App };',
-    "export const lazy = () => import('./lazy');",
-  ].join('\n'),
-  '/src/app.tsx': [
-    "import { useState } from 'react';",
-    'export function App({ name }: { name: string }) {',
-    '  const [count] = useState(0);',
-    '  return <div title={name}>{count}</div>;',
-    '}',
-  ].join('\n'),
-  '/src/util.js': [
-    'export function sum(a, b) {',
-    '  const total = a + b;',
-    '  return total;',
-    '}',
-    'export function unused() {',
-    "  return 'dropped';",
-    '}',
-  ].join('\n'),
-  '/src/lazy.ts': "export default 'lazy' as string;",
-  // Enough code that building it needs well over 10 MiB of Wasm memory.
-  '/big.js': Array.from(
-    { length: 20000 },
-    (_, i) => `export function f${i}(a) { return [a, ${i}, 'x${i}'].map((v) => v + ${i}); }`,
-  ).join('\n'),
-};
-
-const buildOptions = {
-  input: '/src/main.ts',
-  cwd: '/',
-  output: { format: 'esm', minify: true, sourcemap: true },
-};
-
-// The same build with native Rolldown, in this process.
-async function nativeOutput(options) {
-  const { output } = await nativeBuild({
-    ...options,
-    plugins: [virtualFiles(files)],
-    write: false,
-  });
-  return plainOutput(output);
-}
+import { buildOptions, entry, files, here, nativeOutput, wasm } from './fixtures.mjs';
 
 function startWorker({ eager, flags = [] }) {
   const local = (file) => ({ type: 'esm', contents: readFileSync(path.join(here, file), 'utf8') });
@@ -161,6 +97,38 @@ test('overlapping builds on one instance', async () => {
     assert.equal(result.ok, true, result.error);
     const expected = await nativeOutput(buildOptions);
     for (const output of result.result.outputs) assert.deepEqual(output, expected);
+  } finally {
+    await worker.dispose();
+  }
+});
+
+// Each request has its own I/O context in workerd. The shared instance must
+// finish a build whose hooks wait on timers of its own request after another
+// request has ended.
+test('builds of overlapping requests on one instance, with hooks that wait on timers', async () => {
+  const worker = startWorker({ eager: true });
+  try {
+    const slow = worker.call('build-waiting', { ...buildOptions, waitMs: 300 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const fast = await worker.call('build-waiting', { ...buildOptions, waitMs: 1 });
+    const expected = await nativeOutput(buildOptions);
+    assert.equal(fast.ok, true, fast.error);
+    assert.deepEqual(fast.result.output, expected);
+    const late = await slow;
+    assert.equal(late.ok, true, late.error);
+    assert.deepEqual(late.result.output, expected);
+  } finally {
+    await worker.dispose();
+  }
+});
+
+// The devtools writer runs on the loop, as `spawn_blocking` has no threads here.
+test('devtools: output equals native', async () => {
+  const worker = startWorker({ eager: true });
+  try {
+    const result = await worker.call('build', { ...buildOptions, devtools: {} });
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(result.result.output, await nativeOutput(buildOptions));
   } finally {
     await worker.dispose();
   }

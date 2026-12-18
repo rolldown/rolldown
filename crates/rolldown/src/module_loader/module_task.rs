@@ -4,7 +4,7 @@ use arcstr::ArcStr;
 use oxc::span::Span;
 
 use rolldown_common::{
-  FlatOptions, ImportKind, InvalidWasmModule, ModuleId, ModuleIdx, ModuleInfo,
+  EcmaViewMeta, FlatOptions, ImportKind, InvalidWasmModule, ModuleId, ModuleIdx, ModuleInfo,
   ModuleInfoSideEffects, ModuleLoaderMsg, ModuleType, NormalModule, NormalModuleTaskResult,
   ResolvedId, SourceMapGenMsg, SourcemapChainElement, StrOrBytes, UnsupportedWasmSourcePhase,
   WatchPath, side_effects::HookSideEffects, try_extract_lazy_barrel_info,
@@ -232,7 +232,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
 
     let mut warnings = vec![];
 
-    let CreateEcmaViewReturn { ecma_view, ecma_related, raw_import_records, tla_keyword_span } =
+    let CreateEcmaViewReturn { ecma_view, mut ecma_related, raw_import_records, tla_keyword_span } =
       create_ecma_view(
         &mut CreateModuleContext {
           stable_id: &stable_id,
@@ -341,6 +341,18 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       {
         info.id = ModuleId::new_source_phase(&info.id, &info.attributes);
       }
+    }
+
+    if source_phase::is_builtin_external_wasm_source_wrapper(
+      &module,
+      &mut ecma_related.ast,
+      &raw_import_records,
+      &resolved_deps,
+      hook_side_effects,
+      &self.ctx.plugin_driver.file_emitter,
+      &self.ctx.options,
+    ) {
+      module.ecma_view.meta.insert(EcmaViewMeta::BuiltinWasmSourceWrapper);
     }
 
     let mut static_ids = FxIndexSet::default();

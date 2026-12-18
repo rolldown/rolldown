@@ -4,9 +4,9 @@ use oxc::{
   ast::{
     AstKind,
     ast::{
-      Argument, ArrowFunctionExpression, BindingIdentifier, BindingPattern, CallExpression,
-      Declaration, ExportDeclaration, ExportDefaultDeclaration, ExportDefaultDeclarationKind,
-      Expression, Function, IdentifierReference, MemberExpression, ObjectMethodProperty, Statement,
+      Argument, ArrowFunctionExpression, BindingPattern, CallExpression, Declaration,
+      ExportDeclaration, ExportDefaultDeclaration, Expression, Function, IdentifierReference,
+      MemberExpression, ObjectMethodProperty, Statement,
     },
     builder::AstBuilder,
   },
@@ -20,7 +20,7 @@ use rolldown_common::{
   StmtInfoIdx, SymbolRef, SymbolRefDb, SymbolRefFlags,
 };
 use rolldown_ecmascript_utils::ExpressionExt;
-use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
+use rolldown_utils::{index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -234,20 +234,23 @@ impl LinkStage<'_> {
     all_unreachable_node_ids: &mut FxHashSet<(ModuleIdx, NodeId)>,
     modules_to_process: Option<&FxHashSet<ModuleIdx>>,
   ) -> FxHashSet<SymbolRef> {
+    // Each worker reads the previous pass's constants and returns updates for its own module.
+    // The merge below can therefore consume results in AST table order.
     let mutation_result: Vec<MutationResult> = self
-      .sorted_modules
-      .par_iter()
-      .filter_map(|item| {
-        if modules_to_process.is_some_and(|filter| !filter.contains(item)) {
+      .ast_table
+      .par_iter_mut_enumerated()
+      .filter_map(|(module_idx, ast)| {
+        if modules_to_process.is_some_and(|filter| !filter.contains(&module_idx)) {
           return None;
         }
-        let module = self.module_table[*item].as_normal()?;
-        let module_idx = module.idx;
-        let ast =
-          self.ast_table[module_idx].as_ref().expect("ast should be set in a normal module");
-        // A dummy map to fits the api of `ConstEvalCtx`
+        let module = self.module_table[module_idx].as_normal()?;
+        // sort_modules assigns an execution order to each reachable module.
+        if module.exec_order == u32::MAX {
+          return None;
+        }
+        let ast = ast.as_mut().expect("ast should be set in a normal module");
         let constant_map = FxHashMap::default();
-        ast.program.with_dependent(|owner, dep| {
+        ast.program_cell().with_dependent(|owner, dep| {
           let module_symbol_table = self.symbols.local_db(module_idx);
           // `0` is preserved for namespace stmt
           let toplevel_stmt_idx = Cell::new(StmtInfoIdx::from_raw_unchecked(1));
@@ -689,20 +692,8 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
     let Some(expr) = it.declaration.as_expression() else {
       return;
     };
-    let local_binding_for_default_export = match &it.declaration {
-      oxc::ast::match_expression!(ExportDefaultDeclarationKind) => None,
-      ExportDefaultDeclarationKind::FunctionDeclaration(fn_decl) => {
-        fn_decl.id.as_ref().map(BindingIdentifier::symbol_id)
-      }
-      ExportDefaultDeclarationKind::ClassDeclaration(cls_decl) => {
-        cls_decl.id.as_ref().map(BindingIdentifier::symbol_id)
-      }
-      ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) => unreachable!(),
-    };
-
-    let symbol_id =
-      local_binding_for_default_export.unwrap_or(self.immutable_ctx.export_default_symbol.symbol);
-    let symbol_ref: SymbolRef = (self.immutable_ctx.module_idx, symbol_id).into();
+    let symbol_ref: SymbolRef =
+      (self.immutable_ctx.module_idx, self.immutable_ctx.export_default_symbol.symbol).into();
     if let Some(v) = try_extract_const_literal(self.immutable_ctx.eval_ctx, expr) {
       if self.local_constant_symbol_map.get(&symbol_ref).map(|meta| &meta.value) != Some(&v) {
         self.local_constant_symbol_map.insert(symbol_ref, ConstExportMeta::new(v, false));

@@ -1,0 +1,9 @@
+{
+  "config": {},
+  "configVariants": [
+    {
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    }
+  ]
+}

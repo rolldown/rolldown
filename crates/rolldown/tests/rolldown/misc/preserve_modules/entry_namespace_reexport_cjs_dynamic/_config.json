@@ -1,0 +1,19 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "E", "import": "./E.js" }
+    ],
+    "format": "cjs",
+    "entryFilenames": "[name].cjs",
+    "preserveModules": true,
+    "preserveEntrySignatures": "strict"
+  },
+  "configVariants": [
+    {
+      "_configName": "exports-only",
+      "preserveEntrySignatures": "exports-only",
+      "_snapshot": false
+    }
+  ]
+}

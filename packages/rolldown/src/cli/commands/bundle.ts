@@ -3,9 +3,10 @@ import { performance } from 'node:perf_hooks';
 import { version } from '../../../package.json';
 import type { InputOptions, RolldownOptions, RolldownOutput } from '../..';
 import { rolldown } from '../../api/rolldown';
-import { watch as rolldownWatch } from '../../api/watch';
 import { getOnLog } from '../../log/logger';
 import { LOG_LEVEL_INFO } from '../../log/logging';
+import { OutputAssetImpl } from '../../types/output-asset-impl';
+import { OutputChunkImpl } from '../../types/output-chunk-impl';
 import { getClearScreenFunction } from '../../utils/clear-screen';
 import { loadConfigForCli } from '../../utils/load-config';
 import { arraify, noop } from '../../utils/misc';
@@ -72,7 +73,7 @@ export async function bundleWithCliOptions(cliOptions: NormalizedCliOptions): Pr
     if (outputs.length > 1) {
       logger.log(`\n${styleText(['cyan', 'bold'], `|→ ${file.fileName}:`)}\n`);
     }
-    // avoid consola since it doesn't print it as raw string
+    // Print the code as is, since the logger colors text in backticks.
     // eslint-disable-next-line no-console
     console.log(file.type === 'asset' ? file.source : file.code);
   }
@@ -93,6 +94,7 @@ async function watchInner(
       }),
     };
   });
+  const { watch: rolldownWatch } = await import('../../api/watch');
   const watcher = rolldownWatch(normalizedConfig);
 
   onExit((code: number | null | undefined, signal: NodeJS.Signals | null) => {
@@ -144,8 +146,8 @@ async function watchInner(
         break;
 
       case 'ERROR':
-        await event.result.close();
         logger.error(event.error);
+        await event.result.close();
         break;
 
       case 'END':
@@ -164,7 +166,7 @@ async function bundleInner(
 ) {
   const startTime = performance.now();
 
-  const result = [];
+  const collectedEntries: OutputEntry[][] = [];
 
   const configList = arraify(config);
   for (const config of configList) {
@@ -172,13 +174,13 @@ async function bundleInner(
     const build = await rolldown(mergeInputOptions(config, cliOptions));
     try {
       for (const output of outputList) {
-        // run multiply instance at sequential
-        result.push(
-          await build.write({
-            ...output,
-            ...cliOptions.output,
-          }),
-        );
+        // Extract lightweight `{ type, fileName, size }` metadata immediately and drop
+        // the `RolldownOutput` reference so N-API output wrappers do not accumulate.
+        const bundleOutput = await build.write({
+          ...output,
+          ...cliOptions.output,
+        });
+        collectedEntries.push(collectOutputEntries(bundleOutput.output));
       }
     } finally {
       await build.close();
@@ -187,7 +189,10 @@ async function bundleInner(
 
   if (cliOptions.silent) return;
 
-  result.forEach(printBundleOutputPretty);
+  for (const outputEntries of collectedEntries) {
+    const outputLayoutSizes = collectOutputLayoutAdjustmentSizes(outputEntries);
+    printOutputEntries(outputEntries, outputLayoutSizes, '<DIR>');
+  }
   logger.log(``);
 
   const endTime = performance.now();
@@ -210,12 +215,6 @@ function withoutLogPrinting<T extends InputOptions>(options: T): T {
   return { ...options, onLog: (level, log) => onLog(level, log), onwarn: undefined };
 }
 
-function printBundleOutputPretty(output: RolldownOutput) {
-  const outputEntries = collectOutputEntries(output.output);
-  const outputLayoutSizes = collectOutputLayoutAdjustmentSizes(outputEntries);
-  printOutputEntries(outputEntries, outputLayoutSizes, '<DIR>');
-}
-
 type ChunkType = 'chunk' | 'asset';
 type OutputEntry = {
   type: ChunkType;
@@ -227,7 +226,11 @@ function collectOutputEntries(output: RolldownOutput['output']): OutputEntry[] {
   return output.map((chunk) => ({
     type: chunk.type,
     fileName: chunk.fileName,
-    size: chunk.type === 'chunk' ? Buffer.byteLength(chunk.code) : Buffer.byteLength(chunk.source),
+    // Fetching code or source here copies the entire output into JS. See internal-docs/cli/implementation.md.
+    size:
+      chunk instanceof OutputChunkImpl || chunk instanceof OutputAssetImpl
+        ? chunk.getContentByteLength()
+        : Buffer.byteLength(chunk.type === 'chunk' ? chunk.code : chunk.source),
   }));
 }
 
@@ -252,13 +255,20 @@ function collectOutputLayoutAdjustmentSizes(entries: OutputEntry[]) {
   };
 }
 
-const numberFormatter = new Intl.NumberFormat('en', {
-  maximumFractionDigits: 2,
-  minimumFractionDigits: 2,
-});
-
 function displaySize(bytes: number) {
-  return `${numberFormatter.format(bytes / 1000)} kB`;
+  const scaled = Math.floor((bytes + 5) / 10);
+  const frac = String(scaled % 100).padStart(2, '0');
+  let whole = String(Math.floor(scaled / 100));
+  if (whole.length > 3) {
+    let grouped = '';
+    let i = whole.length;
+    while (i > 3) {
+      grouped = ',' + whole.slice(i - 3, i) + grouped;
+      i -= 3;
+    }
+    whole = whole.slice(0, i) + grouped;
+  }
+  return `${whole}.${frac} kB`;
 }
 
 const CHUNK_GROUPS = [

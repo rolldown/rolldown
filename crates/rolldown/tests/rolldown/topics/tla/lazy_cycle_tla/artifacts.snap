@@ -1,0 +1,70 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// pause.js
+var init_pause = __esmAsync((async () => {
+	await Promise.resolve();
+	globalThis.__lazyCycleTla.push("pause done");
+}));
+// y.js
+var y;
+var init_y = __esmAsync((() => {
+	y = "y-ready";
+	globalThis.__lazyCycleTla.push("y run");
+}), () => init_x());
+// x.js
+var x_exports = /* @__PURE__ */ __exportAll({ x: () => x });
+var x;
+var init_x = __esmAsync((() => {
+	x = "x-ready";
+	globalThis.__lazyCycleTla.push(`x run, y=${y}`);
+}), () => (init_pause(), init_y()));
+__esmAsync((() => {
+	(globalThis.__lazyCycleTla ??= []).push("main");
+	globalThis.__lazyCycleTlaLoaded = init_x(true).then(() => x_exports);
+}))();
+
+```
+
+# Variant: wrap-all: [strict_execution_order: true]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// pause.js
+var init_pause = __esmAsync((async () => {
+	await Promise.resolve();
+	globalThis.__lazyCycleTla.push("pause done");
+}));
+// y.js
+var y;
+var init_y = __esmAsync((() => {
+	y = "y-ready";
+	globalThis.__lazyCycleTla.push("y run");
+}), () => init_x());
+// x.js
+var x_exports = /* @__PURE__ */ __exportAll({ x: () => x });
+var x;
+var init_x = __esmAsync((() => {
+	x = "x-ready";
+	globalThis.__lazyCycleTla.push(`x run, y=${y}`);
+}), () => (init_pause(), init_y()));
+// main.js
+function init_main() {
+	return (init_main = __esmAsync((() => {
+		(globalThis.__lazyCycleTla ??= []).push("main");
+		globalThis.__lazyCycleTlaLoaded = init_x(true).then(() => x_exports);
+	})))();
+}
+init_main();
+
+```

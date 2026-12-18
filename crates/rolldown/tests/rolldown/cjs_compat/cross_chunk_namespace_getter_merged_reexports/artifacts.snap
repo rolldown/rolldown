@@ -26,11 +26,11 @@ Object.defineProperty(exports, "import_foo", {
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-require("./a-DcVW1vQT.cjs");
+const require_a = require("./a-DcVW1vQT.cjs");
 Object.defineProperty(exports, "x", {
 	enumerable: true,
 	get: function() {
-		return import_foo.x;
+		return require_a.import_foo.x;
 	}
 });
 

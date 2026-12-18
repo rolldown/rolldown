@@ -20,6 +20,7 @@ var require_main = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		Promise$2,
 		param("nested")
 	];
+	globalThis.names = [typeof Promise, Promise$2];
 }));
 export default require_main();
 export {};

@@ -89,8 +89,8 @@ function extractPropertySection(
     section
       // Reduce each heading level by two (e.g., ### -> #)
       .replace(/^(#{3,6})/gm, (match) => match.slice(2))
-      // Remove optional question mark from title (e.g. `# checks?` -> `# checks`)
-      .replace(/^# (.+)\?\n?/m, '# $1')
+      // Remove optional question mark from title (e.g. `# checks?` -> `# checks`, `# ~~onwarn?~~` -> `# ~~onwarn~~`)
+      .replace(/^# (.+)\?(~~)?$/m, '# $1$2')
       // Remove trailing horizontal separator
       .replace(/\*\*\*$/, '')
       // Transform in-page anchor links to cross-file links

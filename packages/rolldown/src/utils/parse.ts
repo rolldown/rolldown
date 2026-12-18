@@ -13,12 +13,13 @@ import * as oxcParserWrap from 'oxc-parser/src-js/wrap.js';
  * @category Utilities
  */
 export interface ParseResult extends BindingParseResult {}
+// `rawTransfer` is only read by `oxc-parser`'s own JS entry; these functions always deserialize JSON.
 /**
  * Options for parsing a code
  *
  * @category Utilities
  */
-export interface ParserOptions extends BindingParserOptions {}
+export interface ParserOptions extends Omit<BindingParserOptions, 'rawTransfer'> {}
 
 /**
  * Parse JS/TS source asynchronously on a separate thread.
@@ -34,6 +35,7 @@ export interface ParserOptions extends BindingParserOptions {}
  * If you need to parallelize parsing multiple files, it is recommended to use worker threads.
  *
  * @category Utilities
+ * @since 1.0.0-rc.4
  */
 export async function parse(
   filename: string,
@@ -54,6 +56,7 @@ export async function parse(
  * with {@linkcode parseSync} rather than using {@linkcode parse}.
  *
  * @category Utilities
+ * @since 1.0.0-rc.4
  */
 export function parseSync(
   filename: string,

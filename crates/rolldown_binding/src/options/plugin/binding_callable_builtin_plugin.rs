@@ -4,7 +4,7 @@ use arcstr::ArcStr;
 use napi::{Env, bindgen_prelude::PromiseRaw};
 use napi_derive::napi;
 use rolldown::ModuleType;
-use rolldown_common::{ImportAttributes, WatcherChangeKind};
+use rolldown_common::{ImportAttributes, WatcherChangeKind, split_module_id};
 use rolldown_plugin::{
   __inner::SharedPluginable, CustomField, HookLoadArgs, HookResolveIdArgs, HookResolveIdOutput,
   HookTransformArgs, LoadPluginContext, PluginOrder, SharedTransformPluginContext,
@@ -17,6 +17,7 @@ use crate::options::plugin::types::{
   binding_hook_load_output::BindingHookLoadOutput,
   binding_hook_side_effects::BindingHookSideEffects,
   binding_hook_transform_output::BindingHookTransformOutput,
+  binding_import_attributes::{BindingImportAttributes, from_binding_import_attributes},
   binding_plugin_transform_extra_args::BindingTransformHookExtraArgs,
 };
 use crate::utils::spawn_boxed_future;
@@ -82,7 +83,7 @@ impl BindingCallableBuiltinPlugin {
     env: &'env Env,
     id: String,
     importer: Option<String>,
-    options: Option<BindingHookJsResolveIdOptions>,
+    mut options: Option<BindingHookJsResolveIdOptions>,
   ) -> napi::Result<PromiseRaw<'env, Option<BindingHookJsResolveIdOutput>>> {
     let kind = options
       .as_ref()
@@ -92,11 +93,13 @@ impl BindingCallableBuiltinPlugin {
     let plugin = Arc::clone(&self.inner);
     let context = Arc::clone(&self.context);
     spawn_boxed_future(env, async move {
-      let (importer_raw_id, importer_attributes) =
-        match importer.as_deref().and_then(ImportAttributes::parse_module_id) {
-          Some((raw_id, attributes)) => (Some(raw_id), attributes),
-          None => (importer.as_deref(), ImportAttributes::default()),
-        };
+      let importer_parts = importer.as_deref().map(split_module_id);
+      let attributes = options
+        .as_mut()
+        .and_then(|options| options.attributes.take())
+        .map(from_binding_import_attributes)
+        .unwrap_or_default();
+      let importer_raw_id = options.as_mut().and_then(|options| options.importer_raw_id.take());
       plugin
         .call_resolve_id(
           &context.inner,
@@ -106,9 +109,14 @@ impl BindingCallableBuiltinPlugin {
             is_entry: options.as_ref().is_some_and(|options| options.is_entry.unwrap_or_default()),
             kind,
             custom: options.map(Into::into).unwrap_or_default(),
-            attributes: &ImportAttributes::default(),
-            importer_raw_id,
-            importer_attributes: &importer_attributes,
+            attributes: &attributes,
+            importer_raw_id: importer_raw_id
+              .as_deref()
+              .or_else(|| importer_parts.as_ref().map(|parts| parts.raw_id)),
+            importer_attributes: importer_parts
+              .as_ref()
+              .map_or(&ImportAttributes::default(), |parts| &parts.attributes),
+            importer_source_phase: importer_parts.as_ref().is_some_and(|parts| parts.source_phase),
           },
         )
         .await
@@ -128,17 +136,16 @@ impl BindingCallableBuiltinPlugin {
     spawn_boxed_future(env, async move {
       let module_idx = rolldown_common::ModuleIdx::new(0);
       let load_ctx = Arc::new(LoadPluginContext::new(context.inner.clone(), module_idx));
-      let (raw_id, attributes) =
-        ImportAttributes::parse_module_id(&id).unwrap_or((&id, ImportAttributes::default()));
+      let parts = split_module_id(&id);
       plugin
         .call_load(
           load_ctx,
           &HookLoadArgs {
             id: &id,
-            raw_id,
-            attributes: &attributes,
+            raw_id: parts.raw_id,
+            attributes: &parts.attributes,
+            source_phase: parts.source_phase,
             module_idx,
-            asserted_module_type: None,
           },
         )
         .await
@@ -160,15 +167,15 @@ impl BindingCallableBuiltinPlugin {
     let context = Arc::clone(&self.context);
     spawn_boxed_future(env, async move {
       let code_arc = ArcStr::from(code.as_str());
-      let (raw_id, attributes) =
-        ImportAttributes::parse_module_id(&id).unwrap_or((&id, ImportAttributes::default()));
+      let parts = split_module_id(&id);
       plugin
         .call_transform(
           context,
           &HookTransformArgs {
             id: &id,
-            raw_id,
-            attributes: &attributes,
+            raw_id: parts.raw_id,
+            attributes: &parts.attributes,
+            source_phase: parts.source_phase,
             code: &code_arc,
             module_type: &module_type,
           },
@@ -216,6 +223,9 @@ pub struct BindingHookJsResolveIdOptions {
   pub kind: Option<String>,
   pub scan: Option<bool>,
   pub custom: Option<BindingVitePluginCustom>,
+  #[napi(ts_type = "Record<string, string>")]
+  pub attributes: Option<BindingImportAttributes>,
+  pub importer_raw_id: Option<String>,
 }
 
 impl From<BindingHookJsResolveIdOptions> for Arc<CustomField> {

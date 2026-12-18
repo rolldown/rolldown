@@ -25,7 +25,7 @@ impl TsconfigCache {
   pub fn new(yarn_pnp: bool, path_to_tsconfig: Option<String>) -> Self {
     Self {
       resolver: Arc::new(Resolver::new(ResolveOptions {
-        tsconfig: Some(path_to_tsconfig.map_or(TsconfigDiscovery::Auto, |config_file| {
+        tsconfig: Some(path_to_tsconfig.map_or(TsconfigDiscovery::AutoStrict, |config_file| {
           TsconfigDiscovery::Manual(TsconfigOptions {
             config_file: PathBuf::from(config_file),
             references: TsconfigReferences::Auto,

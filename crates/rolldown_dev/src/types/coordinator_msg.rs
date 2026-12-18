@@ -1,10 +1,9 @@
 use std::sync::Arc;
 
-use arcstr::ArcStr;
+use rolldown::plugin::WatchFiles;
 use rolldown_fs_watcher::FsEvent;
-use rolldown_utils::dashmap::FxDashSet;
 
-use crate::type_aliases::{EnsureLatestBundleOutputSender, GetStateSender};
+use crate::type_aliases::{EnsureLatestBundleOutputSender, GetStateSender, LazyCompiledSender};
 #[cfg(feature = "testing")]
 use crate::type_aliases::{GetWatchedFilesSender, ScheduleBuildIfStaleSender};
 use crate::types::error_stage::ErrorStage;
@@ -21,7 +20,7 @@ pub enum CoordinatorMsg {
     has_generated_bundle_output: bool,
     /// The watch list the task's HMR stage added its loaded files to, when the task's
     /// rebuild then replaced it with a new list. See `BundlingTask::rebuild`.
-    hmr_stage_watch_files: Option<Arc<FxDashSet<ArcStr>>>,
+    hmr_stage_watch_files: Option<Arc<WatchFiles>>,
   },
   #[cfg(feature = "testing")]
   ScheduleBuildIfStale {
@@ -38,15 +37,21 @@ pub enum CoordinatorMsg {
   GetWatchedFiles {
     reply: GetWatchedFilesSender,
   },
-  /// Notify that a module has changed programmatically (e.g., lazy compilation executed)
-  ModuleChanged {
-    module_id: String,
-    /// The watch list of the build the lazy compile ran against. It holds the files
-    /// the compile loaded. See `DevEngine::compile_lazy_entry`.
-    watch_files: Arc<FxDashSet<ArcStr>>,
-    /// Whether a lost HMR update is pending. Then the coordinator queues a `Rebuild`, and the
-    /// task upgrades it to a full build that reloads every client (`BundlingTask::run_inner`).
-    rebuild: bool,
+  /// A pull with lazy routes answered, merged a scan into the graph, or found a lost HMR update.
+  /// See `DevEngine::render_patch`.
+  LazyCompiled {
+    /// The watch list of the latest build. It holds the files that the lazy scans since that
+    /// build started loaded.
+    watch_files: Arc<WatchFiles>,
+    /// Whether a lost HMR update is pending. Then the coordinator queues the task that reloads
+    /// every client onto a full build (`BundleCoordinator::queue_lost_update_recovery`).
+    recover_lost_update: bool,
+    /// Answered once the coordinator watches `watch_files`. `render_patch` waits for it before
+    /// it returns the payload, because the page can edit a route as soon as it runs it.
+    reply: LazyCompiledSender,
   },
+  /// A pull with no lazy routes found a lost HMR update. The coordinator queues the task that
+  /// reloads every client onto a full build. See `DevEngine::render_patch`.
+  RecoverLostHmrUpdate,
   Close,
 }

@@ -1,0 +1,9 @@
+{
+  "config": {
+    "input": [
+      { "name": "e1", "import": "./e1.js" },
+      { "name": "e2", "import": "./e2.js" }
+    ],
+    "format": "cjs"
+  }
+}

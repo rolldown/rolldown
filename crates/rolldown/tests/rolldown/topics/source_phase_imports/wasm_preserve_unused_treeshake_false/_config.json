@@ -1,0 +1,7 @@
+{
+  "_comment": "Without tree shaking, the `preserve` strategy keeps an unused source phase import of the emitted `.wasm` asset, also through the default `dce-only` pass.",
+  "config": {
+    "platform": "neutral",
+    "treeshake": false
+  }
+}

@@ -357,15 +357,15 @@ export { a, b, c, d };
 ```js
 // stmt-export-local.js
 //! Only "c0" and "c2" should have "no side effects" (Rollup only respects "const" and only for the first one)
-/* #__NO_SIDE_EFFECTS__ */ var v0 = function() {};
+var v0 = function() {};
 var v1 = function() {};
-/* #__NO_SIDE_EFFECTS__ */ let l0 = function() {};
+let l0 = function() {};
 let l1 = function() {};
 const c0 = /* @__NO_SIDE_EFFECTS__ */ function() {};
 const c1 = function() {};
-/* #__NO_SIDE_EFFECTS__ */ var v2 = () => {};
+var v2 = () => {};
 var v3 = () => {};
-/* #__NO_SIDE_EFFECTS__ */ let l2 = () => {};
+let l2 = () => {};
 let l3 = () => {};
 const c2 = /* @__NO_SIDE_EFFECTS__ */ () => {};
 const c3 = () => {};

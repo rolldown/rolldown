@@ -1,4 +1,4 @@
-import { stripAnsi } from 'consola/utils';
+import { stripVTControlCharacters as stripAnsi } from 'node:util';
 import { $, execa } from 'execa';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,7 +21,10 @@ function cleanStdout(stdout: string) {
 
 // Run the CLI entry with node directly: on Windows the `rolldown` bin is a `.cmd` shim, and
 // cancelling it kills only `cmd.exe`, leaving rolldown running.
-function startRolldown(args: string[], options: { cwd: string; cancelSignal: AbortSignal }) {
+function startRolldown(
+  args: string[],
+  options: { cwd: string; cancelSignal: AbortSignal; env?: NodeJS.ProcessEnv },
+) {
   return execa(process.execPath, [projectDir('bin/cli.mjs'), ...args], {
     ...options,
     reject: false,
@@ -290,6 +293,15 @@ describe('cli options for bundling', () => {
     const status = await $({ cwd })`rolldown -c`;
     expect(status.exitCode).toBe(0);
     expect(cleanStdout(status.stdout)).toMatchSnapshot();
+  });
+
+  it('prints final UTF-8 and binary byte lengths', async () => {
+    const cwd = cliFixturesDir('cli-output-sizes');
+    const { stdout } = await $({ cwd })`rolldown -c`;
+    const text = stripAnsi(stdout);
+    expect(text).toMatch(/entry\.js\s+chunk.*3\.00 kB/);
+    expect(text).toMatch(/text\.txt\s+asset.*2\.00 kB/);
+    expect(text).toMatch(/bytes\.bin\s+asset.*1\.23 kB/);
   });
 
   it('validate cli options', async () => {
@@ -601,6 +613,16 @@ describe('diagnostics', () => {
       expect(error.stdout).not.toContain('\x1b[');
     }
   });
+
+  it('should not color the badges when NO_COLOR is set', async () => {
+    const cwd = cliFixturesDir('diagnostic-color');
+    // Only the real logger prints badges, and `ROLLDOWN_TEST` replaces it.
+    const env = { NO_COLOR: '1', FORCE_COLOR: undefined, ROLLDOWN_TEST: undefined };
+    const status = await $({ cwd, env, reject: false })`rolldown index.js --someRandomFlag -d dist`;
+    expect(status.stderr).toContain(' WARN ');
+    expect(status.stderr).toContain(' ERROR ');
+    expect(status.stderr).not.toContain('\x1b[');
+  });
 });
 
 describe('--silent', () => {
@@ -826,6 +848,56 @@ describe('watch cli', () => {
           return [];
         });
       expect(messages).toMatchSnapshot();
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('should report the build error before a closeBundle rejection and keep watching', async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-watch-close-error-'));
+    try {
+      fs.writeFileSync(
+        path.join(cwd, 'rolldown.config.mjs'),
+        `let build = 0;
+export default {
+  input: 'entry.js',
+  output: { dir: 'dist' },
+  watch: { watcher: { usePolling: true, compareContentsForPolling: true } },
+  plugins: [{
+    name: 'watch-close-error',
+    buildStart() {
+      build++;
+    },
+    generateBundle() {
+      if (build === 1) throw new Error('original output error');
+    },
+    async closeBundle() {
+      if (build === 1) throw new Error('cleanup error');
+    },
+  }],
+};`,
+      );
+      const entry = path.join(cwd, 'entry.js');
+      fs.writeFileSync(entry, `console.log('first build');\n`);
+
+      const controller = new AbortController();
+      const child = startRolldown(['-c', '-w'], {
+        cwd,
+        cancelSignal: controller.signal,
+        env: { ROLLDOWN_TEST: undefined },
+      });
+      let stderr: string;
+      try {
+        const stdoutWaiter = createStreamWaiter(child.stdout);
+        await stdoutWaiter.waitFor('waiting for changes...', { timeout: 5_000 });
+        fs.writeFileSync(entry, `console.log('second build');\n`);
+        await stdoutWaiter.waitFor('Rebuilt', { timeout: 5_000 });
+      } finally {
+        controller.abort();
+        ({ stderr } = await child);
+      }
+      expect(stderr).toMatch(/original output error[\s\S]*watcher on_event listener error/);
+      expect(fs.readFileSync(path.join(cwd, 'dist/entry.js'), 'utf8')).toContain('second build');
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }

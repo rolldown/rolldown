@@ -4,7 +4,7 @@ use oxc::ast::{
 };
 use oxc::semantic::NodeId;
 use oxc_str::{CompactStr, JSStr};
-use rolldown_common::{AstScopes, EcmaModuleAstUsage};
+use rolldown_common::{AstScopes, EcmaModuleAstUsage, SymbolRefFlags};
 use rolldown_ecmascript_utils::ExpressionExt;
 
 use crate::ast_scanner::IdentifierReferenceKind;
@@ -45,6 +45,58 @@ pub enum CommonJsAstType {
 }
 
 impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
+  /// A named import can call a CommonJS function as a method only if the property keeps
+  /// that function. Check local writes here and access from other modules during linking.
+  pub(super) fn record_cjs_function_exports(&mut self, program: &ast::Program<'ast>) {
+    // A file consisting solely of `module.exports = require(...)` passes the object on
+    // unchanged. IsCjsReexport alone also covers conditional and partial re-exports.
+    if let [require_id] = self.result.cjs_reexport_require_node_ids.as_slice()
+      && let [ast::Statement::ExpressionStatement(stmt)] = program.body.as_slice()
+      && let Expression::AssignmentExpression(assign) = &stmt.expression
+      && assign.operator == ast::AssignmentOperator::Assign
+      && assign.right.node_id() == *require_id
+    {
+      self.result.ast_usage.insert(EcmaModuleAstUsage::DirectCjsReexport);
+    }
+
+    // A hoisted root declaration can follow the block that overwrites it.
+    for id in &self.annex_b_writes {
+      if let Some(flags) = self.result.symbol_ref_db.flags.get_mut(id) {
+        flags.remove(SymbolRefFlags::NeverReadsThis);
+      }
+    }
+
+    if self.cjs_function_exports.is_empty() {
+      return;
+    }
+    let scope = self.result.symbol_ref_db.scoping();
+    // Account for every reference to the exports object. An alias, getter, computed
+    // write, or use of `module` or top-level `this` could replace even a single write.
+    if self.result.ast_usage.contains(EcmaModuleAstUsage::ModuleRef)
+      || !self.top_level_this_expr_set.is_empty()
+      || scope.root_scope_flags().contains_direct_eval()
+      || self.result.commonjs_exports.contains_key("__proto__")
+      || scope.root_unresolved_references().get("exports").map_or(0, |refs| refs.len())
+        != self.result.commonjs_exports.values().map(Vec::len).sum::<usize>()
+    {
+      return;
+    }
+    for &(export, local) in &self.cjs_function_exports {
+      if local.is_none_or(|id| {
+        self
+          .result
+          .symbol_ref_db
+          .flags
+          .get(&id)
+          .is_some_and(|flags| flags.contains(SymbolRefFlags::NeverReadsThis))
+      }) {
+        export
+          .flags_mut(&mut self.result.symbol_ref_db)
+          .insert(SymbolRefFlags::CjsFunctionNeverReadsThis);
+      }
+    }
+  }
+
   pub fn commonjs_export_analyzer(
     &self,
     ident_ref: &IdentifierReference,

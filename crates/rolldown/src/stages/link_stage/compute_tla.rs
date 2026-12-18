@@ -2,7 +2,7 @@ use oxc::span::Span;
 use oxc_index::{IndexVec, index_vec};
 use rolldown_common::{
   EcmaModuleAstUsage, ImportKind, ImportRecordIdx, ModuleIdx, ModuleTable, NormalModule,
-  StmtInfoMeta,
+  StmtInfoIdx, StmtInfoMeta,
 };
 use rolldown_error::{BuildDiagnostic, ImportChainNote, RequireTla};
 use std::collections::VecDeque;
@@ -56,7 +56,8 @@ impl LinkStage<'_> {
   }
 
   #[tracing::instrument(level = "debug", skip_all)]
-  pub(super) fn compute_tla(&mut self) {
+  /// `is_included` tells whether a statement survived tree shaking: only included `await`s count.
+  pub(super) fn compute_tla(&mut self, is_included: impl Fn(ModuleIdx, StmtInfoIdx) -> bool) {
     if self.tla_module_count == 0 {
       return;
     }
@@ -68,8 +69,7 @@ impl LinkStage<'_> {
       .filter(|module| {
         module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait)
           && self.stmt_infos[module.idx].iter_enumerated().any(|(idx, stmt)| {
-            stmt.meta.contains(StmtInfoMeta::TopLevelAwait)
-              && self.metas[module.idx].stmt_info_included.has_bit(idx)
+            stmt.meta.contains(StmtInfoMeta::TopLevelAwait) && is_included(module.idx, idx)
           })
       })
       .map(|module| module.idx)
@@ -134,6 +134,7 @@ impl LinkStage<'_> {
         "`mark_tla_before_tree_shaking` must mark each module that `compute_tla` marks"
       );
       self.metas[module.idx].is_tla_or_contains_tla_dependency = is_tla;
+      self.metas[module.idx].has_own_tla = tla_sources[module.idx] == Some(module.idx);
 
       // Check for require() of TLA modules — this is forbidden.
       for (rec_idx, rec) in module.import_records.iter_enumerated() {

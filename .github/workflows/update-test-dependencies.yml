@@ -99,16 +99,16 @@ jobs:
 
       - name: Setup Rust
         if: steps.check-update.outputs.update_needed == 'true'
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           tools: just
           cache-key: native-build
           save-cache: false
 
       - if: steps.check-update.outputs.update_needed == 'true'
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
-          version: '1.8.0'
+          version: '1.11.0'
           cache: true
 
       - if: steps.check-update.outputs.update_needed == 'true'
@@ -221,16 +221,16 @@ jobs:
 
       - name: Setup Rust
         if: steps.check-update.outputs.update_needed == 'true'
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           tools: just
           cache-key: native-build
           save-cache: false
 
       - if: steps.check-update.outputs.update_needed == 'true'
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
-          version: '1.8.0'
+          version: '1.11.0'
           cache: true
 
       - name: Run Test
@@ -333,7 +333,7 @@ jobs:
       # as this step will call `git restore .` which will reset the changes to urls.ts
       - name: Setup Rust
         if: steps.check-update.outputs.update_needed == 'true'
-        uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           tools: just
           cache-key: native-build
@@ -351,9 +351,9 @@ jobs:
           grep "const ESBUILD_VERSION = " scripts/src/esbuild-tests/urls.ts
 
       - if: steps.check-update.outputs.update_needed == 'true'
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
-          version: '1.8.0'
+          version: '1.11.0'
           cache: true
 
       - name: Generate esbuild tests

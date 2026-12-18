@@ -35,15 +35,18 @@ use oxc_index::IndexVec;
 use oxc_str::{CompactStr, JSStr};
 use rolldown_common::dynamic_import_usage::{DynamicImportExportsUsage, DynamicImportUsageInfo};
 use rolldown_common::{
-  ConstExportMeta, ConstantValue, DeferredWriteConstant, DynamicImportExprInfo, EcmaModuleAstUsage,
-  EcmaViewMeta, ExportsKind, FlatOptions, HmrInfo, ImportAttributes, ImportDeferScan, ImportKind,
-  ImportRecordIdx, ImportRecordMeta, LocalExport, MemberExprProp, MemberExprRef, ModuleDefFormat,
-  ModuleId, ModuleIdx, NamedImport, RawImportRecord, RolldownFileUrlReference, Specifier,
-  StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolRef, SymbolRefDbForModule,
-  SymbolRefFlags, TaggedSymbolRef, ThisExprReplaceKind, generate_replace_this_expr_map,
+  ConstExportMeta, ConstantValue, DeferredComputedMemberWrites, DeferredWriteConstant,
+  DynamicImportExprInfo, EcmaModuleAstUsage, EcmaViewMeta, ExportsKind, FlatOptions, HmrInfo,
+  ImportAttributes, ImportDeferScan, ImportKind, ImportRecordIdx, ImportRecordMeta, LocalExport,
+  MemberExprProp, MemberExprRef, ModuleDefFormat, ModuleId, ModuleIdx, NamedImport,
+  NewUrlReference, RawImportRecord, RolldownFileUrlReference, Specifier, StmtEvalFlags, StmtInfo,
+  StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolRef, SymbolRefDbForModule, SymbolRefFlags,
+  TaggedSymbolRef, ThisExprReplaceKind, generate_replace_this_expr_map,
 };
 use rolldown_ecmascript_utils::FunctionExt;
-use rolldown_error::{BuildDiagnostic, BuildResult, CjsExportSpan, EventKindSwitcher};
+use rolldown_error::{
+  BuildDiagnostic, BuildResult, CjsExportSpan, EsmSyntaxSpan, EventKindSwitcher,
+};
 use rolldown_std_utils::PathExt;
 use rolldown_utils::concat_string;
 use rolldown_utils::ecmascript::{legitimize_identifier_name, to_usv_str};
@@ -121,7 +124,7 @@ pub struct ScanResult {
   /// See `EcmaView::dynamic_import_called_names`.
   pub dynamic_import_called_names: FxHashMap<ImportRecordIdx, FxHashSet<CompactStr>>,
   /// `new URL('...', import.meta.url)`
-  pub new_url_references: FxHashMap<NodeId, ImportRecordIdx>,
+  pub new_url_references: FxHashMap<NodeId, NewUrlReference>,
   /// See `EcmaView::namespace_in_checks`.
   pub namespace_in_checks: FxHashMap<NodeId, CompactStr>,
   /// `import.meta.ROLLDOWN_FILE_URL_<referenceId>[_<urlId>]`, one entry per occurrence.
@@ -142,6 +145,8 @@ pub struct ScanResult {
   pub cjs_reexport_import_record_ids: Vec<ImportRecordIdx>,
   /// See `EcmaView::import_defer_scan`.
   pub import_defer_scan: Option<Box<ImportDeferScan>>,
+  /// See `EcmaView::deferred_computed_member_writes`.
+  pub deferred_computed_member_writes: Option<Box<DeferredComputedMemberWrites>>,
 }
 
 pub struct AstScannerImmutableCtx<'me, 'ast> {
@@ -180,6 +185,11 @@ pub struct AstScanner<'me, 'ast> {
   last_nested_this_stmt_idx: Option<StmtInfoIdx>,
   /// Used in commonjs module it self
   cjs_named_exports_usage: FxHashMap<CompactStr, CommonjsExportSymbolUsage>,
+  /// `exports.f = function ...` or `exports.f = local`, with the local's symbol in the latter case.
+  /// A function declaration can follow the assignment, so check its flags after the scan.
+  cjs_function_exports: Vec<(SymbolRef, Option<SymbolId>)>,
+  /// Root bindings that a block function can overwrite in a non-strict CommonJS wrapper.
+  annex_b_writes: Vec<SymbolId>,
   /// Set when `exports` is reassigned or `module.exports` is replaced. In either
   /// case, `exports.xxx` writes may no longer target the exported object.
   has_cjs_exports_reassignment: bool,
@@ -306,6 +316,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       ecma_view_meta: EcmaViewMeta::default(),
       cjs_reexport_require_node_ids: Vec::new(),
       import_defer_scan: None,
+      deferred_computed_member_writes: None,
       cjs_reexport_import_record_ids: Vec::new(),
     };
 
@@ -339,6 +350,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         "__esModule".into(),
         CommonjsExportSymbolUsage { read: 0, write: 0, bailout: true },
       )]),
+      cjs_function_exports: Vec::new(),
+      annex_b_writes: Vec::new(),
       has_cjs_exports_reassignment: false,
       is_top_level: false,
       current_comment_idx: 0,
@@ -393,14 +406,19 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     self.visit_program(program);
     let mut exports_kind = ExportsKind::None;
 
-    if let Some(esm_export_keyword) = self.esm_export_keyword {
+    // A top-level `await` is never valid in CommonJS, so it makes the module ESM like `export`.
+    let esm_syntax = self
+      .esm_export_keyword
+      .map(EsmSyntaxSpan::Export)
+      .or_else(|| self.result.tla_keyword_span.map(EsmSyntaxSpan::TopLevelAwait));
+    if let Some(esm_syntax) = esm_syntax {
       exports_kind = ExportsKind::Esm;
       if let Some(start) = self.cjs_module_ident {
         self.result.warnings.push(
           BuildDiagnostic::commonjs_variable_in_esm(
             self.immutable_ctx.id.to_string(),
             self.immutable_ctx.source.clone(),
-            esm_export_keyword,
+            esm_syntax,
             CjsExportSpan::Module(start),
           )
           .with_severity_warning(),
@@ -411,7 +429,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           BuildDiagnostic::commonjs_variable_in_esm(
             self.immutable_ctx.id.to_string(),
             self.immutable_ctx.source.clone(),
-            esm_export_keyword,
+            esm_syntax,
             CjsExportSpan::Exports(start),
           )
           .with_severity_warning(),
@@ -471,6 +489,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       .iter()
       .filter_map(|node_id| self.result.imports.get(node_id).copied())
       .collect();
+
+    if exports_kind.is_commonjs() {
+      self.record_cjs_function_exports(program);
+    }
 
     // If some commonjs module facade exports was used locally, we need to explicitly mark them as
     // has side effects, so that they should not be removed in linking stage.
@@ -786,17 +808,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       .insert(SymbolRefFlags::NeverReadsThis);
   }
 
-  fn add_local_default_export(&mut self, local: SymbolId, span: Span) {
-    // The default symbol ref never get reassigned.
-    let symbol_ref: SymbolRef = (self.immutable_ctx.idx, local).into();
-    symbol_ref.flags_mut(&mut self.result.symbol_ref_db).insert(SymbolRefFlags::IsNotReassigned);
-
-    self.result.named_exports.insert(
-      "default".into(),
-      LocalExport { referenced: symbol_ref, span, came_from_commonjs: false },
-    );
-  }
-
   /// Record `export { [imported] as [export_name] } from ...` statement.
   ///
   /// Notice that we will pretend
@@ -923,6 +934,19 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   }
 
   fn visit_function_decl(&mut self, it: &ast::Function<'ast>, flags: oxc::semantic::ScopeFlags) {
+    // Annex B block functions can assign to an outer `var` or function without a write
+    // reference. The wrapper can omit even an explicit module-level 'use strict'.
+    // See internal-docs/linking/commonjs-import-calls/implementation.md.
+    if !self.is_root_scope()
+      && self.is_valid_tla_scope()
+      && !it.r#async
+      && !it.generator
+      && let Some(id) = &it.id
+      && let Some(root) = self.get_root_binding(id.name.as_str())
+      && !self.result.symbol_ref_db.scoping().symbol_flags(root).is_block_scoped()
+    {
+      self.annex_b_writes.push(root);
+    }
     self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
     walk_js::walk_function(self, it, flags);
   }
@@ -1176,7 +1200,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
 
     self.declare_normal_symbol_ref(reference);
-    self.add_local_default_export(reference, span);
+    self.add_local_export("default", reference, span);
   }
 
   fn scan_import_decl(&mut self, decl: &ImportDeclaration) {
@@ -1187,6 +1211,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     };
     // The pre-processor keeps the phase only when `experimental.importDefer` is on.
     meta.set(ImportRecordMeta::DeferPhase, matches!(decl.phase, Some(ast::ImportPhase::Defer)));
+    // `import source x from 'mod'` binds the source of `mod`, which is the default export of
+    // the module that holds that source. See internal-docs/source-phase-imports/implementation.md.
+    meta.set(ImportRecordMeta::SourcePhase, matches!(decl.phase, Some(ast::ImportPhase::Source)));
     let rec_id = self.add_import_record(
       &to_usv_str(decl.source.value),
       ImportKind::Import,
@@ -1243,15 +1270,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       ast::ModuleDeclaration::ExportDefaultDeclaration(decl) => {
         self.set_esm_export_keyword(Span::new(decl.span.start, decl.span.start + 6));
         self.scan_export_default_decl(decl);
-        match &decl.declaration {
-          ast::ExportDefaultDeclarationKind::ClassDeclaration(class) => {
-            self.visit_class_decl(class);
-          }
-          ast::ExportDefaultDeclarationKind::FunctionDeclaration(func) => {
-            self.visit_function_decl(func, ScopeFlags::Function);
-          }
-          _ => {}
-        }
       }
       _ => {}
     }

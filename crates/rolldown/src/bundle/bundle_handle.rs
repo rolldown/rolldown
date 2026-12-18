@@ -1,7 +1,7 @@
 use std::{
   panic::AssertUnwindSafe,
   sync::{
-    Arc,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
   },
 };
@@ -50,6 +50,9 @@ pub struct BundleHandle {
   pub(crate) options: SharedNormalizedBundlerOptions,
   pub(crate) plugin_driver: SharedPluginDriver,
   pub(crate) closed: Arc<AtomicBool>,
+  pub(crate) close_hooks_completed: Arc<AtomicBool>,
+  /// Whether the next build of the bundler started. See [`Self::clear_for_next_build`].
+  pub(crate) superseded: Arc<Mutex<bool>>,
 }
 
 impl BundleHandle {
@@ -61,7 +64,7 @@ impl BundleHandle {
   /// Get the watch files collected during this bundle.
   ///
   /// These files should trigger a rebuild in watch mode when modified.
-  pub fn watch_files(&self) -> &Arc<rolldown_utils::dashmap::FxDashSet<arcstr::ArcStr>> {
+  pub fn watch_files(&self) -> &Arc<rolldown_plugin::WatchFiles> {
     &self.plugin_driver.watch_files
   }
 
@@ -72,16 +75,17 @@ impl BundleHandle {
     &self.plugin_driver
   }
 
-  /// Close the handle. If watch build error handling completed every `closeBundle` hook, skip the
-  /// hook run and leave the driver intact.
-  ///
-  /// A panicking hook becomes an error, and the driver is cleared after the hook attempt.
-  pub async fn close(&self) -> anyhow::Result<()> {
-    if self.closed.swap(true, Ordering::SeqCst) {
+  /// Whether build error handling already ran the `closeBundle` hooks.
+  pub fn close_hooks_completed(&self) -> bool {
+    self.close_hooks_completed.load(Ordering::SeqCst)
+  }
+
+  /// Run the `closeBundle` hooks unless build error handling already ran them.
+  pub async fn run_close_bundle_hooks(&self) -> anyhow::Result<()> {
+    if self.close_hooks_completed() {
       return Ok(());
     }
-    let result = match AssertUnwindSafe(self.plugin_driver.close_bundle(None)).catch_unwind().await
-    {
+    match AssertUnwindSafe(self.plugin_driver.close_bundle(None)).catch_unwind().await {
       Ok(result) => result,
       Err(payload) => {
         let message = panic_payload_message(&*payload);
@@ -90,10 +94,33 @@ impl BundleHandle {
         discard_panic_payload(payload);
         Err(anyhow::anyhow!("closeBundle hook panicked: {message}"))
       }
-    };
-    self.plugin_driver.clear();
+    }
+  }
+
+  /// Run the `closeBundle` hooks, then clear the driver, also when a hook fails. The driver is not
+  /// cleared when the next build started meanwhile: see [`Self::clear_for_next_build`].
+  pub async fn close(&self) -> anyhow::Result<()> {
+    if self.closed.swap(true, Ordering::SeqCst) {
+      return Ok(());
+    }
+    let result = self.run_close_bundle_hooks().await;
+    // Held while clearing, so the next build cannot start between the check and the clear.
+    let superseded = self.superseded.lock().unwrap_or_else(PoisonError::into_inner);
+    if !*superseded {
+      self.plugin_driver.clear();
+    }
+    drop(superseded);
     crate::utils::build_activity::notify_memory_released();
     result
+  }
+
+  /// Clear the driver before the next build of the bundler starts. The driver shares the file
+  /// emitter and the module infos with the next build, so a close of this build that ends later,
+  /// such as one that Vite starts in `BUNDLE_END` and does not await, must not clear them again.
+  pub fn clear_for_next_build(&self) {
+    let mut superseded = self.superseded.lock().unwrap_or_else(PoisonError::into_inner);
+    *superseded = true;
+    self.plugin_driver.clear();
   }
 }
 
@@ -171,6 +198,23 @@ mod tests {
       self.calls.fetch_add(1, Ordering::SeqCst);
       panic!("native close panic");
     }
+  }
+
+  #[tokio::test(flavor = "multi_thread")]
+  async fn close_after_the_next_build_started_does_not_clear_the_driver() {
+    let mut factory = BundleFactory::new(BundleFactoryOptions {
+      disable_tracing_setup: true,
+      ..Default::default()
+    })
+    .expect("create bundle factory");
+    let bundle = factory.create_bundle(BundleMode::FullBuild, None).expect("create bundle");
+    let handle = bundle.context();
+
+    handle.clear_for_next_build();
+    // Stands for the state that the driver shares with the next build.
+    handle.watch_files().insert("next-build.js".into());
+    handle.close().await.expect("close");
+    assert!(handle.watch_files().contains("next-build.js"), "the close must not clear it");
   }
 
   #[tokio::test(flavor = "multi_thread")]

@@ -13,6 +13,78 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 To fix:
 
+- Set `preserveEntrySignatures` either to false or 'allow-extension', or enable `output.strictExecutionOrder`
+
+```
+
+# Variant: strict-order-disabled: [strict_execution_order: false]
+
+## Errors
+
+### INVALID_OPTION
+
+```text
+[INVALID_OPTION] Invalid option combination detected:
+
+- codeSplitting.includeDependenciesRecursively = false
+- preserveEntrySignatures = "strict"
+
+To fix:
+
+- Set `preserveEntrySignatures` either to false or 'allow-extension', or enable `output.strictExecutionOrder`
+
+```
+
+# Variant: on-demand-only: [on_demand_wrapping: true]
+
+## Errors
+
+### INVALID_OPTION
+
+```text
+[INVALID_OPTION] Invalid option combination detected:
+
+- codeSplitting.includeDependenciesRecursively = false
+- preserveEntrySignatures = "strict"
+
+To fix:
+
+- Set `preserveEntrySignatures` either to false or 'allow-extension', or enable `output.strictExecutionOrder`
+
+```
+
+# Variant: zero-inline-limit: [code_splitting: enabled]
+
+## Errors
+
+### INVALID_OPTION
+
+```text
+[INVALID_OPTION] Invalid option combination detected:
+
+- codeSplitting.includeDependenciesRecursively = false
+- preserveEntrySignatures = "strict"
+
+To fix:
+
+- Set `preserveEntrySignatures` either to false or 'allow-extension', or enable `output.strictExecutionOrder`
+
+```
+
+# Variant: exports-only-with-strict-order: [code_splitting: enabled] [preserve_entry_signatures: ExportsOnly] [strict_execution_order: true]
+
+## Errors
+
+### INVALID_OPTION
+
+```text
+[INVALID_OPTION] Invalid option combination detected:
+
+- codeSplitting.includeDependenciesRecursively = false
+- preserveEntrySignatures = "exports-only"
+
+To fix:
+
 - Set `preserveEntrySignatures` either to false or 'allow-extension'
 
 ```

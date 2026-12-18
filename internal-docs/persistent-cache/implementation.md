@@ -13,8 +13,8 @@ the saved result of a module by two keys and reuses it: the hooks do not run,
 parsing and `moduleParsed` run again. The in-memory `ScanStageCache` and
 incremental builds do not change. An incremental build and HMR do not read
 saved results, because the scan results in memory are faster; they only save
-new ones. A lazy compile (`HmrStage::compile_lazy_entry`) fetches modules that
-are not in memory yet, so it reads saved results like a full scan.
+new ones. A lazy scan (`HmrStage::fetch_lazy_routes`) fetches modules that are
+not in memory yet, so it reads saved results like a full scan.
 
 ```mermaid
 flowchart TD
@@ -47,7 +47,7 @@ flowchart TD
 | Giving the saved `meta` back to JS   | `createModuleOptions` in `packages/rolldown/src/plugin/plugin-context-data.ts`                                                |
 | Module meta of Rust plugins          | `ModuleMetaStore` in `crates/rolldown_plugin/src/types/module_meta_store.rs`                                                  |
 | Keys, lookup, save, flush            | `PersistentScanCache`, `ScanCacheSession` in `crates/rolldown/src/persistent_cache/mod.rs`                                    |
-| Saved result format                  | `SavedResult` in `crates/rolldown/src/persistent_cache/saved_result.rs`                                                       |
+| What a saved result holds            | `SavedResult` in `crates/rolldown/src/persistent_cache/saved_result.rs`                                                       |
 | Files on disk                        | `CacheStore` in `crates/rolldown_cache_store`                                                                                 |
 
 ## Lifetimes
@@ -58,10 +58,13 @@ flowchart TD
   time.
 - `ScanCacheSession` lives for one scan. `ScanStage::scan` and the two HMR
   loaders in `hmr_stage.rs` create it with `start_scan`. It holds the module key without
-  the module part, the start time of the scan, and the state of each file that
-  the scan has read, so each file is read once per scan. A module file is the
-  one exception: `module_key` reads it again, so that the module key and the code come
-  from one read.
+  the module part, the start time of the scan, a short-lived `CacheReader` that
+  keeps up to 64 segment files open and buffers `maxAge` usage marks for the scan,
+  the paths that the scan has found to be files, and the state of each
+  file that the scan has read, so each file is read once per scan. A module file
+  is the one exception: `module_key` reads it again, so that the module key and
+  the code come from one read. `finish` releases the reader's handles and flushes
+  its usage marks before `start_flush` runs maintenance.
 - `ModuleCacheRecorder` lives for one module task, and only when the task can
   get a saved result and did not find one.
 - `ModuleMetaStore` lives in `BundleFactory`, as long as the bundler. It
@@ -76,6 +79,13 @@ recorder: `add_watch_file`, `emit_*`, `associate_module_with_file_ref`,
 `set_module_meta`, the log methods and `load`. `LoadPluginContext` and
 `TransformPluginContext` also record transform dependencies. A nested
 `this.resolve` passes the recorder on through `resolve_id_check_external`.
+
+An emit records the results of the `assetFileNames` and `sanitizeFileName`
+functions with the file (`RecordedAction::EmitFile`), also when Rust calls the
+functions itself (`emit_file_async`). The replay then renders the same file
+name without calling them again. In dev mode the reference id of an asset is
+seeded by its content and that file name (`FileEmitter::emit_dev_asset`), and saved code such
+as the `__ROLLDOWN_ASSET__#<id>` placeholder of an asset module holds the id.
 
 A JavaScript hook reaches Rust through the same forked context:
 `BindingTransformPluginContext::inner` returns it. What Rust cannot see, the
@@ -115,9 +125,9 @@ handle this.
 calls `TransformDependencyObserver::registered` for each
 `RecordedAction::TransformDependency`. The observer of a module task is a
 `DependencyStateReader`, which calls `ScanCacheSession::register_dependency`.
-`ModuleTask::watch_module_files` registers the governing tsconfig in the same
-way. `register_dependency` keeps a `Registered` value for the module in
-`registered`, by module id. It takes the first of these that exists:
+`ModuleTask::watch_module_files` registers the governing tsconfig and the files
+it extends in the same way. `register_dependency` keeps a `Registered` value for
+the module in `registered`, by module id. It takes the first of these that exists:
 
 1. `Registered::Stat` with the earlier stat of the path in this scan, from
    `stats`. A read after that stat could see a change that the stat shows.
@@ -212,8 +222,13 @@ Tests that write a file just before a build must give it an old `mtime`
 modules that depend on it save nothing.
 
 **A resolved file.** `resolve_dependencies` fills `SavedResolvedId::is_file`
-right after each resolution, through `Resolver::fs`. A reuse checks that the
-file is still there.
+right after each resolution. A reuse checks that the file is still there. Both
+checks go through `ScanCacheSession::is_file`. It keeps each path that it found
+to be a file for the rest of the scan, and `module_key` adds each module file
+that it stats or reads. A path that is not a file is checked again each time,
+because a plugin can write the file later in the same scan. So a file that is
+removed during a scan, after its first check, still counts as there for the
+rest of that scan.
 
 ## Replaying
 
@@ -469,8 +484,8 @@ only when at least half of its data is expired.
   `CacheStore` are the only removals.
 - A saved result is reused as a whole or not at all: if a `package.json` that
   its resolve results name cannot be read, or a resolved file that existed
-  when the import was resolved is gone (`SavedResolvedId::is_file`), the
-  module runs its hooks.
+  when the import was resolved is gone at its first check in the scan
+  (`SavedResolvedId::is_file`), the module runs its hooks.
 - A saved result holds the state of each transform dependency at the time it
   was registered: the scan read it before the registration, or the stat in
   `finish` gives the same `mtime`, size, `ctime` and inode as the stat of the
@@ -487,9 +502,25 @@ only when at least half of its data is expired.
   work together.
 - The runtime module specifier is never saved in resolve results. A saved
   result without a key for an import falls back to resolving it normally.
-- `SAVED_RESULT_FORMAT` in `saved_result.rs` grows with every change to the
-  saved format, so a result in an older format is not found. Its value is
-  `4`.
+- The module key hashes three inputs that say which Rolldown made a saved
+  result (`hash_rolldown_identity` in `persistent_cache/mod.rs`):
+  - the Rolldown crate version (`ROLLDOWN_VERSION`)
+  - the `rolldown` package version (`cache_options.package_version`). A
+    pkg.pr.new preview has the package version `X.Y.Z+commit.<sha>`.
+  - the content hash of the native binary that holds the running code
+    (`binary_identity.rs`). This is the `.node` file of the binding, or the
+    executable when Rolldown is linked into it, as in Rust tests. Its path
+    comes from `dladdr` on Unix and from `GetModuleHandleExW` on Windows.
+- So a rebuilt local binary gets new keys, even when it keeps the version.
+  Release and preview binaries have the same bytes after every install, so
+  their keys stay across reinstalls and on CI. The file time is not used,
+  because pnpm writes installed files with the install time.
+- On wasm the code has no file, so the key holds only the two versions.
+- The binary is read in 1 MiB parts and hashed with xxh3 once per process,
+  the first time a bundler turns the cache on. On an Apple M4 Pro this takes
+  about 1.5 ms for a 19 MB release binding and about 14 ms for a 153 MB local
+  debug binding. The dev profile builds `xxhash-rust` with `opt-level = 3`;
+  without it, the debug binding takes about 250 ms.
 
 ## Related
 

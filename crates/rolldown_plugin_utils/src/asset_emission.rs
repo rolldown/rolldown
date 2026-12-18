@@ -10,20 +10,39 @@ use rolldown_plugin::{
   HookRenderChunkArgs, HookRenderChunkOutput, HookTransformOutputMap, PluginContext,
 };
 use rolldown_std_utils::relative_path_as_js_specifier;
-use rolldown_utils::futures::spawn_blocking;
+use rolldown_utils::{ecmascript::to_ecma_string_literal, futures::spawn_blocking};
 use string_wizard::{MagicString, SourceMapOptions};
 
+/// Reads the file at `clean_id` and emits it as an asset.
 pub async fn emit_asset(
   ctx: &PluginContext,
   clean_id: &str,
   read_error: impl FnOnce(std::io::Error) -> anyhow::Error,
 ) -> anyhow::Result<ArcStr> {
-  let path = Path::new(clean_id);
+  let bytes = read_asset(clean_id, read_error).await?;
+  emit_asset_bytes(ctx, clean_id, bytes).await
+}
+
+/// Reads the file at `clean_id`, for a plugin that checks the content before
+/// [`emit_asset_bytes`].
+pub async fn read_asset(
+  clean_id: &str,
+  read_error: impl FnOnce(std::io::Error) -> anyhow::Error,
+) -> anyhow::Result<Vec<u8>> {
   let read_path = PathBuf::from(clean_id);
-  let bytes = spawn_blocking(move || std::fs::read(read_path))
+  spawn_blocking(move || std::fs::read(read_path))
     .await
     .map_err(|e| anyhow::anyhow!("Failed to join asset read for {clean_id}: {e}"))?
-    .map_err(read_error)?;
+    .map_err(read_error)
+}
+
+/// Emits `bytes`, the content of the file at `clean_id`, as an asset.
+pub async fn emit_asset_bytes(
+  ctx: &PluginContext,
+  clean_id: &str,
+  bytes: Vec<u8>,
+) -> anyhow::Result<ArcStr> {
+  let path = Path::new(clean_id);
   let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("asset").to_string();
   let original_file_name =
     path.strip_prefix(ctx.cwd()).unwrap_or(path).to_string_lossy().into_owned();
@@ -70,9 +89,15 @@ pub fn rewrite_emitted_asset_references(
     };
     let relative = compute_relative_path(chunk_filename, &asset_filename);
     let end = after_prefix + ref_end;
+    let quote = code.as_bytes().get(end);
+    let (start, end, replacement) = if abs_pos > 0 && quote == Some(&code.as_bytes()[abs_pos - 1]) {
+      (abs_pos - 1, end + 1, to_ecma_string_literal(&relative, false))
+    } else {
+      (abs_pos, end, relative)
+    };
 
     #[expect(clippy::cast_possible_truncation)]
-    if magic_string.update(abs_pos as u32, end as u32, relative).is_ok() {
+    if magic_string.update(start as u32, end as u32, replacement).is_ok() {
       changed = true;
     }
   }

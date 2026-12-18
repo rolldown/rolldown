@@ -1,0 +1,52 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## E.cjs
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// E.js
+const value = 42;
+exports.value = value;
+
+```
+
+## M.cjs
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// M.js
+const make = (value) => ({ value });
+exports.make = make;
+
+```
+
+## main.cjs
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_M = require("./M.cjs");
+const require_E = require("./E.cjs");
+// main.js
+const getStatic = () => require_M;
+const getDynamic = () => Promise.resolve().then(() => require("./M.cjs"));
+const getDynamicE = () => Promise.resolve().then(() => require("./E.cjs"));
+Object.defineProperty(exports, "E", {
+	enumerable: true,
+	get: function() {
+		return require_E;
+	}
+});
+Object.defineProperty(exports, "M", {
+	enumerable: true,
+	get: function() {
+		return require_M;
+	}
+});
+exports.getDynamic = getDynamic;
+exports.getDynamicE = getDynamicE;
+exports.getStatic = getStatic;
+
+```

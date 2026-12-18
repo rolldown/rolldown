@@ -1,6 +1,21 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
+assertion_line: 777
 ---
+# warnings
+
+## INEFFECTIVE_CHUNK_OPTIMIZATION
+
+```text
+[INEFFECTIVE_CHUNK_OPTIMIZATION] `avoidRedundantChunkLoads` cannot fold modules into the chunks that already load them: the chunk graph it plans on has 1 import cycle(s) before any fold. A module loaded as an entry keeps every re-export, used or not, so an unused re-export still counts as an import. Break the cycle there: import the value from the module that declares it, or remove the re-export.
+  Cycle 1:
+    barrel.js re-exports from node_modules/pure-leaves/cn.js
+    barrel.js re-exports from node_modules/pure-leaves/stack.js
+    route.js imports outer.js
+    main.js imports outer.js
+
+```
+
 # Assets
 
 ## bare.js
@@ -113,6 +128,20 @@ export { stack };
 ```
 
 # Variant: on-demand: [on_demand_wrapping: true]
+
+## warnings
+
+### INEFFECTIVE_CHUNK_OPTIMIZATION
+
+```text
+[INEFFECTIVE_CHUNK_OPTIMIZATION] `avoidRedundantChunkLoads` cannot fold modules into the chunks that already load them: the chunk graph it plans on has 1 import cycle(s) before any fold. A module loaded as an entry keeps every re-export, used or not, so an unused re-export still counts as an import. Break the cycle there: import the value from the module that declares it, or remove the re-export.
+  Cycle 1:
+    barrel.js re-exports from node_modules/pure-leaves/cn.js
+    barrel.js re-exports from node_modules/pure-leaves/stack.js
+    route.js imports outer.js
+    main.js imports outer.js
+
+```
 
 ## Assets
 

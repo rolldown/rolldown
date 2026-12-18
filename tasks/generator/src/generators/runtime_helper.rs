@@ -58,8 +58,6 @@ fn generate_hook_usage_rs() -> String {
   }
   let runtime_helper_flag = format!(
     r"
-  #![expect(clippy::print_stderr)]
-
   use bitflags::bitflags;
   bitflags! {{
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -90,7 +88,7 @@ pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; {}] = [
     import_defer_items.len()
   );
 
-  let runtime_helper_impl = r#"
+  let runtime_helper_impl = r"
 impl RuntimeHelper {
   /// # Use with caution
   /// Only used when there is only one bit is set in the `RuntimeHelper`.
@@ -102,46 +100,22 @@ impl RuntimeHelper {
 }
 use crate::StmtInfoIdx;
 
-/// Maps each single-bit `RuntimeHelper` to the `StmtInfoIdx`s that depend on it.
-#[derive(Debug, Clone)]
-pub struct DependedRuntimeHelperMap([Vec<StmtInfoIdx>; RUNTIME_HELPER_NAMES.len()]);
-
-// A manual `Default`: the standard library implements `Default` only for arrays of 32 or fewer
-// elements.
-impl Default for DependedRuntimeHelperMap {
-  fn default() -> Self {
-    Self(std::array::from_fn(|_| Vec::new()))
-  }
-}
+/// The runtime helpers that the statements of a module depend on.
+#[derive(Debug, Clone, Default)]
+pub struct DependedRuntimeHelperMap(Vec<(RuntimeHelper, StmtInfoIdx)>);
 
 impl DependedRuntimeHelperMap {
-  /// Record that `stmt_info_idx` depends on `helper`. `helper` must have exactly one bit set.
+  /// Record that `stmt_info_idx` depends on `helper`.
   #[inline]
   pub fn push(&mut self, helper: RuntimeHelper, stmt_info_idx: StmtInfoIdx) {
-    self.0[helper.bit_index()].push(stmt_info_idx);
+    self.0.push((helper, stmt_info_idx));
   }
 
-  /// Iterate over `(single-bit helper, &statements)` pairs for each defined `RuntimeHelper` bit.
-  pub fn iter(&self) -> impl ExactSizeIterator<Item = (RuntimeHelper, &Vec<StmtInfoIdx>)> {
-    self.0.iter().enumerate().map(|(i, v)| {
-      // `i` is always within `0..RUNTIME_HELPER_NAMES.len()`, matching a defined single-bit flag.
-      (RuntimeHelper::from_bits_truncate(1 << i), v)
-    })
-  }
-
-  /// Debug function to print runtime names and their associated statement indices
-  pub fn debug_print(&self) {
-    eprintln!("DependedRuntimeHelperMap debug:");
-    for (idx, stmt_infos) in self.0.iter().enumerate() {
-      if let Some(runtime_name) = RUNTIME_HELPER_NAMES.get(idx) {
-        eprintln!("  {runtime_name} (idx: {idx}): {stmt_infos:?}");
-      } else {
-        eprintln!("  Unknown runtime (idx: {idx}): {stmt_infos:?}");
-      }
-    }
+  pub fn iter(&self) -> impl ExactSizeIterator<Item = (RuntimeHelper, StmtInfoIdx)> {
+    self.0.iter().copied()
   }
 }
-  "#;
+  ";
 
   format!("{runtime_helper_flag}\n{runtime_helper_impl}\n{runtime_helper_names_code}")
 }

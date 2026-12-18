@@ -1,0 +1,6 @@
+{
+  "config": {
+    "keepNames": true,
+    "external": ["./early.mjs", "node:assert/strict", "node:fs"]
+  }
+}

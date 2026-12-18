@@ -24,26 +24,23 @@ export { value };
 // HIDDEN [\0rolldown/runtime.js]
 // ring-b.js
 function init_ring_b() {
-	return (init_ring_b = __esmMin((async () => {
-		await init_ring_a();
+	return (init_ring_b = __esmAsync((() => {
 		globalThis.__ringB = "b";
-	})))();
+	}), () => init_ring_a()))();
 }
 // ring-a.js
 var a;
 function init_ring_a() {
-	return (init_ring_a = __esmMin((async () => {
-		await init_ring_b();
+	return (init_ring_a = __esmAsync((async () => {
 		a = await Promise.resolve("a");
-	})))();
+	}), () => init_ring_b()))();
 }
 // main.js
 var value;
 function init_main() {
-	return (init_main = __esmMin((async () => {
-		await init_ring_a();
+	return (init_main = __esmAsync((() => {
 		value = a;
-	})))();
+	}), () => init_ring_a()))();
 }
 await init_main();
 export { value };

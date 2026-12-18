@@ -86,7 +86,10 @@ impl GenerateStage<'_> {
       }
       facade.imports_from_other_chunks.insert(
         host,
-        refs.into_iter().map(|import_ref| CrossChunkImportItem { import_ref }).collect(),
+        refs
+          .into_iter()
+          .map(|import_ref| CrossChunkImportItem { import_ref, import_chunk_namespace: false })
+          .collect(),
       );
       let idx = graph.add_chunk(facade);
       graph.sorted_chunk_idx_vec.push(idx);

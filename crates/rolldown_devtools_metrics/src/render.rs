@@ -11,7 +11,7 @@ use std::{
 
 use crate::{
   MetricsAggregator,
-  report::{DeltaSection, MetricValue, MetricsState, Report},
+  report::{DeltaSection, MetricValue, MetricsState, NOOP_MOST_RATIO, Report},
 };
 
 /// Output filenames join build-time static imports to browser resource timings.
@@ -246,13 +246,13 @@ pub(crate) fn render_entry(report: &Report) -> String {
     .unwrap();
   }
 
-  let noop_hooks = metric_u64(report, "plugins.noop_hook_count");
-  if noop_hooks > 0 {
+  let js_noop_hooks = metric_u64(report, "plugins.js_noop_hook_count");
+  if js_noop_hooks > 0 {
     writeln!(
       out,
-      "{} did no work in any call — a hook filter would skip those calls (`timing.md`, \
-       \"Hooks that did no work\")\n",
-      plural(noop_hooks as usize, "plugin hook"),
+      "{} returned nothing in at least 9 of 10 calls — check whether a hook filter can skip \
+       those calls (`timing.md`, \"Hooks that returned nothing\")\n",
+      plural(js_noop_hooks as usize, "JavaScript plugin hook"),
     )
     .unwrap();
   }
@@ -263,7 +263,7 @@ pub(crate) fn render_entry(report: &Report) -> String {
     "| `metrics.json` | you need one precise number or the `delta`/`baselineDelta` sections — query it (jq/grep a metric id), don't read it wholesale |\n",
   );
   out.push_str(
-    "| `timing.md` | investigating slow builds: stage split, plugin & hook cost, hooks that did no work |\n",
+    "| `timing.md` | investigating slow builds: stage split, plugin & hook cost, hooks that returned nothing |\n",
   );
   out.push_str(
     "| `chunks.md` | bundle size: chunk composition, reasons & cross-chunk duplication |\n",
@@ -300,9 +300,7 @@ pub(crate) fn render_entry(report: &Report) -> String {
   out
 }
 
-/// A hook at or above this no-op share is marked "most"; a share of 1 is marked "all".
-const NOOP_MOST_RATIO: f64 = 0.9;
-/// How many hooks with no-op calls the timing view lists, the highest share first.
+/// How many hooks with no-op calls the timing view lists, in `Report::noop_hooks` order.
 const NOOP_VIEW_LEN: usize = 10;
 
 pub(crate) fn render_timing(report: &Report) -> String {
@@ -320,9 +318,9 @@ pub(crate) fn render_timing(report: &Report) -> String {
   out.push_str("## Hook cost by plugin & type\n\n");
   out.push_str(
     "Durations are measured at event emission and summed across concurrent calls, so they can \
-     exceed wall-clock on parallel builds. No-op = the hook ran but did nothing (resolveId/\
-     load/renderChunk returned nothing; transform returned the code unchanged) — a high no-op \
-     share on a hot hook means the plugin should declare a hook filter.\n\n",
+     exceed wall-clock on parallel builds. No-op = the call returned nothing (resolveId/\
+     load/renderChunk returned nothing; transform returned the code unchanged). A high no-op \
+     share on a hot hook can mean the plugin should declare a hook filter.\n\n",
   );
   let mut rows: Vec<(&str, &str, &crate::report::HookRow)> = report
     .plugins
@@ -354,7 +352,7 @@ pub(crate) fn render_timing(report: &Report) -> String {
     out.push('\n');
   }
 
-  out.push_str("## Hooks that did no work\n\n");
+  out.push_str("## Hooks that returned nothing\n\n");
   let noop_rows: Vec<&crate::report::NoopHookRow> =
     report.noop_hooks.iter().take(NOOP_VIEW_LEN).collect();
   if noop_rows.is_empty() {
@@ -362,17 +360,20 @@ pub(crate) fn render_timing(report: &Report) -> String {
   } else {
     writeln!(
       out,
-      "Hooks with no-op calls, the highest share first (top {NOOP_VIEW_LEN}). A no-op call \
-       returned nothing, or returned the code unchanged, and still paid the plugin crossing. \
-       \"all\" = every call; \"most\" = at least nine calls in ten. The fix is a hook filter \
-       that skips the modules the hook does not change, or dropping the hook.\n",
+      "Hooks with no-op calls (top {NOOP_VIEW_LEN}): JavaScript plugin hooks first, the most \
+       no-op calls first, then Rust plugin hooks, which cost little per call. \
+       A no-op call returned nothing, or returned the code unchanged, and a JavaScript hook \
+       still paid the Rust→JavaScript crossing. Returning nothing does not mean the call had \
+       no effect: a hook can emit files or record state and still return nothing. \"all\" = \
+       every call; \"most\" = at least nine calls in ten. A hook filter can skip the calls \
+       where the hook returns before doing anything.\n",
     )
     .unwrap();
     out.push_str("| Plugin | Hook | Calls | No-op | Share |\n| --- | --- | --- | --- | --- |\n");
     for row in noop_rows {
       let share = if row.noop_calls == row.calls {
         "all".to_string()
-      } else if row.ratio >= NOOP_MOST_RATIO {
+      } else if row.noop_calls as f64 >= NOOP_MOST_RATIO * row.calls as f64 {
         "most".to_string()
       } else {
         format!("{:.0}%", row.ratio * 100.0)
@@ -799,7 +800,7 @@ don't load the whole file into context.
 | --- | --- |
 | `entry.md` | One-paragraph summary + file index. Start here for orientation. |
 | `metrics.json` | Canonical machine-readable report (schema-versioned): flat `metrics` id map, sections, `delta`, `baselineDelta`. For tools and precise lookups. |
-| `timing.md` | Where build time went: scan/generate split, per-plugin hook cost, hooks that did no work, transform hotspots. |
+| `timing.md` | Where build time went: scan/generate split, per-plugin hook cost, hooks that returned nothing, transform hotspots. |
 | `chunks.md` | Output composition: chunk reasons/sizes, largest assets, cross-chunk duplication. |
 | `modules.md` | Module graph: import kinds, most-imported, shared-across-entries. |
 | `packages.md` | Dependency bloat: largest packages, duplicate versions. |
@@ -831,8 +832,9 @@ otherwise).
 | `packages.count` / `packages.direct_count` / `packages.transitive_count` | Package graph size. |
 | `packages.duplicate_version_count` | Packages shipped at multiple versions (dedupe = size win). |
 | `plugins.hook_call_count` / `plugins.hook_time_ms` | Plugin hook volume and cost (summed across concurrent calls). |
-| `plugins.hook_noop_call_count` | Hook calls that did no work (returned nothing, or transform returned the code unchanged). High share ⇒ plugins should declare hook filters; compare across builds to verify a filter change. |
-| `plugins.noop_hook_count` | Hooks whose every call was a no-op. Each one is a hook filter the plugin should declare; `metrics.json` → `noopHooks` lists the top-N hooks with no-op calls, highest share first. |
+| `plugins.hook_noop_call_count` | Hook calls that returned nothing, or transforms that returned the code unchanged. Such a call can still have side effects, such as emitting a file. High share on JavaScript hooks ⇒ check whether hook filters can skip them; compare across builds to verify a filter change. |
+| `plugins.noop_hook_count` | Hooks whose every call was a no-op, Rust plugin hooks included. |
+| `plugins.js_noop_hook_count` | JavaScript plugin hooks where at least 9 in 10 calls were no-ops. Each one is a candidate for a hook filter: read the hook first, since a call that returns nothing can still have side effects (emitting a file, recording state), and a filter would skip them. `metrics.json` → `noopHooks` lists the top-N hooks with no-op calls: JavaScript hooks first, most no-op calls first, then Rust plugin hooks; `isJs` tells them apart. |
 
 Per-entry numbers live in `metrics.json` → `entries`, joined across builds by `entry`.
 
@@ -857,6 +859,53 @@ by hand; confirm the effect after the change via `baselineDelta` on
    `delta.md` shows the same data as tables.
 4. Trying N configs? Judge each attempt by `baselineDelta`, not the chain `delta`;
    `history.jsonl` accumulates one line per build for the whole series.
+
+## Skipping hook calls that return nothing
+
+A no-op call returned nothing, or a transform returned the code unchanged. Each no-op call of
+a JavaScript plugin still crosses from Rust to JavaScript. Returning nothing does not mean the
+call had no effect: a hook can emit a file or record state and still return nothing. A hook filter lets Rolldown skip the
+call without that crossing. Expect a small gain: each skipped call saves only microseconds, so
+it shows mainly when a hook wastes tens of thousands of calls. A build that is slow because
+plugins do real work gains little from filters.
+
+1. Read `metrics.json` → `noopHooks`: it lists the top N hooks, and `timing.md` shows only the
+   first 10 of them. Re-read it after each fix, since hidden rows move up. Work on the
+   JavaScript rows (`isJs: true`), the most `noopCalls` first. Skip rows with `isJs: false`:
+   those plugins run in Rust and cost little. A hook with a few hundred no-op calls is rarely worth a
+   change.
+2. Find the plugin by the `plugin` name: in the build config, or in a dependency (search
+   `node_modules` for the name).
+3. Read the hook and find the condition under which it returns early, such as
+   `if (!id.endsWith('.svg')) return null`. That condition is the filter. If the hook does
+   work before it returns nothing (for example calls `this.emitFile` or updates a cache, as
+   Vite's `vite:css-post` does in `renderChunk`), a filter would skip that work: leave the hook
+   alone. `resolveId` and
+   `load` filter on `id`; `transform` on `id`, `moduleType` and `code`; `renderChunk` on
+   `code`. In `resolveId`, use a RegExp: `id` there is the raw import specifier, so a glob
+   rarely matches. Elsewhere a string `id` is a glob, and a RegExp is tested against the full
+   id, query included. The filter must match every id the hook handles; one that is too
+   narrow changes the output, so when in doubt keep it wider.
+4. Apply it:
+   - A plugin you own: use the object form,
+     `load: { filter: { id: /\.svg$/ }, handler(id) { ... } }`.
+   - A dependency: check whether a newer version declares filters. Otherwise wrap it:
+     `withFilter(plugin(), { load: { id: /\.svg$/ } })`, imported from `rolldown/filter`
+     (Vite re-exports it from `vite`). `withFilter` replaces a filter the plugin declares, and
+     a plugin that sets its own filter at build start (such as `@vitejs/plugin-vue` in its
+     `options` hook) overrides it without a warning. Prefer the plugin's own `include` /
+     `exclude` options when it has them, and confirm the row changed in step 5.
+   - A plugin that the framework creates itself, such as Vite's `vite:css` or `vite:asset`,
+     cannot be wrapped from your config.
+5. Verify, as in "Running a config experiment": pin the build before the change as the
+   baseline, then rebuild.
+   - `baselineDelta` → `plugins.hook_noop_call_count` falls by about the hook's `noopCalls`,
+     and the hook's row in `noopHooks` drops or shrinks.
+   - The output must be byte-identical: diff the output folder against a copy taken from the
+     baseline build. `output.total_bytes` unchanged is not enough. Run the project's tests.
+   - Time builds with report mode off, since it adds its own overhead. Do not judge build
+     time from one build: it is noisy. Compare several builds of each version, alternating
+     them.
 
 Sizes are raw (pre-compression) bytes. Durations are wall-clock, measured at event emission;
 plugin hook time is summed across concurrent calls and can exceed wall-clock on parallel builds.

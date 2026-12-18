@@ -47,11 +47,11 @@ const sharedChunkKept = (chunks: Awaited<ReturnType<typeof build>>) =>
   chunks.some((chunk) => !chunk.isEntry && chunk.moduleIds.includes('shared.js'));
 
 const inline = (maxSize: number): OutputOptions => ({
-  codeSplitting: { experimentalInlineCommonChunks: { maxSize } },
+  codeSplitting: { inlineChunks: { maxSize } },
 });
 
 describe('declaredModuleSize', () => {
-  test('replaces the code size in experimentalInlineCommonChunks.maxSize', async () => {
+  test('replaces the code size in inlineChunks.maxSize', async () => {
     expect(sharedChunkKept(await build([], inline(1000)))).toBe(false);
     expect(sharedChunkKept(await build([declareSize(1000)], inline(1000)))).toBe(true);
     expect(sharedChunkKept(await build([], inline(20)))).toBe(true);

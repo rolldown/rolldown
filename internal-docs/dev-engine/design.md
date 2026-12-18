@@ -67,8 +67,9 @@ build output (see
 [Repeat Visits](../lazy-compilation/design.md#6-repeat-visits)). One
 exception: while a lost HMR update is pending, the compile queues the
 build that recovers it, and that build reloads every tab (see
-[Lost HMR updates](#lost-hmr-updates)). Any task would recover the lost
-update the same way; the visit only starts it sooner.
+[Lost HMR updates](#lost-hmr-updates)). A pull with no lazy routes in
+that window queues the same build. Any task would recover the lost
+update the same way; the visit or the pull only starts it sooner.
 
 Nothing else counts as recovery — not page refresh, not elapsed time,
 not manual UI dismissal: `ensure_latest_bundle_output` no-ops in every
@@ -87,8 +88,9 @@ no such exception — only new input recovers those. (Wired up in Vite:
 `triggerBundleRegenerationIfStale` in `bundledDev.ts`.)
 
 Realized in: `handle_file_changes` (§7) is the only producer of
-post-failure rebuild tasks, apart from the `ModuleChanged` handler
-(`bundle_coordinator.rs:150`) while a lost HMR update is pending.
+post-failure rebuild tasks, apart from `queue_lost_update_recovery`
+(`bundle_coordinator.rs:182`), which the `LazyCompiled` and
+`RecoverLostHmrUpdate` handlers call while a lost HMR update is pending.
 `triggerFullBuild` (§13e) is an explicit escape hatch for cases the
 watcher cannot observe (e.g. missing-import resolution; see Unresolved
 Questions).
@@ -110,31 +112,42 @@ violation in rolldown_dev itself (§16g).
 ## Lost HMR updates
 
 An HMR update can fail after it merged its edit into the module graph,
-for example when a plugin callback throws while the patch renders. No
-client ran the edit, and the next patch will not carry it: the graph
-already has the edit. Example: an edit to `Header.tsx` fails this way.
-A later edit to `Footer.tsx` sends a patch with `Footer` only, and the
-tabs keep the old `Header`.
+for example when a step after the merge throws. No client heard of the
+edit, and the next update will not list it: the graph already has the
+edit. Example: an edit to `Header.tsx` fails this way. A later edit to
+`Footer.tsx` pushes `Footer` only, and the tabs keep the old `Header`.
 
 So the engine records the loss (`Bundler::lost_hmr_update`). Its next
-task reloads every client and runs a full build (§9b).
+task reloads every client and runs a full build (§9b). A lazy compile
+and a partial rebuild record a loss too, when they give new code to a
+module that a client may already have run (see
+[bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md),
+"Files that no entry reaches").
 
 ```mermaid
 flowchart LR
-  F[patch fails after the merge] --> P[lost update pending]
-  P -->|next trigger| U[reload every client<br/>+ full build]
+  F[update fails after the merge] --> P[lost update pending]
+  L[lazy compile or partial rebuild<br/>changes a marked module] --> P
+  P -->|next trigger, or a pull| U[reload every client<br/>+ full build]
   U -->|succeeds| D[flag cleared]
   U -->|fails| P
 ```
 
 - **Reload, not resend.** Resending the edit would also need the modules
-  and imports it added, for each client. The failure is rare, so one
-  reload is cheaper.
+  and imports it added, and stamps for the factories it changed. The
+  failure is rare, so one reload is cheaper.
 - **The server decides.** Only the server knows the failure came after
   the merge. A syntax error looks the same to the client, but nothing
   merged, so it recovers with a hot update.
 - **A full build.** A failure in `apply_module_side_effects_overrides` can
   leave the cache half updated. A full scan builds it again from scratch.
+- **A pull with no lazy routes gets Reload.** The graph holds the lost
+  edit with no stamp, so a payload could mix it with modules that the
+  client already ran. The pull also starts the recovery. Only the first
+  pull of each lost update does: the recovery makes every older client
+  too old, and that check comes first. A pull with lazy routes is still
+  served, and then starts the recovery, because a page can load a lazy
+  route while it boots.
 - **Principles 1 and 3 hold.** The upgrade never repeats by itself: a
   failed full build keeps the flag until the next trigger. A lazy route
   opened in one tab starts the recovery and so reloads every tab. This
@@ -159,7 +172,8 @@ flowchart LR
   implementation map (components, message protocol, state machine,
   per-stage data flow)
 - [hmr/design.md](../hmr/design.md) — why HMR boundary decisions run in
-  the browser, and the per-client ship map the engine keeps for it
+  the browser, and why the browser describes itself in each request
+  instead of the engine keeping state per client
 - [bundler-data-lifecycle](../bundler-data-lifecycle/implementation.md) — `BundleMode`,
   `Bundle` / `BundleFactory`, and the `ScanStageCache` lifecycle the dev
   engine's incremental builds run through
@@ -168,7 +182,7 @@ flowchart LR
 - [watch-mode](../watch-mode/implementation.md) — `rolldown_watcher`, the actor-based
   watch architecture; `rolldown_dev` reuses the same actor pattern
 - [lazy-compilation](../lazy-compilation/implementation.md) — lazy entry compilation,
-  reached via `DevEngine::compile_lazy_entry` and the `ModuleChanged`
-  message
+  reached via the `l` set of a pull to `DevEngine::render_patch` and the
+  `LazyCompiled` message
 - [dev-server-test-harness](../dev-server-test-harness/implementation.md) — browser
   test harness for the dev server

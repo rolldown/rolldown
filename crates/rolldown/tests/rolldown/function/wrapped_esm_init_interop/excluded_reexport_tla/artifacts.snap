@@ -34,7 +34,7 @@ var init_barrel = __esmMin((async () => {
 }));
 // main.js
 async function run() {
-	const { result } = await init_barrel().then(() => barrel_exports);
+	const { result } = await Promise.resolve().then(() => init_barrel()).then(() => barrel_exports);
 	return result;
 }
 export { run as default };

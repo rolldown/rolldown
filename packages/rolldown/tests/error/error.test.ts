@@ -1,5 +1,5 @@
 import type { Plugin } from 'rolldown';
-import { rolldown } from 'rolldown';
+import { build as rolldownBuild, rolldown } from 'rolldown';
 import { isWasiTest, sleep } from 'rolldown-tests/utils';
 import { describe, expect, test, vi } from 'vitest';
 import { aggregateBindingErrorsIntoJsError } from '../../src/utils/error';
@@ -157,6 +157,47 @@ describe('Plugin closeBundle hook', async () => {
       },
     });
     expect(error!.message).toContain('load error');
+    expect(closeBundleFn).toHaveBeenCalledTimes(1);
+  });
+
+  test('call closeBundle hook once if has error and the bundle is closed', async () => {
+    const closeBundleFn = vi.fn();
+    const build = await rolldown({
+      input: './main.js',
+      cwd: import.meta.dirname,
+      plugins: [
+        {
+          name: 'test',
+          load() {
+            throw new Error('load error');
+          },
+          closeBundle: closeBundleFn,
+        },
+      ],
+    });
+    await expect(build.write({})).rejects.toThrow('load error');
+    await build.close();
+    expect(closeBundleFn).toHaveBeenCalledTimes(1);
+  });
+
+  test('call closeBundle hook once if build() fails', async () => {
+    const closeBundleFn = vi.fn();
+    await expect(
+      rolldownBuild({
+        input: './main.js',
+        cwd: import.meta.dirname,
+        write: false,
+        plugins: [
+          {
+            name: 'test',
+            load() {
+              throw new Error('load error');
+            },
+            closeBundle: closeBundleFn,
+          },
+        ],
+      }),
+    ).rejects.toThrow('load error');
     expect(closeBundleFn).toHaveBeenCalledTimes(1);
   });
 

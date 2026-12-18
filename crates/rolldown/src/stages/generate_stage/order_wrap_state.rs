@@ -45,10 +45,6 @@ pub struct OrderWrapState {
 }
 
 impl OrderWrapState {
-  pub(crate) fn has_order_wrappers(&self) -> bool {
-    !self.modules.is_empty()
-  }
-
   pub(crate) fn has_import_overlays(&self) -> bool {
     !self.import_overlays.is_empty()
   }
@@ -312,7 +308,7 @@ impl OrderWrapState {
   }
 
   /// Register a runtime-helper demand that no module statement carries: the registry calls a
-  /// reading file prints for `experimentalInlineCommonChunks`. The synthetic statement
+  /// reading file prints for `inlineChunks`. The synthetic statement
   /// declares and references nothing; it only makes the helpers reach `required_runtime_helpers`
   /// (the sweep gate and the finalizer's runtime filter), the chunk's depended symbols (the import
   /// from the runtime chunk), and the runtime symbol closure.
@@ -716,6 +712,11 @@ impl OrderWrapState {
         .iter()
         .any(|declared| self.requires_runtime_symbol(runtime, declared.inner()))
   }
+}
+
+#[derive(Debug, Default)]
+pub struct ConsumedReexportPath {
+  pub(crate) records: Vec<(ModuleIdx, ImportRecordIdx)>,
 }
 
 #[derive(Debug, Default)]

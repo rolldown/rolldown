@@ -1,0 +1,49 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## lazy.js
+
+```js
+import { n as compute } from "./target.js";
+// lazy.mjs
+const lazyValue = compute(42);
+export { lazyValue };
+
+```
+
+## main.js
+
+```js
+// main.mjs
+const app = import("./target.js").then((n) => n.t).then(({ done, ...rest }) => {
+	console.log(rest.get());
+	return done;
+});
+export { app };
+
+```
+
+## target.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// shared.mjs
+function compute(x) {
+	return x * 2;
+}
+// target.mjs
+var target_exports = /* @__PURE__ */ __exportAll({
+	done: () => done,
+	get: () => get,
+	own: () => own
+});
+const own = compute(21) + 1;
+const done = import("./lazy.js").then((m) => m.lazyValue);
+function get() {
+	return Object.keys(this).sort().join(",");
+}
+export { done, get, compute as n, own, target_exports as t };
+
+```

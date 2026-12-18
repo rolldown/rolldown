@@ -1,5 +1,5 @@
-//! After finalization, a record's function is called through its bridge only as
-//! `(0, bridge.f)(...)`: a bare `bridge.f(...)` or `` bridge.f`...` `` would bind the registry's
+//! After finalization, a record's function is called through its bridge as `(0, bridge.f)(...)`
+//! or `(init(), bridge.f)(...)` for a deferred read. A bare call or tag would bind the registry's
 //! exports object as `this`. The one exception is a module wrapper (`init_*`, `require_*`): the
 //! `__esm`/`__commonJS` wrappers never read `this`, so the finalizer prints `bridge.t()` for them.
 //! Every finalized module of a chunk that reads records passes through here, so a call shape the
@@ -50,7 +50,7 @@ pub fn bare_bridge_callee(
   visitor.visit_program(program);
   let callee = visitor.found?;
   Some(BuildDiagnostic::unhandleable_error(anyhow::anyhow!(
-    "`experimentalInlineCommonChunks`: module `{module_id}` calls `{callee}` without the `(0, ...)` guard that keeps `this` undefined; keep the shared chunk a file with the option's `exclude` until this is fixed."
+    "`inlineChunks`: module `{module_id}` calls `{callee}` without the `(0, ...)` guard that keeps `this` undefined; keep the shared chunk a file with the option's `exclude` until this is fixed."
   )))
 }
 

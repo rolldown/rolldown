@@ -30,7 +30,7 @@ function load() {
 }
 // leaf.js
 function f() {
-	return __toCommonJS(bridge_exports).value;
+	return __requireESM(bridge_exports).value;
 }
 function init_leaf() {
 	return (init_leaf = __esmMin((() => {})))();

@@ -40,7 +40,7 @@ impl Plugin for CopyModulePlugin {
     // The persistent cache counts every `resolve_id` call, and this hook is not cacheable. So
     // register it only when there is something to copy.
     if self.copy_extensions.is_empty() {
-      HookUsage::RenderChunk
+      HookUsage::empty()
     } else {
       HookUsage::ResolveId | HookUsage::RenderChunk
     }

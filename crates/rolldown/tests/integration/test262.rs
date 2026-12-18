@@ -138,6 +138,23 @@ const IMPORT_DEFER_DIRS: [&str; 3] = [
   "language/expressions/dynamic-import",
   "language/expressions/assignmenttargettype",
 ];
+/// The test262 directories outside `module-code` that have source phase import tests. Only the
+/// tests with the `source-phase-imports` feature run. The `built-ins/AbstractModuleSource` tests
+/// are not here: they test the `%AbstractModuleSource%` intrinsic of the engine, not the bundler.
+const SOURCE_PHASE_IMPORTS_DIRS: [&str; 3] =
+  ["language/expressions/dynamic-import", "language/expressions/assignmenttargettype", "staging"];
+
+/// The host resolves the `<module source>` specifier to a module that has a source. Test262 uses
+/// it in the tests with the `source-phase-imports-module-source` feature. Rolldown resolves it to
+/// an empty WebAssembly module. See `test262/INTERPRETING.md`.
+static MODULE_SOURCE_WASM: LazyLock<PathBuf> = LazyLock::new(|| {
+  let dir = std::env::temp_dir().join("rolldown_test262");
+  std::fs::create_dir_all(&dir).expect("Failed to create the test262 temp dir");
+  let path = dir.join("module-source.wasm");
+  // The magic number and the version of an empty WebAssembly module.
+  std::fs::write(&path, b"\0asm\x01\0\0\0").expect("Failed to write module-source.wasm");
+  path
+});
 
 #[derive(Debug)]
 struct TestResult {
@@ -260,6 +277,13 @@ fn create_bundler_options(
     keep_names: Some(true),
     generated_code: Some(rolldown::GeneratedCodeOptions { symbols: true }),
     experimental,
+    resolve: Some(rolldown::ResolveOptions {
+      alias: Some(vec![(
+        "<module source>".to_string(),
+        vec![Some(MODULE_SOURCE_WASM.to_string_lossy().into_owned())],
+      )]),
+      ..Default::default()
+    }),
     ..Default::default()
   }
 }
@@ -300,6 +324,13 @@ globalThis.assert = assert;
 globalThis.Test262Error = Test262Error;
 ",
     );
+
+    if self.frontmatter.features.contains("source-phase-imports") {
+      // `%AbstractModuleSource%` is not a global. It is the parent class of `WebAssembly.Module`.
+      code.push_str(
+        "globalThis.$262 = { AbstractModuleSource: Object.getPrototypeOf(WebAssembly.Module) };\n",
+      );
+    }
 
     if self.is_async() {
       Self::add_async_setup(&mut code, &harness_dir);
@@ -411,16 +442,35 @@ globalThis.$DONE = function(error) {
     if let Err(e) = std::fs::write(temp_dir.join("package.json"), r#"{"type":"module"}"#) {
       return TestOutcome::RuntimeError(format!("Failed to write package.json: {e}"));
     }
+    // A computed specifier, such as `import.source(obj)`, stays in the output and is resolved at
+    // runtime. Copy the fixtures of the test, so that the runtime finds them next to the output.
+    // Copy them first: an output chunk can have the same file name as a fixture.
+    if let Err(e) = Self::copy_fixtures(test_file, &temp_dir) {
+      return TestOutcome::RuntimeError(format!("Failed to copy fixtures: {e}"));
+    }
 
     let mut main_chunk_filename: Option<String> = None;
     for asset in &output.assets {
-      if let rolldown_common::Output::Chunk(chunk) = asset {
-        let chunk_path = temp_dir.join(chunk.filename.as_str());
-        if let Err(e) = std::fs::write(&chunk_path, &chunk.code) {
-          return TestOutcome::RuntimeError(format!("Failed to write chunk: {e}"));
+      match asset {
+        rolldown_common::Output::Chunk(chunk) => {
+          let chunk_path = temp_dir.join(chunk.filename.as_str());
+          if let Err(e) = std::fs::write(&chunk_path, &chunk.code) {
+            return TestOutcome::RuntimeError(format!("Failed to write chunk: {e}"));
+          }
+          if chunk.is_entry {
+            main_chunk_filename = Some(chunk.filename.to_string());
+          }
         }
-        if chunk.is_entry {
-          main_chunk_filename = Some(chunk.filename.to_string());
+        // For example, the `.wasm` file of `<module source>`.
+        rolldown_common::Output::Asset(asset) => {
+          let asset_path = temp_dir.join(asset.filename.as_str());
+          let written = asset_path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&asset_path, asset.source.as_bytes()));
+          if let Err(e) = written {
+            return TestOutcome::RuntimeError(format!("Failed to write asset: {e}"));
+          }
         }
       }
     }
@@ -442,6 +492,22 @@ globalThis.$DONE = function(error) {
       }
       Err(e) => TestOutcome::RuntimeError(format!("Failed to execute Node.js: {e}")),
     }
+  }
+
+  fn copy_fixtures(test_file: &Path, temp_dir: &Path) -> std::io::Result<()> {
+    let Some(test_dir) = test_file.parent() else {
+      return Ok(());
+    };
+    for entry in std::fs::read_dir(test_dir)? {
+      let path = entry?.path();
+      let Some(file_name) = path.file_name() else {
+        continue;
+      };
+      if path.is_file() && file_name.to_string_lossy().contains("_FIXTURE") {
+        std::fs::copy(&path, temp_dir.join(file_name))?;
+      }
+    }
+    Ok(())
   }
 
   fn process_node_output(
@@ -752,9 +818,47 @@ async fn test262_import_defer() {
     .collect();
   run_test262_suite(
     test_files,
-    |path| IMPORT_DEFER_DIRS.iter().any(|dir| path.starts_with(&format!("{dir}/"))),
+    |path| {
+      IMPORT_DEFER_DIRS.iter().any(|dir| path.starts_with(&format!("{dir}/")))
+        && has_feature_or_is_missing(path, "import-defer")
+    },
     "test262_import_defer",
     Some(rolldown::ExperimentalOptions { import_defer: Some(true), ..Default::default() }),
   )
   .await;
+}
+
+/// The source phase import tests outside `module-code`. See internal-docs/source-phase-imports/implementation.md.
+#[tokio::test(flavor = "multi_thread")]
+async fn test262_source_phase_imports() {
+  let test_dir = test262_test_dir();
+  let test_files = SOURCE_PHASE_IMPORTS_DIRS
+    .iter()
+    .flat_map(|dir| discover_test_files(&test_dir.join(dir)))
+    .filter(|test_file| {
+      let content = std::fs::read_to_string(test_file).unwrap();
+      Test262Frontmatter::from_str(&content)
+        .is_ok_and(|frontmatter| frontmatter.features.contains("source-phase-imports"))
+    })
+    .collect();
+  run_test262_suite(
+    test_files,
+    |path| {
+      SOURCE_PHASE_IMPORTS_DIRS.iter().any(|dir| path.starts_with(&format!("{dir}/")))
+        && has_feature_or_is_missing(path, "source-phase-imports")
+    },
+    "test262_source_phase_imports",
+    None,
+  )
+  .await;
+}
+
+/// Whether the known failure `path` belongs to the suite of `feature`: the test has the feature, or
+/// the file does not exist, so that `validate_known_failures` reports the stale entry. Two feature
+/// suites share directories, so the directory alone does not tell the suite.
+fn has_feature_or_is_missing(path: &str, feature: &str) -> bool {
+  std::fs::read_to_string(test262_test_dir().join(path)).ok().is_none_or(|content| {
+    Test262Frontmatter::from_str(&content)
+      .is_ok_and(|frontmatter| frontmatter.features.contains(feature))
+  })
 }

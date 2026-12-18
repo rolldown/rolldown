@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
-  ExperimentalInlineCommonChunksOptions,
+  InlineChunksOptions,
   InputOptions,
   OutputChunk,
   OutputOptions,
@@ -22,7 +22,7 @@ export interface CaseOptions {
   input: Record<string, string>;
   modules: Modules;
   /** Used for the `on` build; `{ maxSize: 1 MiB }` unless given. */
-  inline?: ExperimentalInlineCommonChunksOptions;
+  inline?: InlineChunksOptions;
   output?: OutputOptions;
   inputOptions?: InputOptions;
   plugins?: Plugin[];
@@ -86,9 +86,7 @@ export async function buildCase(name: string, mode: Mode, options: CaseOptions):
       ...(options.output?.codeSplitting && typeof options.output.codeSplitting === 'object'
         ? options.output.codeSplitting
         : {}),
-      ...(mode === 'on'
-        ? { experimentalInlineCommonChunks: options.inline ?? { maxSize: 1 << 20 } }
-        : {}),
+      ...(mode === 'on' ? { inlineChunks: options.inline ?? { maxSize: 1 << 20 } } : {}),
     },
   });
   await bundle.close();

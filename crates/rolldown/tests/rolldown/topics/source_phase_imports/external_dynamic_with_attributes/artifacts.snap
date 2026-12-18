@@ -1,0 +1,44 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## DEPRECATED_IMPORT_ASSERTION
+
+```text
+[DEPRECATED_IMPORT_ASSERTION] The legacy `assert` keyword in "main.js" is deprecated and is treated as `with`. Use `with` instead.
+   ╭─[ main.js:5:57 ]
+   │
+ 5 │ export const assertKey = () => import.source('ext-a', { assert: { type: 'wasm' } });
+   │                                                         ───┬──  
+   │                                                            ╰──── replace `assert` with `with`
+───╯
+
+```
+
+## DEPRECATED_IMPORT_ASSERTION
+
+```text
+[DEPRECATED_IMPORT_ASSERTION] The legacy `assert` keyword in "main.js" is deprecated and is treated as `with`. Use `with` instead.
+   ╭─[ main.js:7:67 ]
+   │
+ 7 │ export const computed = (specifier) => import.source(specifier, { assert: { type: 'wasm' } });
+   │                                                                   ───┬──  
+   │                                                                      ╰──── replace `assert` with `with`
+───╯
+
+```
+
+# Assets
+
+## main.js
+
+```js
+import source wasm from "ext-a" with { type: "wasm" };
+// main.js
+const withKey = () => import.source("ext-a", { with: { type: "wasm" } });
+const assertKey = () => import.source("ext-a", { with: { type: "wasm" } });
+const computed = (specifier) => import.source(specifier, { with: { type: "wasm" } });
+export { assertKey, computed, wasm, withKey };
+
+```

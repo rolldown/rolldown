@@ -39,9 +39,7 @@ var bundle = (function(exports, x) {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 	Object.defineProperty(exports, "__proto__", {
 		enumerable: true,
-		get: function() {
-			return x.__proto__;
-		}
+		get: () => x.__proto__
 	});
 	return exports;
 })({}, x);

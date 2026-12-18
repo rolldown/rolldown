@@ -217,7 +217,6 @@ async function bundleThreadedWasiLoaders() {
     input: string;
     platform: 'browser' | 'node';
     format: 'cjs' | 'esm';
-    plugins?: Plugin[];
   }> = [
     {
       input: threadedWasiFiles.binding,
@@ -233,7 +232,6 @@ async function bundleThreadedWasiLoaders() {
       input: threadedWasiFiles.worker,
       platform: 'node',
       format: 'esm',
-      plugins: [bundleThreadedNodeWorkerRuntime()],
     },
     {
       input: threadedWasiFiles.browserWorker,
@@ -242,7 +240,7 @@ async function bundleThreadedWasiLoaders() {
     },
   ];
 
-  for (const { input, platform, format, plugins } of loaders) {
+  for (const { input, platform, format } of loaders) {
     await build({
       input,
       platform,
@@ -252,51 +250,11 @@ async function bundleThreadedWasiLoaders() {
         format,
         codeSplitting: false,
       },
-      plugins,
       transform: {
         target: 'node22',
       },
     });
   }
-}
-
-function bundleThreadedNodeWorkerRuntime(): Plugin {
-  return {
-    name: 'bundle-threaded-node-worker-runtime',
-    transform: {
-      filter: { id: threadedWasiFiles.worker },
-      handler(code) {
-        // The cli worker template destructures the two emnapi plugins next to
-        // the runtime helpers and passes them to `instantiateNapiModuleSync`,
-        // so the hoisted import binds all five names. The threaded wasm links
-        // the full emnapi archive and imports no async-work or
-        // threadsafe-function functions; the plugin names are bound only
-        // because the template uses them.
-        const runtimeRequire =
-          /const\s*\{\s*instantiateNapiModuleSync,\s*MessageHandler,\s*getDefaultContext,\s*emnapiAsyncWorkPlugin,\s*emnapiTSFNPlugin,?\s*\}\s*=\s*require\(["']@napi-rs\/wasm-runtime["']\);?/;
-        if (!runtimeRequire.test(code)) {
-          throw new Error('Could not locate the threaded WASI worker runtime require');
-        }
-        // The template makes this require inside a `try` block (a failure
-        // there must raise the crash flags), where an `import` cannot go.
-        // Hoist the import to the top level and bind the same names in place.
-        const names = [
-          'instantiateNapiModuleSync',
-          'MessageHandler',
-          'getDefaultContext',
-          'emnapiAsyncWorkPlugin',
-          'emnapiTSFNPlugin',
-        ];
-        const runtimeImport = `import { ${names
-          .map((name) => `${name} as __wasmRuntime_${name}`)
-          .join(', ')} } from '@napi-rs/wasm-runtime';\n`;
-        const runtimeBindings = `const ${names
-          .map((name) => `${name} = __wasmRuntime_${name}`)
-          .join(', ')};`;
-        return runtimeImport + code.replace(runtimeRequire, runtimeBindings);
-      },
-    },
-  };
 }
 
 // alias binding file to rolldown-binding.wasi.js and mark it as external

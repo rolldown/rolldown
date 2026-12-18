@@ -55,7 +55,6 @@ pub fn apply_import_defer_support(
 /// generate stages do not support for `import defer` yet.
 #[derive(Debug)]
 enum UnsupportedReason {
-  InlineCommonChunks,
   NonRecursiveGroups,
   SerialAsyncImports(ModuleIdx),
   PreservedImporterCycle(ModuleIdx),
@@ -75,9 +74,6 @@ impl UnsupportedReason {
   /// The warning for a static deferred import, and the warning for an `import.defer()` call.
   fn messages(&self, modules: &IndexModules) -> (String, String) {
     let condition = match self {
-      Self::InlineCommonChunks => {
-        "`output.codeSplitting.experimentalInlineCommonChunks` is on".to_string()
-      }
       Self::NonRecursiveGroups => {
         "a code splitting group sets `includeDependenciesRecursively: false`, so the chunks can import each other in a cycle"
           .to_string()
@@ -130,11 +126,6 @@ fn unsupported_reason(
   output: &NormalizedScanStageOutput,
   options: &NormalizedBundlerOptions,
 ) -> Option<UnsupportedReason> {
-  // Each eager importer of a deferred module in another chunk calls `init_x()` in its body, after
-  // the later imports of the chunk run (`plan_lazy_host_inits` does not run here).
-  if options.inline_common_chunks.is_some() {
-    return Some(UnsupportedReason::InlineCommonChunks);
-  }
   // In a cycle of chunk imports, a chunk can run before another chunk of the cycle exports its
   // init functions (`require_x.init_x is not a function` in `cjs` output) or, when the runtime is
   // in the cycle, before the runtime helpers exist (`__esmMin is not a function`).

@@ -1,0 +1,4 @@
+{
+  "_comment": "The build checks the header of a bundled `.wasm` file, also when tree shaking removes the import: the specification compiles the file before the program runs.",
+  "expectError": true
+}

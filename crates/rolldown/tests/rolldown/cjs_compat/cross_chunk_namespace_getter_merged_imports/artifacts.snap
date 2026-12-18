@@ -47,7 +47,7 @@ exports.b = require_b.b;
 Object.defineProperty(exports, "x", {
 	enumerable: true,
 	get: function() {
-		return import_value.x;
+		return require_b.import_value.x;
 	}
 });
 

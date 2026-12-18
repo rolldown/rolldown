@@ -1,13 +1,18 @@
-import { BindingBundler, shutdownAsyncRuntime, startAsyncRuntime } from '../../binding.cjs';
+import {
+  BindingBundler,
+  shutdownAsyncRuntime,
+  startAsyncRuntime,
+  trackOutputExternalMemory,
+} from '../../binding.cjs';
 import type { InputOptions } from '../../options/input-options';
 import type { OutputOptions } from '../../options/output-options';
+import { logOptionWarnings } from '../../plugin/plugin-driver';
 import type { HasProperty, TypeAssert } from '../../types/assert';
 import type { RolldownOutput } from '../../types/rolldown-output';
 import { RolldownOutputImpl } from '../../types/rolldown-output-impl';
 import { createBundlerOptions } from '../../utils/create-bundler-option';
 import { unwrapBindingResult } from '../../utils/error';
 import { noop } from '../../utils/misc';
-import { trackOutputExternalMemory } from '../../utils/transform-to-rollup-output';
 import { validateOption } from '../../utils/validator';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
 import type { rolldown } from './index';
@@ -129,7 +134,7 @@ export class RolldownBuild {
   }
 
   async #build(isWrite: boolean, outputOptions: OutputOptions): Promise<RolldownOutput> {
-    validateOption('output', outputOptions);
+    await logOptionWarnings(this.#inputOptions, validateOption('output', outputOptions));
     const bundlerOptions = await createBundlerOptions(
       this.#inputOptions,
       outputOptions,
@@ -140,7 +145,7 @@ export class RolldownBuild {
       ? await this.#bundler.write(bundlerOptions)
       : await this.#bundler.generate(bundlerOptions);
     const bindingOutputs = unwrapBindingResult(output);
-    trackOutputExternalMemory(bindingOutputs);
+    trackOutputExternalMemory(bindingOutputs.chunks, bindingOutputs.assets);
     return new RolldownOutputImpl(bindingOutputs);
   }
 }

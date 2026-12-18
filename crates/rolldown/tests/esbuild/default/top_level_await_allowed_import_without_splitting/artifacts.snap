@@ -8,27 +8,36 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 // c.js
-var require_c = /* @__PURE__ */ __commonJSMin((async () => {
+var c_exports = /* @__PURE__ */ __exportAll({});
+var init_c = __esmAsync((async () => {
 	await 0;
 }));
 // b.js
 var b_exports = /* @__PURE__ */ __exportAll({});
-var init_b = __esmMin((async () => {
-	require_c();
-}));
+var init_b = __esmAsync((() => {}), () => init_c());
 // a.js
 var a_exports = /* @__PURE__ */ __exportAll({});
-var init_a = __esmMin((async () => {
-	await init_b();
-}));
+var init_a = __esmAsync((() => {}), () => init_b());
 // entry.js
-var require_entry = /* @__PURE__ */ __commonJSMin((async () => {
-	init_a().then(() => a_exports);
-	init_b().then(() => b_exports);
-	Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_c()));
-	Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_entry()));
+var entry_exports = /* @__PURE__ */ __exportAll({});
+var evaluated, resolved;
+var init_entry = __esmAsync((async () => {
+	evaluated = false;
+	resolved = false;
+	init_a(true).then(() => a_exports);
+	init_b(true).then(() => b_exports);
+	init_c(true).then(() => c_exports);
+	init_entry(true).then(() => entry_exports).then(() => {
+		if (!evaluated) throw new Error("Self-import resolved before evaluation finished");
+		resolved = true;
+	});
 	await 0;
+	await 0;
+	evaluated = true;
+	setTimeout(() => {
+		if (!resolved) throw new Error("Self-import did not resolve");
+	});
 }));
-export default require_entry();
+await init_entry();
 
 ```

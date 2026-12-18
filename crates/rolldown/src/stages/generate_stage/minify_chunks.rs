@@ -96,11 +96,16 @@ impl ChunkMinifier {
     map: Option<SourceMap>,
     filename: &str,
     keep_imports: bool,
+    preserve_tdz: bool,
   ) -> BuildResult<(String, Option<SourceMap>)> {
     let has_map = map.is_some();
     let allocator_guard = self.allocator_pool.get();
     let mut minify_options = self.minify_options.clone();
-    if keep_imports && let Some(compress) = &mut minify_options.compress {
+    // Both DCE and call folding can erase a throwing lexical read. Keep name mangling
+    // and whitespace minification. See internal-docs/inline-const/design.md.
+    if preserve_tdz {
+      minify_options.compress = None;
+    } else if keep_imports && let Some(compress) = &mut minify_options.compress {
       // oxc reads this flag only to keep the bindings of an import declaration.
       compress.treeshake.invalid_import_side_effects = true;
     }

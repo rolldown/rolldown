@@ -24,6 +24,9 @@ const _: () = assert!(size_of::<DeclaredSymbols>() == size_of::<Vec<TaggedSymbol
 pub struct StmtInfos {
   /// The first `StmtInfo` is used to represent the statement that declares and constructs Module Namespace Object
   pub infos: IndexVec<StmtInfoIdx, StmtInfo>,
+  /// Only multi-declarator statements change the correspondence between body and info indices.
+  #[expect(clippy::box_collection, reason = "keep the common case to one pointer per module")]
+  multi_declarations: Option<Box<Vec<MultiDeclaration>>>,
   // Top-level symbols usually have only one declaration.
   symbol_ref_to_declared_stmt_idx: FxHashMap<SymbolRef, SmallVec<[StmtInfoIdx; 2]>>,
   /// When `PropertyWriteSideEffects` is `false`, property write access stmt should be included
@@ -32,14 +35,66 @@ pub struct StmtInfos {
   symbol_ref_to_referenced_stmt_idx: Option<Box<FxHashMap<SymbolRef, Vec<StmtInfoIdx>>>>,
 }
 
+#[derive(Debug, Clone)]
+struct MultiDeclaration {
+  body_index: usize,
+  first: StmtInfoIdx,
+  last: StmtInfoIdx,
+}
+
 impl StmtInfos {
   pub const NAMESPACE_STMT_IDX: StmtInfoIdx = StmtInfoIdx::from_raw_unchecked(0);
 
   pub fn new() -> Self {
     Self {
       infos: IndexVec::from_iter([StmtInfo::default()]),
+      multi_declarations: None,
       symbol_ref_to_declared_stmt_idx: FxHashMap::default(),
       symbol_ref_to_referenced_stmt_idx: None,
+    }
+  }
+
+  /// Called before adding a run of declarators in source order.
+  pub fn record_multi_declaration(&mut self, body_index: usize, count: usize) {
+    let first = self.infos.next_idx();
+    let last = StmtInfoIdx::new(first.index() + count - 1);
+    self.multi_declarations.get_or_insert_default().push(MultiDeclaration {
+      body_index,
+      first,
+      last,
+    });
+  }
+
+  fn multi_declarations(&self) -> &[MultiDeclaration] {
+    self.multi_declarations.as_deref().map_or(&[], Vec::as_slice)
+  }
+
+  /// Consecutive info indices for each statement in the program body, excluding the namespace.
+  pub fn source_ranges(&self) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let mut multi = self.multi_declarations().iter().peekable();
+    let mut first = 1;
+    std::iter::from_fn(move || {
+      if first >= self.infos.len() {
+        return None;
+      }
+      let start = first;
+      first = if let Some(decl) = multi.next_if(|decl| decl.first.index() == start) {
+        decl.last.index() + 1
+      } else {
+        start + 1
+      };
+      Some(start..first)
+    })
+  }
+
+  /// Returns the program body index and the offset within that statement for a scanned info.
+  pub fn source_position(&self, id: StmtInfoIdx) -> (usize, usize) {
+    let multi = self.multi_declarations();
+    let end = multi.partition_point(|decl| decl.first <= id);
+    match multi[..end].last() {
+      None => (id.index() - 1, 0),
+      Some(decl) if id <= decl.last => (decl.body_index, id.index() - decl.first.index()),
+      Some(decl) => (decl.body_index + (id.index() - decl.last.index()), 0),
     }
   }
 
@@ -146,6 +201,8 @@ bitflags! {
         const ImportMeta = 1 << 4;
         /// Statement contains a top-level await, for await, or await using.
         const TopLevelAwait = 1 << 5;
+        /// An eager lexical read can throw even when link-time analysis proves a call pure.
+        const MayReadUninitializedBinding = 1 << 6;
     }
 }
 

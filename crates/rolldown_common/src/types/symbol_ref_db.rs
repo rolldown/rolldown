@@ -61,7 +61,7 @@ bitflags::bitflags! {
     /// A binding that always holds a top-level function that never reads `this`, so calling it as
     /// a namespace member cannot observe the namespace.
     const NeverReadsThis = 1 << 7;
-    /// A root `var` that code may read before its declarator assigns it, when it is `undefined`.
+    /// A root binding that code may read before its declarator initializes it.
     /// Its value is not inlined. See `internal-docs/inline-const/design.md`.
     const ReadBeforeAssigned = 1 << 8;
     /// Set with `SideEffectsFreeFunction` when `export { fn }` or `export default fn` exports the

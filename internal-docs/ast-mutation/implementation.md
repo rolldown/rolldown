@@ -16,6 +16,14 @@ Rolldown's bundling pipeline has three stages that interact with the AST:
 
 Between passes, Rolldown does not hold direct references to AST nodes. Lifetimes and parallel cross-module work make that impractical. The durable identity for a node within one module AST is therefore its `NodeId`.
 
+## Statement inclusion
+
+A `StmtInfoIdx` identifies a unit of tree shaking. Index zero belongs to the module namespace. The scanner then records each top-level statement in source order, with one record per declarator for a plain or exported variable declaration. Destructuring keeps the entire binding pattern and its initializer in one record. Nested declarations belong to the enclosing statement or initializer.
+
+`StmtInfoSource::iter` gives the scanner and link-time AST walks the same ordering. Each declarator sees its original declaration and export ancestors. The inclusion worklist follows the symbols and import records of each live initializer independently, so an unused cycle of sibling functions has no root.
+
+`StmtInfos` records a range only for declarations with multiple declarators. Use `source_position` for a random lookup and zip `source_ranges` with the program body for sequential access. The linker can append synthetic records without a corresponding body statement. The finalizer filters each declaration in place before rewriting references, preserving the statement's leading comments and each retained node's identity and source location.
+
 ## NodeId Contract
 
 The shared invariant across passes:

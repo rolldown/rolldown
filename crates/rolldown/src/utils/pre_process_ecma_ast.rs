@@ -9,7 +9,7 @@ use oxc::ast::ast::{
 };
 use oxc::ast_visit::{VisitJs, VisitJsMut, walk_js, walk_js_mut};
 use oxc::diagnostics::{LabeledSpan, Severity as OxcSeverity};
-use oxc::minifier::{CompressOptions, Compressor, TreeShakeOptions};
+use oxc::minifier::{CompressOptions, CompressOptionsUnused, Compressor, TreeShakeOptions};
 use oxc::semantic::{ScopeFlags, Scoping, Stats, SymbolId};
 use oxc::syntax::symbol::SymbolFlags;
 use oxc::transformer::Transformer;
@@ -24,7 +24,7 @@ use rolldown_ecmascript_utils::contains_script_closing_tag;
 use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, EventKind, Severity};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::ast_scanner::facade_symbol_reserve;
+use crate::ast_scanner::{facade_symbol_reserve, has_local_tdz_read};
 use crate::types::oxc_parse_type::OxcParseType;
 
 use super::parse_to_ecma_ast::ParseToEcmaAstResult;
@@ -278,13 +278,7 @@ impl PreProcessEcmaAst {
       // SAFETY: Compressor uses the program's arena for replacement nodes.
       unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
         let scoping = self.recreate_scoping(&mut scoping, program);
-        let mut treeshake = TreeShakeOptions::from(&bundle_options.treeshake);
-        treeshake.invalid_import_side_effects = true;
-        let options = CompressOptions {
-          target: bundle_options.transform_options.target.clone(),
-          treeshake,
-          ..CompressOptions::dce()
-        };
+        let options = dce_options(bundle_options, program, &scoping);
         Compressor::new(allocator).dead_code_elimination_with_scoping(program, scoping, options);
       });
     }
@@ -295,7 +289,6 @@ impl PreProcessEcmaAst {
       .with_mut(|WithMutFields { program, allocator, .. }| {
         let mut pre_processor = PreProcessor::new(
           allocator,
-          bundle_options.keep_names,
           Some(&bundle_options.drop_labels),
           bundle_options.experimental.is_import_defer_enabled(),
         );
@@ -386,6 +379,24 @@ impl PreProcessEcmaAst {
     self.stats = ret.stats();
     ret.into_scoping()
   }
+}
+
+fn dce_options(
+  options: &NormalizedBundlerOptions,
+  program: &Program<'_>,
+  scoping: &Scoping,
+) -> CompressOptions {
+  let mut treeshake = TreeShakeOptions::from(&options.treeshake);
+  treeshake.invalid_import_side_effects = true;
+  let mut compress = CompressOptions {
+    target: options.transform_options.target.clone(),
+    treeshake,
+    ..CompressOptions::dce()
+  };
+  if has_local_tdz_read(program, scoping) {
+    compress.unused = CompressOptionsUnused::Keep;
+  }
+  compress
 }
 
 fn function_declaration_stmt_start(stmt: &Statement<'_>) -> Option<u32> {

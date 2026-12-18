@@ -14,7 +14,7 @@ use oxc_str::{CompactStr, JSStr};
 use rolldown_common::{
   ConstExportMeta, EcmaModuleAstUsage, EcmaViewMeta, ImportAttributes, ImportKind,
   ImportRecordMeta, LocalExport, MemberExprObjectReferencedType, MemberExprRef,
-  MemberExprWriteKind, RUNTIME_MODULE_KEY, RolldownFileUrlReference, StmtInfoIdx, StmtInfoMeta,
+  MemberExprWriteKind, RUNTIME_MODULE_KEY, RolldownFileUrlReference, StmtEvalFlags, StmtInfoMeta,
   SymbolRefFlags, dynamic_import_usage::DynamicImportExportsUsage,
 };
 #[cfg(debug_assertions)]
@@ -27,9 +27,9 @@ use rolldown_utils::ecmascript::to_usv_str;
 use crate::{ast_scanner::cjs_export_analyzer::CommonJsAstType, utils};
 
 use super::{
-  AstScanner, UntranspiledSyntax, cjs_export_analyzer::CjsGlobalAssignmentType,
+  AstScanner, StmtInfoSource, UntranspiledSyntax, cjs_export_analyzer::CjsGlobalAssignmentType,
   early_var_reads::EarlyVarReads, stmt_eval_analyzer::StmtEvalAnalyzer,
-  top_level_import_read::TopLevelImportReadDetector,
+  top_level_import_read::TopLevelReads,
 };
 
 impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
@@ -109,87 +109,13 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       .iter()
       .any(|stmt| stmt.as_module_declaration().is_some_and(ast::ModuleDeclaration::is_export));
     for (idx, stmt) in program.body.iter().enumerate() {
-      // `0` is reserved for Module Namespace Object stmt info
-      #[expect(
-        clippy::cast_possible_truncation,
-        reason = "We don't have a plan to support more than u32 statements in a single module"
-      )]
-      {
-        self.current_stmt_idx = StmtInfoIdx::from_raw_unchecked(idx as u32 + 1);
+      let sources = StmtInfoSource::iter(stmt);
+      if sources.len() > 1 {
+        self.result.stmt_infos.record_multi_declaration(idx, sources.len());
       }
-      self.current_stmt_start = stmt.span().start;
-      let analyzer = StmtEvalAnalyzer::new(
-        &self.result.symbol_ref_db.ast_scopes,
-        self.immutable_ctx.flat_options,
-        self.immutable_ctx.options,
-        None,
-        Some(&self.namespace_object_symbol_ids),
-        // Constants that earlier statements declared. The map grows in statement order, so no read
-        // precedes its declaration.
-        Some(&self.result.constant_export_map),
-      )
-      .with_top_level_return_ends_module(top_level_return_ends_module);
-      let mut stmt_eval_facts = analyzer.analyze_stmt(stmt);
-      // `ExecutionOrderSensitive` is read outside the wrap planner too — it gates which leaf
-      // modules `sort_chunk_modules` may sort by id — so it has to mean the same thing in every
-      // strict plan. Collecting the reasons only for the selective plan left the default weaker.
-      if self.immutable_ctx.options.is_strict_execution_order_enabled()
-        && !self.result.ecma_view_meta.contains(EcmaViewMeta::ExecutionOrderSensitive)
-        && !stmt_eval_facts.is_order_sensitive()
-      {
-        analyzer.add_top_level_eager_order_reasons(stmt, &mut stmt_eval_facts);
+      for source in sources {
+        self.scan_stmt_info(source, top_level_return_ends_module);
       }
-      self.current_stmt_info.eval_flags = stmt_eval_facts.tree_shaking_flags();
-      // A property read of a deferred namespace evaluates the deferred module, so it is not a pure
-      // read. `eval_flags` keeps the result of an eager import. A build that keeps the deferral
-      // uses the saved result. See `EcmaView::import_defer_scan`.
-      if !self.deferred_namespace_symbol_ids.is_empty() {
-        let deferred_flags = analyzer
-          .with_deferred_namespaces(&self.deferred_namespace_symbol_ids)
-          .analyze_stmt(stmt)
-          .tree_shaking_flags();
-        if deferred_flags != self.current_stmt_info.eval_flags {
-          let stmt_idx = self.current_stmt_idx;
-          self
-            .result
-            .import_defer_scan
-            .get_or_insert_default()
-            .eval_flags
-            .push((stmt_idx, deferred_flags));
-        }
-      }
-
-      #[cfg(debug_assertions)]
-      {
-        self.current_stmt_info.debug_label = Some(stmt.to_source_string());
-      }
-
-      self.visit_statement(stmt);
-      if self.last_nested_this_stmt_idx != Some(self.current_stmt_idx) {
-        self.mark_functions_never_reading_this(stmt);
-      }
-      // Tree-shaking side effects / global reads / pure annotations come from the analyzer.
-      // Top-level reads of imported bindings are detected by a separate uniform walk so the
-      // signal is complete by construction (no per-expression-form gaps).
-      if self.immutable_ctx.options.is_strict_execution_order_enabled() {
-        let has_top_level_import_read =
-          self.result.ecma_view_meta.contains(EcmaViewMeta::TopLevelImportRead)
-            || TopLevelImportReadDetector::detect(&self.result.symbol_ref_db.ast_scopes, stmt);
-        if stmt_eval_facts.is_order_sensitive() || has_top_level_import_read {
-          self.result.ecma_view_meta.insert(EcmaViewMeta::ExecutionOrderSensitive);
-        }
-        if has_top_level_import_read {
-          self.result.ecma_view_meta.insert(EcmaViewMeta::TopLevelImportRead);
-        }
-      } else if !self.result.ecma_view_meta.contains(EcmaViewMeta::ExecutionOrderSensitive)
-        && (stmt_eval_facts.is_order_sensitive()
-          || TopLevelImportReadDetector::detect(&self.result.symbol_ref_db.ast_scopes, stmt))
-      {
-        // Preserve the flag-off scanner path: once sensitivity is known, later statements do not
-        // need the strict-only import-read classification and must not pay for another AST walk.
-        self.result.ecma_view_meta.insert(EcmaViewMeta::ExecutionOrderSensitive);
-      }
-      self.result.stmt_infos.add_stmt_info(std::mem::take(&mut self.current_stmt_info));
     }
 
     if self.untranspiled_syntax.contains(UntranspiledSyntax::Jsx) {
@@ -514,25 +440,34 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     if decl.kind == ast::VariableDeclarationKind::AwaitUsing && self.is_valid_tla_scope() {
       self.handle_top_level_await(decl.span());
     }
-    // Record constants only from a module-level statement, which always runs its initializers. A
-    // `var` in a nested statement also declares a root binding, but its initializer can be skipped.
-    if matches!(self.visit_path.as_slice(), [] | [AstKind::ExportDeclaration(_)]) {
-      for declarator in &decl.declarations {
-        if decl.kind == ast::VariableDeclarationKind::Var
-          && let BindingPattern::BindingIdentifier(binding) = &declarator.id
-          && let Some(early_var_reads) = &mut self.early_var_reads
-        {
-          early_var_reads.add_var_declarator(binding.symbol_id(), declarator.span.end);
-        }
-        if let (BindingPattern::BindingIdentifier(binding), Some(init)) =
-          (&declarator.id, &declarator.init)
-          && let Some(value) = self.extract_constant_value_from_expr(Some(init))
-        {
-          self.add_constant_symbol(binding.symbol_id(), ConstExportMeta::new(value, false));
-        }
+    walk_js::walk_variable_declaration(self, decl);
+  }
+
+  fn visit_variable_declarator(&mut self, decl: &ast::VariableDeclarator<'ast>) {
+    // A nested `var` can also declare a root binding, but its initializer can be skipped.
+    let declaration = match *self.visit_path.as_slice() {
+      [AstKind::ExportDeclaration(export), AstKind::VariableDeclaration(var)] => {
+        self.set_esm_export_keyword(Span::new(export.span.start, export.span.start + 6));
+        self.scan_export_declarator(decl);
+        var
+      }
+      [AstKind::VariableDeclaration(var)] => var,
+      _ => return walk_js::walk_variable_declarator(self, decl),
+    };
+    if declaration.kind == ast::VariableDeclarationKind::AwaitUsing {
+      self.handle_top_level_await(declaration.span);
+    }
+    if let BindingPattern::BindingIdentifier(binding) = &decl.id {
+      if declaration.kind == ast::VariableDeclarationKind::Var
+        && let Some(early_var_reads) = &mut self.early_var_reads
+      {
+        early_var_reads.add_var_declarator(binding.symbol_id(), decl.span.end);
+      }
+      if let Some(value) = self.extract_constant_value_from_expr(decl.init.as_ref()) {
+        self.add_constant_symbol(binding.symbol_id(), ConstExportMeta::new(value, false));
       }
     }
-    walk_js::walk_variable_declaration(self, decl);
+    walk_js::walk_variable_declarator(self, decl);
   }
 
   fn visit_declaration(&mut self, it: &ast::Declaration<'ast>) {
@@ -638,6 +573,95 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
 }
 
 impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
+  fn scan_stmt_info(&mut self, stmt: StmtInfoSource<'_, 'ast>, top_level_return_ends_module: bool) {
+    self.current_stmt_idx = self.result.stmt_infos.next_idx();
+    self.current_stmt_start = match stmt {
+      StmtInfoSource::Statement(stmt) => stmt.span().start,
+      StmtInfoSource::Declarator { declarator, .. } => declarator.span.start,
+    };
+    let analyzer = StmtEvalAnalyzer::new(
+      &self.result.symbol_ref_db.ast_scopes,
+      self.immutable_ctx.flat_options,
+      self.immutable_ctx.options,
+      None,
+      Some(&self.namespace_object_symbol_ids),
+      // Constants that earlier statements declared. The map grows in statement order, so no read
+      // precedes its declaration.
+      Some(&self.result.constant_export_map),
+    )
+    .with_top_level_return_ends_module(top_level_return_ends_module);
+    let mut stmt_eval_facts = analyzer.analyze_stmt(stmt);
+    // `ExecutionOrderSensitive` is read outside the wrap planner too — it gates which leaf
+    // modules `sort_chunk_modules` may sort by id — so it has to mean the same thing in every
+    // strict plan. Collecting the reasons only for the selective plan left the default weaker.
+    if self.immutable_ctx.options.is_strict_execution_order_enabled()
+      && !self.result.ecma_view_meta.contains(EcmaViewMeta::ExecutionOrderSensitive)
+      && !stmt_eval_facts.is_order_sensitive()
+    {
+      analyzer.add_top_level_eager_order_reasons(stmt, &mut stmt_eval_facts);
+    }
+    self.current_stmt_info.eval_flags = stmt_eval_facts.tree_shaking_flags();
+    // A property read of a deferred namespace evaluates the deferred module, so it is not a pure
+    // read. `eval_flags` keeps the result of an eager import. A build that keeps the deferral
+    // uses the saved result. See `EcmaView::import_defer_scan`.
+    if !self.deferred_namespace_symbol_ids.is_empty() {
+      let deferred_flags = analyzer
+        .with_deferred_namespaces(&self.deferred_namespace_symbol_ids)
+        .analyze_stmt(stmt)
+        .tree_shaking_flags();
+      if deferred_flags != self.current_stmt_info.eval_flags {
+        let stmt_idx = self.current_stmt_idx;
+        self
+          .result
+          .import_defer_scan
+          .get_or_insert_default()
+          .eval_flags
+          .push((stmt_idx, deferred_flags));
+      }
+    }
+
+    #[cfg(debug_assertions)]
+    {
+      self.current_stmt_info.debug_label = Some(match stmt {
+        StmtInfoSource::Statement(stmt) => stmt.to_source_string(),
+        StmtInfoSource::Declarator { declarator, .. } => declarator.to_source_string(),
+      });
+    }
+
+    stmt.visit(self);
+    if self.last_nested_this_stmt_idx != Some(self.current_stmt_idx) {
+      self.mark_functions_never_reading_this(stmt);
+    }
+
+    let strict = self.immutable_ctx.options.is_strict_execution_order_enabled();
+    let meta = self.result.ecma_view_meta;
+    let need_import_read = if strict {
+      !meta.contains(EcmaViewMeta::TopLevelImportRead)
+    } else {
+      !stmt_eval_facts.is_order_sensitive() && !meta.contains(EcmaViewMeta::ExecutionOrderSensitive)
+    };
+    let db = &mut self.result.symbol_ref_db;
+    let reads = TopLevelReads::detect(db.ast_scopes.scoping(), stmt, need_import_read);
+    if !reads.tdz.is_empty() {
+      for symbol in reads.tdz {
+        db.flags.entry(symbol).or_default().insert(SymbolRefFlags::ReadBeforeAssigned);
+      }
+      self.current_stmt_info.meta.insert(StmtInfoMeta::MayReadUninitializedBinding);
+      self.current_stmt_info.eval_flags.insert(StmtEvalFlags::UnknownSideEffect);
+      self
+        .result
+        .ecma_view_meta
+        .insert(EcmaViewMeta::MayReadUninitializedBinding | EcmaViewMeta::ExecutionOrderSensitive);
+    }
+    if stmt_eval_facts.is_order_sensitive() || reads.reads_import {
+      self.result.ecma_view_meta.insert(EcmaViewMeta::ExecutionOrderSensitive);
+    }
+    if strict && reads.reads_import {
+      self.result.ecma_view_meta.insert(EcmaViewMeta::TopLevelImportRead);
+    }
+    self.result.stmt_infos.add_stmt_info(std::mem::take(&mut self.current_stmt_info));
+  }
+
   fn handle_top_level_await(&mut self, span: Span) {
     if !self.immutable_ctx.flat_options.keep_esm_import_export_syntax() {
       self.result.errors.push(BuildDiagnostic::invalid_tla_format(

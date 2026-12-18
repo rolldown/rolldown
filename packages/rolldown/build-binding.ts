@@ -87,8 +87,9 @@ function configureEmscriptenStd(options: {
 // `.cargo/emscripten.toml` patches crates that are not released yet, for this target only. They are
 // resolved into a lock file of this build, made from `Cargo.lock`, so the build does not change
 // `Cargo.lock`. A patch is not used while the lock file has a newer version of its crate, so the
-// patched crates are updated: Cargo then picks the patch, and the newest release of each crate
-// that only the patches need. The lock file is kept by its inputs and made once for them.
+// patched crates are updated: Cargo then picks the patch, and moves a dependency only when a patch
+// needs a newer version of it, to its newest release. The lock file is kept by its inputs and made
+// once for them.
 function configureEmscriptenPatches(options: { target?: string }): string[] {
   if (options.target !== EMSCRIPTEN_TARGET) return [];
   const config = join(ROOT_DIR, '.cargo/emscripten.toml');

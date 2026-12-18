@@ -49,8 +49,8 @@ owns an Emscripten module, an emnapi context and a linear memory.
   builds, which a release publishes, keep the released crates of `Cargo.lock`.
   The patched build resolves into its own lock file under the target directory,
   made from `Cargo.lock` with the patched crates updated: a patch is not used
-  while the lock file has a newer version of its crate. Crates that only the
-  patches need get their newest release. The lock is kept per hash of
+  while the lock file has a newer version of its crate. A dependency moves only
+  when a patch needs a newer version of it, and then to its newest release. The lock is kept per hash of
   `Cargo.lock` and the patches, so a later build reuses it, and
   `build-binding.ts` fails when Cargo did not use a patch. The resolve of std
   (`-Zbuild-std`) also gets the patches and warns that they are not used there.

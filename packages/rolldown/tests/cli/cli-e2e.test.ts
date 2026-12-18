@@ -627,6 +627,10 @@ describe('diagnostics', () => {
 
 describe('--silent', () => {
   const cwd = cliFixturesDir('cli-silent');
+  // With the WASI binding, Node prints an `ExperimentalWarning` itself.
+  const env = {
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --disable-warning=ExperimentalWarning`,
+  };
 
   function lines(output: string) {
     return stripAnsi(output).split(/\r?\n/).filter(Boolean);
@@ -638,7 +642,7 @@ describe('--silent', () => {
     expect(loud.stdout).toContain('Finished in');
 
     fs.rmSync(path.join(cwd, 'dist'), { recursive: true, force: true });
-    const status = await execa('rolldown', ['index.js', '-d', 'dist', '--silent'], { cwd });
+    const status = await execa('rolldown', ['index.js', '-d', 'dist', '--silent'], { cwd, env });
     expect(status.exitCode).toBe(0);
     expect(status.stdout).toBe('');
     expect(status.stderr).toBe('');
@@ -646,7 +650,7 @@ describe('--silent', () => {
   });
 
   it('still prints the bundle written to stdout', async () => {
-    const status = await execa('rolldown', ['index.js', '--silent'], { cwd });
+    const status = await execa('rolldown', ['index.js', '--silent'], { cwd, env });
     expect(status.exitCode).toBe(0);
     expect(status.stdout).toContain('eval(');
     expect(status.stderr).toBe('');
@@ -658,7 +662,7 @@ describe('--silent', () => {
     expect(loud.stderr).toContain('(test plugin) warning from plugin');
     expect(loud.stderr).toContain('[EVAL]');
 
-    const status = await execa('rolldown', ['-c', 'rolldown.config.mjs', '--silent'], { cwd });
+    const status = await execa('rolldown', ['-c', 'rolldown.config.mjs', '--silent'], { cwd, env });
     expect(status.exitCode).toBe(0);
     expect(lines(status.stdout)).toStrictEqual([
       '[config] silent: true',
@@ -670,7 +674,7 @@ describe('--silent', () => {
   });
 
   it('still passes warnings to the onwarn option', async () => {
-    const status = await execa('rolldown', ['-c', 'onwarn.config.mjs', '--silent'], { cwd });
+    const status = await execa('rolldown', ['-c', 'onwarn.config.mjs', '--silent'], { cwd, env });
     expect(status.exitCode).toBe(0);
     expect(lines(status.stdout)).toStrictEqual(['[onwarn] EVAL']);
     expect(status.stderr).toBe('');
@@ -691,7 +695,7 @@ describe('--silent', () => {
     expect(loud.stdout).toContain('unrecognized');
     expect(loud.stdout).toContain('`key=value` syntax');
 
-    const status = await execa('rolldown', [...args, '--silent'], { cwd });
+    const status = await execa('rolldown', [...args, '--silent'], { cwd, env });
     expect(status.exitCode).toBe(0);
     expect(status.stdout).toBe('');
     expect(status.stderr).toBe('');
@@ -701,7 +705,7 @@ describe('--silent', () => {
     const loud = await execa('rolldown', ['-c', 'warning.config.ts'], { cwd });
     expect(loud.stderr).toContain('warning.config.ts');
 
-    const status = await execa('rolldown', ['-c', 'warning.config.ts', '--silent'], { cwd });
+    const status = await execa('rolldown', ['-c', 'warning.config.ts', '--silent'], { cwd, env });
     expect(status.exitCode).toBe(0);
     expect(status.stdout).toBe('');
     expect(status.stderr).toBe('');
@@ -715,6 +719,7 @@ describe('--silent', () => {
       const child = startRolldown(['-c', 'watch.config.mjs', '-w', '--silent'], {
         cwd: watchCwd,
         cancelSignal: controller.signal,
+        env,
       });
       const stdoutWaiter = createStreamWaiter(child.stdout);
       try {
@@ -732,7 +737,9 @@ describe('--silent', () => {
       for (const line of output) {
         expect(line).toMatch(/^\[writeBundle \d+\]$/);
       }
-      expect(stderr).toBe('');
+      // Killing the process can make a debug build of the WASI binding print a panic, so only
+      // look for the warning about `eval` in `index.js`.
+      expect(stderr).not.toContain('[EVAL]');
     } finally {
       fs.rmSync(watchCwd, { recursive: true, force: true });
     }

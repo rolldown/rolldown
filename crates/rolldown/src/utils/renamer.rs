@@ -4,7 +4,7 @@ use std::collections::hash_map::Entry;
 use rustc_hash::FxHashMap;
 
 use oxc::semantic::{ScopeId, Scoping, SymbolId};
-use oxc::syntax::keyword::RESERVED_KEYWORDS;
+use oxc::syntax::keyword::{GLOBAL_OBJECTS, RESERVED_KEYWORDS};
 use oxc_str::{CompactStr, Ident, IdentHashSet};
 
 use rolldown_common::{
@@ -129,9 +129,10 @@ impl<'name> Renamer<'name> {
     // Reserved in every chunk, as Rollup does
     // (https://github.com/rollup/rollup/blob/bfbea66569491f5466fbba99de2ba6a0225f851b/src/Chunk.ts#L1359).
     // The fixed names a module body prints are reserved per chunk (`fixed_names_in_module_body`).
-    let globals = ["Object", "Promise", "Infinity", "NaN", "globalThis", "undefined"];
+    let chunk_globals = ["Object", "Promise"];
 
-    let reserved_count = format_reserved.len() + RESERVED_KEYWORDS.len() + globals.len();
+    let reserved_count =
+      format_reserved.len() + chunk_globals.len() + RESERVED_KEYWORDS.len() + GLOBAL_OBJECTS.len();
     Self {
       canonical_names: FxHashMap::with_capacity_and_hasher(
         estimated_symbols,
@@ -139,7 +140,12 @@ impl<'name> Renamer<'name> {
       ),
       symbol_db,
       resolver: ConflictResolver::new_with_reserved_and_capacity(
-        format_reserved.iter().chain(RESERVED_KEYWORDS).chain(&globals).map(|s| CompactStr::new(s)),
+        format_reserved
+          .iter()
+          .chain(&chunk_globals)
+          .chain(RESERVED_KEYWORDS)
+          .chain(GLOBAL_OBJECTS)
+          .map(|s| CompactStr::new(s)),
         reserved_count + estimated_symbols,
       ),
       inner_binding_names,

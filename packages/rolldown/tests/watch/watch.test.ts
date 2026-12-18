@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ModuleInfo, OutputOptions, RolldownWatcher, WatchOptions } from 'rolldown';
 import { rolldown, watch as _watch } from 'rolldown';
+import { viteTransformPlugin } from 'rolldown/experimental';
 import { esmExternalRequirePlugin } from 'rolldown/plugins';
 import { sleep } from 'rolldown-tests/utils';
 import { test, vi } from 'vitest';
@@ -2123,7 +2124,7 @@ test.concurrent(
 
 test('warns about the deprecated inline chunks option once per output', async ({ expect }) => {
   const { input, outputDir, dir } = createTestInputAndOutput('watch-inline-chunks-deprecation', 0);
-  const warn = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const warnings = () =>
     warn.mock.calls.filter(
       ([message]) =>
@@ -2327,6 +2328,51 @@ test.concurrent(
 
       await editFile(
         path.join(dir, 'tsconfig.root.json'),
+        JSON.stringify({
+          compilerOptions: { target: 'ESNext', useDefineForClassFields: true },
+        }),
+      );
+      await expect.poll(() => fs.readFileSync(output, 'utf-8')).not.toContain('this.bar = 1');
+      expect(fs.readFileSync(output, 'utf-8')).toContain('bar = 1');
+    } finally {
+      await watcher.close();
+    }
+  },
+);
+
+test.concurrent(
+  'rebuild when tsconfig changes (viteTransformPlugin)',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir } = createTestWithMultiFiles('watch-tsconfig-vite-transform', retryCount, {
+      'main.ts': 'export class Foo { bar = 1 }',
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ESNext', useDefineForClassFields: false },
+      }),
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+    const output = path.join(dir, 'dist', 'main.js');
+
+    // The plugin finds the tsconfig with its own resolver, not with the `tsconfig` option.
+    const watcher = watch({
+      input: path.join(dir, 'main.ts'),
+      cwd: dir,
+      tsconfig: false,
+      plugins: [viteTransformPlugin({ root: dir })],
+      output: { file: output },
+    });
+
+    try {
+      await waitBuildFinished(watcher);
+      expect(fs.readFileSync(output, 'utf-8')).toContain('this.bar = 1');
+
+      await editFile(
+        path.join(dir, 'tsconfig.json'),
         JSON.stringify({
           compilerOptions: { target: 'ESNext', useDefineForClassFields: true },
         }),

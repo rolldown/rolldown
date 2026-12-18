@@ -1451,6 +1451,8 @@ impl GenerateStage<'_> {
     dynamic_imports_from_external_modules: &mut FxIndexSet<ModuleIdx>,
   ) {
     if matches!(import_record.kind, ImportKind::DynamicImport)
+      && !import_record.meta.contains(ImportRecordMeta::DeadDynamicImport)
+      && !import_record.meta.contains(ImportRecordMeta::DirectWasmSourceDynamicImport)
       && import_record.dynamic_import_expr_info.as_ref().is_none_or(|info| {
         self.link_output.metas[importer_idx].stmt_info_included.has_bit(info.stmt_info_idx)
       })

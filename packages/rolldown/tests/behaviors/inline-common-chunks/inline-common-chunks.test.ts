@@ -1487,7 +1487,7 @@ describe('kept as a file', () => {
 describe('deprecated inline chunks option', () => {
   const enabled = { maxSize: Infinity };
   const ignored =
-    '`output.codeSplitting.experimentalInlineCommonChunks` is ignored because `output.codeSplitting.inlineChunks` is set.';
+    '`output.codeSplitting.experimentalInlineCommonChunks` option is ignored because `output.codeSplitting.inlineChunks` is set.';
   const deprecated =
     '`output.codeSplitting.experimentalInlineCommonChunks` is deprecated. Use `output.codeSplitting.inlineChunks`.';
 
@@ -1531,7 +1531,7 @@ describe('deprecated inline chunks option', () => {
       deprecated,
     ],
   ])('%s', async (_name, codeSplitting, preserveEntrySignatures, sharedCopies, warning) => {
-    const warn = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const bundle = await rolldown({
       input: { a: './a.js', b: './b.js' },
       plugins: [virtualPlugin(twoEntries)],

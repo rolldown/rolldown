@@ -142,7 +142,7 @@ pub mod minify_chunks;
 mod order_analysis;
 pub mod order_wrap_state;
 mod order_wrapping;
-mod place_defer_declarations;
+mod place_declarations;
 mod post_banner_footer;
 mod reduced_chunk_graph;
 mod render_chunk_to_assets;
@@ -292,6 +292,7 @@ impl<'a> GenerateStage<'a> {
       let direct_same_chunk_source_phase_defaults = chunk_graph
         .direct_same_chunk_source_phase_defaults
         .values()
+        .chain(chunk_graph.direct_wasm_source_same_chunk_defaults.values())
         .map(|&default_ref| self.link_output.symbol_db.canonical_ref_for(default_ref))
         .collect::<FxHashSet<_>>();
       // Borrow the chunk table mutably alongside the assignment tables it does not touch, so
@@ -344,7 +345,7 @@ impl<'a> GenerateStage<'a> {
     }
 
     let resolved_file_urls = self.resolve_file_urls(&chunk_graph).await?;
-    let defer_placements = self.plan_defer_declarations(&mut chunk_graph, &order_state);
+    let placements = self.plan_declarations(&mut chunk_graph, &order_state);
     self.group_deferred_modules(&mut chunk_graph, &final_esm_init_metadata);
     let printed_modules = self.finalize_modules(
       &mut chunk_graph,
@@ -364,7 +365,7 @@ impl<'a> GenerateStage<'a> {
         }
       }
     }
-    Self::place_defer_declarations(&mut chunk_graph, defer_placements);
+    Self::place_declarations(&mut chunk_graph, placements);
     self.detect_ineffective_dynamic_imports(&chunk_graph);
     self
       .render_chunk_to_assets(&chunk_graph, printed_modules, &used_symbol_refs, &order_state)

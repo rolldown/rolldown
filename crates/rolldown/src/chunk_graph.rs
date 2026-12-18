@@ -64,7 +64,7 @@ pub struct ChunkGraph {
   /// An eager wrapper after one of these imports must start while its top-level await is pending.
   pub split_async_group_chunks: FxHashSet<ChunkIdx>,
   /// The modules of `deferred_modules_run_at_load` that
-  /// `GenerateStage::plan_defer_declarations` puts before the other modules of their
+  /// `GenerateStage::plan_declarations` puts before the other modules of their
   /// chunk, with their anchor: the last module before them, in the order of the chunk, that keeps
   /// its place. The finalizer of the anchor calls `init_x()` at the end of its code, so that the
   /// module still runs at its place.
@@ -87,6 +87,12 @@ pub struct ChunkGraph {
   /// simulated facade namespace object. Maps each module to its canonical `default` binding so
   /// chunk optimization, symbol deconfliction, and finalization share one decision.
   pub direct_same_chunk_source_phase_defaults: FxHashMap<ModuleIdx, SymbolRef>,
+  /// Redirected dynamic `import.source()` calls `(importer_idx, rec_idx)` whose builtin
+  /// `preserve`/`default-import` wrapper is already statically included in the same chunk, mapping
+  /// to the wrapper's hoisted static import binding (`import source wasm` / `import wasm`) so
+  /// finalization reuses it (`Promise.resolve().then(() => wasm)`) instead of emitting a redundant
+  /// dynamic import.
+  pub direct_wasm_source_same_chunk_defaults: FxHashMap<(ModuleIdx, ImportRecordIdx), SymbolRef>,
 }
 
 /// An eager importer of a deferred module that runs when its chunk loads. The host of the module
@@ -180,6 +186,7 @@ impl ChunkGraph {
       entry_level_star_records_needing_chunk_import: FxHashSet::default(),
       hoisted_entry_external_imports: FxHashSet::default(),
       direct_same_chunk_source_phase_defaults: FxHashMap::default(),
+      direct_wasm_source_same_chunk_defaults: FxHashMap::default(),
     }
   }
 

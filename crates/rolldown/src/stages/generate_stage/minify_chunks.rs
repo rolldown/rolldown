@@ -135,7 +135,7 @@ impl ChunkMinifier {
     }
     let collapsed_map = map
       .zip(detached_new_map)
-      .map(|(origin_map, new_map)| collapse_two_sourcemaps_owned(origin_map, &new_map));
+      .map(|(origin_map, new_map)| collapse_two_sourcemaps_owned(origin_map, new_map));
     Ok((minified_content, collapsed_map))
   }
 

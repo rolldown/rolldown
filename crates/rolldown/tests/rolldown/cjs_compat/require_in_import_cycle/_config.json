@@ -1,0 +1,5 @@
+{
+  "_comment": "`c.js` and `d.js` import each other, and `d.js` runs first. It calls `f` and `g`, which load `lib.js` and `lib.cjs` with `require()`. So the wrappers of these modules must be declared before `d.js`, and also `data.json`, which `lib.js` exports and which has no wrapper.",
+  "config": {},
+  "configVariants": [{ "strictExecutionOrder": true, "onDemandWrapping": true }]
+}

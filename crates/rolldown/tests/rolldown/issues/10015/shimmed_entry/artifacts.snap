@@ -77,6 +77,6 @@ const observed = [
 	a_b,
 	value
 ];
-export { load, observed };
+export { observed, load };
 
 ```

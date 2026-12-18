@@ -26,13 +26,13 @@ source: crates/rolldown_testing/src/integration_test.rs
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 	// HIDDEN [\0rolldown/runtime.js]
 	foo = __toESM(foo);
-	Object.defineProperty(exports, "all the stuff", {
-		enumerable: true,
-		get: () => foo
-	});
 	Object.defineProperty(exports, "some export", {
 		enumerable: true,
 		get: () => foo["some import"]
+	});
+	Object.defineProperty(exports, "all the stuff", {
+		enumerable: true,
+		get: () => foo
 	});
 	return exports;
 })({}, foo);

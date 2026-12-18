@@ -12,16 +12,16 @@ let foo = require("foo");
 let bar = require("bar");
 foo = __toESM(foo);
 bar = __toESM(bar);
-Object.defineProperty(exports, "bar", {
-	enumerable: true,
-	get: function() {
-		return bar.default;
-	}
-});
 Object.defineProperty(exports, "foo", {
 	enumerable: true,
 	get: function() {
 		return foo.default;
+	}
+});
+Object.defineProperty(exports, "bar", {
+	enumerable: true,
+	get: function() {
+		return bar.default;
 	}
 });
 

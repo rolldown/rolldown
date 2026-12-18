@@ -45,7 +45,7 @@ async function loadRoutes() {
 	return [(await import("./routes.js")).route(), getRouter()];
 }
 const serverExports = toNamespace({ loadRoutes });
-export { serverExports as n, getRouter as r, getContext as t };
+export { getContext as t, serverExports as n, getRouter as r };
 
 ```
 

@@ -27,7 +27,7 @@ export { title };
 ```js
 import { card } from "./card.js";
 import { note } from "./note.js";
-export { card, note };
+export { note, card };
 
 ```
 

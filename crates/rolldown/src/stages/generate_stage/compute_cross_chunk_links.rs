@@ -1368,7 +1368,7 @@ impl GenerateStage<'_> {
     let mut index_chunk_depended_symbols: IndexChunkDependedSymbols =
       index_vec![FxIndexSet::<SymbolRef>::default(); chunk_graph.chunk_table.len()];
     let mut index_chunk_exported_symbols: IndexChunkExportedSymbols =
-      index_vec![FxIndexMap::<SymbolRef, Vec<CompactStr>>::default(); chunk_graph.chunk_table.len()];
+      index_vec![FxIndexMap::default(); chunk_graph.chunk_table.len()];
     let mut index_chunk_direct_imports_from_external_modules: IndexChunkImportsFromExternalModules = index_vec![FxHashMap::<ModuleIdx, Vec<(ModuleIdx, NamedImport)>>::default(); chunk_graph.chunk_table.len()];
     // Used for cjs,umd,iife only
     let mut index_chunk_indirect_imports_from_external_modules: IndexChunkAllImportsFromExternalModules =
@@ -3117,7 +3117,8 @@ impl GenerateStage<'_> {
 
     let key = |symbol_ref: &SymbolRef| {
       let module_id = module_table[symbol_ref.owner].stable_id();
-      let name = public_names.get(symbol_ref).copied().unwrap_or_else(|| symbol_ref.name(symbol_db));
+      let name =
+        public_names.get(symbol_ref).copied().unwrap_or_else(|| symbol_ref.name(symbol_db));
       (module_id.without_install_path(), name, module_id.as_str(), symbol_ref.symbol)
     };
     exports.sort_by_cached_key(|symbol_ref, names| names.is_empty().then(|| key(symbol_ref)));

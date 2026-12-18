@@ -30,6 +30,6 @@ const value1 = "lib1-value";
 // lib2.js
 const value2 = "lib2-value";
 var baz = import_vendor_lib.baz;
-export { bar, bar as bar2, baz, import_vendor_lib as t, value1, value2 };
+export { value1, bar, bar as bar2, value2, baz, import_vendor_lib as t };
 
 ```

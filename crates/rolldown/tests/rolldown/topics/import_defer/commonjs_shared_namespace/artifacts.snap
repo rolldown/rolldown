@@ -216,21 +216,21 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_main = require("./main2.js");
 exports.after = require_main.after;
 exports.before = require_main.before;
-exports.getB = require_main.getB;
 exports.loadOther = require_main.loadOther;
+exports.results = require_main.results;
 Object.defineProperty(exports, "one", {
 	enumerable: true,
 	get: function() {
 		return require_main.x_deferred;
 	}
 });
-exports.results = require_main.results;
 Object.defineProperty(exports, "two", {
 	enumerable: true,
 	get: function() {
 		return require_main.x_deferred;
 	}
 });
+exports.getB = require_main.getB;
 
 ```
 

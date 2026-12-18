@@ -57,8 +57,8 @@ export { value as t };
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_c = require("./c2.js");
 require("ext2");
-exports.value = require_c.value;
 exports.fromC = require_c.value;
+exports.value = require_c.value;
 var ext0 = require("ext0");
 Object.keys(ext0).forEach(function(k) {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {

@@ -50,7 +50,7 @@ import { t as __exportAll } from "./rolldown-runtime.js";
 // p2.js
 var p2_exports = /* @__PURE__ */ __exportAll({ v2: () => v2 });
 const v2 = typeof ready !== "undefined" ? "ready" : "unset";
-export { v2 as n, p2_exports as t };
+export { p2_exports as t, v2 as n };
 
 ```
 

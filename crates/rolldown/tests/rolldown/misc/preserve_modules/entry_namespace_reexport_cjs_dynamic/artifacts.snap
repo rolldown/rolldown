@@ -33,6 +33,9 @@ const require_E = require("./E.cjs");
 const getStatic = () => require_M;
 const getDynamic = () => Promise.resolve().then(() => require("./M.cjs"));
 const getDynamicE = () => Promise.resolve().then(() => require("./E.cjs"));
+exports.getDynamic = getDynamic;
+exports.getDynamicE = getDynamicE;
+exports.getStatic = getStatic;
 Object.defineProperty(exports, "E", {
 	enumerable: true,
 	get: function() {
@@ -45,8 +48,5 @@ Object.defineProperty(exports, "M", {
 		return require_M;
 	}
 });
-exports.getDynamic = getDynamic;
-exports.getDynamicE = getDynamicE;
-exports.getStatic = getStatic;
 
 ```

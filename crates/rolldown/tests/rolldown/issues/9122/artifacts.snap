@@ -8,7 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import { StateCode } from "./state-codes.js";
 import { initialState } from "./wrapper.js";
-export { StateCode, initialState };
+export { initialState, StateCode };
 
 ```
 
@@ -27,6 +27,6 @@ export { StateCode };
 import { StateCode } from "./state-codes.js";
 // wrapper.js
 const initialState = StateCode;
-export { StateCode, initialState };
+export { initialState, StateCode };
 
 ```

@@ -47,8 +47,8 @@ const results = async () => {
 	};
 };
 exports.before = before;
-exports.getA = getA;
 exports.results = results;
+exports.getA = getA;
 
 ```
 

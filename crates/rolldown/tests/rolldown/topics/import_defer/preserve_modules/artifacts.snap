@@ -73,6 +73,6 @@ log.push("main");
 const e = await (async (n) => (n = await import("./e.js"), n.e_deferred))();
 log.push("after import.defer");
 const values = [(__esmDefer(init_d), "d"), e.value];
-export { log, values };
+export { values, log };
 
 ```

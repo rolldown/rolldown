@@ -34,7 +34,7 @@ export default require_lab();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __requireESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r, __requireESM as i };
 
 ```
 
@@ -73,6 +73,6 @@ var init_w = __esmMin((() => {
 	globalThis.__w_side_effect = "ran";
 	V = "v18";
 }));
-export { V as n, init_w as r, P as t };
+export { P as t, V as n, init_w as r };
 
 ```

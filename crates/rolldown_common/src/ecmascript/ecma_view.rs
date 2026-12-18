@@ -169,6 +169,13 @@ impl EcmaView {
       None => ExportOrigin::Own,
     }
   }
+
+  /// Lazy barrel and body-demand tree shaking both use this, so they agree. See [`ExportOrigin`].
+  pub fn can_defer_body(&self) -> bool {
+    matches!(self.side_effects, DeterminedSideEffects::UserDefined(false))
+      && matches!(self.exports_kind, ExportsKind::Esm)
+      && !self.meta.has_eval()
+  }
 }
 
 #[derive(Debug, Clone)]

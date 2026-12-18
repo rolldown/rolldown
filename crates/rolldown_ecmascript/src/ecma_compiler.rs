@@ -64,7 +64,7 @@ impl EcmaCompiler {
     let allocator = allocator_for_source(&source);
     let inner =
       ProgramCell::try_new(ProgramCellOwner { source: source.clone(), allocator }, |owner| {
-        let builder = AstBuilder::new(&owner.allocator);
+        let builder = AstBuilder::new_fresh(&owner.allocator);
         let parser = Parser::new(&owner.allocator, &owner.source, ty)
           .with_options(ParseOptions { preserve_parens: false, ..ParseOptions::default() });
         let ret = parser.parse_expression();

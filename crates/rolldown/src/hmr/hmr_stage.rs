@@ -1085,7 +1085,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
 
       let mut finalizer = HmrAstFinalizer {
         modules,
-        ast_builder: AstBuilder::new(fields.allocator),
+        ast_builder: AstBuilder::from_program(fields.allocator, fields.program),
         import_bindings: FxHashMap::default(),
         module,
         exports: oxc::allocator::Vec::new_in(&fields.allocator),

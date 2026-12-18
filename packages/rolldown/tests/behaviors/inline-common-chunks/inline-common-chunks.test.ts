@@ -135,6 +135,69 @@ describe('inlineChunks', () => {
     expect(warnings).toEqual([]);
   });
 
+  test('an eager import and a deferred read through ESM/CJS/nested re-export barrels share one inlined record', async () => {
+    const warnings: string[] = [];
+    const pair = await buildBoth('import-defer-reexport-barrel', {
+      input: { eager: './eager.js', deferred: './deferred.js' },
+      inputOptions: {
+        experimental: { importDefer: true },
+        preserveEntrySignatures: false,
+        onLog(level, log) {
+          if (level === 'warn') warnings.push(log.message);
+        },
+      },
+      modules: {
+        './random-impl.js': `
+          globalThis.__log('random body');
+          export const randomMarker = { tag: 'random' };
+          function random(min, max) { return (this === undefined ? 'unbound:' : 'bound:') + (min + max); }
+          export { random as t };
+        `,
+        './random.js': `import { t as random, randomMarker } from './random-impl.js'; export { random as default, randomMarker };`,
+        './cjs-impl.cjs': `globalThis.__log('cjs body'); module.exports = { value: 42, marker: { tag: 'cjs' } };`,
+        './cjs-inner.js': `export { value, marker as cjsMarker } from './cjs-impl.cjs';`,
+        './cjs-barrel.js': `export * from './cjs-inner.js';`,
+        './eager.js': `import random, { randomMarker } from './random.js'; import { value, cjsMarker } from './cjs-barrel.js'; globalThis.__log('eager', random(1, 6), __id(randomMarker), value, __id(cjsMarker));`,
+        './deferred.js': `import defer * as random from './random.js'; import defer * as cjs from './cjs-barrel.js'; globalThis.__log('deferred'); globalThis.__read = () => globalThis.__log('read', random.default(1, 6), __id(random.randomMarker), cjs.value, __id(cjs.cjsMarker));`,
+      },
+      files: { 'read.js': 'globalThis.__read(); globalThis.__read();' },
+    });
+    expectInlined(pair, 'random.js');
+    expectInlined(pair, 'cjs-barrel.js');
+    const [randomBody, cjsBody, deferred] = [
+      'random body:string',
+      'cjs body:string',
+      'deferred:string',
+    ];
+    const eager = 'eager:string unbound:7:string #1:string 42:number #2:string';
+    const read = 'read:string unbound:7:string #1:string 42:number #2:string';
+    for (const [roots, logs] of [
+      [['eager.js'], [randomBody, cjsBody, eager]],
+      [['deferred.js'], [deferred]],
+      [
+        ['deferred.js', 'read.js'],
+        [deferred, randomBody, cjsBody, read, read],
+      ],
+      [
+        ['eager.js', 'deferred.js', 'read.js'],
+        [randomBody, cjsBody, eager, deferred, read, read],
+      ],
+      [
+        ['deferred.js', 'eager.js', 'read.js'],
+        [deferred, randomBody, cjsBody, eager, read, read],
+      ],
+      [
+        ['deferred.js', 'read.js', 'eager.js'],
+        [deferred, randomBody, cjsBody, read, read, eager],
+      ],
+    ] as const) {
+      const result = runRoots(pair.on, [...roots]);
+      expect(result, roots.join(' → ')).toMatchObject({ error: null, logs: [...logs] });
+      expect(result).toEqual(runRoots(pair.off, [...roots]));
+    }
+    expect(warnings).toEqual([]);
+  });
+
   test.each<{
     name: string;
     importDefer: boolean;
@@ -143,6 +206,24 @@ describe('inlineChunks', () => {
     files?: Record<string, string>;
     checks: Array<{ roots: string[]; logs: string[] }>;
   }>([
+    {
+      name: 'import-defer-treeshaken-lazy-cjs',
+      importDefer: true,
+      input: { a: './a.js', b: './b.js' },
+      modules: {
+        './dead.js': 'export const unused = 1;',
+        './lazy-a.cjs': "globalThis.__log('lazy-a'); module.exports = { a: 1 };",
+        './lazy-b.cjs': "globalThis.__log('lazy-b'); module.exports = { b: 2 };",
+        './barrel.js':
+          "import defer * as dead from './dead.js'; export { a } from './lazy-a.cjs'; export { b } from './lazy-b.cjs';",
+        './a.js': "import { a } from './barrel.js'; globalThis.__log('a', a);",
+        './b.js': "import { b } from './barrel.js'; globalThis.__log('b', b);",
+      },
+      checks: [
+        { roots: ['a.js'], logs: ['lazy-a:string', 'a:string 1:number'] },
+        { roots: ['b.js'], logs: ['lazy-b:string', 'b:string 2:number'] },
+      ],
+    },
     {
       name: 'unused-interop-reexport-lazy-cjs',
       importDefer: false,

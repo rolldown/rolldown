@@ -2123,7 +2123,7 @@ test.concurrent(
 
 test('warns about the deprecated inline chunks option once per output', async ({ expect }) => {
   const { input, outputDir, dir } = createTestInputAndOutput('watch-inline-chunks-deprecation', 0);
-  const warn = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const warnings = () =>
     warn.mock.calls.filter(
       ([message]) =>

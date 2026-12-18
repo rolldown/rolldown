@@ -182,7 +182,13 @@ After cac's `setDotProp`, parsed options already have nested structure. The obje
 
 The CLI used consola, which cost 8 to 11 ms per run. Its terminal reporter measures the width of every line with `string-width`, which creates an `Intl.Segmenter` and compiles a large emoji regex. rolldown never used that width.
 
-The logger prints one format everywhere, CI included: `✔` for success, `WARN` and `ERROR` badges, code in backticks in cyan, and error stacks with their causes. Colors follow `styleText` for each stream (TTY, `NO_COLOR`, `FORCE_COLOR`). Without colors, code keeps its backticks. The JS API imports the logger statically, for the warnings of `utils/bindingify-output-options.ts`.
+The logger prints one format everywhere, CI included: `✔` for success, `WARN` and `ERROR` badges, code in backticks in cyan, and error stacks with their causes. Colors follow `styleText` for each stream (TTY, `NO_COLOR`, `FORCE_COLOR`). Without colors, code keeps its backticks. The JS API uses it only for the deprecation warning of `isolatedDeclarationPlugin()`, which runs before a build exists to log to.
+
+### The JS API Reports Option Warnings as Logs
+
+Option warnings are logs, like every other log, so `logLevel`, plugins' `onLog` hooks and the `onLog` / `onwarn` options apply to them. The codes follow Rollup: `UNKNOWN_OPTION` for unknown or removed keys, `INVALID_OPTION` for invalid values and ignored options, `DEPRECATED_FEATURE` for deprecated ones.
+
+`validateOption` returns its warnings instead of logging them: `cli/arguments` imports `utils/validator.ts` statically, and logging them (`logOptionWarnings` in `plugin/plugin-driver.ts`) loads the binding, which must wait until `--environment` has been applied. It also builds them itself rather than with `log/logs.ts`: the docs load `utils/validator.ts` (through `cli/commands/help.ts`) with Vite's `native` config loader, which needs file extensions on every import (#10994). Like Rollup, `rolldown()` and `scan()` report them after the `options` hooks, through the options those hooks return. Unlike Rollup, the raw options are validated, not the returned ones.
 
 ## Edge Cases
 

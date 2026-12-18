@@ -16,7 +16,7 @@ Each module keeps a `sourcemap_chain` of the maps that the `load` and `transform
 
 ## Collapse rule
 
-`collapse_sourcemaps_traced` (`crates/rolldown_sourcemap/src/lib.rs`) takes `sources` and `sourcesContent` from the first map only. It traces each token back through the earlier maps by line and column, and it ignores the source id of each later map. So only the first map's `sources` and `sourcesContent` ship. Names can come from a later map too: each token takes its name from the earliest map that has a name for it, so a later map's name stays when the earlier maps have none. As Rollup's `traceMappings()` does, it keeps only the sources and names that a traced token references.
+`collapse_sourcemaps_traced` (`crates/rolldown_sourcemap/src/lib.rs`) takes `sources` and `sourcesContent` from the first map only. It traces each token back through the earlier maps by line and column, and it ignores the source id of each later map. So only the first map's `sources` and `sourcesContent` ship. Names can come from a later map too: each token takes its name from the earliest map that has a name for it, so a later map's name stays when the earlier maps have none. As Rollup's `traceMappings()` does, it keeps only the sources and names that a traced token references and deduplicates surviving names.
 
 Before the collapse, `resolve_sources_against_module` (`crates/rolldown_sourcemap/src/resolve_sources.rs`) resolves the relative `sources` of the first map against the module directory and `sourceRoot`. The chain itself does not change, because `this.getCombinedSourcemap()` reads it.
 

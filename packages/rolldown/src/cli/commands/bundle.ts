@@ -142,8 +142,8 @@ async function watchInner(
         break;
 
       case 'ERROR':
-        await event.result.close();
         logger.error(event.error);
+        await event.result.close();
         break;
 
       case 'END':

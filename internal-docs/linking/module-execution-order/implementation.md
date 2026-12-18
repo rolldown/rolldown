@@ -97,7 +97,7 @@ In a cycle, a module can run before a module that it uses. For example, `c.js` i
 
 `exec_order` does not change for these modules. Only the renderer uses the data (`GenerateStage::plan_declarations` in `crates/rolldown/src/stages/generate_stage/place_declarations.rs`). A wrapper is a `var` (`var init_lib = __esmMin(...)`), and its declaration runs no module code. When a module that runs code at its place is before the wrapper in the chunk, and is in the same window, the wrapper goes before the first such module of the chunk. An ESM JSON module moves in the same way, because it declares only data and is the only module without a wrapper that a wrapped module can import. All other modules stay in `exec_order` (fixture `cjs_compat/require_in_import_cycle`).
 
-This covers a cycle in one chunk. If the chunks import each other, or with `preserveModules`, the wrapper can be in a file that has not run yet. This needs `strictExecutionOrder`.
+This covers a cycle in one chunk. If the chunks import each other, the wrapper can be in a chunk that has not run yet. This needs `strictExecutionOrder`. `preserveModules` still fails, also with `strictExecutionOrder`. Each file calls its own `init` at the top level, so `d.js` calls `f()` before `lib.js` has run.
 
 ### Complexity
 

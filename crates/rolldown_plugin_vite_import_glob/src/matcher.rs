@@ -51,6 +51,6 @@ impl GlobMatcher {
       return self.patterns.is_match(file)
         && !self.ignore.as_ref().is_some_and(|glob| glob.is_match(file));
     }
-    return false;
+    false
   }
 }

@@ -201,13 +201,13 @@ The watch CLI logs the `ERROR` event's build diagnostic before awaiting `result.
 
 Like Rollup's `--silent` ([#7222]): no warnings, logs or build summaries. Errors are still printed, and so is a bundle written to stdout.
 
-- **Logs of a build.** `withoutLogPrinting()` in `cli/commands/bundle.ts` replaces the input options' `onLog` with `getOnLog(options, logLevel, noop)` and drops `onwarn`. The `noop` is the `printLog` at the end of the `getOnLog` chain, so plugins' `onLog` hooks and the config's `onLog` / `onwarn` (and their default handlers) still run, and an `onLog` that turns a log into an error still fails the build. Rollup's CLI builds its options the same way: `mergeOptions` passes the CLI's own `printLog` to `getOnLog` and sets `onwarn: undefined`. `--logLevel silent` is different: it drops logs before any handler sees them.
+- **Logs of a build.** `withoutLogPrinting()` in `cli/commands/bundle.ts` replaces the input options' `onLog` with `getOnLog(options, logLevel, noop)` and drops `onwarn`. The `noop` is the `printLog` at the end of the `getOnLog` chain, so plugins' `onLog` hooks and the config's `onLog` / `onwarn` (and their default handlers) still run, and an `onLog` that turns a log into an error still fails the build. Option warnings are logs too (see [The JS API Reports Option Warnings as Logs](#the-js-api-reports-option-warnings-as-logs)), so they are covered. Rollup's CLI builds its options the same way: `mergeOptions` passes the CLI's own `printLog` to `getOnLog` and sets `onwarn: undefined`. `--logLevel silent` is different: it drops logs before any handler sees them.
 - **CLI output.** The build summary in `bundleInner`, and in watch mode the screen clearing, `Found … changed`, `Rebuilt …` and `waiting for changes...`. `ERROR` events are still printed.
 - **Before the build.** The warnings about unknown CLI options and the deprecated `key=value` syntax (`cli/arguments/index.ts`), and the logs of bundling a TypeScript config (`loadConfigForCli` in `utils/load-config.ts`). The public `loadConfig` calls `loadConfigForCli`, so its signature does not change.
 
 Not covered:
 
-- A few option warnings of the JS API are printed with `console.warn` or the CLI logger instead of going through `onLog`: `validateOption()` in `utils/validator.ts`, the output option warnings in `utils/bindingify-output-options.ts` and the `experimental.strictExecutionOrder` deprecation in `utils/create-bundler-option.ts`. Neither `--silent` nor `logLevel: 'silent'` hides them. Routing them through `onLog` also changes what JS API users see (see the section above), so it is left to a separate change.
+- The deprecation warning of `isolatedDeclarationPlugin()` is printed with the CLI logger when the config calls it, before a build exists to log to.
 - The warning about an unsupported Node.js version is printed by `cli/index.ts` before the arguments are parsed.
 
 ## Edge Cases

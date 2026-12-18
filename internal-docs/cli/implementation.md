@@ -190,6 +190,11 @@ Option warnings are logs, like every other log, so `logLevel`, plugins' `onLog` 
 
 `validateOption` returns its warnings instead of logging them: `cli/arguments` imports `utils/validator.ts` statically, and logging them (`logOptionWarnings` in `plugin/plugin-driver.ts`) loads the binding, which must wait until `--environment` has been applied. It also builds them itself rather than with `log/logs.ts`: the docs load `utils/validator.ts` (through `cli/commands/help.ts`) with Vite's `native` config loader, which needs file extensions on every import (#10994). Like Rollup, `rolldown()` and `scan()` report them after the `options` hooks, through the options those hooks return. Unlike Rollup, the raw options are validated, not the returned ones.
 
+### Watch error reporting
+
+The watch CLI logs the `ERROR` event's build diagnostic before awaiting `result.close()`. If a
+`closeBundle` hook rejects, the watcher reports the listener error and continues watching.
+
 ## Edge Cases
 
 ### `--sourcemap` Dual Behavior

@@ -21,7 +21,10 @@ function cleanStdout(stdout: string) {
 
 // Run the CLI entry with node directly: on Windows the `rolldown` bin is a `.cmd` shim, and
 // cancelling it kills only `cmd.exe`, leaving rolldown running.
-function startRolldown(args: string[], options: { cwd: string; cancelSignal: AbortSignal }) {
+function startRolldown(
+  args: string[],
+  options: { cwd: string; cancelSignal: AbortSignal; env?: NodeJS.ProcessEnv },
+) {
   return execa(process.execPath, [projectDir('bin/cli.mjs'), ...args], {
     ...options,
     reject: false,
@@ -731,6 +734,56 @@ describe('watch cli', () => {
           return [];
         });
       expect(messages).toMatchSnapshot();
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('should report the build error before a closeBundle rejection and keep watching', async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-watch-close-error-'));
+    try {
+      fs.writeFileSync(
+        path.join(cwd, 'rolldown.config.mjs'),
+        `let build = 0;
+export default {
+  input: 'entry.js',
+  output: { dir: 'dist' },
+  watch: { watcher: { usePolling: true, compareContentsForPolling: true } },
+  plugins: [{
+    name: 'watch-close-error',
+    buildStart() {
+      build++;
+    },
+    generateBundle() {
+      if (build === 1) throw new Error('original output error');
+    },
+    async closeBundle() {
+      if (build === 1) throw new Error('cleanup error');
+    },
+  }],
+};`,
+      );
+      const entry = path.join(cwd, 'entry.js');
+      fs.writeFileSync(entry, `console.log('first build');\n`);
+
+      const controller = new AbortController();
+      const child = startRolldown(['-c', '-w'], {
+        cwd,
+        cancelSignal: controller.signal,
+        env: { ROLLDOWN_TEST: undefined },
+      });
+      let stderr: string;
+      try {
+        const stdoutWaiter = createStreamWaiter(child.stdout);
+        await stdoutWaiter.waitFor('waiting for changes...', { timeout: 5_000 });
+        fs.writeFileSync(entry, `console.log('second build');\n`);
+        await stdoutWaiter.waitFor('Rebuilt', { timeout: 5_000 });
+      } finally {
+        controller.abort();
+        ({ stderr } = await child);
+      }
+      expect(stderr).toMatch(/original output error[\s\S]*watcher on_event listener error/);
+      expect(fs.readFileSync(path.join(cwd, 'dist/entry.js'), 'utf8')).toContain('second build');
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }

@@ -1268,6 +1268,10 @@ function createSchemas() {
       v.optional(v.union([v.literal('bundle'), v.literal('native')])),
       v.description('How to load the config file (bundle, native)'),
     ),
+    silent: v.pipe(
+      v.optional(v.boolean()),
+      v.description("Don't print warnings, logs or build summaries"),
+    ),
     ...InputCliOptionsSchema.entries,
     ...OutputCliOptionsSchema.entries,
   });

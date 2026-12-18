@@ -55,7 +55,7 @@ pub fn render_normal_module_group_body(
   unsafe { ast.program_cell_mut() }.with_mut(|fields| {
     let program = fields.program;
     let allocator = fields.allocator;
-    let builder = AstBuilder::new(allocator);
+    let builder = AstBuilder::from_program(allocator, program);
     let comments = take_group_body_comments(program, body_start, allocator);
     let body = ArenaVec::from_iter_in(program.body.drain(body_start..), &allocator);
     let body_program = Program::new(

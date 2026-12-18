@@ -120,6 +120,50 @@ test.concurrent(
 );
 
 test.concurrent(
+  'watch refreshes the chunk import map when the chunk graph changes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, output, dir, outputDir } = createTestInputAndOutput(
+      'watch-chunk-import-map',
+      retryCount,
+      'import("./first.js").then(console.log);',
+    );
+    fs.writeFileSync(path.join(dir, 'first.js'), 'export default 1;');
+    fs.writeFileSync(path.join(dir, 'second.js'), 'export default 2;');
+    const watcher = watch({
+      input,
+      experimental: { chunkImportMap: true },
+      output: { dir: outputDir, chunkFileNames: '[name]-[hash].js' },
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    function expectChunkImport(name: string) {
+      const { imports } = JSON.parse(
+        fs.readFileSync(path.join(outputDir, 'importmap.json'), 'utf-8'),
+      );
+      expect(Object.keys(imports)).toEqual([expect.stringMatching(new RegExp(`^/${name}-`))]);
+      const [alias] = Object.keys(imports);
+      expect(fs.readFileSync(output, 'utf-8')).toContain(`.${alias}`);
+      expect(fs.existsSync(path.join(outputDir, imports[alias]))).toBe(true);
+    }
+
+    await waitBuildFinished(watcher);
+    expectChunkImport('first');
+
+    const rebuilt = waitBuildFinished(watcher);
+    await editFile(input, 'import("./second.js").then(console.log);');
+    await rebuilt;
+    expectChunkImport('second');
+  },
+);
+
+test.concurrent(
   'watch files after scan stage',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
   async ({ task, expect, onTestFinished }) => {
@@ -552,6 +596,135 @@ test.concurrent(
       ['first', false],
       ['second', false],
     ]);
+  },
+);
+
+// Vite closes each result in `BUNDLE_END` and does not await it. The end of a close must not clear
+// the state that the driver shares with the next build, such as its emitted files.
+test.concurrent(
+  'watch keeps the emitted files of a rebuild when the previous result close ends during it',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-late-result-close',
+      retryCount,
+    );
+    let build = 0;
+    const order: string[] = [];
+    let resolveRebuildStarted!: () => void;
+    const rebuildStarted = new Promise<void>((resolve) => (resolveRebuildStarted = resolve));
+    let resolveFirstClosed!: () => void;
+    const firstClosed = new Promise<void>((resolve) => (resolveFirstClosed = resolve));
+    const watcher = watch({
+      input,
+      output: { dir: outputDir },
+      plugins: [
+        {
+          name: 'slow-close',
+          buildStart() {
+            build++;
+            order.push(`buildStart ${build}`);
+            this.emitFile({ type: 'asset', fileName: `start-${build}.txt`, source: '' });
+          },
+          async load() {
+            // The first close ends during this build.
+            if (build === 2) {
+              await firstClosed;
+              await sleep(50);
+            }
+            return null;
+          },
+          async closeBundle() {
+            const closing = build;
+            if (closing === 1) {
+              await rebuildStarted;
+              await sleep(100);
+            }
+            order.push(`closeBundle ${closing}`);
+            if (closing === 1) resolveFirstClosed();
+          },
+        },
+      ],
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    let bundleStarts = 0;
+    const closes: Promise<void>[] = [];
+    watcher.on('event', (event) => {
+      if (event.code === 'BUNDLE_START' && ++bundleStarts === 2) resolveRebuildStarted();
+      if (event.code === 'BUNDLE_END') closes.push(event.result.close());
+    });
+    await waitBuildFinished(watcher);
+    const rebuilt = waitBuildFinished(watcher);
+    await editFile(input, 'console.log(2)');
+    await rebuilt;
+    await Promise.all(closes);
+    expect(order).toEqual(['buildStart 1', 'buildStart 2', 'closeBundle 1', 'closeBundle 2']);
+    expect(fs.existsSync(path.join(outputDir, 'start-2.txt'))).toBe(true);
+  },
+);
+
+// A rebuild does not wait for the close of the previous result, as in Rollup.
+test.concurrent(
+  'watch rebuilds while a closeBundle of the previous result waits for the rebuild',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-close-bundle-waits-for-rebuild',
+      retryCount,
+    );
+    let build = 0;
+    const order: string[] = [];
+    let resolveRebuilt!: () => void;
+    const rebuiltSignal = new Promise<void>((resolve) => (resolveRebuilt = resolve));
+    const watcher = watch({
+      input,
+      output: { dir: outputDir },
+      plugins: [
+        {
+          name: 'wait-for-rebuild',
+          buildStart() {
+            build++;
+          },
+          async closeBundle() {
+            const closing = build;
+            if (closing === 1) await rebuiltSignal;
+            order.push(`closeBundle ${closing}`);
+          },
+        },
+      ],
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    let bundleEnds = 0;
+    const closes: Promise<void>[] = [];
+    watcher.on('event', (event) => {
+      if (event.code === 'BUNDLE_END') {
+        if (++bundleEnds === 2) {
+          order.push('rebuilt');
+          resolveRebuilt();
+        }
+        closes.push(event.result.close());
+      }
+    });
+    await waitBuildFinished(watcher);
+    const rebuilt = waitBuildFinished(watcher);
+    await editFile(input, 'console.log(2)');
+    await rebuilt;
+    await Promise.all(closes);
+    expect(order).toEqual(['rebuilt', 'closeBundle 1', 'closeBundle 2']);
   },
 );
 
@@ -1950,7 +2123,7 @@ test.concurrent(
 
 test('warns about the deprecated inline chunks option once per output', async ({ expect }) => {
   const { input, outputDir, dir } = createTestInputAndOutput('watch-inline-chunks-deprecation', 0);
-  const warn = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const warnings = () =>
     warn.mock.calls.filter(
       ([message]) =>
@@ -2108,6 +2281,52 @@ test.concurrent(
 
       await editFile(
         path.join(dir, 'tsconfig.build.json'),
+        JSON.stringify({
+          compilerOptions: { target: 'ESNext', useDefineForClassFields: true },
+        }),
+      );
+      await expect.poll(() => fs.readFileSync(output, 'utf-8')).not.toContain('this.bar = 1');
+      expect(fs.readFileSync(output, 'utf-8')).toContain('bar = 1');
+    } finally {
+      await watcher.close();
+    }
+  },
+);
+
+// https://github.com/rolldown/rolldown/issues/9598
+test.concurrent(
+  'rebuild when an extended tsconfig changes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir } = createTestWithMultiFiles('watch-tsconfig-extends', retryCount, {
+      'main.ts': 'export class Foo { bar = 1 }',
+      'tsconfig.json': JSON.stringify({ extends: './tsconfig.base.json' }),
+      'tsconfig.base.json': JSON.stringify({ extends: './tsconfig.root.json' }),
+      'tsconfig.root.json': JSON.stringify({
+        compilerOptions: { target: 'ESNext', useDefineForClassFields: false },
+      }),
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+    const output = path.join(dir, 'dist', 'main.js');
+
+    const watcher = watch({
+      input: path.join(dir, 'main.ts'),
+      cwd: dir,
+      tsconfig: true,
+      output: { file: output },
+    });
+
+    try {
+      await waitBuildFinished(watcher);
+      expect(fs.readFileSync(output, 'utf-8')).toContain('this.bar = 1');
+
+      await editFile(
+        path.join(dir, 'tsconfig.root.json'),
         JSON.stringify({
           compilerOptions: { target: 'ESNext', useDefineForClassFields: true },
         }),

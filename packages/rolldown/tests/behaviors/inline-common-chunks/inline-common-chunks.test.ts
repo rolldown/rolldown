@@ -86,6 +86,79 @@ describe('inlineChunks', () => {
     expect(a.modules['./shared.js'].code).toContain('S body');
   });
 
+  test('an eager import and a deferred read share one inlined evaluation', async () => {
+    const warnings: string[] = [];
+    const pair = await buildBoth('import-defer', {
+      input: { eager: './eager.js', deferred: './deferred.js' },
+      inputOptions: {
+        experimental: { importDefer: true },
+        preserveEntrySignatures: 'exports-only',
+        onLog(level, log) {
+          if (level === 'warn') warnings.push(log.message);
+        },
+      },
+      modules: {
+        ...shared,
+        './eager.js': `
+          import { marker } from './shared.js';
+          globalThis.__log('eager', __id(marker));
+        `,
+        './deferred.js': `
+          import defer * as ns from './shared.js';
+          globalThis.__log('deferred');
+          export function read() { globalThis.__log(ns.bump(), ns.count, __id(ns.marker)); }
+        `,
+      },
+      // Call the export independently of loading either entry.
+      files: { 'read.js': "import { read } from './deferred.js'; read(); read();" },
+    });
+    expectInlined(pair, 'shared.js');
+    expect(carriers(pair.on)).toHaveLength(2);
+    const body = 'S body:string';
+    const eager = 'eager:string #1:string';
+    const deferred = 'deferred:string';
+    const reads = [
+      'this:undefined:string 1:number #1:string',
+      'this:undefined:string 2:number #1:string',
+    ];
+    function check(roots: string[], logs: string[]) {
+      const result = runRoots(pair.on, roots);
+      expect(result, roots.join(' → ')).toMatchObject({ error: null, logs });
+      expect(result).toEqual(runRoots(pair.off, roots));
+    }
+    check(['eager.js'], [body, eager]);
+    check(['deferred.js'], [deferred]);
+    check(['deferred.js', 'read.js'], [deferred, body, ...reads]);
+    check(['eager.js', 'deferred.js', 'read.js'], [body, eager, deferred, ...reads]);
+    check(['deferred.js', 'eager.js', 'read.js'], [deferred, body, eager, ...reads]);
+    check(['deferred.js', 'read.js', 'eager.js'], [deferred, body, ...reads, eager]);
+    expect(warnings).toEqual([]);
+  });
+
+  test('import.defer() reads its deferred namespace from a file shared with an eager entry', async () => {
+    const pair = await differential('dynamic-defer', {
+      input: { eager: './eager.js', deferred: './deferred.js' },
+      inputOptions: { experimental: { importDefer: true } },
+      modules: {
+        ...shared,
+        './eager.js': `import { marker } from './shared.js'; globalThis.__log(__id(marker));`,
+        './deferred.js': `
+          globalThis.__chain = import.defer('./shared.js').then(ns => {
+            globalThis.__log('loaded');
+            globalThis.__log(__id(ns.marker));
+          });
+        `,
+      },
+    });
+    expectKeptAsFile(pair, 'shared.js');
+    expect(runRoots(pair.on, ['deferred.js', 'eager.js']).logs).toEqual([
+      'loaded:string',
+      'S body:string',
+      '#1:string',
+      '#1:string',
+    ]);
+  });
+
   test('a record reading another record: readers carry the closure, one runtime import each', async () => {
     const pair = await differential('record-reads-record', {
       input: { a: './a.js', b: './b.js', c: './c.js' },
@@ -1414,7 +1487,7 @@ describe('kept as a file', () => {
 describe('deprecated inline chunks option', () => {
   const enabled = { maxSize: Infinity };
   const ignored =
-    '`output.codeSplitting.experimentalInlineCommonChunks` is ignored because `output.codeSplitting.inlineChunks` is set.';
+    '`output.codeSplitting.experimentalInlineCommonChunks` option is ignored because `output.codeSplitting.inlineChunks` is set.';
   const deprecated =
     '`output.codeSplitting.experimentalInlineCommonChunks` is deprecated. Use `output.codeSplitting.inlineChunks`.';
 
@@ -1458,7 +1531,7 @@ describe('deprecated inline chunks option', () => {
       deprecated,
     ],
   ])('%s', async (_name, codeSplitting, preserveEntrySignatures, sharedCopies, warning) => {
-    const warn = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const bundle = await rolldown({
       input: { a: './a.js', b: './b.js' },
       plugins: [virtualPlugin(twoEntries)],

@@ -8,6 +8,7 @@ Background knowledge:
 ## How rolldown handles TLA
 
 At this point, the principle of supporting TLA in rolldown is: we will make it work after bundling without preserving 100% semantic as the original code.
+One exception is a [top-level `await import()` inside a manual code splitting group](./manual-code-splitting.md#why-does-a-top-level-await-import-inside-a-group-never-finish), where two chunks can wait on each other unless `strictExecutionOrder: true` is enabled.
 
 Current rules are:
 

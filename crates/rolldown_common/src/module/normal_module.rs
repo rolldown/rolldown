@@ -45,6 +45,15 @@ impl NormalModule {
     self.ecma_view.meta.has_star_export()
   }
 
+  /// Whether this module is a spec JSON module (`with { type: 'json' }`), which exposes only a
+  /// `default` export and no named exports for top-level keys.
+  /// See internal-docs/json-modules/implementation.md.
+  #[inline]
+  pub fn is_default_only_json_module(&self) -> bool {
+    matches!(self.module_type, ModuleType::Json)
+      && self.originative_resolved_id.attributes.get("type") == Some("json")
+  }
+
   pub fn to_module_info(
     &self,
     raw_import_records: Option<&IndexVec<ImportRecordIdx, RawImportRecord>>,
@@ -144,14 +153,6 @@ impl NormalModule {
   #[expect(clippy::cast_precision_loss)]
   pub fn size(&self) -> f64 {
     self.ecma_view.declared_module_size.unwrap_or(self.ecma_view.source.len()) as f64
-  }
-
-  pub fn is_hmr_self_accepting_module(&self) -> bool {
-    self.ast_usage.contains(EcmaModuleAstUsage::HmrSelfAccept)
-  }
-
-  pub fn can_accept_hmr_dependency_for(&self, module_id: &ModuleId) -> bool {
-    self.hmr_info.deps.contains(module_id)
   }
 
   pub fn is_hmr_partially_accepting_module(&self) -> bool {

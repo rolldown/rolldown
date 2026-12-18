@@ -37,7 +37,7 @@ impl GenerateStage<'_> {
   ///
   /// Call it after `commit_cross_chunk_links`, which writes the chunk exports, and after
   /// `ensure_lazy_module_initialization_order`, because a member must not have a moved init call.
-  /// Call it after `plan_defer_declarations`, which sets the anchors, and before
+  /// Call it after `plan_declarations`, which sets the anchors, and before
   /// `finalize_modules`, which reads the groups.
   /// See internal-docs/import-defer/implementation.md ("Deferred groups").
   pub fn group_deferred_modules(
@@ -394,13 +394,11 @@ impl GenerateStage<'_> {
       self.link_output.entries.keys().copied().collect();
     // A chunk can export a wrapper that the importing chunk does not call: the cross-chunk links
     // add the wrapper of the owner of each imported symbol
-    // (`add_depended_symbol_with_wrapped_esm_init`). Only one branch of
-    // `deconflict_exported_names` stores canonical keys, so compare canonical refs.
+    // (`add_depended_symbol_with_wrapped_esm_init`).
     let exported_symbols = chunk_graph
       .chunk_table
       .iter()
-      .flat_map(|chunk| chunk.exports_to_other_chunks.keys())
-      .map(|&symbol_ref| symbols.canonical_ref_for(symbol_ref))
+      .flat_map(|chunk| chunk.exports_to_other_chunks.keys().copied())
       .collect::<FxHashSet<_>>();
     for (idx, meta) in metas.iter_enumerated() {
       // `x_deferred` calls `init_x`. A state record is the wrapper: the ready checks of the

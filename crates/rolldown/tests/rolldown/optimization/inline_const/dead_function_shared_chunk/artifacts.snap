@@ -55,7 +55,7 @@ export { b };
 ### a.js
 
 ```js
-function e(e){throw Error(`https://example.com/oops`)}function t(){return`production`}function n(t){return t||e({name:`a`}),t}export{n as a,t as forms};
+function e(){return`production`}function t(e){return e||function(e){throw Error(`https://example.com/oops`)}({name:`a`}),e}export{t as a,e as forms};
 ```
 
 ### b.js

@@ -1,5 +1,11 @@
 use rolldown_common::{ImportRecordIdx, ModuleIdx, StmtInfoIdx, SymbolRef};
 
+/// A recorded re-export forwarding path.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StarReexportPath {
+  pub records: Vec<(ModuleIdx, ImportRecordIdx)>,
+}
+
 /// A retained star re-export path recorded for a statically resolved namespace-member read
 /// (`ns.member` where `ns` is a namespace-valued binding). See
 /// `internal-docs/code-splitting/implementation.md`.

@@ -2,8 +2,7 @@
 //! side-effect-free modules. See [`side_effects_included_on_demand`] for the model.
 
 use rolldown_common::{
-  ExportOrigin, ExportsKind, IndexModules, Module, ModuleIdx, NormalModule, StmtInfo, SymbolRef,
-  SymbolRefDb, side_effects::DeterminedSideEffects,
+  ExportOrigin, IndexModules, Module, ModuleIdx, NormalModule, StmtInfo, SymbolRef, SymbolRefDb,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -48,10 +47,7 @@ pub(super) fn side_effects_included_on_demand(
   module: &NormalModule,
   entry_module_idxs: &FxHashSet<ModuleIdx>,
 ) -> bool {
-  matches!(module.side_effects, DeterminedSideEffects::UserDefined(false))
-    && matches!(module.exports_kind, ExportsKind::Esm)
-    && !module.meta.has_eval()
-    && !entry_module_idxs.contains(&module.idx)
+  module.can_defer_body() && !entry_module_idxs.contains(&module.idx)
 }
 
 /// Build the demand edges for modules whose side-effectful statements are

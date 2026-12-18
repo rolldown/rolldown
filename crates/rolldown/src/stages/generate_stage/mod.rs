@@ -142,7 +142,7 @@ pub mod minify_chunks;
 mod order_analysis;
 pub mod order_wrap_state;
 mod order_wrapping;
-mod place_defer_declarations;
+mod place_declarations;
 mod post_banner_footer;
 mod reduced_chunk_graph;
 mod render_chunk_to_assets;
@@ -286,6 +286,15 @@ impl<'a> GenerateStage<'a> {
       .polyfill_require_for_esm_format_with_node_platform()
       .then(|| self.link_output.runtime.resolve_symbol("__require"));
     debug_span!("deconflict_chunk_symbols").in_scope(|| {
+      // Resolve each recorded default binding to its current canonical symbol after per-chunk
+      // external source import merging (`merge_external_import_symbols`), so the renamer protects
+      // the merged root binding from nested-scope shadowing too.
+      let direct_same_chunk_source_phase_defaults = chunk_graph
+        .direct_same_chunk_source_phase_defaults
+        .values()
+        .chain(chunk_graph.direct_wasm_source_same_chunk_defaults.values())
+        .map(|&default_ref| self.link_output.symbol_db.canonical_ref_for(default_ref))
+        .collect::<FxHashSet<_>>();
       // Borrow the chunk table mutably alongside the assignment tables it does not touch, so
       // deconflicting can attribute recorded external interop to the chunk it belongs to.
       let ChunkGraph {
@@ -312,6 +321,7 @@ impl<'a> GenerateStage<'a> {
             &index_chunk_id_to_name,
             chunk_assignments,
             finalized_cjs_ns_map_idx_vec,
+            &direct_same_chunk_source_phase_defaults,
             inline_naming_inputs.get(&chunk_idx),
           )?;
           Some((chunk_idx, names))
@@ -335,7 +345,7 @@ impl<'a> GenerateStage<'a> {
     }
 
     let resolved_file_urls = self.resolve_file_urls(&chunk_graph).await?;
-    let defer_placements = self.plan_defer_declarations(&mut chunk_graph, &order_state);
+    let placements = self.plan_declarations(&mut chunk_graph, &order_state);
     self.group_deferred_modules(&mut chunk_graph, &final_esm_init_metadata);
     let printed_modules = self.finalize_modules(
       &mut chunk_graph,
@@ -355,7 +365,7 @@ impl<'a> GenerateStage<'a> {
         }
       }
     }
-    Self::place_defer_declarations(&mut chunk_graph, defer_placements);
+    Self::place_declarations(&mut chunk_graph, placements);
     self.detect_ineffective_dynamic_imports(&chunk_graph);
     self
       .render_chunk_to_assets(&chunk_graph, printed_modules, &used_symbol_refs, &order_state)

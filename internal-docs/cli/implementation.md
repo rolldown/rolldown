@@ -184,6 +184,11 @@ The CLI used consola, which cost 8 to 11 ms per run. Its terminal reporter measu
 
 The logger prints one format everywhere, CI included: `✔` for success, `WARN` and `ERROR` badges, code in backticks in cyan, and error stacks with their causes. Colors follow `styleText` for each stream (TTY, `NO_COLOR`, `FORCE_COLOR`). Without colors, code keeps its backticks. The JS API imports the logger statically, for the warnings of `utils/bindingify-output-options.ts`.
 
+### Watch error reporting
+
+The watch CLI logs the `ERROR` event's build diagnostic before awaiting `result.close()`. If a
+`closeBundle` hook rejects, the watcher reports the listener error and continues watching.
+
 ## Edge Cases
 
 ### `--sourcemap` Dual Behavior

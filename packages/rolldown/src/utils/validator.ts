@@ -1,6 +1,5 @@
 import * as v from 'valibot';
 import type {
-  CodegenOptions,
   CompressOptions,
   CompressOptionsKeepNames,
   MangleOptions,
@@ -35,6 +34,7 @@ import type {
   PathsFunction,
   PreRenderedAsset,
   SanitizeFileNameFunction,
+  MinifyCodegenOptions,
   MinifyOptions,
   ModuleFormat,
   CodeSplittingOptions,
@@ -556,7 +556,7 @@ function createSchemas() {
       ]),
     ),
   });
-  isTypeTrue<IsSchemaSubType<typeof CodegenOptionsSchema, CodegenOptions>>();
+  isTypeTrue<IsSchemaSubType<typeof CodegenOptionsSchema, MinifyCodegenOptions>>();
 
   const MinifyOptionsSchema = v.strictObject({
     compress: v.optional(v.union([v.boolean(), CompressOptionsSchema])),

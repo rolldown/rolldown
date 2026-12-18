@@ -89,6 +89,16 @@ The key bookkeeping is `stack_indexes_of_executing_id: FxHashMap<ModuleIdx, usiz
 
 Cycles are deduplicated via `FxHashSet<Box<[ModuleIdx]>>` and emitted as `BuildDiagnostic::circular_dependency` warnings (not errors) at the end of the pass.
 
+### Modules that an earlier module can reach
+
+In a cycle, a module can run before a module that it uses. For example, `c.js` imports `d.js` and has a function that calls `require('./lib.js')`. `d.js` imports that function from `c.js` and calls it. The order is `d → lib → c`, so `d.js` calls `init_lib()` before `lib.js`.
+
+`reachable_since` records this. A back edge to an executing module `A` opens a window, and the window ends when `A` gets its `exec_order`. All modules that finish in the window are dependencies of `A`, so the module with the back edge can reach them. A path to a module with a higher `exec_order` always has a back edge, so a module outside the window cannot reach them early. Each module of the window gets the `exec_order` at the start of the window. Windows that overlap become one window (`open_cycle`).
+
+`exec_order` does not change for these modules. Only the renderer uses the data (`GenerateStage::plan_declarations` in `crates/rolldown/src/stages/generate_stage/place_declarations.rs`). A wrapper is a `var` (`var init_lib = __esmMin(...)`), and its declaration runs no module code. When a module that runs code at its place is before the wrapper in the chunk, and is in the same window, the wrapper goes before the first such module of the chunk. An ESM JSON module moves in the same way, because it declares only data and is the only module without a wrapper that a wrapped module can import. All other modules stay in `exec_order` (fixture `cjs_compat/require_in_import_cycle`).
+
+This covers a cycle in one chunk. If the chunks import each other, the wrapper can be in a chunk that has not run yet. This needs `strictExecutionOrder`. `preserveModules` still fails, also with `strictExecutionOrder`. Each file calls its own `init` at the top level, so `d.js` calls `f()` before `lib.js` has run.
+
 ### Complexity
 
 Each module has exactly one real visit — one `WaitForExit` push and one `exec_order` assignment. `ToBeExecuted` pushes, by contrast, are per-edge: the module is pushed once per incoming edge (static import, retained dynamic import when code splitting is disabled, or initial seed from the entry list / runtime), and any push past the first is popped and skipped cheaply via the `executed_ids` membership check. In a diamond `A → C, B → C`, C gets two `ToBeExecuted` pushes and one `WaitForExit` push.

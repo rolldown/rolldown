@@ -53,14 +53,20 @@ impl LinkStage<'_> {
 
     let mut sorted_modules = Vec::with_capacity(self.module_table.modules.len());
     let mut circular_dependencies = FxHashSet::default();
+    // The lowest stack index of an executing module that a visited module imports, and the
+    // `exec_order` at the first such import. All modules that finish before that module are its
+    // dependencies.
+    let mut open_cycle: Option<(usize, u32)> = None;
 
     while let Some(status) = execution_stack.pop() {
       match status {
         Status::ToBeExecuted(id) => {
           if executed_ids.contains(&id) {
-            if self.options.checks.contains(EventKindSwitcher::CircularDependency) {
-              // Try to check if there is a circular dependency
-              if let Some(index) = stack_indexes_of_executing_id.get(&id).copied() {
+            // Try to check if there is a circular dependency
+            if let Some(index) = stack_indexes_of_executing_id.get(&id).copied() {
+              let (root, start) = open_cycle.unwrap_or((index, next_exec_order));
+              open_cycle = Some((index.min(root), start));
+              if self.options.checks.contains(EventKindSwitcher::CircularDependency) {
                 // Executing
                 let cycles = execution_stack[index..]
                   .iter()
@@ -115,8 +121,14 @@ impl LinkStage<'_> {
             }
           }
           next_exec_order += 1;
-          debug_assert!(stack_indexes_of_executing_id.contains_key(&id));
-          stack_indexes_of_executing_id.remove(&id);
+          let index = stack_indexes_of_executing_id.remove(&id);
+          debug_assert!(index.is_some());
+          if let Some((root, start)) = open_cycle {
+            self.reachable_since[id] = start;
+            if index == Some(root) {
+              open_cycle = None;
+            }
+          }
         }
       }
     }

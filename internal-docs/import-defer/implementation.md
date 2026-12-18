@@ -336,13 +336,13 @@ The splits do not run with `strictExecutionOrder`, `preserveModules`, dev mode, 
 
 In the same chunk, the call reads `x_deferred` when it runs. An earlier module of the chunk can call `import.defer()` before the code of `x.js` runs. A callback can also read the namespace during a pause at a top-level `await`. Without a move, the call reads `undefined`, or the read reaches a namespace object of the closure that does not exist yet.
 
-A static deferred namespace is also observable before its importer runs when another member of an eager cycle calls a hoisted function. Its namespace must exist when that call runs, while the target body stays lazy.
+A static deferred namespace is also observable before its importer runs when another member of an eager cycle calls a hoisted function. Its namespace must exist when that call runs, while the target body stays lazy. An import cycle has this problem for each wrapped module, so `reachable_since` covers this case (see [module-execution-order](../linking/module-execution-order/implementation.md#modules-that-an-earlier-module-can-reach)).
 
-Thus `plan_defer_declarations` (`crates/rolldown/src/stages/generate_stage/place_defer_declarations.rs`) puts the code of each target, and of its static closure in that chunk, before the other modules of the chunk, after the runtime module:
+Thus `plan_declarations` (`crates/rolldown/src/stages/generate_stage/place_declarations.rs`) puts the code of each target, and of its static closure in that chunk, before the first module of the chunk that runs code at its place:
 
 - Only a module whose code has only declarations moves: a module with an init wrapper, a CommonJS module, or a JSON module (`unwrap_json_module`). Thus the move does not change when a module evaluates.
 - The earliest call can come from a module that invokes a hoisted function in a cycle. The position of the module containing the `import.defer()` expression therefore gives no lower bound on the call.
-- The plan runs before `finalize_modules`, and `place_defer_declarations` applies it after `finalize_modules`. The order analyses and the finalizers read the order of a chunk as the order of execution.
+- The plan runs before `finalize_modules`, and `place_declarations` applies it after `finalize_modules`. The order analyses and the finalizers read the order of a chunk as the order of execution.
 
 A module that its common chunk runs at load (see "Run at load") has an init call after its wrapper. When such a module moves, its call stays at its old place: the last module before it that keeps its place runs the call at the end of its code (`ChunkGraph::run_at_load_anchors`, and the finalizer in `crates/rolldown/src/module_finalizers/impl_visit_mut.rs`). When no such module exists, the module does not move. Without the anchor, the call moves with the declarations, and the module runs before the modules that came before it in the chunk (fixtures `dynamic_same_chunk_call_before_target` and `dynamic_same_chunk_top_level_await`).
 
@@ -458,7 +458,7 @@ function init_first() {
 
 ### Membership: `crates/rolldown/src/stages/generate_stage/deferred_groups.rs`
 
-`GenerateStage::group_deferred_modules` runs after `commit_cross_chunk_links` (which writes the chunk exports), `ensure_lazy_module_initialization_order` and `plan_defer_declarations` (which sets the anchors), and before `finalize_modules`.
+`GenerateStage::group_deferred_modules` runs after `commit_cross_chunk_links` (which writes the chunk exports), `ensure_lazy_module_initialization_order` and `plan_declarations` (which sets the anchors), and before `finalize_modules`.
 
 1. Guards. No groups if `importDefer` is off, or with these conditions: a format other than ESM, strict execution order, dev mode, `profilerNames`, inline common chunks. Only `render_esm` renders the groups.
 2. Groupable module: in a chunk, included, `wrapped_by_import_defer`, `WrapKind::Esm`, has a `wrapper_ref`, no top-level await, keeps its wrapper if it owns a state record (`import_defer_tracked_deps`, see the next step), not a `dynamic_defer_target`, not the runtime. Also not in `ChunkGraph::deferred_modules_run_at_load`, and not an anchor (a value of `ChunkGraph::run_at_load_anchors`).

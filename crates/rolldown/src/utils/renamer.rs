@@ -4,7 +4,7 @@ use std::collections::hash_map::Entry;
 use rustc_hash::FxHashMap;
 
 use oxc::semantic::{ScopeId, Scoping, SymbolId};
-use oxc::syntax::keyword::{GLOBAL_OBJECTS, RESERVED_KEYWORDS};
+use oxc::syntax::keyword::RESERVED_KEYWORDS;
 use oxc_str::{CompactStr, Ident, IdentHashSet};
 
 use rolldown_common::{
@@ -121,19 +121,17 @@ impl<'name> Renamer<'name> {
     // The format's own bindings are ported from
     // https://github.com/rollup/rollup/blob/master/src/Chunk.ts#L1377-L1394, plus `Symbol` for the
     // export code's `Object.defineProperty(exports, Symbol.toStringTag, ...)`.
-    let mut manual_reserved = match format {
-      OutputFormat::Esm => vec![],
-      OutputFormat::Cjs => {
-        vec!["module", "require", "__filename", "__dirname", "exports", "Symbol"]
-      }
-      OutputFormat::Iife | OutputFormat::Umd => vec!["exports", "Symbol"], // Also for AMD, but we don't support it yet.
+    let format_reserved: &[&str] = match format {
+      OutputFormat::Esm => &[],
+      OutputFormat::Cjs => &["module", "require", "__filename", "__dirname", "exports", "Symbol"],
+      OutputFormat::Iife | OutputFormat::Umd => &["exports", "Symbol"], // Also for AMD, but we don't support it yet.
     };
     // Reserved in every chunk, as Rollup does
     // (https://github.com/rollup/rollup/blob/bfbea66569491f5466fbba99de2ba6a0225f851b/src/Chunk.ts#L1359).
     // The fixed names a module body prints are reserved per chunk (`fixed_names_in_module_body`).
-    manual_reserved.extend(["Object", "Promise"]);
+    let globals = ["Object", "Promise", "Infinity", "NaN", "globalThis", "undefined"];
 
-    let reserved_count = manual_reserved.len() + RESERVED_KEYWORDS.len() + GLOBAL_OBJECTS.len();
+    let reserved_count = format_reserved.len() + RESERVED_KEYWORDS.len() + globals.len();
     Self {
       canonical_names: FxHashMap::with_capacity_and_hasher(
         estimated_symbols,
@@ -141,11 +139,7 @@ impl<'name> Renamer<'name> {
       ),
       symbol_db,
       resolver: ConflictResolver::new_with_reserved_and_capacity(
-        manual_reserved
-          .iter()
-          .chain(RESERVED_KEYWORDS.iter())
-          .chain(GLOBAL_OBJECTS.iter())
-          .map(|s| CompactStr::new(s)),
+        format_reserved.iter().chain(RESERVED_KEYWORDS).chain(&globals).map(|s| CompactStr::new(s)),
         reserved_count + estimated_symbols,
       ),
       inner_binding_names,
@@ -665,4 +659,15 @@ impl NestedScopeRenamer<'_, '_> {
       }
     }
   }
+}
+
+#[test]
+fn synthesized_names_avoid_keywords_and_globals() {
+  let symbols = SymbolRefDb::new();
+  let mut renamer =
+    Renamer::with_capacity(&symbols, OutputFormat::Esm, InnerBindingNames::new(vec![]), 0);
+  for name in ["class", "Infinity", "NaN", "globalThis", "undefined", "Object", "Promise"] {
+    assert_ne!(renamer.create_conflictless_name(name).as_str(), name);
+  }
+  assert_eq!(renamer.create_conflictless_name("value").as_str(), "value");
 }

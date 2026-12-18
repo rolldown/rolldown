@@ -61,6 +61,7 @@ pub fn render_wrapped_entry_chunk(
               &concat_string!(wrapper_ref_name, "()"),
               ctx.options.charset.is_ascii(),
               ctx.options.format,
+              false,
             ))
           } else {
             // module.exports = require_xxx();
@@ -74,6 +75,7 @@ pub fn render_wrapped_entry_chunk(
               &concat_string!(wrapper_ref_name, "()"),
               ctx.options.charset.is_ascii(),
               ctx.options.format,
+              false,
             ))
           } else {
             // return require_xxx();
@@ -328,13 +330,14 @@ pub fn render_chunk_exports(
             let is_namespace = matches!(options.format, OutputFormat::Cjs)
               && matches!(module.exports_kind, ExportsKind::Esm)
               && (chunk.is_async_entry() || link_output.metas[module.idx].native_chunk_namespace);
+            let mut reserved_keys = false;
             if !is_lazy_defer_host
               && matches!(export_mode, Some(OutputExports::Named))
               && has_multiple_eager_namespace_reads(ctx, &export_items)
             {
               sort_snapshot_reads(&mut export_items, |item| (item.0.as_str(), item.1));
               if is_namespace {
-                reserve_namespace_keys(&mut s, &export_items, ascii_only);
+                reserved_keys = reserve_namespace_keys(&mut s, &export_items, ascii_only);
               }
             } else if is_namespace {
               export_items
@@ -387,6 +390,7 @@ pub fn render_chunk_exports(
                         &exported_value,
                         ascii_only,
                         options.format,
+                        reserved_keys,
                       )
                     } else if exported_name.as_str() == "__proto__" {
                       // `__proto__` has special semantics - assigning to it sets the prototype
@@ -396,6 +400,7 @@ pub fn render_chunk_exports(
                         exported_name,
                         &exported_value,
                         ascii_only,
+                        reserved_keys,
                       )
                     } else {
                       concat_string!(
@@ -530,6 +535,7 @@ pub fn render_chunk_exports(
                 &escape_non_ascii(&exported_value, ascii_only),
                 ascii_only,
                 options.format,
+                false,
               )
             })
             .collect::<Vec<_>>();
@@ -551,6 +557,7 @@ pub fn render_object_define_property(
   value: &str,
   ascii_only: bool,
   format: OutputFormat,
+  reserved_keys: bool,
 ) -> String {
   let key = to_ecma_string_literal(key, ascii_only);
   // Keep the function-expression getter syntax supported by Node's CommonJS lexer.
@@ -562,7 +569,9 @@ pub fn render_object_define_property(
   concat_string!(
     "Object.defineProperty(exports, ",
     key,
-    ", {
+    ", {",
+    if reserved_keys { "\n  configurable: false," } else { "" },
+    "
   enumerable: true,
   get: ",
     getter_start,
@@ -574,12 +583,19 @@ pub fn render_object_define_property(
 }
 
 #[inline]
-pub fn render_object_define_property_value(key: &str, value: &str, ascii_only: bool) -> String {
+pub fn render_object_define_property_value(
+  key: &str,
+  value: &str,
+  ascii_only: bool,
+  reserved_keys: bool,
+) -> String {
   let key = to_ecma_string_literal(key, ascii_only);
   concat_string!(
     "Object.defineProperty(exports, ",
     key,
-    ", {
+    ", {",
+    if reserved_keys { "\n  configurable: false," } else { "" },
+    "
   enumerable: true,
   value: ",
     value,
@@ -621,9 +637,13 @@ fn sort_snapshot_reads<'a, T: Copy>(items: &mut Vec<T>, key: impl Fn(&T) -> (&'a
   *items = groups.concat();
 }
 
-fn reserve_namespace_keys(s: &mut String, items: &[(&CompactStr, SymbolRef)], ascii_only: bool) {
+fn reserve_namespace_keys(
+  s: &mut String,
+  items: &[(&CompactStr, SymbolRef)],
+  ascii_only: bool,
+) -> bool {
   if items.is_sorted_by(|left, right| left.0.encode_utf16().le(right.0.encode_utf16())) {
-    return;
+    return false;
   }
   let mut names = items.iter().map(|item| item.0.as_str()).collect::<Vec<_>>();
   names.sort_unstable_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
@@ -640,6 +660,7 @@ fn reserve_namespace_keys(s: &mut String, items: &[(&CompactStr, SymbolRef)], as
       s.push_str(" = void 0;\n");
     }
   }
+  true
 }
 
 fn has_multiple_eager_namespace_reads(

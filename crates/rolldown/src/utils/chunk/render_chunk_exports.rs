@@ -658,7 +658,9 @@ fn reserve_namespace_keys<'a>(
     .expect("unsorted namespace keys");
   for &name in &names[..last_mismatch] {
     if name == "__proto__" {
-      s.push_str("Object.defineProperty(exports, \"__proto__\", { configurable: true });\n");
+      s.push_str(
+        "Object.defineProperty(exports, \"__proto__\", { value: void 0, configurable: true });\n",
+      );
     } else {
       s.push_str(&property_access_str_with_ascii("exports", name, ascii_only));
       s.push_str(" = void 0;\n");

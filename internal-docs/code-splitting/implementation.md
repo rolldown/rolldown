@@ -499,7 +499,9 @@ CommonJS property reads can run getters that mutate later reads. Preserve the ol
 
 In CJS, IIFE and UMD entries, the export assignments themselves can read CommonJS properties eagerly, for example with tree shaking disabled. Apply the same grouping when multiple such reads occur. If a CJS namespace needs a different key order, create the necessary prefix of keys in UTF-16 order before evaluating the assignments. Live getters defer reads and need no grouping.
 
-Reserved keys are configurable so that a later definition can replace them. When installing a getter or defining `__proto__` by value, explicitly reset `configurable` to `false` only for keys before the first unreserved name in UTF-16 order. `Object.defineProperty` preserves omitted attributes on existing properties. For unreserved getters, Node's CommonJS lexer relies on the descriptor without the extra field to detect named exports; reserved keys already have a visible assignment.
+Reserved keys are configurable so that a later definition can replace them. When installing a getter or defining `__proto__` by value, explicitly reset `configurable` to `false` only for keys before the first unreserved name in UTF-16 order. `Object.defineProperty` preserves omitted attributes on existing properties.
+
+Node's CommonJS lexer detects unreserved getters only without the extra `configurable` field. It detects reserved keys by their placeholder assignments. For `__proto__`, assignment could invoke the inherited setter, so use `Object.defineProperty` with `value: void 0` first to make the placeholder visible to the lexer.
 
 ## Chunk Import Order
 

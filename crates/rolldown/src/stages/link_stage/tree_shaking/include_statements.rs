@@ -696,7 +696,10 @@ fn dropped_source_phase_calls(module_table: &ModuleTable) -> Vec<(ModuleIdx, Imp
       module.import_records.iter_enumerated().filter_map(move |(record_idx, rec)| {
         (rec.kind == ImportKind::DynamicImport
           && is_dropped_source_phase_call(true, rec)
-          && rec.resolved_module.is_some_and(|idx| module_table[idx].is_normal()))
+          && rec.resolved_module.is_some_and(|idx| {
+            module_table[idx].is_normal()
+              || rec.meta.contains(ImportRecordMeta::DirectWasmSourceDynamicImport)
+          }))
         .then_some((module.idx, record_idx))
       })
     })

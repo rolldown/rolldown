@@ -126,7 +126,8 @@ pub fn deconflict_chunk_symbols(
 
   let binding_kind = |canonical_ref: SymbolRef| {
     if direct_same_chunk_source_phase_defaults.contains(&canonical_ref)
-      && modules.contains(&canonical_ref.owner)
+      && (modules.contains(&canonical_ref.owner)
+        || link_output.module_table[canonical_ref.owner].is_external())
     {
       RootBindingKind::Synthesized
     } else {
@@ -252,7 +253,7 @@ pub fn deconflict_chunk_symbols(
       db.classic_data.iter_enumerated().for_each(|(symbol, _)| {
         let symbol_ref = (*module, symbol).into();
         if link_output.used_external_symbols.contains(&symbol_ref) {
-          renamer.add_symbol_in_root_scope(symbol_ref, RootBindingKind::Authored);
+          renamer.add_symbol_in_root_scope(symbol_ref, binding_kind(symbol_ref));
         }
       });
     });

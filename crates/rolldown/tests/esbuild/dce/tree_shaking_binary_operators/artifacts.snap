@@ -7,8 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // entry.js
-let keep;
-let keep2;
+let keep, keep2;
 keep + keep2;
 keep - keep2;
 keep * keep2;

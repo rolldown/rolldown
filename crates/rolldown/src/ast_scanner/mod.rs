@@ -9,9 +9,12 @@ mod import_analyzer;
 mod independent_init;
 mod new_url;
 pub mod stmt_eval_analyzer;
+mod stmt_info_source;
 mod top_level_import_read;
 
 pub use facade_reserve::facade_symbol_reserve;
+pub use stmt_info_source::StmtInfoSource;
+pub use top_level_import_read::has_local_tdz_read;
 
 use arcstr::ArcStr;
 use const_eval::{ConstEvalCtx, eval_can_assign, try_extract_const_literal};
@@ -734,13 +737,30 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     );
   }
 
+  fn mark_declarator_never_reading_this(&mut self, decl: &ast::VariableDeclarator) {
+    if let BindingPattern::BindingIdentifier(id) = &decl.id
+      && matches!(
+        decl.init.as_ref().map(indirect_value),
+        Some(Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_))
+      )
+    {
+      self.mark_never_reads_this(id.symbol_id());
+    }
+  }
+
   /// Called after visiting a top-level statement that reads no `this` inside a function or class.
   /// See internal-docs/code-splitting/implementation.md.
-  fn mark_functions_never_reading_this(&mut self, stmt: &ast::Statement<'ast>) {
+  fn mark_functions_never_reading_this(&mut self, source: StmtInfoSource<'_, 'ast>) {
     // A direct `eval` can read `this`, or reassign a binding without a write reference.
     if self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval() {
       return;
     }
+    let stmt = match source {
+      StmtInfoSource::Statement(stmt) => stmt,
+      StmtInfoSource::Declarator { declarator, .. } => {
+        return self.mark_declarator_never_reading_this(declarator);
+      }
+    };
     let declaration = match stmt {
       ast::Statement::ExportDeclaration(decl) => Some(&decl.declaration),
       ast::Statement::ExportDefaultDeclaration(decl) => {
@@ -766,25 +786,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       }
       _ => stmt.as_declaration(),
     };
-    match declaration {
-      Some(ast::Declaration::FunctionDeclaration(func)) => {
-        if let Some(id) = &func.id {
-          self.mark_never_reads_this(id.symbol_id());
-        }
-      }
-      Some(ast::Declaration::VariableDeclaration(var_decl)) => {
-        for decl in &var_decl.declarations {
-          if let BindingPattern::BindingIdentifier(id) = &decl.id
-            && matches!(
-              decl.init.as_ref().map(indirect_value),
-              Some(Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_))
-            )
-          {
-            self.mark_never_reads_this(id.symbol_id());
-          }
-        }
-      }
-      _ => {}
+    if let Some(ast::Declaration::FunctionDeclaration(func)) = declaration
+      && let Some(id) = &func.id
+    {
+      self.mark_never_reads_this(id.symbol_id());
     }
   }
 
@@ -1014,16 +1019,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         ast::Statement::VariableDeclaration(var_decl) => {
           for decl in &var_decl.declarations {
             let BindingPattern::BindingIdentifier(binding) = &decl.id else { continue };
-            let kind = match decl.init.as_ref().map(indirect_value) {
-              Some(Expression::FunctionExpression(func)) => {
-                side_effect_free_function_kind(func.is_side_effect_free(), func.pure)
-              }
-              Some(Expression::ArrowFunctionExpression(func)) => {
-                side_effect_free_function_kind(func.is_side_effect_free(), func.pure)
-              }
-              _ => None,
-            };
-            if let Some(is_pure_annotation_only) = kind {
+            if let Some(is_pure_annotation_only) = side_effect_free_initializer(decl) {
               self.side_effect_free_functions.insert(binding.symbol_id(), is_pure_annotation_only);
             }
           }
@@ -1068,43 +1064,22 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
+  fn scan_export_declarator(&mut self, decl: &ast::VariableDeclarator<'ast>) {
+    decl.id.get_binding_identifiers().into_iter().for_each(|id| {
+      self.add_local_export(&id.name, id.symbol_id(), id.span);
+    });
+    let BindingPattern::BindingIdentifier(binding) = &decl.id else { return };
+    if let Some(is_pure_annotation_only) = side_effect_free_initializer(decl) {
+      self.mark_side_effect_free_function(
+        binding.symbol_id(),
+        is_pure_annotation_only,
+        SymbolRefFlags::empty(),
+      );
+    }
+  }
+
   fn scan_export_decl(&mut self, export_decl: &ExportDeclaration<'ast>) {
     match &export_decl.declaration {
-      ast::Declaration::VariableDeclaration(var_decl) => {
-        var_decl.declarations.iter().for_each(|decl| {
-          decl.id.get_binding_identifiers().into_iter().for_each(|id| {
-            self.add_local_export(&id.name, id.symbol_id(), id.span);
-          });
-          if let BindingPattern::BindingIdentifier(ref binding) = decl.id {
-            let symbol_id = binding.symbol_id();
-            if let Some(value) = self.extract_constant_value_from_expr(decl.init.as_ref()) {
-              self.add_constant_symbol(symbol_id, ConstExportMeta::new(value, false));
-            }
-            let (is_side_effect_free_function, is_pure_annotation_only) = decl
-              .init
-              .as_ref()
-              .map(|expr| match indirect_value(expr) {
-                Expression::FunctionExpression(func) => {
-                  let empty = func.is_side_effect_free();
-                  (empty || func.pure, func.pure && !empty)
-                }
-                Expression::ArrowFunctionExpression(func) => {
-                  let empty = func.is_side_effect_free();
-                  (empty || func.pure, func.pure && !empty)
-                }
-                _ => (false, false),
-              })
-              .unwrap_or((false, false));
-            if is_side_effect_free_function {
-              self.mark_side_effect_free_function(
-                symbol_id,
-                is_pure_annotation_only,
-                SymbolRefFlags::empty(),
-              );
-            }
-          }
-        });
-      }
       ast::Declaration::FunctionDeclaration(fn_decl) => {
         let binding_id = fn_decl.id.as_ref().unwrap();
         let symbol_id = binding_id.symbol_id();
@@ -1588,6 +1563,18 @@ pub enum IdentifierReferenceKind {
 /// body is empty or because it carries `@__NO_SIDE_EFFECTS__`.
 fn side_effect_free_function_kind(empty: bool, pure: bool) -> Option<bool> {
   (empty || pure).then_some(pure && !empty)
+}
+
+fn side_effect_free_initializer(decl: &ast::VariableDeclarator) -> Option<bool> {
+  match decl.init.as_ref().map(indirect_value) {
+    Some(Expression::FunctionExpression(func)) => {
+      side_effect_free_function_kind(func.is_side_effect_free(), func.pure)
+    }
+    Some(Expression::ArrowFunctionExpression(func)) => {
+      side_effect_free_function_kind(func.is_side_effect_free(), func.pure)
+    }
+    _ => None,
+  }
 }
 
 /// Returns `fn` for `(0, fn)`.

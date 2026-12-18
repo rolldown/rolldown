@@ -1,3 +1,4 @@
+mod name_table;
 mod resolve_sources;
 mod source;
 mod source_joiner;

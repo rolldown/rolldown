@@ -17,12 +17,14 @@ mod place;
 mod rewire;
 mod select;
 
+use std::sync::OnceLock;
+
 use arcstr::ArcStr;
 use itertools::Itertools;
 use oxc_str::CompactStr;
 use rolldown_common::{ChunkIdx, ModuleIdx, SymbolRef, SymbolRefDb};
 use rolldown_utils::{base64::to_url_safe_base64, concat_string, indexmap::FxIndexMap};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::chunk_graph::ChunkGraph;
@@ -55,6 +57,9 @@ pub struct InlineRecord {
   /// exports nothing. `None` when no such `import()` needs a file. See
   /// internal-docs/inline-common-chunks/design.md.
   pub loader: Option<ChunkIdx>,
+  /// Canonical symbols this record imports from non-record chunks, indexed once on first query so
+  /// carried copies avoid scanning `imports_from_other_chunks` per wrapper.
+  imported_symbols: OnceLock<FxHashSet<SymbolRef>>,
 }
 
 /// The bindings `inlineChunks` adds to one output file,
@@ -236,6 +241,40 @@ impl InlineCommonChunksState {
     let export_name =
       chunk_graph.chunk_table[owner_chunk].exports_to_other_chunks.get(&canonical_ref)?.first()?;
     Some((bridge, export_name))
+  }
+
+  /// Whether the inline record `record` itself imports `canonical_ref` from non-record chunk
+  /// `owner`.
+  ///
+  /// Indexed once per logical record on first lookup so carried copies avoid linearly scanning
+  /// `imports_from_other_chunks` for each wrapper.
+  pub fn record_imports_symbol(
+    &self,
+    record: ChunkIdx,
+    owner: ChunkIdx,
+    canonical_ref: SymbolRef,
+    symbol_db: &SymbolRefDb,
+    chunk_graph: &ChunkGraph,
+  ) -> bool {
+    let Some(entry) = self.records.get(&record) else {
+      return false;
+    };
+    if let Some(imported) = entry.imported_symbols.get() {
+      return imported.contains(&canonical_ref);
+    }
+    let imports = &chunk_graph.chunk_table[record].imports_from_other_chunks;
+    if imports.get(&owner).is_none_or(Vec::is_empty) {
+      return false;
+    }
+    let imported = entry.imported_symbols.get_or_init(|| {
+      let total: usize = imports.values().map(Vec::len).sum();
+      let mut set = FxHashSet::with_capacity_and_hasher(total, FxBuildHasher);
+      for item in imports.values().flatten() {
+        set.insert(symbol_db.canonical_ref_for(item.import_ref));
+      }
+      set
+    });
+    imported.contains(&canonical_ref)
   }
 
   fn bridge_for_symbol_owner(

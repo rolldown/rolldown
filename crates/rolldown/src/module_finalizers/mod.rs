@@ -1154,14 +1154,13 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       }
       if self.ctx.chunk_idx != self.ctx.file_idx {
         return self.ctx.chunk.canonical_names.contains_key(&canonical_ref)
-          && self.ctx.chunk_graph.chunk_table[self.ctx.chunk_idx]
-            .imports_from_other_chunks
-            .get(&owner)
-            .is_some_and(|items| {
-              items
-                .iter()
-                .any(|item| self.ctx.symbol_db.canonical_ref_for(item.import_ref) == canonical_ref)
-            });
+          && self.ctx.inline_state.record_imports_symbol(
+            self.ctx.chunk_idx,
+            owner,
+            canonical_ref,
+            self.ctx.symbol_db,
+            self.ctx.chunk_graph,
+          );
       }
     }
 

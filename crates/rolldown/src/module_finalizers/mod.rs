@@ -894,12 +894,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         self,
       )
     } else {
-      expr.source = Expression::new_string_literal(
-        expr.source.span(),
-        oxc::ast::ast::Str::from_str_in(&import_path, self),
-        None,
-        self,
-      );
+      self.rewrite_import_source(&mut expr.source, &import_path);
       expr.options = None;
       expr.phase = None;
       Expression::ImportExpression(expr.take_in_box(self))
@@ -4616,6 +4611,18 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     }
   }
 
+  fn rewrite_import_source(&self, source: &mut Expression<'ast>, path: &str) {
+    let value = ast::Str::from_str_in(path, self);
+    if let Expression::StringLiteral(literal) = source {
+      literal.value = value.into();
+      literal.raw = None;
+    } else {
+      let replacement = Expression::new_string_literal(source.span(), value, None, self);
+      replacement.set_node_id(source.node_id());
+      *source = replacement;
+    }
+  }
+
   #[expect(clippy::too_many_lines)]
   fn try_rewrite_import_expression(&mut self, node: &mut ast::Expression<'ast>) -> bool {
     let ast::Expression::ImportExpression(expr) = node else {
@@ -4735,12 +4742,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         };
         if let Some(loaded_chunk) = loaded_chunk {
           let import_path = self.ctx.chunk.import_path_for(loaded_chunk);
-          expr.source = Expression::new_string_literal(
-            expr.source.span(),
-            oxc::ast::ast::Str::from_str_in(&import_path, self),
-            None,
-            self,
-          );
+          self.rewrite_import_source(&mut expr.source, &import_path);
         }
 
         if let Some(rewritten_expr) = self.rewrite_dynamic_import_for_merged_entry(
@@ -4824,12 +4826,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         let file_name = importee.get_file_name(self.ctx.resolved_paths);
         let import_path = importee.import_path_from_file_name(self.ctx.chunk, file_name.clone());
         if str != import_path.as_str() {
-          expr.source = Expression::new_string_literal(
-            expr.source.span(),
-            oxc::ast::ast::Str::from_str_in(&import_path, self),
-            None,
-            self,
-          );
+          self.rewrite_import_source(&mut expr.source, &import_path);
         }
         if expr.options.is_some() {
           // Attributes are load-bearing for an external import: the host resolves the specifier

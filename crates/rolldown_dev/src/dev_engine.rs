@@ -84,6 +84,9 @@ impl DevEngine {
 
     let ctx = Arc::new(DevContext::new(normalized_options, coordinator_tx.clone()));
 
+    // Debouncing runs in `BundleCoordinator` so changes across multiple files
+    // share one trailing deadline (matching `rolldown_watcher`), and the fs
+    // watcher never spins `notify-debouncer-full`'s polling thread while idle.
     let watcher_config = FsWatcherConfig {
       enabled: !ctx.options.disable_watcher,
       poll_interval: ctx.options.poll_interval,
@@ -91,7 +94,7 @@ impl DevEngine {
       compare_contents_for_polling: ctx.options.compare_contents_for_polling,
       debounce_tick_rate: ctx.options.debounce_tick_rate,
       use_polling: ctx.options.use_polling,
-      use_debounce: ctx.options.use_debounce,
+      use_debounce: false,
       ignored: ctx.options.watch_exclude.clone(),
       cwd,
     };
@@ -5587,5 +5590,279 @@ __rolldown_payload__.catchUp([{gen:2,changedIds:["utils.js"],staleIds:["utils.js
     failed.expect_err("lazy.js is broken");
     assert!(!fetched);
     assert!(!state.last_build_errored, "the full build loads the stub");
+  }
+
+  /// Helper for coordinator-level trailing debounce tests: creates `main.js`, `foo.js`, and
+  /// `bar.js` with HMR enabled and filesystem watching disabled so tests drive `WatchEvent`
+  /// messages directly with deterministic timing.
+  #[cfg(feature = "testing")]
+  #[expect(clippy::type_complexity)]
+  fn debounce_fixture(
+    name: &str,
+    use_debounce: bool,
+    debounce_delay: u64,
+  ) -> (
+    std::path::PathBuf,
+    super::DevEngine,
+    Arc<std::sync::Mutex<Vec<(HmrUpdate, Vec<String>)>>>,
+    Arc<std::sync::Mutex<Vec<String>>>,
+    Arc<event_listener::Event>,
+  ) {
+    use rolldown::{DevModeOptions, ExperimentalOptions};
+    use rolldown_common::WatcherFileWatcherOptions;
+
+    let dir = std::env::temp_dir().join(format!("rolldown-dev-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    std::fs::write(
+      dir.join("main.js"),
+      "import { foo } from './foo.js';\nimport { bar } from './bar.js';\nconsole.log(foo, bar);\nif (import.meta.hot) { import.meta.hot.accept(['./foo.js', './bar.js'], () => {}); }\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("foo.js"), "export const foo = 'foo-v1';\n").unwrap();
+    std::fs::write(dir.join("bar.js"), "export const bar = 'bar-v1';\n").unwrap();
+
+    let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let outputs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let notify = Arc::new(event_listener::Event::new());
+
+    let updates_cb = Arc::clone(&updates);
+    let notify_cb = Arc::clone(&notify);
+    let outputs_cb = Arc::clone(&outputs);
+
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        BundlerOptions {
+          input: Some(vec!["./main.js".to_string().into()]),
+          cwd: Some(dir.clone()),
+          experimental: Some(ExperimentalOptions {
+            dev_mode: Some(DevModeOptions::default()),
+            ..Default::default()
+          }),
+          ..Default::default()
+        },
+        vec![],
+      ),
+      crate::DevOptions {
+        on_hmr_updates: Some(Arc::new(move |res| {
+          if let Ok(item) = res {
+            updates_cb.lock().unwrap().push(item);
+            notify_cb.notify(usize::MAX);
+          }
+          Box::pin(async {})
+        })),
+        on_output: Some(Arc::new(move |res| {
+          if let Ok(bundle) = res {
+            let code = bundle
+              .assets
+              .iter()
+              .filter_map(|o| match o {
+                rolldown_common::Output::Chunk(c) => Some(c.code.as_str()),
+                rolldown_common::Output::Asset(_) => None,
+              })
+              .collect::<Vec<_>>()
+              .join("\n");
+            outputs_cb.lock().unwrap().push(code);
+          }
+        })),
+        watch: Some(crate::DevWatchOptions {
+          enabled: Some(false),
+          skip_write: true,
+          watcher: Some(WatcherFileWatcherOptions {
+            use_debounce: Some(use_debounce),
+            debounce_delay: Some(debounce_delay),
+            ..Default::default()
+          }),
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+
+    (dir, engine, updates, outputs, notify)
+  }
+
+  /// Separate `WatchEvent` deliveries for two files within the trailing debounce window must
+  /// coalesce into one HMR update carrying both files — never two half-applied updates.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn trailing_debounce_batches_separate_file_events_into_single_hmr_update() {
+    use std::time::Duration;
+
+    use rolldown_common::WatcherChangeKind;
+    use rolldown_fs_watcher::FsEvent;
+
+    use crate::types::coordinator_msg::CoordinatorMsg;
+
+    let (dir, engine, updates, _outputs, notify) =
+      debounce_fixture("trailing-debounce-batch", true, 120);
+    engine.run().await.unwrap();
+
+    let foo = dir.join("foo.js");
+    let bar = dir.join("bar.js");
+    std::fs::write(&foo, "export const foo = 'foo-v2';\n").unwrap();
+    engine
+      .coordinator_sender
+      .unbounded_send(CoordinatorMsg::WatchEvent(vec![FsEvent::new(
+        foo.clone(),
+        WatcherChangeKind::Update,
+      )]))
+      .unwrap();
+
+    // Pending debounced edit marks bundle output stale before the timer fires.
+    let state = engine.get_bundle_state().await.unwrap();
+    assert!(state.has_stale_output);
+
+    // Second file arrives within the trailing window (simulating a second poll tick).
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    std::fs::write(&bar, "export const bar = 'bar-v2';\n").unwrap();
+    let listener = notify.listen();
+    engine
+      .coordinator_sender
+      .unbounded_send(CoordinatorMsg::WatchEvent(vec![FsEvent::new(
+        bar.clone(),
+        WatcherChangeKind::Update,
+      )]))
+      .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), listener)
+      .await
+      .expect("debounced HMR update should fire");
+
+    // Give a second stale update (if the batch had been split) time to appear.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let recorded = updates.lock().unwrap();
+    assert_eq!(recorded.len(), 1, "expected a single coalesced HMR update, got: {recorded:#?}");
+    let (update, changed_files) = &recorded[0];
+    assert!(
+      matches!(update, HmrUpdate::Changed { .. }),
+      "expected Changed update, got: {update:#?}"
+    );
+    assert!(changed_files.iter().any(|p| p.ends_with("foo.js")), "{changed_files:?}");
+    assert!(changed_files.iter().any(|p| p.ends_with("bar.js")), "{changed_files:?}");
+  }
+
+  /// Create followed by Delete for the same path inside a debounce window cancels out without
+  /// triggering an HMR update or leaving stale state behind.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn trailing_debounce_create_then_delete_cancels_out() {
+    use std::time::Duration;
+
+    use rolldown_common::WatcherChangeKind;
+    use rolldown_fs_watcher::FsEvent;
+
+    use crate::types::coordinator_msg::CoordinatorMsg;
+
+    let (dir, engine, updates, _outputs, _notify) =
+      debounce_fixture("trailing-debounce-cancel", true, 60);
+    engine.run().await.unwrap();
+
+    let tmp = dir.join("ephemeral.js");
+    engine
+      .coordinator_sender
+      .unbounded_send(CoordinatorMsg::WatchEvent(vec![FsEvent::new(
+        tmp.clone(),
+        WatcherChangeKind::Create,
+      )]))
+      .unwrap();
+    engine
+      .coordinator_sender
+      .unbounded_send(CoordinatorMsg::WatchEvent(vec![FsEvent::new(
+        tmp,
+        WatcherChangeKind::Delete,
+      )]))
+      .unwrap();
+
+    let state = engine.get_bundle_state().await.unwrap();
+    assert!(!state.has_stale_output);
+
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(updates.lock().unwrap().is_empty());
+  }
+
+  /// `ensure_latest_bundle_output` flushes pending debounced edits immediately instead of
+  /// returning stale output or stalling for the full debounce delay.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn ensure_latest_bundle_output_flushes_pending_debounced_events() {
+    use std::time::Duration;
+
+    use rolldown_common::WatcherChangeKind;
+    use rolldown_fs_watcher::FsEvent;
+
+    use crate::types::coordinator_msg::CoordinatorMsg;
+
+    let (dir, engine, updates, outputs, _notify) =
+      debounce_fixture("trailing-debounce-ensure-latest", true, 5_000);
+    engine.run().await.unwrap();
+
+    let foo = dir.join("foo.js");
+    std::fs::write(&foo, "export const foo = 'foo-flushed';\n").unwrap();
+    engine
+      .coordinator_sender
+      .unbounded_send(CoordinatorMsg::WatchEvent(vec![FsEvent::new(
+        foo,
+        WatcherChangeKind::Update,
+      )]))
+      .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), engine.ensure_latest_bundle_output())
+      .await
+      .expect("ensure_latest_bundle_output should flush without waiting for the 5s debounce")
+      .unwrap();
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(updates.lock().unwrap().len(), 1);
+    let last_output = outputs.lock().unwrap().last().cloned().unwrap_or_default();
+    assert!(last_output.contains("foo-flushed"), "{last_output}");
+  }
+
+  /// With `use_debounce: false`, `WatchEvent`s dispatch immediately regardless of `debounce_delay`.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn use_debounce_false_dispatches_watch_events_immediately() {
+    use std::time::Duration;
+
+    use rolldown_common::WatcherChangeKind;
+    use rolldown_fs_watcher::FsEvent;
+
+    use crate::types::coordinator_msg::CoordinatorMsg;
+
+    let (dir, engine, updates, _outputs, notify) =
+      debounce_fixture("trailing-debounce-disabled", false, 5_000);
+    engine.run().await.unwrap();
+
+    let foo = dir.join("foo.js");
+    std::fs::write(&foo, "export const foo = 'foo-immediate';\n").unwrap();
+    let listener = notify.listen();
+    engine
+      .coordinator_sender
+      .unbounded_send(CoordinatorMsg::WatchEvent(vec![FsEvent::new(
+        foo,
+        WatcherChangeKind::Update,
+      )]))
+      .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), listener)
+      .await
+      .expect("use_debounce: false must not wait for debounce_delay");
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(updates.lock().unwrap().len(), 1);
   }
 }

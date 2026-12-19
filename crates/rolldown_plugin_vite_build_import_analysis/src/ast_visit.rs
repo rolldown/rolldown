@@ -4,11 +4,11 @@ use oxc::{
   allocator::CloneIn as _,
   ast::ast::{
     BindingIdentifier, BindingPattern, Expression, ImportDeclarationSpecifier, ImportOrExportKind,
-    ModuleExportName, Statement, StringLiteral, VariableDeclaration,
+    ImportPhase, ModuleExportName, Statement, StringLiteral, VariableDeclaration,
   },
   ast_visit::{VisitJsMut, walk_js_mut},
   semantic::ScopeFlags,
-  span::SPAN,
+  span::{GetSpan, SPAN, Span},
 };
 use rolldown_ecmascript_utils::BindingIdentifierFactoryExt as _;
 
@@ -27,6 +27,7 @@ pub struct BuildImportAnalysisVisitor<'a> {
   pub is_relative_base: bool,
   pub is_modern: bool,
   pub keep_import_attributes: bool,
+  pub import_defer_enabled: bool,
   pub preload_marker_module_id: String,
   pub preload_marker_index: u32,
 }
@@ -35,8 +36,27 @@ impl<'a> VisitJsMut<'a> for BuildImportAnalysisVisitor<'a> {
   fn visit_program(&mut self, it: &mut oxc::ast::ast::Program<'a>) {
     walk_js_mut::walk_program(self, it);
     if self.need_prepend_helper && self.insert_preload && !self.has_inserted_helper {
-      it.body.push(Statement::new_import_declaration(
-        SPAN,
+      // Insert before any static `import defer` so an injected eager helper never follows a
+      // deferred top-level-await import (which triggers whole-build fallback). When inserting at
+      // index 0, preserve the original first statement's start offset so `oxc_transformer` still
+      // sees file-level leading JSX pragmas before `program.body[0]`.
+      let defer_import_pos = if self.import_defer_enabled {
+        it.body.iter().position(|stmt| {
+          matches!(
+            stmt,
+            Statement::ImportDeclaration(decl) if matches!(decl.phase, Some(ImportPhase::Defer))
+          )
+        })
+      } else {
+        None
+      };
+      let span = if defer_import_pos == Some(0) {
+        it.body.first().map_or(SPAN, |stmt| Span::empty(stmt.span().start))
+      } else {
+        SPAN
+      };
+      let import_decl = Statement::new_import_declaration(
+        span,
         Some(oxc::allocator::Vec::from_value_in(
           ImportDeclarationSpecifier::new_import_specifier(
             SPAN,
@@ -52,7 +72,12 @@ impl<'a> VisitJsMut<'a> for BuildImportAnalysisVisitor<'a> {
         None,
         ImportOrExportKind::Value,
         self,
-      ));
+      );
+      if let Some(pos) = defer_import_pos {
+        it.body.insert(pos, import_decl);
+      } else {
+        it.body.push(import_decl);
+      }
     }
   }
 
@@ -85,7 +110,7 @@ impl<'a> VisitJsMut<'a> for BuildImportAnalysisVisitor<'a> {
         if let BindingPattern::ObjectPattern(object_pat) = &decl.id
           && matches!(
             &decl.init,
-            Some(Expression::AwaitExpression(expr)) if Self::is_import_with_static_specifier(&expr.argument)
+            Some(Expression::AwaitExpression(expr)) if self.is_evaluation_import_with_static_specifier(&expr.argument)
           )
         {
           decl.init = Some(Expression::new_await_expression(

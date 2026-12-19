@@ -1,0 +1,11 @@
+{
+  "_comment": "Re-entering a required ESM module may call a hoisted function before its own or an imported binding is initialized.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    },
+    "treeshake": {
+      "commonjs": { "requireUsage": true }
+    }
+  }
+}

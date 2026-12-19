@@ -1,0 +1,57 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// names.js
+var names, messages, receiver, changed;
+var init_names = __esmMin((() => {
+	names = { first: "Ada" };
+	messages = { hello: () => "hello" };
+	receiver = {
+		read() {
+			return this.value;
+		},
+		value: "from-this"
+	};
+	changed = {
+		read: () => "original",
+		value: "from-replacement"
+	};
+}));
+// lazy.js
+var lazy_exports = /* @__PURE__ */ __exportAll({
+	read: () => read,
+	visible: () => visible
+});
+function read() {
+	return [
+		names.first,
+		options.format,
+		messages.hello(),
+		receiver.read(),
+		changed.read()
+	];
+}
+var options, visible;
+var init_lazy = __esmMin((() => {
+	init_names();
+	globalThis.runs++;
+	changed.read = function() {
+		return this.value;
+	};
+	options = { format: "short" };
+	visible = {
+		a: 1,
+		b: 2
+	};
+}));
+// main.js
+const load = () => Promise.resolve().then(() => (init_lazy(), lazy_exports));
+export { load };
+
+```

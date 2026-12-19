@@ -10,7 +10,7 @@ use oxc::{
   semantic::{NodeId, ReferenceId, ScopeId, SymbolId},
 };
 use oxc_str::CompactStr;
-use rolldown_common::{ModuleIdx, StmtInfoIdx, SymbolRef};
+use rolldown_common::{ModuleIdx, StmtInfoIdx, SymbolRef, WrapKind};
 
 use super::{
   Analyzer,
@@ -1523,6 +1523,32 @@ impl<'a> Analyzer<'_, 'a> {
       }
       _ => Value::UNKNOWN,
     }
+  }
+
+  /// A wrapped binding may still be uninitialized. In that case the member access throws
+  /// before the call, so only the initialized object can be passed as `this`. This says nothing
+  /// about the value or effects of the call. See internal-docs/advanced-tree-shaking/design.md.
+  pub fn wrapped_method_ignores_this(
+    &mut self,
+    receiver: &'a Expression<'a>,
+    key: &str,
+    site: Site,
+  ) -> bool {
+    let Expression::Identifier(ident) = receiver.without_parentheses() else { return false };
+    let Resolved::Root(symbol) = self.resolve(site.module, ident) else { return false };
+    let binding = self.env.canonical(site.module, symbol);
+    if self.env.metas[binding.owner].wrap_kind() != WrapKind::Esm {
+      return false;
+    }
+    let Some(decl) = self.env.decl(binding) else { return false };
+    if !decl.unique || decl.kind != DeclKind::Const || self.state.is_reassigned(binding) {
+      return false;
+    }
+    let Init::Expr(init) = decl.init else { return false };
+    let Expression::ObjectExpression(node) = init.without_parentheses() else { return false };
+    let site = Site { module: binding.owner, stmt: decl.stmt, in_function: false };
+    let object = ObjValue { site, node, holder: Some(binding) };
+    matches!(self.object_property_value(object, key), Value::Function(func) if !self.fn_uses_this(&func))
   }
 
   fn object_property_value(&mut self, obj: ObjValue<'a>, key: &str) -> Value<'a> {

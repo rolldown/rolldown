@@ -88,6 +88,16 @@ owner must be in the same cycle or run before the reader. For another module, a 
 statement creates needs only an owner outside the cycle that runs first
 (`is_other_module_init_safe`, which `is_foreign_init_safe` also uses).
 
+A wrapped ES module runs when its initializer is called. `is_other_module_init_safe`
+therefore rejects cross-module value propagation from a wrapped owner regardless of
+`exec_order`. Inside a wrapped cycle, a `require()` result can expose a hoisted function,
+an arrow function or an object method before a later local declaration runs. Ordinary
+property demand still propagates.
+For a call on a stable `const` object, `wrapped_method_ignores_this` checks the initialized
+receiver because an earlier access would throw before invoking the method. The walker
+keeps the call and treats its arguments and result as escaping. The `wrapped_esm` and
+`wrapped_esm_cycle` fixtures cover both paths.
+
 `Env` also holds `property_reads_always` and `gated_writes`: with
 `propertyWriteSideEffects: false`, the statements of analyzed modules that the engine includes
 only with the binding that they reference.

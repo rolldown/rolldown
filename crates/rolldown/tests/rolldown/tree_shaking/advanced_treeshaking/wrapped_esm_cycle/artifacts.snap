@@ -1,0 +1,69 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// b.js
+var early;
+var init_b = __esmMin((() => {
+	init_a();
+	early = read();
+}));
+// labels.js
+var labels;
+var init_labels = __esmMin((() => {
+	labels = { hello: () => "hello" };
+}));
+// check.js
+var check_exports = /* @__PURE__ */ __exportAll({ before: () => before$1 });
+var lib, before$1;
+var init_check = __esmMin((() => {
+	lib = (init_a(), __requireESM(a_exports));
+	before$1 = [lib.held(), lib.methods.read()];
+}));
+// a.js
+var a_exports = /* @__PURE__ */ __exportAll({
+	before: () => before,
+	early: () => early,
+	held: () => held,
+	messages: () => messages,
+	methods: () => methods,
+	read: () => read,
+	state: () => state
+});
+function read() {
+	return state ? state.value : "early";
+}
+function messages() {
+	return labels.hello();
+}
+var held, methods, before, state;
+var init_a = __esmMin((() => {
+	init_b();
+	init_labels();
+	held = () => state ? state.value : "early";
+	methods = { read() {
+		return state ? state.value : "early";
+	} };
+	before = (init_check(), __requireESM(check_exports)).before;
+	state = { value: "ready" };
+}));
+// main.js
+function load() {
+	const lib = (init_a(), __requireESM(a_exports));
+	return [
+		lib.early,
+		lib.before,
+		lib.read(),
+		lib.held(),
+		lib.methods.read(),
+		lib.messages()
+	];
+}
+export { load };
+
+```

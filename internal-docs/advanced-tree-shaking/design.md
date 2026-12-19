@@ -188,13 +188,21 @@ The machinery is in [implementation.md](./implementation.md).
 The analysis covers a module only when all of these conditions are true. A module that it does
 not cover uses the existing behavior, and the values that it exports are unknown.
 
-| Condition                                     | Why                                                                                                                                                                                                                                                              |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| not the runtime module                        | Its helpers belong to the generate stage.                                                                                                                                                                                                                        |
-| ES module or no exports, and `WrapKind::None` | A wrapped body runs in a function at the time of the first `require` or the first call of the init function, so the statement order does not tell when a read runs. CommonJS exports are properties of `module.exports`, and `require` gives it to unknown code. |
-| module type JS, JSX, TS, or TSX               | Other types (JSON, CSS, assets) have generated or no ASTs.                                                                                                                                                                                                       |
-| no lazy export                                | The AST is generated later.                                                                                                                                                                                                                                      |
-| side effects are not `NoTreeshake`            | The user asked to keep the module as it is.                                                                                                                                                                                                                      |
+| Condition                                                         | Why                                                                                             |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| not the runtime module                                            | Its helpers belong to the generate stage.                                                       |
+| ES module or no exports, with `WrapKind::None` or `WrapKind::Esm` | CommonJS exports are properties of `module.exports`, and a caller can observe the whole object. |
+| outside an `import defer` wrapper                                 | The first namespace access can itself trigger evaluation.                                       |
+| module type JS, JSX, TS, or TSX                                   | Other types (JSON, CSS, assets) have generated or no ASTs.                                      |
+| no lazy export                                                    | The AST is generated later.                                                                     |
+| side effects are not `NoTreeshake`                                | The user asked to keep the module as it is.                                                     |
+
+Property demand and initialization order are separate. In a lazy ESM initializer,
+`names.first` demands the `first` property even when the linker cannot prove that the
+binding has initialized. Folding that read to a value would also remove a possible early
+read in a cycle. The analysis keeps the read in place. For `messages.hello()` it can keep
+just `hello` if the method ignores `this` and the receiver and method are stable. Otherwise
+the call can observe any property of the receiver. See [implementation.md](./implementation.md).
 
 The first version also excluded modules with a direct `eval`, modules affected by top-level
 await, and every module of a build with `treeshake.propertyWriteSideEffects: false`. Those gates

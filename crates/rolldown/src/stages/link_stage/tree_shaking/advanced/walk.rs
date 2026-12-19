@@ -1074,7 +1074,9 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
         let key = self.an.member_key(member, self.site);
         let this_free = match &callee_fn {
           Some(func) => !self.an.fn_uses_this(func),
-          None => false,
+          None => key.as_deref().is_some_and(|key| {
+            self.an.wrapped_method_ignores_this(member.object(), key, self.site)
+          }),
         };
         match (member, key) {
           (MemberExpression::PrivateFieldExpression(member), _) => {
@@ -1084,7 +1086,10 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
             if let MemberExpression::ComputedMemberExpression(computed) = member {
               self.walk_expr(&computed.expression, &PathTree::default());
             }
-            self.walk_expr(member.object(), &PathTree::prefixed(&key, PathTree::default()));
+            // An untracked call still exposes the function and its return value.
+            let method_demand =
+              if callee_fn.is_some() { PathTree::default() } else { PathTree::whole() };
+            self.walk_expr(member.object(), &PathTree::prefixed(&key, method_demand));
           }
           (member, _) => {
             if let MemberExpression::ComputedMemberExpression(computed) = member {

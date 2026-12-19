@@ -1,0 +1,9 @@
+{
+  "_comment": "A truly lazy ESM module keeps its wrapper and only the properties observed by its consumers.",
+  "config": {
+    "codeSplitting": false,
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

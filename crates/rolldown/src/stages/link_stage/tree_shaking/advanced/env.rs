@@ -147,7 +147,8 @@ impl<'a> Env<'a> {
         let meta = &metas[module.idx];
         let analyzable = module.idx != runtime_idx
           && matches!(module.exports_kind, ExportsKind::Esm | ExportsKind::None)
-          && matches!(meta.wrap_kind(), WrapKind::None)
+          && matches!(meta.wrap_kind(), WrapKind::None | WrapKind::Esm)
+          && !meta.wrapped_by_import_defer
           && matches!(
             module.module_type,
             ModuleType::Js | ModuleType::Jsx | ModuleType::Ts | ModuleType::Tsx
@@ -273,6 +274,11 @@ impl<'a> Env<'a> {
       // runs only through the binding, so the same rule applies to it.
       let reached_after = |symbol_id: &SymbolId| {
         if owner.in_cycle {
+          // A require() result can expose a function while the initializer is still running.
+          // The cycle walk cannot see these calls. See internal-docs/advanced-tree-shaking/implementation.md.
+          if self.metas[binding.owner].wrap_kind() == WrapKind::Esm {
+            return false;
+          }
           let function = SymbolRef::from((binding.owner, *symbol_id));
           self.is_cycle_reached_after(owner, function, owner.idx, true, Some(decl.stmt))
         } else {
@@ -325,6 +331,11 @@ impl<'a> Env<'a> {
     let Some(owner_module) = self.modules[owner].as_normal() else {
       return true;
     };
+    // A lazy initializer runs on demand. Its position in the bundle is not an initialization
+    // guarantee. A static property read can still demand that key without knowing its value.
+    if self.metas[owner].wrap_kind() == WrapKind::Esm {
+      return false;
+    }
     let same_cycle = self.import_cycles.same_cycle(self.modules, site.module, owner);
     let owner_first = owner_module.exec_order < reader.module.exec_order && !same_cycle;
     if !site.in_function || !reader.in_cycle {

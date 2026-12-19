@@ -1,11 +1,11 @@
-import { rolldown } from './api/rolldown';
-import type { InputOptions } from './options/input-options';
-import type { OutputOptions } from './options/output-options';
-import { getLazyFields } from './types/plain-object-like';
-import type { OutputAsset, OutputChunk, RolldownOutput } from './types/rolldown-output';
-import { minifySync, type MinifyOptions, type MinifyResult } from './utils/minify';
-import { transformSync, type TransformOptions, type TransformResult } from './utils/transform';
-import { runOperation, type WorkerdRolldownInstance } from './workerd-managed-instance';
+import { rolldown } from '../api/rolldown';
+import type { InputOptions } from '../options/input-options';
+import type { OutputOptions } from '../options/output-options';
+import { getLazyFields } from '../types/plain-object-like';
+import type { OutputAsset, OutputChunk, RolldownOutput } from '../types/rolldown-output';
+import { minifySync, type MinifyOptions, type MinifyResult } from '../utils/minify';
+import { transformSync, type TransformOptions, type TransformResult } from '../utils/transform';
+import { runOperation, type WorkerdRolldownInstance } from './managed-instance';
 
 export interface WorkerdInstanceTarget {
   /**

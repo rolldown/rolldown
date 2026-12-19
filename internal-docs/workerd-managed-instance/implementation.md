@@ -9,16 +9,16 @@ Emscripten binding linked for web pages and workers. Each `createInstance()`
 owns an Emscripten module, an emnapi context and a linear memory.
 
 ```
-  src/workerd.ts, src/workerd-build.ts     public entry: createInstance, build(), transform(), minify()
+  src/workerd/index.ts, build.ts           public entry: createInstance, build(), transform(), minify()
         │  each call: runOperation(rolldown build / transformSync / minifySync)
-  src/workerd-managed-instance.ts          instance handle: operations, broken state, dispose()
+  src/workerd/managed-instance.ts          instance handle: operations, broken state, dispose()
         │  each operation enters its instance's exports in
-        │  src/workerd-binding-proxy.ts          (the bundle's `binding.cjs`)
-  src/workerd-emscripten-loader.js         re-exports createInstance of the generated loader
+        │  src/workerd/binding-proxy.ts          (the bundle's `binding.cjs`)
+  src/workerd/emscripten-loader.js         re-exports createInstance of the generated loader
   src/emscripten-web/rolldown-binding.emscripten-deferred.js
         │                                  @napi-rs/cli loader: one Emscripten module and
         │                                  emnapi context per instance, dispose()
-  src/workerd-wasm-trap-guard.ts           Emscripten `instantiateWasm`/`printErr` overrides:
+  src/workerd/wasm-trap-guard.ts           Emscripten `instantiateWasm`/`printErr` overrides:
                                            guards every call into the instance's wasm, caps memory
 ```
 
@@ -34,7 +34,7 @@ owns an Emscripten module, an emnapi context and a linear memory.
   napi config sets `wasm.emscripten.environment` to `web,worker`. Node.js keeps
   the WASI fallback. `build-binding.ts` writes it into `src/emscripten-web`
   (not committed), so its generated `binding.cjs` does not replace the native
-  one. TypeScript reads `src/workerd-emscripten-loader.d.ts`, so type checks do
+  one. TypeScript reads `src/workerd/emscripten-loader.d.ts`, so type checks do
   not need those files. `wasm.threadlessInitialMemory` (128 pages, 8 MiB) is
   this build's initial memory; `wasm.initialMemory` is sized for the threaded
   WASI pool.
@@ -56,21 +56,22 @@ owns an Emscripten module, an emnapi context and a linear memory.
   while the lock file has a newer version of its crate. A dependency moves only
   when a patch needs a newer version of it, and then to its newest release. The
   lock is kept per hash of `Cargo.lock` and the patches, so a later build reuses
-  it, and `build-binding.ts` fails when Cargo lists a patch as unused. The resolve of std
-  (`-Zbuild-std`) also gets the patches and warns that they are not used there.
-- `bundleWorkerdEntry()` in `build.ts` bundles `src/workerd.ts` into one
+  it, and `build-binding.ts` fails when Cargo lists a patch as unused. The
+  resolve of std (`-Zbuild-std`) also gets the patches and warns that they are
+  not used there.
+- `bundleWorkerdEntry()` in `build.ts` bundles `src/workerd/index.ts` into one
   `workerd.mjs` with the loader, the glue and `@emnapi/runtime` inlined, and
-  writes `workerd.d.mts`; the `.wasm` and `src/workerd-wasm.d.ts` are copied
-  next to it. The package has no runtime dependencies.
+  writes `workerd.d.mts`; the `.wasm` and `src/workerd/wasm.d.ts` (as
+  `workerd-wasm.d.ts`) are copied next to it. The package has no runtime dependencies.
 - The Wasm export is `@rolldown/workerd/rolldown.wasm`: Wrangler matches its
   `CompiledWasm` rule (`**/*.wasm`) against the import specifier, so a subpath
   that does not end with `.wasm` would need a rule in every project.
 - The pipeline imports `src/binding.cjs` at module evaluation, so the bundle
-  aliases it to `src/workerd-binding-proxy.ts`: one `lazyExport` per
+  aliases it to `src/workerd/binding-proxy.ts`: one `lazyExport` per
   `export const X = __napiExports.X` line of the generated
   `rolldown-binding.emscripten.mjs`, each forwarding to the instance entered by
   the running operation. `src/binding-magic-string.ts` (which patches a binding
-  prototype at evaluation) is aliased to `src/workerd-magic-string-stub.ts`, so
+  prototype at evaluation) is aliased to `src/workerd/magic-string-stub.ts`, so
   hooks get no `meta.magicString` and fall back as on Rollup.
 
 ## Runtime behavior the binding needs

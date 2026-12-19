@@ -127,12 +127,14 @@ if (buildMeta.target === 'browser-pkg') {
 
   if (buildMeta.target === 'workerd-pkg') {
     await bundleWorkerdEntry();
-    for (const file of [
+    fs.copyFileSync(
       nodePath.join(emscriptenWebDir, 'rolldown-binding.wasm32-emscripten.wasm'),
-      nodePath.resolve('src/workerd-wasm.d.ts'),
-    ]) {
-      fs.copyFileSync(file, nodePath.join(buildMeta.buildOutputDir, nodePath.basename(file)));
-    }
+      nodePath.join(buildMeta.buildOutputDir, 'rolldown-binding.wasm32-emscripten.wasm'),
+    );
+    fs.copyFileSync(
+      nodePath.resolve('src/workerd/wasm.d.ts'),
+      nodePath.join(buildMeta.buildOutputDir, 'workerd-wasm.d.ts'),
+    );
     return;
   }
 
@@ -308,7 +310,7 @@ function resolveWasiBinding(isBrowserBuild?: boolean): Plugin {
 // the deferred loader, the Emscripten glue and `@emnapi/runtime` are inlined.
 // See internal-docs/workerd-managed-instance/implementation.md.
 async function bundleWorkerdEntry() {
-  const input = nodePath.resolve('src/workerd.ts');
+  const input = nodePath.resolve('src/workerd/index.ts');
   await build({
     input,
     platform: 'browser',
@@ -352,20 +354,20 @@ function readEmscriptenWebExports(): string[] {
 
 // The bundled workerd entry must not touch a binding when it is evaluated: each
 // operation enters its instance's binding instead.
-// - `src/binding.cjs` -> `src/workerd-binding-proxy.ts`; the `transform` hook
+// - `src/binding.cjs` -> `src/workerd/binding-proxy.ts`; the `transform` hook
 //   appends one `lazyExport` per binding export, marked pure so the unused ones
 //   tree-shake away
-// - `src/binding-magic-string.ts` -> `src/workerd-magic-string-stub.ts` (the
+// - `src/binding-magic-string.ts` -> `src/workerd/magic-string-stub.ts` (the
 //   real module changes a binding prototype when it is evaluated)
 // The dts-only build omits this plugin so declarations keep coming from the
 // real modules.
 function aliasWorkerdPipelineModules(): Plugin {
-  const proxyFile = nodePath.resolve('src/workerd-binding-proxy.ts');
+  const proxyFile = nodePath.resolve('src/workerd/binding-proxy.ts');
   const aliases = new Map([
     [bindingFile, proxyFile],
     [
       nodePath.resolve('src/binding-magic-string.ts'),
-      nodePath.resolve('src/workerd-magic-string-stub.ts'),
+      nodePath.resolve('src/workerd/magic-string-stub.ts'),
     ],
   ]);
   return {
@@ -381,7 +383,7 @@ function aliasWorkerdPipelineModules(): Plugin {
       },
     },
     transform: {
-      filter: { id: /workerd-binding-proxy\.ts$/ },
+      filter: { id: /[\\/]workerd[\\/]binding-proxy\.ts$/ },
       handler(code) {
         const lazyExports = readEmscriptenWebExports().map(
           (name) => `export const ${name} = /* @__PURE__ */ lazyExport(${JSON.stringify(name)});`,

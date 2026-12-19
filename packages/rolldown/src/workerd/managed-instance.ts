@@ -6,9 +6,9 @@
 import {
   createInstance as createDeferredInstance,
   type EmscriptenInstance,
-} from './workerd-emscripten-loader.js';
-import { enterBinding, exitBinding } from './workerd-binding-proxy';
-import { type Guard, guardedModule, type WasmTrap } from './workerd-wasm-trap-guard';
+} from './emscripten-loader.js';
+import { enterBinding, exitBinding } from './binding-proxy';
+import { type Guard, guardedModule, type WasmTrap } from './wasm-trap-guard';
 
 export interface WorkerdInstanceOptions {
   /**

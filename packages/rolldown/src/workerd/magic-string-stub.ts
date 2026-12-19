@@ -2,7 +2,7 @@
 // `BindingMagicString.prototype` when it is evaluated, which needs a binding, and workerd has one
 // only while an operation runs. Hooks get no `meta.magicString`, and `value instanceof
 // RolldownMagicString` stays false, so hook results take the plain `{ code }` path.
-import type { RolldownMagicString as RealRolldownMagicString } from './binding-magic-string';
+import type { RolldownMagicString as RealRolldownMagicString } from '../binding-magic-string';
 
 export const RolldownMagicString = class {
   static [Symbol.hasInstance](): boolean {

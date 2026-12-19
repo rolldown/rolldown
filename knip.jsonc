@@ -40,12 +40,12 @@
         "src/rolldown-binding.wasi-browser.js",
         "src/{wasi,webcontainer}-*.*",
         "src/api/experimental.ts",
-        "src/workerd.ts", // the @rolldown/workerd entry, bundled by build.ts
+        "src/workerd/index.ts", // the @rolldown/workerd entry, bundled by build.ts
         // build.ts aliases src/binding.cjs and src/binding-magic-string.ts to these in that bundle
-        "src/workerd-binding-proxy.ts",
-        "src/workerd-magic-string-stub.ts",
-        // imported as ./workerd-emscripten-loader.js, which TypeScript reads from its .d.ts
-        "src/workerd-emscripten-loader.js",
+        "src/workerd/binding-proxy.ts",
+        "src/workerd/magic-string-stub.ts",
+        // imported as ./emscripten-loader.js, which TypeScript reads from its .d.ts
+        "src/workerd/emscripten-loader.js",
       ],
       "ignore": ["src/binding.cjs", "src/rolldown-binding.wasi.cjs", "src/browser.js"],
       "ignoreDependencies": [

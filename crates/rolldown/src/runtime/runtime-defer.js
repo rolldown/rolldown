@@ -299,28 +299,31 @@ export var __esmSync = (body, result, error, done) => (deferred) => {
 // The factory and all deferred importers share this record, including when an ordinary
 // require starts the factory. A nested require sees the current module.exports. Only the
 // namespace built after the factory returns is safe to keep. See internal-docs/import-defer/implementation.md.
-var __cjsRecords = /* @__PURE__ */ Object.create(null);
-var __cjsRecord = (key) => __cjsRecords[key] || (__cjsRecords[key] = Object.create(null));
-// A factory can throw after exposing partial exports to a recursive load. Keep the
-// exact failure (including undefined) for all later imports of this deferred target.
-export var __commonJSShared = (cb, key, mod, failure) => () => {
-  if (failure) throw failure[0];
-  if (!mod) {
-    var exports = (mod = { exports: {} }).exports;
-    try {
-      (typeof cb === 'function' ? cb : cb[__getOwnPropNames(cb)[0]])(exports, mod, exports);
-      __cjsRecord(key).ready = true;
-    } catch (e) {
-      failure = [e];
-      throw e;
-    } finally {
-      cb = void 0;
+// Keep the record on the factory. Two independent builds can share an
+// identical runtime file, including when both assign the same execution
+// order to different modules. The exported factory is unique to the module.
+export var __commonJSShared = (cb, mod, failure) => {
+  var load = () => {
+    if (failure) throw failure[0];
+    if (!mod) {
+      var exports = (mod = { exports: {} }).exports;
+      try {
+        (typeof cb === 'function' ? cb : cb[__getOwnPropNames(cb)[0]])(exports, mod, exports);
+        load.record.ready = true;
+      } catch (e) {
+        failure = [e];
+        throw e;
+      } finally {
+        cb = void 0;
+      }
     }
-  }
-  return mod.exports;
+    return mod.exports;
+  };
+  load.record = Object.create(null);
+  return load;
 };
-export var __cjsNamespace = (key, load, isNodeMode) => {
-  var record = __cjsRecord(key), mode = isNodeMode ? 1 : 0, ns;
+export var __cjsNamespace = (load, isNodeMode) => {
+  var record = load.record, mode = isNodeMode ? 1 : 0, ns;
   if (record[mode]) return record[mode];
   var read = () => {
     if (ns) return ns;

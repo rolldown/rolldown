@@ -879,19 +879,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   /// A deferred CommonJS request loads the factory but never calls it during
   /// promise resolution. Ordinary imports of the same lazy chunk call it here.
   /// See internal-docs/import-defer/implementation.md#commonjs-targets.
-  fn dynamic_cjs_namespace(
-    &self,
-    factory: Expression<'ast>,
-    target: ModuleIdx,
-    is_defer: bool,
-  ) -> Expression<'ast> {
+  fn dynamic_cjs_namespace(&self, factory: Expression<'ast>, is_defer: bool) -> Expression<'ast> {
     let node_mode = self.ctx.module.should_consider_node_esm_spec_for_dynamic_import();
     if is_defer {
-      let reader = self.cjs_namespace_helper_call(
-        "__cjsNamespace",
-        self.bundled_cjs_cache_key(self.ctx.modules[target].exec_order()),
+      let reader = Expression::new_to_esm_wrapper(
+        self.finalized_expr_for_runtime_symbol("__cjsNamespace"),
         factory,
         node_mode,
+        self,
       );
       Expression::new_call_with_arg(
         self.finalized_expr_for_runtime_symbol("__deferCJS"),
@@ -971,7 +966,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           self,
         )
       };
-      let body = self.dynamic_cjs_namespace(factory, importee_idx, is_defer);
+      let body = self.dynamic_cjs_namespace(factory, is_defer);
       return Some(self.async_arrow_iife(None, body));
     }
     // The interop wrapper, or the execution-order wrapper that `strictExecutionOrder` can give to
@@ -1563,12 +1558,20 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let namespace_name = self.canonical_name_for(rec.namespace_ref);
     // The interop mode belongs to the importer. See internal-docs/import-defer/implementation.md.
     let init_expr = match &self.ctx.modules[target] {
-      Module::Normal(module) => self.cjs_namespace_helper_call(
-        "__cjsNamespace",
-        self.bundled_cjs_cache_key(module.exec_order),
-        Expression::new_arrow_returning(self.cjs_import_init_expr(target, false), self),
-        self.ctx.module.should_consider_node_esm_spec_for_static_import(),
-      ),
+      Module::Normal(_) => {
+        // An entry facade keeps the shared factory available to all
+        // deferred consumers. Its identity is unique across builds too.
+        // See internal-docs/import-defer/implementation.md#commonjs-targets.
+        let wrapper = self.ctx.linking_infos[target].wrapper_ref?;
+        let (factory, hint) = self.finalized_expr_for_symbol_ref(wrapper, false, false);
+        debug_assert!(!hint.contains(FinalizedExprProcessHint::FromCjsWrapKindEntry));
+        Expression::new_to_esm_wrapper(
+          self.finalized_expr_for_runtime_symbol("__cjsNamespace"),
+          factory,
+          self.ctx.module.should_consider_node_esm_spec_for_static_import(),
+          self,
+        )
+      }
       Module::External(external) => self.external_require_expr(external, true),
     };
     let assignment = Expression::new_assignment_expression(
@@ -1635,12 +1638,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     )
   }
 
-  fn bundled_cjs_cache_key(&self, exec_order: u32) -> ast::Argument<'ast> {
-    ast::Argument::new_numeric_literal(SPAN, exec_order.into(), None, self)
-  }
-
-  /// The stable key is the resolved filename for an external or the execution order for
-  /// a bundled module. The second argument is either its exports or a lazy load function.
+  /// External modules share namespaces by resolved filename and interop mode.
   fn cjs_namespace_helper_call(
     &self,
     helper: &str,

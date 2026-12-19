@@ -464,7 +464,6 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
           commonjs_ref_expr,
           stmts_inside_closure,
           &self.cjs_wrapper_params(),
-          self.ctx.linking_info.deferred_cjs_target.then_some(self.ctx.module.exec_order),
           self.ctx.options.profiler_names,
           &self.ctx.module.stable_id,
           self.ctx.linking_info.is_tla_or_contains_tla_dependency,

@@ -46,10 +46,10 @@ var require_cjs = /* @__PURE__ */ __commonJSShared(((exports) => {
 	const { log } = (init_log(), __requireESM(log_exports));
 	log.push("cjs");
 	exports.foo = 1;
-}), 4);
+}));
 // barrel.js
 init_log();
-var import_cjs, cjs_deferred = /* @__PURE__ */ __deferCJS(import_cjs || (import_cjs = /* @__PURE__ */ __cjsNamespace(4, () => require_cjs())));
+var import_cjs, cjs_deferred = /* @__PURE__ */ __deferCJS(import_cjs || (import_cjs = /* @__PURE__ */ __cjsNamespace(require_cjs)));
 // before_error.js
 const key = "value";
 const beforeError = [() => x_deferred.value = 0, () => [x_deferred[key]] = [0]].map((fn) => {
@@ -320,10 +320,10 @@ var require_cjs = /* @__PURE__ */ __commonJSShared(((exports) => {
 	const { log } = (init_log(), __requireESM(log_exports));
 	log.push("cjs");
 	exports.foo = 1;
-}), 4);
+}));
 // barrel.js
 init_log();
-var import_cjs, cjs_deferred = /* @__PURE__ */ __deferCJS(import_cjs || (import_cjs = /* @__PURE__ */ __cjsNamespace(4, () => require_cjs())));
+var import_cjs, cjs_deferred = /* @__PURE__ */ __deferCJS(import_cjs || (import_cjs = /* @__PURE__ */ __cjsNamespace(require_cjs)));
 // before_error.js
 const key = "value";
 const beforeError = [() => (x_deferred.value = 0, (() => {

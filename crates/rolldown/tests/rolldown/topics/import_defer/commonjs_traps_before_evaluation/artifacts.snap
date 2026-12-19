@@ -15,11 +15,11 @@ var require_log = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 var require_cjs = /* @__PURE__ */ __commonJSShared(((exports) => {
 	require_log().push("cjs");
 	exports.foo = "foo";
-}), 2);
+}));
 // main.js
 var import_log = /* @__PURE__ */ __toESM(require_log());
 var import_cjs;
-const o = /* @__PURE__ */ __deferCJS(import_cjs || (import_cjs = /* @__PURE__ */ __cjsNamespace(2, () => require_cjs())));
+const o = /* @__PURE__ */ __deferCJS(import_cjs || (import_cjs = /* @__PURE__ */ __cjsNamespace(require_cjs)));
 const key = Symbol.for("key");
 const defineThen = Reflect.defineProperty(o, "then", { value: () => "then" });
 const defineSymbol = Reflect.defineProperty(o, key, { value: 1 });

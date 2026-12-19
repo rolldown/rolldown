@@ -179,12 +179,20 @@ impl GenerateStage<'_> {
         // A module with its own await also needs the facade. Loading it
         // here could block the importer before a later request releases it.
         // Every preserved CommonJS file in ESM output exports the result of
-        // require_x(). Keep this eager default on the facade, too.
+        // require_x(). Keep this eager default on the facade, too. A
+        // deferred CommonJS target needs its factory even in CJS output,
+        // where the default getter returns the result of the call. A
+        // lazy dynamic host already exposes the factory.
         let public = matched_entry.is_some_and(|entry| entry.kind.is_user_defined());
         if meta.wrapped_by_import_defer
           && match meta.wrap_kind() {
             WrapKind::Esm => public,
-            WrapKind::Cjs => self.options.format.is_esm() || public,
+            WrapKind::Cjs => {
+              self.options.format.is_esm()
+                || public
+                || (meta.deferred_cjs_target
+                  && chunk_graph.lazy_dynamic_defer_host(module.idx, meta).is_none())
+            }
             WrapKind::None => false,
           }
         {

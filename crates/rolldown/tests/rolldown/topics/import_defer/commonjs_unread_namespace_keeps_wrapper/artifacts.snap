@@ -13,7 +13,7 @@ var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 		return "x";
 	}
 	globalThis.__events.push(snapshot());
-}), 1);
+}));
 
 // y.cjs
 var require_y = /* @__PURE__ */ __commonJSShared(((exports) => {
@@ -21,7 +21,7 @@ var require_y = /* @__PURE__ */ __commonJSShared(((exports) => {
 		return "y";
 	}
 	globalThis.__events.push(snapshot());
-}), 2);
+}));
 
 // main.js
 var import_x;

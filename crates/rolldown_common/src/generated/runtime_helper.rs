@@ -54,17 +54,15 @@ bitflags! {
     const DeferNsCache = 1 << 46;
     const DeferNsCached = 1 << 47;
     const EsmSync = 1 << 48;
-    const CjsRecords = 1 << 49;
-    const CjsRecord = 1 << 50;
-    const CommonJsShared = 1 << 51;
-    const CjsNamespace = 1 << 52;
-    const DeferCjs = 1 << 53;
-    const EsmRunRequests = 1 << 54;
-    const EsmStartRequest = 1 << 55;
-    const EsmStart = 1 << 56;
-    const EsmWait = 1 << 57;
-    const EsmPrepareAsync = 1 << 58;
-    const EsmAsyncDependency = 1 << 59;
+    const CommonJsShared = 1 << 49;
+    const CjsNamespace = 1 << 50;
+    const DeferCjs = 1 << 51;
+    const EsmRunRequests = 1 << 52;
+    const EsmStartRequest = 1 << 53;
+    const EsmStart = 1 << 54;
+    const EsmWait = 1 << 55;
+    const EsmPrepareAsync = 1 << 56;
+    const EsmAsyncDependency = 1 << 57;
   }
 }
 
@@ -95,7 +93,7 @@ impl DependedRuntimeHelperMap {
   }
 }
 
-pub const RUNTIME_HELPER_NAMES: [&str; 60] = [
+pub const RUNTIME_HELPER_NAMES: [&str; 58] = [
   "__create",
   "__defProp",
   "__name",
@@ -145,8 +143,6 @@ pub const RUNTIME_HELPER_NAMES: [&str; 60] = [
   "__deferNsCache",
   "__deferNsCached",
   "__esmSync",
-  "__cjsRecords",
-  "__cjsRecord",
   "__commonJSShared",
   "__cjsNamespace",
   "__deferCJS",
@@ -159,7 +155,7 @@ pub const RUNTIME_HELPER_NAMES: [&str; 60] = [
 ];
 
 /// The helpers that the runtime module has only when `experimental.importDefer` is on.
-pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 33] = [
+pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 31] = [
   "__esmStack",
   "__esmState",
   "__esmEnd",
@@ -182,8 +178,6 @@ pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 33] = [
   "__deferNsCache",
   "__deferNsCached",
   "__esmSync",
-  "__cjsRecords",
-  "__cjsRecord",
   "__commonJSShared",
   "__cjsNamespace",
   "__deferCJS",

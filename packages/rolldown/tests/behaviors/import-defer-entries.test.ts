@@ -174,3 +174,75 @@ test.each(['esm', 'cjs'] as const)(
     ).toEqual(['deferred', 'factory', 'direct 42 true']);
   },
 );
+
+test.each([
+  { format: 'esm', preserveModules: false },
+  { format: 'cjs', preserveModules: false },
+  { format: 'esm', preserveModules: true },
+  { format: 'cjs', preserveModules: true },
+] as const)(
+  'independent builds sharing a runtime keep distinct CommonJS readers, %j',
+  async ({ format, preserveModules }) => {
+    const cwd = await mkdtemp(path.join(tmpdir(), 'rolldown-defer-shared-runtime-'));
+    onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+    const ext = format === 'esm' ? 'mjs' : 'cjs';
+    const runtimes: string[] = [];
+    for (const name of ['one', 'two']) {
+      const target = `./target-${name}.cjs`;
+      await writeFile(
+        path.join(cwd, target),
+        `console.log('factory ${name}'); module.exports = '${name}';`,
+      );
+      await writeFile(
+        path.join(cwd, `${name}.mjs`),
+        preserveModules
+          ? `import defer * as ns from '${target}'; export const load = () => ns;`
+          : `export const load = () => import.defer('${target}');`,
+      );
+      const build = await rolldown({
+        cwd,
+        input: `./${name}.mjs`,
+        experimental: { importDefer: true },
+      });
+      try {
+        const { output } = await build.write({
+          dir: 'out',
+          format,
+          preserveModules,
+          entryFileNames: `[name].${ext}`,
+          chunkFileNames: `[name]-[hash].${ext}`,
+        });
+        runtimes.push(
+          ...output
+            .filter((item) => item.fileName.includes('runtime'))
+            .map((item) => item.fileName),
+        );
+      } finally {
+        await build.close();
+      }
+    }
+    expect(runtimes).toHaveLength(2);
+    expect(runtimes[0]).toBe(runtimes[1]);
+    const result = execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+      import { load as first } from './out/one.${ext}';
+      import { load as second } from './out/two.${ext}';
+      const a = await first(), b = await second();
+      console.log(a === b, a === await first());
+      console.log(a.default, b.default);
+    `,
+      ],
+      { cwd, encoding: 'utf8', stdio: 'pipe' },
+    );
+    expect(result.trim().split(/\r?\n/)).toEqual([
+      'false true',
+      'factory one',
+      'factory two',
+      'one two',
+    ]);
+  },
+);

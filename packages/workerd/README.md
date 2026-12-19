@@ -1,6 +1,6 @@
 # @rolldown/workerd
 
-Rolldown on single-thread WebAssembly (`wasm32-unknown-emscripten`). It needs no threads and no `SharedArrayBuffer`, so it runs where WebAssembly threads are not available, such as workerd (Cloudflare Workers) and web pages without cross-origin isolation. It needs no compatibility flags in workerd.
+Rolldown on single-thread WebAssembly (`wasm32-unknown-emscripten`). It needs no threads and no `SharedArrayBuffer`, so it runs where WebAssembly threads are not available, such as workerd (Cloudflare Workers) and web pages without cross-origin isolation. In workerd it needs the global `MessageChannel`: a compatibility date of 2025-08-15 or later, or the `expose_global_message_channel` flag. It needs no other compatibility flags.
 
 In Node.js, use [`rolldown`](https://www.npmjs.com/package/rolldown).
 

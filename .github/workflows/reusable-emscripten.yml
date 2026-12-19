@@ -37,7 +37,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
-          version: '1.11.0'
+          version: '1.11.1'
           cache: true
 
       - name: Setup Rust
@@ -56,7 +56,7 @@ jobs:
           version: '7.0.4'
           actions-cache-folder: emsdk-cache
 
-      # `build.ts` bundles `@rolldown/workerd` with Rolldown itself, so it needs the native binding.
+      # `build.ts` bundles `@rolldown/workerd` with Rolldown itself, and the tests compare it with native Rolldown.
       - name: Build Rolldown
         run: just build-rolldown
 
@@ -72,10 +72,12 @@ jobs:
           TARGET=workerd pnpm build-node
 
       - name: Test `@rolldown/workerd` in workerd
+        timeout-minutes: 10
         working-directory: packages/workerd-tests
         run: node suite.mjs
 
       # A web page and a Web Worker without cross-origin isolation, in the runner's system Chrome.
       - name: Test `@rolldown/workerd` in Chrome
+        timeout-minutes: 10
         working-directory: packages/workerd-tests
         run: node web.mjs

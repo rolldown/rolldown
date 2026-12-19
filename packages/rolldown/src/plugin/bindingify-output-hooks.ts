@@ -6,7 +6,7 @@ import type {
   BindingPluginOptions,
   BindingResult,
 } from '../binding.cjs';
-import { RolldownMagicString } from '../binding-magic-string';
+import { createMagicString, RolldownMagicString } from '../binding-magic-string';
 import type { NormalizedOutputOptions } from '../options/normalized-output-options';
 import { bindingifySourcemap } from '../types/sourcemap';
 import { aggregateBindingErrorsIntoJsError, unwrapBindingResult } from '../utils/error';
@@ -83,13 +83,13 @@ export function bindingifyRenderChunk(
       };
 
       // Add lazy-loaded magicString
-      let magicStringInstance: RolldownMagicString;
+      let magicStringInstance: RolldownMagicString | undefined;
       Object.defineProperty(renderChunkMeta, 'magicString', {
         get() {
           if (magicStringInstance) {
             return magicStringInstance;
           }
-          magicStringInstance = new RolldownMagicString(code);
+          magicStringInstance = createMagicString(code);
           return magicStringInstance;
         },
         configurable: true,

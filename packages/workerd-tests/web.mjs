@@ -54,7 +54,7 @@ test('a web page: output equals native', async () => {
     [files, buildOptions],
   );
   assert.equal(result.crossOriginIsolated, false);
-  assert.deepEqual(result.output, await nativeOutput(buildOptions));
+  assert.deepEqual(result.output, nativeOutput);
 });
 
 test('a Web Worker: output equals native', async () => {
@@ -73,5 +73,5 @@ test('a Web Worker: output equals native', async () => {
   );
   assert.equal(result.error, undefined, result.error);
   assert.equal(result.crossOriginIsolated, false);
-  assert.deepEqual(result.output, await nativeOutput(buildOptions));
+  assert.deepEqual(result.output, nativeOutput);
 });

@@ -320,12 +320,10 @@ async function bundleWorkerdEntry() {
     plugins: [aliasWorkerdPipelineModules(), removeBuiltModules()],
     transform: {
       target: 'es2022',
-      // The entry drives the browser pipeline against managed instances.
       define: {
         'import.meta.browserBuild': 'true',
         // workerd has no `process`, and the logger init reads this flag.
         'process.env.ROLLDOWN_TEST': 'false',
-        // There is no file system to read the default dev runtime from.
         __RUNTIME_STRING__: JSON.stringify(readDefaultDevRuntimeSource()),
       },
     },
@@ -384,8 +382,7 @@ function aliasWorkerdPipelineModules(): Plugin {
     },
     transform: {
       filter: { id: /workerd-binding-proxy\.ts$/ },
-      handler(code, id) {
-        if (id !== proxyFile) return;
+      handler(code) {
         const lazyExports = readEmscriptenWebExports().map(
           (name) => `export const ${name} = /* @__PURE__ */ lazyExport(${JSON.stringify(name)});`,
         );

@@ -84,12 +84,8 @@ function configureEmscriptenStd(options: {
   ]);
 }
 
-// `.cargo/emscripten.toml` patches crates that are not released yet, for this target only. They are
-// resolved into a lock file of this build, made from `Cargo.lock`, so the build does not change
-// `Cargo.lock`. A patch is not used while the lock file has a newer version of its crate, so the
-// patched crates are updated: Cargo then picks the patch, and moves a dependency only when a patch
-// needs a newer version of it, to its newest release. The lock file is kept by its inputs and made
-// once for them.
+// Resolves the patches of `.cargo/emscripten.toml` into a lock file under the target directory, so
+// `Cargo.lock` stays unchanged. See internal-docs/workerd-managed-instance/implementation.md.
 function configureEmscriptenPatches(options: { target?: string }): string[] {
   if (options.target !== EMSCRIPTEN_TARGET) return [];
   const config = join(ROOT_DIR, '.cargo/emscripten.toml');
@@ -126,11 +122,10 @@ function configureEmscriptenPatches(options: { target?: string }): string[] {
       cwd: ROOT_DIR,
       stdio: 'inherit',
     });
-    // Cargo only warns about a patch it does not use.
-    const resolved = readFileSync(draft, 'utf8');
-    const unused = patched.filter(
-      (name) =>
-        !new RegExp(`^name = "${name}"\\nversion = "[^"]*"\\nsource = "git\\+`, 'm').test(resolved),
+    // Cargo only warns about a patch it does not use, and lists it in the lock file.
+    const unused = Array.from(
+      readFileSync(draft, 'utf8').matchAll(/^\[\[patch\.unused\]\]\nname = "([^"]+)"/gm),
+      ([, name]) => name,
     );
     if (unused.length > 0) {
       throw new Error(`Cargo did not use the patches in ${config} for: ${unused.join(', ')}`);

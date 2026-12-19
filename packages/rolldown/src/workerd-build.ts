@@ -1,7 +1,4 @@
-// The workerd bundle aliases `src/binding.cjs` to `src/workerd-binding-proxy.ts` (see
-// `aliasWorkerdPipelineModules` in `build.ts`), so every binding call of the pipeline goes to the
-// instance that `runOperation` entered.
-import { build as rolldownBuild } from './api/build';
+import { rolldown } from './api/rolldown';
 import type { InputOptions } from './options/input-options';
 import type { OutputOptions } from './options/output-options';
 import { getLazyFields } from './types/plain-object-like';
@@ -10,7 +7,6 @@ import { minifySync, type MinifyOptions, type MinifyResult } from './utils/minif
 import { transformSync, type TransformOptions, type TransformResult } from './utils/transform';
 import { runOperation, type WorkerdRolldownInstance } from './workerd-managed-instance';
 
-/** Where a workerd call runs. */
 export interface WorkerdInstanceTarget {
   /**
    * A live instance created by `createInstance()`. The caller keeps ownership
@@ -40,29 +36,28 @@ export interface WorkerdMinifyOptions extends MinifyOptions, WorkerdInstanceTarg
  * instance rejects while one is active, so share one module-scope instance.
  */
 export async function build(options: WorkerdBuildOptions): Promise<RolldownOutput> {
-  const {
-    instance,
-    output = {},
-    tsconfig = false,
-    ...inputOptions
-  }: Partial<WorkerdBuildOptions> = options ?? {};
-  return runOperation(instance, async (throwIfEnded) =>
-    toPlainOutput(
-      await rolldownBuild({
-        ...inputOptions,
-        plugins: [
-          inputOptions.plugins,
-          // An `options` hook can wait past a `dispose()` or trap that ends this
-          // build. Stop it then, before it creates its bundler on whichever
-          // instance is active by that time.
-          { name: 'rolldown:workerd-operation', options: { order: 'post', handler: throwIfEnded } },
-        ],
-        tsconfig,
-        output,
-        write: false,
-      }),
-    ),
-  );
+  const { instance, output, ...inputOptions }: Partial<WorkerdBuildOptions> = options ?? {};
+  return runOperation(instance, async (throwIfEnded) => {
+    const bundle = await rolldown({
+      ...inputOptions,
+      plugins: [
+        inputOptions.plugins,
+        // An `options` hook can wait past a `dispose()` or trap that ends this
+        // build. Stop it then, before it creates its bundler on whichever
+        // instance is active by that time.
+        { name: 'rolldown:workerd-operation', options: { order: 'post', handler: throwIfEnded } },
+      ],
+      tsconfig: false,
+    });
+    try {
+      return toPlainOutput(await bundle.generate(output));
+    } finally {
+      // `close()` releases the async runtime of whichever instance is active, so a build that
+      // has ended leaves its disposed instance as it is.
+      throwIfEnded();
+      await bundle.close();
+    }
+  });
 }
 
 /**
@@ -101,7 +96,6 @@ export async function transform(
   return runOperation(instance, () => transformSync(filename, sourceText, transformOptions));
 }
 
-/** Minify one file. */
 export async function minify(
   filename: string,
   sourceText: string,

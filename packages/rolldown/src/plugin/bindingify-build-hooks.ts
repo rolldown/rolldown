@@ -10,7 +10,7 @@ import type {
   BindingTransformHookExtraArgs,
   BindingTransformPluginContext,
 } from '../binding.cjs';
-import { RolldownMagicString } from '../binding-magic-string';
+import { createMagicString, RolldownMagicString } from '../binding-magic-string';
 import { parseAst } from '../parse-ast-index';
 import { bindingifySourcemap, type ExistingRawSourceMap } from '../types/sourcemap';
 import { aggregateBindingErrorsIntoJsError } from '../utils/error';
@@ -249,7 +249,7 @@ function createTransformHookMeta(
   let magicString: RolldownMagicString | undefined;
   let ast: Program | undefined;
   Object.defineProperty(meta, 'magicString', {
-    get: () => (magicString ??= new RolldownMagicString(code)),
+    get: () => (magicString ??= createMagicString(code)),
   });
   Object.defineProperty(meta, 'ast', {
     get: () => (ast ??= parseTransformAst(code, meta.moduleType)),

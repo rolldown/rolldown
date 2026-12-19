@@ -14,7 +14,7 @@ export const wasm = path.join(distDir, 'rolldown-binding.wasm32-emscripten.wasm'
 for (const file of [entry, wasm]) {
   if (!existsSync(file)) {
     throw new Error(
-      `Missing ${path.relative(process.cwd(), file)}; build it with ` +
+      `Missing ${path.relative(process.cwd(), file)}; build it with \`just build-rolldown\` and ` +
         '`pnpm --filter rolldown build-workerd-pkg:release`',
     );
   }
@@ -59,12 +59,10 @@ export const buildOptions = {
   output: { format: 'esm', minify: true, sourcemap: true },
 };
 
-// The same build with native Rolldown, in this process.
-export async function nativeOutput(options) {
-  const { output } = await nativeBuild({
-    ...options,
-    plugins: [virtualFiles(files)],
-    write: false,
-  });
-  return plainOutput(output);
-}
+const native = await nativeBuild({
+  ...buildOptions,
+  tsconfig: false,
+  plugins: [virtualFiles(files)],
+  write: false,
+});
+export const nativeOutput = plainOutput(native.output);

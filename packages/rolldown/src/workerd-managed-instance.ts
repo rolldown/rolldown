@@ -1,12 +1,6 @@
 /**
- * The instance handle `@rolldown/workerd` exposes.
- *
- * The `@napi-rs/cli` deferred Emscripten loader owns everything below the
- * N-API boundary: a fresh Emscripten module and emnapi context per instance,
- * and a `dispose()` that drains pending work. This layer adds what the loader
- * cannot know: which operations are using the instance, and that a trap in its
- * wasm code broke it.
- *
+ * The instance handle of `@rolldown/workerd`. It adds what the `@napi-rs/cli` loader cannot know:
+ * which operations use the instance, and that a trap broke it.
  * See internal-docs/workerd-managed-instance/implementation.md.
  */
 import {
@@ -15,12 +9,6 @@ import {
 } from './workerd-emscripten-loader.js';
 import { enterBinding, exitBinding } from './workerd-binding-proxy';
 import { type Guard, guardedModule, type WasmTrap } from './workerd-wasm-trap-guard';
-
-/** The compiled Rolldown Wasm module (`@rolldown/workerd/rolldown.wasm`), its bytes, or a promise for either. */
-export type WorkerdModuleInput =
-  | WebAssembly.Module
-  | BufferSource
-  | PromiseLike<WebAssembly.Module | BufferSource>;
 
 export interface WorkerdInstanceOptions {
   /**
@@ -32,7 +20,6 @@ export interface WorkerdInstanceOptions {
   maximumMemoryPages?: number;
 }
 
-/** One independent workerd Rolldown instance. */
 export interface WorkerdRolldownInstance {
   /** Current linear-memory size; 0 once `dispose()` has completed. */
   readonly memoryBytes: number;
@@ -62,14 +49,12 @@ interface InstanceState {
   // exports nor the linear memory (`guard.memory`) alive.
   loader: EmscriptenInstance | undefined;
   guard: Guard | undefined;
-  /** Rejects the result of each `build()`, `transform()` or `minify()` call using the instance. */
+  /** The reject function of each running operation. */
   operations: Set<(error: Error) => void>;
   broken: Error | undefined;
-  /** Set when disposal starts; no operation can start after that. */
   disposing: Promise<void> | undefined;
 }
 
-// Only this module can count operations; the public handle carries no counter.
 const states = new WeakMap<WorkerdRolldownInstance, InstanceState>();
 
 function stateOf(instance: WorkerdRolldownInstance | undefined): InstanceState {
@@ -92,26 +77,20 @@ function usableLoader(state: InstanceState): EmscriptenInstance {
 
 /** Release what an operation holds; a no-op once released. */
 function endOperation(state: InstanceState, fail: (error: Error) => void): void {
-  if (state.operations.delete(fail)) exitBinding();
+  if (state.operations.delete(fail) && state.operations.size === 0) exitBinding();
 }
 
 /**
- * @internal Run `run` as one operation on `instance`: refuse a disposed or
- * broken instance, make it the active binding of this module copy, and hold it
- * until the result settles. If the instance traps meanwhile, the result
- * rejects with the trap's error. `run` starts synchronously, so a `dispose()`
- * made right after this call already sees the operation and fails it.
- *
- * `run` gets `throwIfEnded`, which throws once `dispose()` or a trap has failed
- * the operation. Its code keeps running after that, and its binding calls then
- * reach whichever instance is active.
+ * @internal Runs `run` as one operation on `instance` and holds the binding until the result
+ * settles. `run` starts synchronously, so a `dispose()` right after this call already fails it.
+ * `throwIfEnded` throws once `dispose()` or a trap has failed the operation: its code keeps
+ * running, and its binding calls then reach whichever instance is active.
  */
 export function runOperation<T>(
   instance: WorkerdRolldownInstance | undefined,
   run: (throwIfEnded: () => void) => T | Promise<T>,
 ): Promise<T> {
   const state = stateOf(instance);
-  // Throws while another instance is the active binding.
   enterBinding(usableLoader(state).exports);
   let fail!: (error: Error) => void;
   const result = new Promise<T>((resolve, reject) => {
@@ -166,32 +145,33 @@ function trapError(trap: WasmTrap, maximumBytes: number | undefined): Error {
   );
 }
 
-async function compiledModule(input: WorkerdModuleInput): Promise<WebAssembly.Module> {
-  const source = await input;
-  return source instanceof WebAssembly.Module ? source : WebAssembly.compile(source);
-}
-
 /**
  * Create one independent instance with its own linear memory. Only one
  * instance can run builds at a time, so create one at module scope and pass it
  * to every call. Disposal is asynchronous and idempotent once it has completed.
  */
 export async function createInstance(
-  wasmInput: WorkerdModuleInput,
+  wasmModule: WebAssembly.Module,
   options?: WorkerdInstanceOptions,
 ): Promise<WorkerdRolldownInstance> {
+  // See "Scheduling" in internal-docs/workerd-managed-instance/implementation.md.
+  if (typeof MessageChannel !== 'function') {
+    throw new Error(
+      '@rolldown/workerd needs the global `MessageChannel`. In workerd, use a compatibility date ' +
+        'of 2025-08-15 or later, or the `expose_global_message_channel` compatibility flag.',
+    );
+  }
   const maximumPages = options?.maximumMemoryPages;
   if (maximumPages !== undefined && !(Number.isInteger(maximumPages) && maximumPages > 0)) {
     throw new TypeError('`maximumMemoryPages` must be a positive integer');
   }
   const maximumBytes = maximumPages === undefined ? undefined : maximumPages * PAGE_BYTES;
-  const wasmModule = await compiledModule(wasmInput);
   const { guard, overrides } = guardedModule(wasmModule, maximumBytes);
   const loader = await createDeferredInstance(wasmModule, overrides);
   // The guard swallowed a trap in the loader's registration calls.
   if (guard.trap !== undefined) {
     await loader.dispose().catch(() => {});
-    throw guard.trap.error;
+    throw releaseFrames(guard.trap.error);
   }
   const state: InstanceState = {
     loader,
@@ -219,15 +199,14 @@ export async function createInstance(
         // workerd cancelled, so disposal fails it instead of waiting. Its wasm
         // work stops where it is, as after a trap.
         guard.close();
-        const error = new Error(DISPOSING);
+        const error = releaseFrames(new Error(DISPOSING));
         for (const fail of state.operations) {
           fail(error);
           endOperation(state, fail);
         }
       }
-      // Set before the loader tears the environment down, so no new build can
-      // enter a half-destroyed instance. The loader destroys the emnapi context
-      // even when draining fails, so the instance is gone either way.
+      // Set before the loader runs, so no new build enters a half-destroyed instance. The loader
+      // destroys the emnapi context even when draining fails.
       state.disposing = Promise.resolve()
         .then(() => loader.dispose())
         .finally(() => {

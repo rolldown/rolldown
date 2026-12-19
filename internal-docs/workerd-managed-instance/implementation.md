@@ -27,13 +27,17 @@ owns an Emscripten module, an emnapi context and a linear memory.
 - `pnpm --filter rolldown build-workerd-pkg:release` builds the native binding
   (`build.ts` runs on Rolldown itself), then
   `build-binding --target wasm32-unknown-emscripten`, then `build.ts` with
-  `TARGET=workerd`.
+  `TARGET=workerd`. It needs emsdk, the `rust-src` component and the CLI of
+  napi-rs/napi-rs#3781; `.github/workflows/reusable-emscripten.yml` has the
+  exact steps.
 - The Emscripten binding is linked only for web pages and workers: the package's
   napi config sets `wasm.emscripten.environment` to `web,worker`. Node.js keeps
   the WASI fallback. `build-binding.ts` writes it into `src/emscripten-web`
   (not committed), so its generated `binding.cjs` does not replace the native
   one. TypeScript reads `src/workerd-emscripten-loader.d.ts`, so type checks do
-  not need those files.
+  not need those files. `wasm.threadlessInitialMemory` (128 pages, 8 MiB) is
+  this build's initial memory; `wasm.initialMemory` is sized for the threaded
+  WASI pool.
 - `build-binding.ts` builds std for `wasm32-unknown-emscripten` with
   `-Zbuild-std` (`RUSTC_BOOTSTRAP=1`, needs the `rust-src` component). Rustup's
   prebuilt std for this target matches an older Emscripten (the target's
@@ -50,9 +54,9 @@ owns an Emscripten module, an emnapi context and a linear memory.
   The patched build resolves into its own lock file under the target directory,
   made from `Cargo.lock` with the patched crates updated: a patch is not used
   while the lock file has a newer version of its crate. A dependency moves only
-  when a patch needs a newer version of it, and then to its newest release. The lock is kept per hash of
-  `Cargo.lock` and the patches, so a later build reuses it, and
-  `build-binding.ts` fails when Cargo did not use a patch. The resolve of std
+  when a patch needs a newer version of it, and then to its newest release. The
+  lock is kept per hash of `Cargo.lock` and the patches, so a later build reuses
+  it, and `build-binding.ts` fails when Cargo lists a patch as unused. The resolve of std
   (`-Zbuild-std`) also gets the patches and warns that they are not used there.
 - `bundleWorkerdEntry()` in `build.ts` bundles `src/workerd.ts` into one
   `workerd.mjs` with the loader, the glue and `@emnapi/runtime` inlined, and
@@ -66,7 +70,8 @@ owns an Emscripten module, an emnapi context and a linear memory.
   `export const X = __napiExports.X` line of the generated
   `rolldown-binding.emscripten.mjs`, each forwarding to the instance entered by
   the running operation. `src/binding-magic-string.ts` (which patches a binding
-  prototype at evaluation) is aliased to `src/workerd-magic-string-stub.ts`.
+  prototype at evaluation) is aliased to `src/workerd-magic-string-stub.ts`, so
+  hooks get no `meta.magicString` and fall back as on Rollup.
 
 ## Runtime behavior the binding needs
 
@@ -79,10 +84,15 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
   without `nodejs_compat`), the glue and emnapi schedule on one
   `MessageChannel` per instance, and in workerd they do so even when
   `nodejs_compat` defines `setImmediate`, which is a timer of about 0.2 ms
-  there. Before, a Web Worker fell back to `setTimeout(0)`, which browsers clamp
-  to 4 ms once calls nest: builds were 2 to 6 times slower. In a page,
-  Emscripten's own path left a `message` listener on the window that kept every
-  disposed instance alive, and emnapi opened a new channel per call.
+  there. `setTimeout(0)` is clamped to 4 ms once calls nest (builds 2 to 6
+  times slower in a Web Worker), Emscripten's own path in a page leaves a
+  `message` listener on the window that keeps every disposed instance alive,
+  and emnapi opens a new channel per call. workerd has a global
+  `MessageChannel` from compatibility date 2025-08-15 (or with the
+  `expose_global_message_channel` flag), and `createInstance()` throws without
+  it: the glue would fall back to timers, which workerd cancels with their
+  request, so the plugins of every build would stay alive (300 builds kept
+  300 MiB) and builds ran about 4 times slower.
 
 ## Invariants
 
@@ -96,8 +106,10 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
    instance active by then. The workerd `build()` adds a last `options` hook
    that stops such a build before it creates a bundler there. Once the bundler
    exists, the build calls the objects of its own instance, whose closed guard
-   stops them; only a function that keeps no state, such as the parser of
-   `this.parse()`, can still run on the active instance.
+   stops them. Only module-level binding functions still reach the active
+   instance: the parser of `this.parse()` keeps no state, and `close()`, whose
+   `shutdownAsyncRuntime()` would release the active instance's runtime, is
+   skipped once the build has ended.
 3. **Dispose.** `dispose()` marks disposal as started. Operations still
    running reject, and the guard is closed so their wasm work stops where it
    is, as after a trap. Then it runs the loader's `dispose()`, closes the guard
@@ -106,10 +118,10 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
    when draining fails, so a failed disposal still disposes the instance and
    only rejects with the error.
 4. **No use after disposal starts, and no wasm call after a trap.**
-5. **No tsconfig.** `build()` passes `tsconfig: false`, the only value its type
-   allows. There is no file system to find or read one in, and each failed
-   lookup in Emscripten's in-memory file system throws in JS: tsconfig
-   discovery was half of the about 3,500 file lookups of a 1,500-module build.
+5. **No tsconfig.** `build()` always passes `tsconfig: false`. There is no
+   file system to find or read one in, and each failed lookup in Emscripten's
+   in-memory file system throws in JS: tsconfig discovery was half of the about
+   3,500 file lookups of a 1,500-module build.
 6. **Plain results.** The workerd `build()` reads every output field into plain
    data while the instance is entered (`toPlainOutput`), so a kept result never
    calls into an instance that is disposed by then.
@@ -173,15 +185,9 @@ ends, which keeps the same builds at 70 MiB.
 ## Tests
 
 `packages/workerd-tests/suite.mjs` runs `packages/workerd/dist` in workerd
-(Miniflare): output equal to native Rolldown with and without `nodejs_compat`,
-an instance made at module scope and in a request, a result read after its
-instance is disposed, overlapping builds, also from two requests whose hooks
-wait on timers, `devtools`, `transform()` and `minify()`, `this.parse()`
-in a plugin, a binary asset, `dispose()` during a build whose hook never
-settles, a build disposed in its `options` hook, and a 10 MiB cap that breaks
-the instance, after which a new instance builds again.
-`packages/workerd-tests/web.mjs` builds in a Chrome page and in a Web Worker,
-both without cross-origin isolation.
+(Miniflare), and `web.mjs` in a Chrome page and a Web Worker without
+cross-origin isolation. Both compare the output with native Rolldown, so the
+native package must be built too (`just build-rolldown`).
 
 The `Emscripten` CI job (`.github/workflows/reusable-emscripten.yml`) builds
 the package and runs both; it builds the CLI of napi-rs/napi-rs#3781 at the

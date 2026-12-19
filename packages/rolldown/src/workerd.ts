@@ -1,10 +1,7 @@
-// The `@rolldown/workerd` entry: Rolldown on the single-thread Emscripten
-// binding, for workerd (Cloudflare Workers) and web pages without
-// cross-origin isolation. See internal-docs/workerd-managed-instance/implementation.md.
+// The `@rolldown/workerd` entry. See internal-docs/workerd-managed-instance/implementation.md.
 export {
   createInstance,
   type WorkerdInstanceOptions,
-  type WorkerdModuleInput,
   type WorkerdRolldownInstance,
 } from './workerd-managed-instance';
 export {

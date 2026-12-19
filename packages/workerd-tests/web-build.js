@@ -3,7 +3,9 @@ import { build, createInstance } from './workerd.mjs';
 import { plainOutput, virtualFiles } from './virtual-files.js';
 
 export async function run(files, options) {
-  const instance = await createInstance(WebAssembly.compileStreaming(fetch('./rolldown.wasm')));
+  const instance = await createInstance(
+    await WebAssembly.compileStreaming(fetch('./rolldown.wasm')),
+  );
   try {
     const { output } = await build({ instance, plugins: [virtualFiles(files)], ...options });
     return { crossOriginIsolated, output: plainOutput(output) };

@@ -13,7 +13,7 @@ async function run(op, options) {
   if (op === 'reset') {
     await instance?.dispose().catch(() => {});
     instance = await createInstance(wasmModule, options);
-    return { memoryBytes: instance.memoryBytes };
+    return;
   }
   instance ??= await createInstance(wasmModule);
   switch (op) {
@@ -28,7 +28,6 @@ async function run(op, options) {
       return { output: plainOutput(output) };
     }
     case 'build-waiting': {
-      // Every `load` hook waits on a timer of this request first.
       const { waitMs, ...rest } = options;
       const wait = {
         name: 'wait',
@@ -37,26 +36,24 @@ async function run(op, options) {
       const { output } = await build({ instance, plugins: [wait, ...plugins], ...rest });
       return { output: plainOutput(output) };
     }
-    case 'concurrent': {
-      const results = await Promise.all(
-        [0, 1, 2].map(() => build({ instance, plugins, ...options })),
-      );
-      return { outputs: results.map(({ output }) => plainOutput(output)) };
-    }
     case 'transform':
       return await transform('/input.tsx', files['/src/app.tsx'], { instance, ...options });
     case 'minify':
       return await minify('/input.js', files['/src/util.js'], { instance, ...options });
-    case 'parse': {
-      let type;
+    case 'plugin-helpers': {
+      const seen = {};
       const plugin = {
-        name: 'parse',
-        transform(code) {
-          type = this.parse(code).type;
+        name: 'helpers',
+        transform(code, _id, meta) {
+          seen.type = this.parse(code).type;
+          seen.transformMagicString = typeof meta.magicString;
+        },
+        renderChunk(_code, _chunk, _options, meta) {
+          seen.renderChunkMagicString = typeof meta.magicString;
         },
       };
       await build({ instance, input: '/src/util.js', cwd: '/', plugins: [...plugins, plugin] });
-      return { type };
+      return seen;
     }
     case 'binary-asset': {
       const plugin = {
@@ -75,7 +72,7 @@ async function run(op, options) {
     }
     case 'dispose':
       await instance.dispose();
-      return { disposed: instance.disposed };
+      return;
     case 'dispose-stuck-build': {
       // A hook that never settles, like one waiting on I/O of a cancelled request.
       let loading;
@@ -95,9 +92,9 @@ async function run(op, options) {
       await instance.dispose();
       return { stuck: await stuck, disposed: instance.disposed };
     }
-    case 'dispose-in-options-hook': {
-      // A build waits in its `options` hook while its instance is disposed, and
-      // resumes while a build on the next instance is running.
+    case 'outlive-instance': {
+      // Builds of a disposed instance resume while a build on the next instance is running: one
+      // waited in its `options` hook, two in `generate()`.
       let resume;
       const resumed = new Promise((resolve) => (resume = resolve));
       let waiting;
@@ -124,7 +121,28 @@ async function run(op, options) {
         () => 'built',
         (error) => error.message,
       );
-      await reached;
+      let lateWaiting = 0;
+      let lateReached;
+      const lateBothReached = new Promise((resolve) => (lateReached = resolve));
+      const waitsInGenerate = {
+        name: 'waits-in-generate',
+        outputOptions(outputOptions) {
+          if (++lateWaiting === 2) lateReached();
+          return { ...outputOptions, plugins: [resumed.then(() => null)] };
+        },
+      };
+      const late = [0, 1].map(() =>
+        build({
+          instance,
+          input: '/src/util.js',
+          cwd: '/',
+          plugins: [...plugins, waitsInGenerate],
+        }).then(
+          () => 'built',
+          (error) => error.message,
+        ),
+      );
+      await Promise.all([reached, lateBothReached]);
       await instance.dispose();
       instance = await createInstance(wasmModule);
       const next = await build({
@@ -145,7 +163,12 @@ async function run(op, options) {
           },
         ],
       });
-      return { stale: await stale, staleRan, nextBuilt: next.output.length > 0 };
+      return {
+        stale: await stale,
+        late: await Promise.all(late),
+        staleRan,
+        nextBuilt: next.output.length > 0,
+      };
     }
     default:
       throw new Error(`unknown op ${op}`);

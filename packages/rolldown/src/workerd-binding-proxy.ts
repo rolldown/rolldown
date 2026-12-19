@@ -9,9 +9,8 @@
 type BindingExports = Record<string, unknown>;
 
 let activeExports: BindingExports | undefined;
-let activeOperations = 0;
 
-/** Route the pipeline's binding calls to `exports` until the matching `exitBinding()`. */
+/** Route the pipeline's binding calls to `exports` until `exitBinding()`. */
 export function enterBinding(exports: BindingExports): void {
   if (activeExports !== undefined && activeExports !== exports) {
     throw new Error(
@@ -20,12 +19,10 @@ export function enterBinding(exports: BindingExports): void {
     );
   }
   activeExports = exports;
-  activeOperations += 1;
 }
 
 export function exitBinding(): void {
-  activeOperations -= 1;
-  if (activeOperations === 0) activeExports = undefined;
+  activeExports = undefined;
 }
 
 function binding(name: string): any {

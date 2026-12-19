@@ -146,6 +146,40 @@ If the dependency declares the default import as a string, TypeScript can reject
 
 If the ambiguous import is inside a dependency, report the two observed values to its author. A local dependency patch can apply the adapter until a fix ships.
 
+## Named imports from CJS modules
+
+A named import from a CommonJS module reads the property of the same name on `module.exports` at run time. If the module never sets that property, the import is `undefined`. If `module.exports` is `null` or `undefined`, reading the import can throw a `TypeError` instead. It throws when the module is only imported by name; if any file also imports its default export or namespace, the import is `undefined`. Rolldown reports no error or warning.
+
+```js
+// index.mjs
+import { bad, name } from './x.cjs';
+console.log({ bad, name });
+
+// x.cjs
+exports.name = 'ok';
+```
+
+The bundle prints `{ bad: undefined, name: 'ok' }`. Node.js fails on the same files with `SyntaxError: Named export 'bad' not found`.
+
+Node.js finds the named exports of a CommonJS module by [scanning its source](https://nodejs.org/api/esm.html#commonjs-namespaces) without running it. A named import fails if the scan misses the property.
+
+The scan misses some properties that do exist at run time:
+
+```js
+// x.cjs
+module.exports = { name: 'ok' };
+```
+
+Node.js rejects `import { name } from './x.cjs'`. The bundle reads `'ok'`. Some properties set with a computed key or defined with a getter are missed too.
+
+To read such a property in both Node.js and the bundle, use the default import. In an `.mjs` file, it is the whole `module.exports` object:
+
+```js
+// index.mjs
+import mod from './x.cjs';
+console.log(mod.name); // 'ok'
+```
+
 ## UMD dependencies on pages with AMD
 
 A bundled UMD dependency that checks `define.amd` takes its CommonJS branch even if the page loads an AMD loader.

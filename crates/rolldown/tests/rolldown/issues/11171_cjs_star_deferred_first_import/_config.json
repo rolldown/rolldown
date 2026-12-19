@@ -1,0 +1,9 @@
+{
+  "_comment": "`re.js` imports `cjs.cjs` with `import defer` before its `export *`. The deferred `import` does not run `cjs.cjs`, so the synthesized exports are declared at the `export *`, the first `import` that runs it.",
+  "config": {
+    "input": [{ "name": "entry", "import": "./entry.js" }],
+    "platform": "node",
+    "experimental": { "importDefer": true }
+  },
+  "snapshot": false
+}

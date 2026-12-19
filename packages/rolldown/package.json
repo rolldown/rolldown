@@ -1,6 +1,6 @@
 {
   "name": "rolldown",
-  "version": "1.4.0",
+  "version": "1.5.1",
   "description": "Fast JavaScript/TypeScript bundler in Rust with Rollup-compatible API.",
   "keywords": [
     "bundler",
@@ -25,7 +25,6 @@
   },
   "files": [
     "bin",
-    "cli",
     "dist",
     "LICENSE",
     "THIRD-PARTY-LICENSE",

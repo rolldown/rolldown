@@ -169,6 +169,7 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         unsupported_jsx_element_names: Vec::new(),
         dropped_import_attributes: Vec::new(),
         lowered_external_dynamic_defer_imports: Vec::new(),
+        skip_deferred_write_target: None,
       };
       // Hashbangs and directives belong to the chunk.
       oxc_program.hashbang.take();

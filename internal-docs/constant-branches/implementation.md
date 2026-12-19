@@ -7,25 +7,9 @@ statement inclusion. It removes references confined to unreachable branches of r
 statements, including function bodies. This prevents dead helpers from becoming cross-chunk
 exports, which otherwise become roots for the per-chunk minifier.
 
-The pass also classifies context-dependent ESM constant reads that smart inlining substitutes in a
-condition or logical expression:
-
-- When the declaring module and its dependencies have no side effects (and for `inlineConst.pass >
-  1`, the constant is a direct literal without referenced symbols), the reference is dropped from
-  `StmtInfo::referenced_symbols` so chunk placement does not pull the declaring module into a
-  shared chunk.
-- When the declaring module or a dependency has side effects and the constant is a direct literal
-  (no referenced symbols in its declaration), the reference stays in `StmtInfo::referenced_symbols`
-  and is recorded in `LinkingMetadata::inlined_constant_reads`. Tree-shaking keeps the declaring
-  module's side effects and initialization (`retain_inlined_constant_side_effects`) without marking
-  the constant binding live, and cross-chunk linking omits the binding import while keeping any
-  required bare chunk import or ESM `init_*` wrapper.
-- Aliases, folded constants referencing other symbols, and reads that also have a live use in the
-  same statement remain normal live references.
-
 ## Shared decision, not independent optimizations
 
-The linker records each decision in `LinkingMetadata::constant_branches`, keyed by the original
+The linker records each branch decision in `LinkingMetadata::constant_branches`, keyed by the original
 post-semantic `NodeId`. The scope-hoisting finalizer consumes those decisions **before** visiting
 children, so removed references never reach symbol rewriting. This is required even with
 `minify: false`; pruning dependencies without removing their AST references produces invalid
@@ -58,9 +42,48 @@ same rule as `try_extract_const_literal` (`contains_object_literal`).
 Statements containing import records are skipped: import lowering adds synthetic symbol and
 runtime-helper dependencies, and these cannot be removed by merely revisiting identifier
 references. Namespace helper references in dead branches are pruned by their semantic reference
-IDs, while direct-symbol references are kept if any reachable use of that symbol remains.
-Dependencies without a corresponding AST reference are preserved. The pass only removes
-references it sees in deleted subtrees or at inlined reads.
+IDs. Direct-symbol references stay if any reachable use needs the binding. Dependencies without
+a corresponding AST reference are preserved.
+
+### Smart-inlined imports
+
+Smart inlining can replace `VALUE` in `x && VALUE` while another importer still reads the
+binding in `console.log(VALUE)` (#12002). Both reads participate in statement inclusion and
+chunk placement. Removing the first read early can move the constant into a chunk with unrelated
+side effects. An earlier import of the constant would then run those effects too soon (#12276).
+
+In multi-entry and `preserveModules` builds the linker records eligible reads in
+`LinkingMetadata::smart_inlined_reads`. It recognizes direct named imports and namespace
+members in the same `SmartInlineConst` expression contexts as the finalizer (`&&`/`||`/`??`,
+`if` tests, and ternary tests). The target must be a shared, unwrapped ESM leaf with no imports, side effects or
+`ExecutionOrderSensitive` flag. Any ordinary read of a named binding in the same statement
+keeps that binding live. Member reads are tracked individually by reference ID.
+
+`GenerateStage::collect_depended_symbols` can skip a recorded read only when the module still
+occupies a chunk by itself, with no other load dependencies or order wrapper. Other reads
+and entry exports independently request their bindings, including the second `VALUE` in
+`[x && VALUE, VALUE]`.
+
+Once the chunk imports are committed, `remove_unreferenced_constant_chunks` checks only
+those standalone chunks whose reads were skipped. A placement dependency on another constant
+such as `TINY = 7` can also disappear during inlining. The chunk stays if a static or dynamic
+import survives or if the module is itself an entry. Under `preserveModules`, ordinary modules
+also have entry-shaped chunks, so the check uses the actual entry list.
+
+A plugin setting `moduleSideEffects: false` keeps the original dependency because plugins such as
+Vite's CSS Modules plugin use the modules reachable through the chunk graph to collect CSS
+(#12231). `PluginSetModuleSideEffectsFalse` records whether a plugin hook (`resolveId`, `load`,
+`transform`) or `getModuleInfo(id).moduleSideEffects` supplied `HookSideEffects::False`. When
+`treeshake.moduleSideEffects: false` or `package.json#sideEffects: false` is applied directly by
+Rolldown's native resolver, the flag stays unset; a resolver plugin that forwards `this.resolve()`
+also leaves it unset when `this.resolve()` reports `moduleSideEffects: true`. However, when
+`viteResolvePlugin` resolves a `package.json#sideEffects: false` module (returning
+`HookSideEffects::False` from `resolveId`) or a plugin forwards `this.resolve()` for a module whose
+reported `moduleSideEffects` is `false` (from `treeshake.moduleSideEffects: false` or
+`package.json#sideEffects: false`), the flag is set and the module stays on the conservative
+fallback path.
+
+### Hoisting and dynamic imports
 
 An `if` whose dead branch contains `var` or function declarations is not simplified: hoisted
 declarations must survive even when their initializers never execute. Supporting these cases

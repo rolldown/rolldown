@@ -7,15 +7,15 @@ use oxc::{
     },
   },
   ast_visit::{VisitJs, walk_js},
-  semantic::{ScopeFlags, SymbolId},
+  semantic::{NodeId, ScopeFlags, SymbolId},
   span::{GetSpan, Span},
 };
 use oxc_str::{CompactStr, JSStr};
 use rolldown_common::{
   ConstExportMeta, EcmaModuleAstUsage, EcmaViewMeta, ImportAttributes, ImportKind,
-  ImportRecordMeta, LocalExport, MemberExprObjectReferencedType, MemberExprRef, RUNTIME_MODULE_KEY,
-  RolldownFileUrlReference, StmtEvalFlags, StmtInfoIdx, StmtInfoMeta, SymbolRefFlags,
-  dynamic_import_usage::DynamicImportExportsUsage,
+  ImportRecordMeta, LocalExport, MemberExprObjectReferencedType, MemberExprRef,
+  MemberExprWriteKind, RUNTIME_MODULE_KEY, RolldownFileUrlReference, StmtInfoIdx, StmtInfoMeta,
+  SymbolRefFlags, dynamic_import_usage::DynamicImportExportsUsage,
 };
 #[cfg(debug_assertions)]
 use rolldown_ecmascript::ToSourceString;
@@ -28,8 +28,8 @@ use crate::{ast_scanner::cjs_export_analyzer::CommonJsAstType, utils};
 
 use super::{
   AstScanner, UntranspiledSyntax, cjs_export_analyzer::CjsGlobalAssignmentType,
-  early_var_reads::EarlyVarReads, fresh_object_literals::FreshObjectLiterals,
-  stmt_eval_analyzer::StmtEvalAnalyzer, top_level_import_read::TopLevelImportReadDetector,
+  early_var_reads::EarlyVarReads, stmt_eval_analyzer::StmtEvalAnalyzer,
+  top_level_import_read::TopLevelImportReadDetector,
 };
 
 impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
@@ -108,7 +108,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       .body
       .iter()
       .any(|stmt| stmt.as_module_declaration().is_some_and(ast::ModuleDeclaration::is_export));
-    let mut fresh_object_literals = FreshObjectLiterals::default();
     for (idx, stmt) in program.body.iter().enumerate() {
       // `0` is reserved for Module Namespace Object stmt info
       #[expect(
@@ -141,26 +140,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
         analyzer.add_top_level_eager_order_reasons(stmt, &mut stmt_eval_facts);
       }
       self.current_stmt_info.eval_flags = stmt_eval_facts.tree_shaking_flags();
-      let has_unknown_side_effect =
-        self.current_stmt_info.eval_flags.contains(StmtEvalFlags::UnknownSideEffect);
-      // A deferred namespace read is pure in this analysis, so a module with one keeps none.
-      let reads_only_fresh_object_literals = has_unknown_side_effect
-        && !fresh_object_literals.is_empty()
-        && self.deferred_namespace_symbol_ids.is_empty()
-        && !analyzer
-          .clone()
-          .with_own_data_properties(&fresh_object_literals)
-          .analyze_stmt(stmt)
-          .tree_shaking_flags()
-          .contains(StmtEvalFlags::UnknownSideEffect);
-      if reads_only_fresh_object_literals {
-        self.current_stmt_info.eval_flags |= StmtEvalFlags::ReadsOnlyFreshObjectLiterals;
-      }
-      fresh_object_literals.after_statement(
-        stmt,
-        has_unknown_side_effect && !reads_only_fresh_object_literals,
-        self.result.symbol_ref_db.scoping(),
-      );
       // A property read of a deferred namespace evaluates the deferred module, so it is not a pure
       // read. `eval_flags` keeps the result of an eager import. A build that keeps the deferral
       // uses the saved result. See `EcmaView::import_defer_scan`.
@@ -381,6 +360,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
   }
 
   fn visit_assignment_expression(&mut self, node: &ast::AssignmentExpression<'ast>) {
+    let mut function_export = None;
     if let Some(member_expr) = node.left.as_member_expression() {
       match member_expr.object() {
         Expression::Identifier(id) => {
@@ -416,9 +396,22 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
               // Compound and logical assignments also depend on its previous value.
               if node.operator == ast::AssignmentOperator::Assign
                 && self.is_unconditional_module_level_expr()
-                && let Some(value) = self.extract_constant_value_from_expr(Some(&node.right))
               {
-                self.add_constant_symbol(exported_symbol.symbol, ConstExportMeta::new(value, true));
+                if let Some(value) = self.extract_constant_value_from_expr(Some(&node.right)) {
+                  self
+                    .add_constant_symbol(exported_symbol.symbol, ConstExportMeta::new(value, true));
+                }
+                match super::indirect_value(&node.right) {
+                  Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => {
+                    function_export = Some(exported_symbol);
+                  }
+                  Expression::Identifier(id) => {
+                    if let Some(local) = self.resolve_symbol_from_reference(id) {
+                      self.cjs_function_exports.push((exported_symbol, Some(local)));
+                    }
+                  }
+                  _ => {}
+                }
               }
 
               self
@@ -453,6 +446,11 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     }
 
     walk_js::walk_assignment_expression(self, node);
+    if let Some(symbol) = function_export
+      && self.last_nested_this_stmt_idx != Some(self.current_stmt_idx)
+    {
+      self.cjs_function_exports.push((symbol, None));
+    }
   }
 
   fn visit_new_expression(&mut self, it: &ast::NewExpression<'ast>) {
@@ -623,20 +621,19 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     walk_js::walk_jsx_closing_element(self, it);
   }
 
-  fn visit_export_default_declaration(&mut self, it: &ast::ExportDefaultDeclaration<'ast>) {
-    // Mark export default declarations with anonymous function/class expressions
-    // so that __name helper will be included in the runtime
-    use ast::ExportDefaultDeclarationKind;
-    match &it.declaration {
-      ExportDefaultDeclarationKind::FunctionDeclaration(func) if func.id.is_none() => {
-        self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
+  fn visit_export_default_declaration_kind(
+    &mut self,
+    it: &ast::ExportDefaultDeclarationKind<'ast>,
+  ) {
+    match it {
+      ast::ExportDefaultDeclarationKind::FunctionDeclaration(func) => {
+        self.visit_function_decl(func, ScopeFlags::Function);
       }
-      ExportDefaultDeclarationKind::ClassDeclaration(class) if class.id.is_none() => {
-        self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
+      ast::ExportDefaultDeclarationKind::ClassDeclaration(class) => {
+        self.visit_class_decl(class);
       }
-      _ => {}
+      _ => walk_js::walk_export_default_declaration_kind(self, it),
     }
-    walk_js::walk_export_default_declaration(self, it);
   }
 }
 
@@ -840,7 +837,18 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
               }
               // The chain holds the nearest ancestors, so its last prop is at this index.
-              let write_target = self.member_expr_write_kind(self.visit_path.len() - props.len());
+              let chain_idx = self.visit_path.len() - props.len();
+              let write_target = self.member_expr_write_kind(chain_idx);
+              if let Some(parent_idx) = chain_idx.checked_sub(1)
+                && let Some(computed_write) = self.parent_computed_member_write(parent_idx, node_id)
+              {
+                self
+                  .result
+                  .deferred_computed_member_writes
+                  .get_or_insert_default()
+                  .on_member_chain
+                  .insert(node_id, computed_write);
+              }
               self.add_member_expr_reference(MemberExprRef {
                 object_ref: root_symbol_id,
                 prop_and_span_list: props,
@@ -853,16 +861,28 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 write_target,
               });
             }
-          } else if is_member_write
-            && matches!(
-              ty,
-              MemberExprObjectReferencedType::Default | MemberExprObjectReferencedType::Namespace
-            )
-          {
-            // Computed member write (e.g. `cjs[name] = value`) where the key is dynamic.
-            // Mark the import symbol so all CJS exports of the target module won't be inlined.
-            let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
-            *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
+          } else {
+            if is_member_write
+              && matches!(
+                ty,
+                MemberExprObjectReferencedType::Default | MemberExprObjectReferencedType::Namespace
+              )
+            {
+              // Computed member write (e.g. `cjs[name] = value`) where the key is dynamic.
+              // Mark the import symbol so all CJS exports of the target module won't be inlined.
+              let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
+              *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
+            }
+            if let Some(member_idx) = self.visit_path.len().checked_sub(1)
+              && let Some((computed_node_id, write_kind)) =
+                self.parent_computed_member_write(member_idx, ident_ref.node_id())
+            {
+              self.result.deferred_computed_member_writes.get_or_insert_default().direct.push((
+                root_symbol_id,
+                computed_node_id,
+                write_kind,
+              ));
+            }
           }
         }
         if !is_inserted_before {
@@ -905,6 +925,25 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
+  /// Returns `(computed_node_id, write_kind)` if `visit_path[member_idx]` is a direct
+  /// `ComputedMemberExpression` write/delete whose object is `base_node_id`.
+  fn parent_computed_member_write(
+    &self,
+    member_idx: usize,
+    base_node_id: NodeId,
+  ) -> Option<(NodeId, MemberExprWriteKind)> {
+    if !self.immutable_ctx.options.experimental.is_import_defer_enabled() {
+      return None;
+    }
+    let AstKind::ComputedMemberExpression(computed) = self.visit_path.get(member_idx)? else {
+      return None;
+    };
+    if computed.object.node_id() != base_node_id {
+      return None;
+    }
+    Some((computed.node_id(), self.member_expr_write_kind(member_idx)?))
+  }
+
   fn process_global_identifier_ref_by_ancestor(
     &mut self,
     ident_ref: &IdentifierReference,
@@ -944,37 +983,52 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let mut init_meta = if span.is_empty() {
       ImportRecordMeta::IsUnspannedImport
     } else {
-      let mut is_require_used = true;
       let mut meta = ImportRecordMeta::empty();
-      // traverse nearest ExpressionStatement and check if there are potential used
-      // skip one for CallExpression it self
+      // Walk up from the `require(...)` call to check whether its return value is guaranteed to be
+      // discarded. Skip the `CallExpression` itself at the top of `visit_path`.
+      let mut child_node_id = expr.node_id();
       for ancestor in self.visit_path.iter().rev().skip(1) {
         match ancestor {
-          AstKind::ParenthesizedExpression(_) => {}
-          AstKind::ExpressionStatement(_) => {
+          AstKind::ParenthesizedExpression(_) => {
+            child_node_id = ancestor.node_id();
+          }
+          AstKind::UnaryExpression(unary) if unary.operator == ast::UnaryOperator::Void => {
             meta.insert(ImportRecordMeta::IsRequireUnused);
             break;
           }
           AstKind::SequenceExpression(seq_expr) => {
-            // the child node has require and it is potential used
-            // the state may changed according to the child node position
-            // 1. `1, 2, (1, require('a'))` => since the last child contains `require`, and
-            //    in the last position, it is still used if it meant any other astKind
-            // 2. `1, 2, (1, require('a')), 1` => since the last child contains `require`, but it is
-            //    not in the last position, the state should change to unused
-            let last = seq_expr.expressions.last().expect("should have at least one child");
-
-            if !last.span().is_empty() && !expr.span.is_empty() {
-              is_require_used = last.span().contains_inclusive(expr.span);
-            } else {
-              is_require_used = true;
-            }
-          }
-          _ => {
-            if is_require_used {
+            if seq_expr.expressions.last().is_some_and(|last| last.node_id() != child_node_id) {
+              meta.insert(ImportRecordMeta::IsRequireUnused);
               break;
             }
+            child_node_id = ancestor.node_id();
           }
+          AstKind::LogicalExpression(logical) if logical.right.node_id() == child_node_id => {
+            child_node_id = ancestor.node_id();
+          }
+          AstKind::ConditionalExpression(cond)
+            if cond.consequent.node_id() == child_node_id
+              || cond.alternate.node_id() == child_node_id =>
+          {
+            child_node_id = ancestor.node_id();
+          }
+          AstKind::ForStatement(for_stmt) => {
+            let is_discarded_slot = for_stmt
+              .init
+              .as_ref()
+              .and_then(ast::ForStatementInit::as_expression)
+              .is_some_and(|init| init.node_id() == child_node_id)
+              || for_stmt.update.as_ref().is_some_and(|update| update.node_id() == child_node_id);
+            if is_discarded_slot {
+              meta.insert(ImportRecordMeta::IsRequireUnused);
+            }
+            break;
+          }
+          AstKind::ExpressionStatement(_) => {
+            meta.insert(ImportRecordMeta::IsRequireUnused);
+            break;
+          }
+          _ => break,
         }
       }
       meta

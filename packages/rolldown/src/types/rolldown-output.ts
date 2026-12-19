@@ -27,6 +27,8 @@ export interface OutputAsset {
    * Renaming an asset in `generateBundle` clears the flag. A later assignment in the hook takes precedence.
    *
    * A plugin that changes `source` in `generateBundle` without including the change in the hash must set `immutable` to `false`.
+   *
+   * @since 1.4.0
    */
   readonly immutable: boolean;
   /** @deprecated Use {@linkcode originalFileNames} instead. */
@@ -144,6 +146,8 @@ export interface OutputChunk {
    * Renaming a chunk in `generateBundle` clears the flag. A later assignment in the hook takes precedence.
    *
    * A plugin that changes `code` in `generateBundle` without including the change in the hash must set `immutable` to `false`.
+   *
+   * @since 1.4.0
    */
   readonly immutable: boolean;
   /** Information about the modules included in this chunk. */
@@ -184,6 +188,8 @@ export interface RolldownOutput {
    *
    * This contains the input cache and any generated mappings. Pass it to a later
    * `minify.mangleProps.cache` to reuse the same mappings.
+   *
+   * @since 1.2.6
    */
   mangleCache?: Record<string, string | false>;
 }

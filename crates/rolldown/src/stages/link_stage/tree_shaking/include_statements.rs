@@ -345,8 +345,10 @@ fn check_cjs_bailout(ctx: &mut IncludeContext, symbol_ref: SymbolRef) {
   {
     ctx.bailout_cjs_tree_shaking_modules.insert(*idx);
   }
-  // If the symbol IS a CJS module's namespace object, bail out that module.
-  if ctx.modules[canonical_ref.owner].namespace_object_ref() == Some(canonical_ref) {
+  // Both the namespace and a preserved CommonJS chunk's default can expose all exports.
+  if ctx.modules[canonical_ref.owner].namespace_object_ref() == Some(canonical_ref)
+    || ctx.metas[canonical_ref.owner].preserved_cjs_default_ref == Some(canonical_ref)
+  {
     ctx.bailout_cjs_tree_shaking_modules.insert(canonical_ref.owner);
   }
 
@@ -694,7 +696,10 @@ fn dropped_source_phase_calls(module_table: &ModuleTable) -> Vec<(ModuleIdx, Imp
       module.import_records.iter_enumerated().filter_map(move |(record_idx, rec)| {
         (rec.kind == ImportKind::DynamicImport
           && is_dropped_source_phase_call(true, rec)
-          && rec.resolved_module.is_some_and(|idx| module_table[idx].is_normal()))
+          && rec.resolved_module.is_some_and(|idx| {
+            module_table[idx].is_normal()
+              || rec.meta.contains(ImportRecordMeta::DirectWasmSourceDynamicImport)
+          }))
         .then_some((module.idx, record_idx))
       })
     })
@@ -733,15 +738,26 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
   // `import source x from 'ext'`, which needs its binding. A bundled source also keeps the code of
   // its derived module, which `LinkingMetadata::dependencies` includes.
   // See internal-docs/source-phase-imports/design.md, principle 6.
+  //
+  // An unused `import defer * as ns from 'ext'` in `esm` output also stays when the external has
+  // side effects (or without tree shaking), so the runtime still runs its top-level `await`.
+  // See internal-docs/import-defer/implementation.md ("External modules").
+  let is_esm = ctx.options.format.is_esm();
   module.named_imports.iter().for_each(|(symbol, named_import)| {
     let rec = &module.import_records[named_import.record_idx];
-    if rec.is_source_phase()
+    let keep_source = rec.is_source_phase()
       && (!ctx.tree_shaking
         || rec.resolved_module.is_some_and(|idx| {
           let importee = &ctx.modules[idx];
           importee.is_external() && importee.side_effects().has_side_effects()
-        }))
-    {
+        }));
+    let keep_external_defer = is_esm
+      && rec.is_defer_phase()
+      && rec.resolved_module.is_some_and(|idx| {
+        let importee = &ctx.modules[idx];
+        importee.is_external() && (!ctx.tree_shaking || importee.side_effects().has_side_effects())
+      });
+    if keep_source || keep_external_defer {
       push_symbol_and_check_cjs_bailout(ctx, *symbol, SymbolIncludeReason::Normal);
     }
   });
@@ -1391,8 +1407,6 @@ fn handle_include_statement(
     &stmt_info.referenced_symbols
   };
   referenced_symbols.iter().for_each(|reference_ref| {
-    let is_inlined_read =
-      ctx.metas[module.idx].is_inlined_constant_read(module.idx, stmt_info_idx, reference_ref);
     if let Some(member_expr_resolution) = match reference_ref {
       SymbolOrMemberExprRef::Symbol(_) => None,
       SymbolOrMemberExprRef::MemberExpr(member_expr_ref) => {
@@ -1405,18 +1419,13 @@ fn handle_include_statement(
         member_expr_resolution.depended_refs.iter().for_each(|sym_ref| {
           retain_forwarding_declaration(ctx, *sym_ref);
         });
-        if is_inlined_read {
-          let canonical_ref = ctx.symbols.canonical_ref_for(resolved_ref);
-          retain_inlined_constant_side_effects(ctx, resolved_ref, canonical_ref);
-        } else {
-          push_symbol_work_item(ctx, resolved_ref, include_kind);
-          // When the member expression resolves to a specific CJS export property
-          // (e.g., `ns.x`), we skip the bailout check — we know the access is partial
-          // and CJS tree-shaking can work. Otherwise, the full namespace may be used
-          // opaquely, so we check for bailout.
-          if member_expr_resolution.target_commonjs_exported_symbol.is_none() {
-            check_cjs_bailout(ctx, resolved_ref);
-          }
+        push_symbol_work_item(ctx, resolved_ref, include_kind);
+        // When the member expression resolves to a specific CJS export property
+        // (e.g., `ns.x`), we skip the bailout check — we know the access is partial
+        // and CJS tree-shaking can work. Otherwise, the full namespace may be used
+        // opaquely, so we check for bailout.
+        if member_expr_resolution.target_commonjs_exported_symbol.is_none() {
+          check_cjs_bailout(ctx, resolved_ref);
         }
       } else {
         // If it points to nothing, the expression will be rewritten as `void 0` and there's nothing we need to include
@@ -1433,12 +1442,7 @@ fn handle_include_statement(
       }
       let original_ref = *reference_ref.symbol_ref();
       retain_forwarding_declarations(ctx, original_ref);
-      if is_inlined_read {
-        let canonical_ref = ctx.symbols.canonical_ref_for(original_ref);
-        retain_inlined_constant_side_effects(ctx, original_ref, canonical_ref);
-      } else {
-        push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
-      }
+      push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
     }
   });
 }

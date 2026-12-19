@@ -7,12 +7,6 @@ bitflags! {
         const PureCjs = 1;
         /// The statement may have a side effect for tree-shaking purposes.
         const UnknownSideEffect = 1 << 1;
-        /// Set with `UnknownSideEffect` when the only reads that make the statement unknown are of
-        /// own data properties of top-level object literals, read before the module may have run
-        /// code that changes them. Such a read runs no code: an own data property hides any getter
-        /// of the prototype. Tree shaking keeps the statement, but its position against other
-        /// modules does not matter.
-        const ReadsOnlyFreshObjectLiterals = 1 << 2;
     }
 }
 

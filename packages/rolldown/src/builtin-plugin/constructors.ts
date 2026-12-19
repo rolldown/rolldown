@@ -93,6 +93,7 @@ export function viteWebWorkerPostPlugin(): BuiltinPlugin {
  *
  * @see https://rolldown.rs/builtin-plugins/esm-external-require
  * @category Builtin Plugins
+ * @since 1.0.0-beta.48
  */
 export function esmExternalRequirePlugin(
   config?: BindingEsmExternalRequirePluginConfig,

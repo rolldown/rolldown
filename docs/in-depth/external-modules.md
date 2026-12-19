@@ -34,7 +34,7 @@ resolveId(source) {
 }
 ```
 
-HTTP, HTTPS, and protocol-relative URLs are external by default. A supported `data:` URL can be bundled. For filesystem externals, [`makeAbsoluteExternalsRelative`](/reference/InputOptions.makeAbsoluteExternalsRelative) controls whether an absolute ID is rendered relative to the output chunk. A plugin can override this for one ID with [`external: 'relative'`](/reference/Interface.PartialResolvedId#external) or `'absolute'`.
+HTTP, HTTPS, and protocol-relative URLs are external by default. A supported `data:` URL can be bundled. For filesystem externals, [`makeAbsoluteExternalsRelative`](/reference/InputOptions.makeAbsoluteExternalsRelative) controls whether an absolute ID is rendered relative to the output chunk. A plugin can override this for one ID with [`external: 'relative'`](/reference/Interface.PartialResolvedId#external) or `'absolute'`. With `"absolute"`, Rolldown keeps the absolute ID as-is. With `"relative"`, Rolldown always converts it to a relative path using the same rule as [`makeAbsoluteExternalsRelative: true`](/reference/InputOptions.makeAbsoluteExternalsRelative#true): the base is the common parent directory of all entry points, adjusted for the chunk's subdirectory, and `output.dir` and `output.file` are not taken into account.
 
 ## <span id="keep-side-effect-imports">Remove external imports completely</span> {#remove-external-imports-completely}
 

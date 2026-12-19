@@ -488,6 +488,20 @@ export interface ParserOptions {
   showSemanticErrors?: boolean
 }
 
+export interface ParserOptions {
+  /**
+   * Transfer the AST from Rust to JS via raw transfer, instead of via JSON.
+   *
+   * Raw transfer is much faster.
+   *
+   * A few platforms lack support. Use `rawTransferSupported()` to check if it's supported
+   * on current machine before enabling this option.
+   *
+   * @default false
+   */
+  rawTransfer?: boolean
+}
+
 /**
  * Parse JS/TS source, synchronously on current thread.
  *
@@ -2701,6 +2715,8 @@ export interface BindingHookJsResolveIdOptions {
   kind?: 'import-statement' | 'dynamic-import' | 'require-call' | 'import-rule' | 'url-token' | 'new-url' | 'hot-accept'
   scan?: boolean
   custom?: BindingVitePluginCustom
+  attributes?: Record<string, string>
+  importerRawId?: string
 }
 
 export interface BindingHookJsResolveIdOutput {
@@ -2743,16 +2759,21 @@ export interface BindingHookRenderChunkOutput {
 }
 
 /**
- * The extra arguments of `resolveDynamicImport`. Empty attributes and a raw id equal to the
- * importer are left out, and `bindingify-build-hooks.ts` fills them in.
+ * The extra arguments of `resolveDynamicImport`. Empty attributes, a raw id equal to the
+ * importer and a `false` phase are left out, and `bindingify-build-hooks.ts` fills them in.
  */
 export interface BindingHookResolveDynamicImportExtraArgs {
   /** The import attributes of the import being resolved. Omitted when empty. */
   attributes?: Record<string, string>
-  /** The importer without its import attributes. Omitted when equal to the importer. */
+  /**
+   * The importer without its source phase marker and import attributes. Omitted when equal to
+   * the importer.
+   */
   importerRawId?: string
   /** The import attributes of the importer itself. Omitted when empty. */
   importerAttributes?: Record<string, string>
+  /** Whether the importer is a source phase module. Omitted when `false`. */
+  importerSourcePhase?: boolean
 }
 
 export interface BindingHookResolveFileUrlArgs {
@@ -2788,10 +2809,15 @@ export interface BindingHookResolveIdExtraArgs {
   kind: 'import-statement' | 'dynamic-import' | 'require-call' | 'import-rule' | 'url-token' | 'new-url' | 'hot-accept'
   /** The import attributes of the import being resolved. Omitted when empty. */
   attributes?: Record<string, string>
-  /** The importer without its import attributes. Omitted when equal to the importer. */
+  /**
+   * The importer without its source phase marker and import attributes. Omitted when equal to
+   * the importer.
+   */
   importerRawId?: string
   /** The import attributes of the importer itself. Omitted when empty. */
   importerAttributes?: Record<string, string>
+  /** Whether the importer is a source phase module. Omitted when `false`. */
+  importerSourcePhase?: boolean
 }
 
 export interface BindingHookResolveIdOutput {
@@ -3146,6 +3172,11 @@ export interface BindingPluginContextLoadOptions {
    * when this call creates the module.
    */
   moduleOptionsReceipt?: number
+  /**
+   * Load the source phase module of `rawId`. Only this option sets the phase: a
+   * `?phase=source` in `rawId` is a normal query.
+   */
+  sourcePhase?: boolean
 }
 
 export interface BindingPluginContextResolvedId {
@@ -3466,6 +3497,7 @@ export type BindingViteJsonPluginStringify = boolean | string
 export interface BindingViteManifestPluginConfig {
   root: string
   outPath: string
+  keepVirtualIds?: boolean
   isLegacy?: (args: BindingNormalizedOptions) => boolean
   cssEntries: () => Record<string, string>
 }

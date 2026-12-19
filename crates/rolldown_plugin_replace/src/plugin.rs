@@ -90,7 +90,7 @@ impl ReplacePlugin {
     code: &'text str,
     magic_string: &mut MagicString<'text>,
   ) -> bool {
-    if let Some(regex) = self.matcher.as_optimized() {
+    if let Some(regex) = self.matcher.as_optimized_for(code) {
       self.optimized_replace(code, magic_string, regex)
     } else {
       self.fallback_replace(code, magic_string)

@@ -1,0 +1,35 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// a.js
+var a_exports = /* @__PURE__ */ __exportAll({ value: () => "a" });
+var a_deferred = /* @__PURE__ */ __deferNs(() => (init_a(true), a_exports), a_exports);
+function init_a() {
+	return (init_a = __esmSync((() => {})))();
+}
+// b.js
+var b_exports = /* @__PURE__ */ __exportAll({ value: () => "b" });
+function init_b() {
+	return (init_b = __esmSync((() => {})))();
+}
+// d.js
+assert.strictEqual(getDeferred().value, "a");
+assert.strictEqual(getRequired().value, "b");
+// c.js
+function getDeferred() {
+	return a_deferred;
+}
+function getRequired() {
+	return init_b(), __requireESM(b_exports);
+}
+// main.js
+assert.strictEqual((init_b(true), "b"), "b");
+
+```

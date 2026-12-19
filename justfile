@@ -119,6 +119,10 @@ test-webcontainer-fallback:
 test-browser:
   vp run --filter browser-tests test:browser
 
+# Bundle `.wasm` source phase imports with the `fetch` strategy and run the output in Chrome.
+test-source-phase: build-rolldown
+  vp run --filter browser-tests test:source-phase
+
 # --- `t` series commands provide scenario-specific shortcut commands for testing compared to `test` series commands.
 
 # Run both Rolldown's tests and Rollup's test suite without building Rolldown.

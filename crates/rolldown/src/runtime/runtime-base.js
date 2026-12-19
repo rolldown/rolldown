@@ -1,6 +1,12 @@
 export var __create = Object.create;
 export var __defProp = Object.defineProperty;
-export var __name = (target, value) => __defProp(target, 'name', { value, configurable: true });
+// A third argument `1` keeps a `name` member that the class defines with a computed static key,
+// such as `static [key]() {}` when `key` is 'name'. Such a member replaces the default name, which
+// is a string. `desc` is only a local variable.
+export var __name = (target, value, onlyDefault, desc) =>
+  onlyDefault && (desc = __getOwnPropDesc(target, 'name')) && typeof desc.value != 'string'
+    ? target
+    : __defProp(target, 'name', { value, configurable: true });
 export var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 export var __getOwnPropNames = Object.getOwnPropertyNames;
 export var __getProtoOf = Object.getPrototypeOf;
@@ -251,6 +257,13 @@ export var __toCommonJS = (mod) =>
   __hasOwnProp.call(mod, 'module.exports')
     ? mod['module.exports']
     : __copyProps(__defProp({}, '__esModule', { value: true }), mod);
+// Reads a named export of a CommonJS module as Node does for `import`: only an own property, and `undefined` when its getter throws.
+export var __cjsExport = (mod, key) => {
+  if (__hasOwnProp.call(mod, key))
+    try {
+      return mod[key];
+    } catch (e) {}
+};
 // `__share*`: the registry behind `codeSplitting.experimentalInlineCommonChunks`. A chunk factory
 // is registered under its record id by every file that carries it; the first registration wins,
 // `__share_require` runs the winning factory once and hands every reader the same exports object.

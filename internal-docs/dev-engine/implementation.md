@@ -214,7 +214,7 @@ pub enum CoordinatorMsg {
   BundleCompleted {                          // a BundlingTask finished
     error_stage: Option<ErrorStage>,         // None on success; see §10
     has_generated_bundle_output: bool,
-    hmr_stage_watch_files: Option<Arc<FxDashSet<ArcStr>>>, // see §10 `rebuild`
+    hmr_stage_watch_files: Option<Arc<WatchFiles>>, // see §10 `rebuild`
   },
   ScheduleBuildIfStale { reply: … },         // ask coordinator to drain its queue
   GetState { reply: … },                     // snapshot of coordinator state
@@ -222,7 +222,7 @@ pub enum CoordinatorMsg {
   TriggerFullBuild,                           // unconditional full build (fire-and-forget)
   GetWatchedFiles { reply: … },              // list of watched paths
   LazyCompiled {                             // a lazy pull merged a scan, or saw a lost update
-    watch_files: Arc<FxDashSet<ArcStr>>,     // the lazy scan's watch list; see §15
+    watch_files: Arc<WatchFiles>,            // the lazy scan's watch list; see §15
     recover_lost_update: bool,               // a lost HMR update is pending, so queue a build
     reply: …,                                // answered once the files are watched; see §15
   },
@@ -575,9 +575,9 @@ itself lands on the stale-access regeneration path (§13).
 Before HMR generation, the bundling task upgrades itself to a full build
 in three cases, which no patch or partial scan can express:
 
-- **A changed file is a known tsconfig.** A tsconfig edit changes how
-  every module it governs is transformed. The task first clears the
-  resolver cache and the transform tsconfig cache.
+- **A changed file is a known tsconfig**, or a file that one extends. Such
+  an edit changes how every module the tsconfig governs is transformed. The
+  task first clears the resolver cache and the transform tsconfig cache.
 - **An earlier HMR update was lost** (`Bundler::has_lost_hmr_update`, any
   task kind). The update merged its edit into the graph and then failed,
   for example in `apply_module_side_effects_overrides`, so no client
@@ -637,8 +637,9 @@ stands for a step that fails after the merge), then the `FullReload`, a
 `Reload` for a request from before it, and two hot updates after the full
 build. `a_pull_while_an_update_is_lost_reloads_every_client` and
 `a_pull_after_a_failed_recovery_queues_no_build` pin the pull in
-the window (see "The lost-update window" below). The `tsconfig_change` and
-`reload_after_lost_full_reload` HMR fixtures cover the tsconfig case.
+the window (see "The lost-update window" below). The `tsconfig_change`,
+`tsconfig_extends_change` and `reload_after_lost_full_reload` HMR fixtures cover
+the tsconfig case.
 
 Consequence: the `TaskInput` variant the coordinator queued is not
 necessarily the variant that runs. A coordinator-queued `Hmr` can become
@@ -776,6 +777,27 @@ the target report a `Create` for it (§6), so each such save clears the
 cache. Build watch mode clears before every rebuild instead
 (`crates/rolldown_watcher/src/watch_task.rs`). Per-path invalidation
 would need a new oxc_resolver API.
+
+`viteTransformPlugin` has its own resolver, which caches tsconfig files.
+`Bundler::clear_resolver_cache` does not clear it, so the plugin clears it
+itself (`crates/rolldown_plugin_vite_transform/src/lib.rs`):
+
+- in `build_start`, before every full or partial scan;
+- in `watch_change`, when the path is a tsconfig, or a file it extends,
+  that the plugin passed to `addWatchFile`. HMR and lazy compiles run no
+  `build_start`.
+
+With Rolldown's own `tsconfig` option off, such a tsconfig is not a known
+tsconfig (§9b), so its edit takes the normal HMR path: the HMR stage
+fetches the modules that depend on it again. The two tests "an edit of …
+gives an HMR patch and a rebuild with viteTransformPlugin" in
+`packages/rolldown/tests/dev/dev-watch.test.ts` cover an edit of the
+tsconfig and an edit of a file it extends.
+
+Known gap: an HMR scan or a lazy compile can start after a tsconfig edit
+but before the task for its event runs. It then reads the old tsconfig, and
+the persistent cache can save that output under the key of the new
+tsconfig. Rolldown's own transform tsconfig cache has the same gap.
 
 ---
 

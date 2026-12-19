@@ -38,3 +38,73 @@ a text {
 .vp-doc .prompt [class*='language-'] > span.lang {
   display: none;
 }
+
+/*
+ * Version badges rendered from JSDoc `@since` tags by `scripts/custom-theme-plugin.ts`.
+ * They use the theme's label style (mono, uppercase, tracked) and the inline code radius.
+ * Each badge is its own block below a title, so it takes the paragraph margin. That margin
+ * collapses with the margins of the heading and the list next to it.
+ */
+.vp-doc .VPBadge.since-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  margin: 16px 0;
+  transform: none;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 4px;
+  padding: 0 8px;
+  background-color: transparent;
+  color: var(--vp-c-text-1);
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 22px;
+  transition: border-color 0.25s;
+}
+
+.vp-doc .VPBadge.since-badge .since-badge-label {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--vp-c-text-2);
+}
+
+/*
+ * A released version links to its release notes. The negative margin stretches the link
+ * over the badge padding, so the whole badge is the click target.
+ */
+.vp-doc .VPBadge.since-badge .since-badge-link {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  margin: 0 -8px;
+  border-radius: inherit;
+  padding: 0 8px;
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: none;
+}
+
+.vp-doc .VPBadge.since-badge .since-badge-version {
+  transition: color 0.25s;
+}
+
+.vp-doc .VPBadge.since-badge:has(.since-badge-link:hover, .since-badge-link:focus-visible) {
+  border-color: var(--vp-c-brand-1);
+}
+
+.vp-doc .since-badge-link:hover .since-badge-version,
+.vp-doc .since-badge-link:focus-visible .since-badge-version {
+  color: var(--vp-c-brand-1);
+}
+
+/* `@since unreleased`: brand color, so that it stands out from released versions */
+.vp-doc .VPBadge.since-badge.tip {
+  border-color: color-mix(in srgb, var(--vp-c-brand-1) 40%, transparent);
+  background-color: var(--vp-c-brand-soft);
+}
+
+.vp-doc .VPBadge.since-badge.tip .since-badge-label {
+  color: var(--vp-c-brand-1);
+}

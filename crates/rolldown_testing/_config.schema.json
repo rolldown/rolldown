@@ -1300,12 +1300,12 @@
           "const": "default-import"
         },
         {
-          "description": "`await WebAssembly.compileStreaming(fetch(url))`. Uses top-level await, so it needs the\n`esm` format.",
+          "description": "Fetches the asset and compiles it with `WebAssembly.compileStreaming` when supported and the\nresponse has the `application/wasm` MIME type, falling back to `response.arrayBuffer()` and\n`WebAssembly.compile`. Passes `{ builtins: [\"js-string\"], importedStringConstants:\n\"wasm:js/string-constants\" }` as compile options. Uses top-level await, so it needs the `esm`\nformat.",
           "type": "string",
           "const": "fetch"
         },
         {
-          "description": "`new WebAssembly.Module(readFileSync(url))` with `node:fs`. Works in every format. The\ndefault file URL needs `import.meta.url`, so in a format without it, a `resolveFileUrl` hook\nmust give the URL.",
+          "description": "`new WebAssembly.Module(readFileSync(url), compileOptions)` with `node:fs` and\n`{ builtins: [\"js-string\"], importedStringConstants: \"wasm:js/string-constants\" }`. Works in\nevery format. The default file URL needs `import.meta.url`, so in a format without it, a\n`resolveFileUrl` hook must give the URL.",
           "type": "string",
           "const": "fs"
         }
@@ -2358,16 +2358,6 @@
     "DevTestMeta": {
       "type": "object",
       "properties": {
-        "config": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DevOptions"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "ensureLatestBuildOutputForEachStep": {
           "description": "If `true`, the test will call `ensure_latest_build_output()` after each HMR step to wait for async builds.\nThis allows capturing all build outputs triggered by each step.\nDefault is `false` for backwards compatibility and performance.",
           "type": "boolean",
@@ -2397,102 +2387,6 @@
             "minimum": 0
           },
           "default": []
-        }
-      },
-      "additionalProperties": false
-    },
-    "DevOptions": {
-      "type": "object",
-      "properties": {
-        "rebuildStrategy": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RebuildStrategy"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "watch": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DevWatchOptions"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "hotUpdate": {
-          "description": "Whether the `hotUpdate` plugin hook is called. Off by default. `DevModeOptions::hot_update`\nalso turns it on.",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false
-    },
-    "RebuildStrategy": {
-      "oneOf": [
-        {
-          "description": "Incremental rebuild will always be issued after HMR.",
-          "type": "string",
-          "const": "always"
-        },
-        {
-          "description": "Never issue rebuilds after HMR. The server no longer decides full reloads, so\nthere is no `auto` upgrade anymore; consumers that want fresh bundle output pull\nit explicitly (e.g. `ensure_latest_bundle_output`).",
-          "type": "string",
-          "const": "never"
-        }
-      ]
-    },
-    "DevWatchOptions": {
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "description": "Whether to watch for filesystem changes. Defaults to `true`.\nInitial and explicit builds are available when watching is disabled.",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "skipWrite": {
-          "description": "If `true`, files are not written to disk.",
-          "type": "boolean",
-          "default": false
-        },
-        "watcher": {
-          "description": "Filesystem watcher settings. Debounced events are enabled by default in dev mode.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WatcherFileWatcherOptions"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "include": {
-          "description": "Filter to limit which discovered files are registered with the file watcher.\nStrings are treated as glob patterns.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string"
-          }
-        },
-        "exclude": {
-          "description": "Filter to prevent discovered files from being registered with the file watcher.\nStrings are treated as glob patterns.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string"
-          }
         }
       },
       "additionalProperties": false

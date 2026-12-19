@@ -111,6 +111,7 @@ impl Plugin for IsolatedDeclarationPlugin {
           .load(
             resolved_id.id.raw_id(),
             resolved_id.attributes.clone(),
+            false,
             resolved_id.side_effects,
             resolved_id.module_def_format,
             false,

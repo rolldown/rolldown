@@ -22,8 +22,8 @@ use rolldown_common::{
   Chunk, ChunkIdx, ChunkKind, ChunkMeta, EntryPointKind, ExportsKind, ImportKind, ImportRecordIdx,
   ImportRecordMeta, IndexModules, Module, ModuleId, ModuleIdx, ModuleNamespaceIncludedReason,
   ModuleTag, ModuleTagBitSet, ModuleTagRegistry, ModuleType, NormalModule, OutputExports,
-  OutputFormat, PostChunkOptimizationOperation, PreserveEntrySignatures, RetainedExportSymbols,
-  SymbolRef, SymbolRefDb, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
+  OutputFormat, PostChunkOptimizationOperation, PreserveEntrySignatures, ResolvedImportRecord,
+  RetainedExportSymbols, SymbolRef, SymbolRefDb, UsedSymbolRefs, UsedSymbolRefsBuilder, WrapKind,
 };
 use rolldown_error::BuildResult;
 use rolldown_std_utils::PathBufExt as _;
@@ -351,8 +351,39 @@ impl GenerateStage<'_> {
         }
       }
     }
+
+    // Merge external source phase imports at chunk level. Like a `default` import, a source has no
+    // intrinsic name, so pick the binding with the smallest `(exec_order, name)`.
+    for symbol_set in self.link_output.external_import_source_merger.values() {
+      for (_, mut group) in symbol_set
+        .iter()
+        .copied()
+        .filter(|item| {
+          self.link_output.metas[item.owner].is_included && used_symbol_refs_builder.contains(item)
+        })
+        .into_group_map_by(|item| {
+          chunk_graph.module_to_chunk[item.owner].expect("should have chunk idx")
+        })
+      {
+        if group.len() <= 1 {
+          continue;
+        }
+        group.sort_unstable_by_key(|item| {
+          (
+            self.link_output.module_table[item.owner].exec_order(),
+            item.name(&self.link_output.symbol_db),
+            item.symbol,
+          )
+        });
+        let target = group[0];
+        for symbol in &group[1..] {
+          self.link_output.symbol_db.link(*symbol, target);
+        }
+      }
+    }
   }
 
+  #[expect(clippy::too_many_lines)]
   pub fn ensure_lazy_module_initialization_order(&self, chunk_graph: &mut ChunkGraph) {
     if self.options.is_strict_execution_order_enabled() {
       // If `strict_execution_order` is enabled, the lazy module initialization order is already
@@ -362,30 +393,28 @@ impl GenerateStage<'_> {
     // A build that keeps the deferral of `import defer` wraps each module of a deferred closure. A
     // deferred record evaluates nothing, and a wrapped importer can come early in chunk order but
     // run late. Thus the init position of a wrapped module is the record that starts it in an eager
-    // walk. See `eager_import_order`.
+    // walk. See `js_import_order`.
     let keeps_deferral = self.options.experimental.is_import_defer_enabled()
       && self.link_output.metas.iter().any(|meta| meta.wrapped_by_import_defer);
     chunk_graph.chunk_table.iter_mut().for_each(|chunk| {
-      // Determine DFS roots based on chunk kind.
-      // For entry chunks, the root is the entry module.
-      // For common chunks, roots are modules not imported by any other module in the chunk.
       let roots: Vec<ModuleIdx> = match &chunk.kind {
         ChunkKind::EntryPoint { module, .. } => vec![*module],
         ChunkKind::Common => {
-          let chunk_modules_set: FxHashSet<ModuleIdx> = chunk.modules.iter().copied().collect();
-          let imported_in_chunk: FxHashSet<ModuleIdx> = chunk
-            .modules
-            .iter()
-            .filter_map(|&idx| self.link_output.module_table[idx].as_normal())
-            .flat_map(|normal| &normal.import_records)
-            .filter_map(|rec| {
-              let resolved_module = rec.resolved_module?;
-              (rec.kind == ImportKind::Import && chunk_modules_set.contains(&resolved_module))
-                .then_some(resolved_module)
-            })
-            .collect();
-          let mut roots: Vec<ModuleIdx> =
-            chunk.modules.iter().filter(|idx| !imported_in_chunk.contains(idx)).copied().collect();
+          let mut roots: FxHashSet<ModuleIdx> = chunk.modules.iter().copied().collect();
+          for &idx in &chunk.modules {
+            let Some(importer) = self.link_output.module_table[idx].as_normal() else { continue };
+            for rec in &importer.import_records {
+              // A back edge revisits a module already being evaluated. Counting it as a
+              // parent would remove the entry into a cycle from the chunk's roots.
+              if rec.kind == ImportKind::Import
+                && let Some(target) = rec.resolved_module
+                && self.link_output.module_table[target].exec_order() < importer.exec_order
+              {
+                roots.remove(&target);
+              }
+            }
+          }
+          let mut roots = roots.into_iter().collect_vec();
           roots.sort_unstable_by_key(|idx| self.link_output.module_table[*idx].exec_order());
           roots
         }
@@ -430,11 +459,8 @@ impl GenerateStage<'_> {
       // the value is the how many wrapped modules did the none wrapped module depends on.
       // when getting all depended wrapped modules, just use wrapped_modules[0..none_wrapped_module_to_wrapped_dependency_length[none_wrap_module_idx]].
       let mut none_wrapped_module_to_wrapped_dependency_length = FxHashMap::default();
-      let (js_import_order, start_records) = if keeps_deferral {
-        self.eager_import_order(&roots, &chunk_module_to_exec_order)
-      } else {
-        (self.js_import_order(&roots, &chunk_module_to_exec_order), FxHashMap::default())
-      };
+      let (js_import_order, start_records) =
+        self.js_import_order(&roots, &chunk_module_to_exec_order, keeps_deferral);
       for idx in js_import_order {
         match self.link_output.metas[idx].wrap_kind() {
           WrapKind::None => {
@@ -471,6 +497,9 @@ impl GenerateStage<'_> {
 
       // Record each module in `modules_need_to_check` first init position.
       let mut module_init_position = FxIndexMap::default();
+      // The modules whose first record in this scan is a tree-shaken CommonJS import. Without the
+      // skip below, that record is the init position, and it moves nothing.
+      let mut tree_shaken_first = FxHashSet::default();
       let is_wrapped = |idx: ModuleIdx| !self.link_output.metas[idx].wrap_kind().is_none();
       // With the deferral kept, a record is the init position of a wrapped module only when it
       // starts the module and its importer has no wrapper. A start record in a wrapped importer
@@ -499,8 +528,13 @@ impl GenerateStage<'_> {
             {
               return;
             }
-            if rec.kind == ImportKind::Import && modules_need_to_check.contains(&module_idx) {
+            if rec.kind != ImportKind::Import || !modules_need_to_check.contains(&module_idx) {
+              return;
+            }
+            if !self.is_tree_shaken_cjs_import(rec, module_idx) {
               module_init_position.entry(module_idx).or_insert((*idx, rec_idx));
+            } else if !module_init_position.contains_key(&module_idx) {
+              tree_shaken_first.insert(module_idx);
             }
           });
         if module_init_position.len() == modules_need_to_check.len() {
@@ -515,6 +549,9 @@ impl GenerateStage<'_> {
       let mut insert_map: FxHashMap<ModuleIdx, Vec<(ModuleIdx, ImportRecordIdx)>> =
         FxHashMap::default();
       let mut remove_map: FxHashMap<ModuleIdx, Vec<ImportRecordIdx>> = FxHashMap::default();
+      // The init calls that go to the start of a site, each with the record of the site that
+      // runs it in the source. They join `insert_map` in record order after the loop.
+      let mut site_inserts: FxHashMap<ModuleIdx, Vec<_>> = FxHashMap::default();
       for (module_idx, (importer_idx, rec_idx)) in module_init_position {
         match self.link_output.metas[module_idx].wrap_kind() {
           WrapKind::None => {
@@ -523,13 +560,66 @@ impl GenerateStage<'_> {
             {
               let transfer_item = pending_transfer
                 .extract_if(0.., |(midx, _, _)| wrapped_modules[0..*deps_length].contains(midx));
-              for (_midx, iidx, ridx) in transfer_item {
+              for (midx, iidx, ridx) in transfer_item {
                 // Should always avoid transfer any initialization from a low execution order module to a high execution order module.
                 if chunk_module_to_exec_order[&iidx] <= chunk_module_to_exec_order[&module_idx] {
                   // If the module is the same, we can skip the transfer.
                   continue;
                 }
-                insert_map.entry(module_idx).or_default().push((iidx, ridx));
+                // When tree shaking removed the record that starts the CommonJS module, the source
+                // runs the module at that record. The init goes there when its importer (the site)
+                // runs no later than this module.
+                let site = start_records.get(&midx).copied().and_then(|(site, site_rec)| {
+                  let site_module = self.link_output.module_table[site].as_normal()?;
+                  self
+                    .is_tree_shaken_cjs_import(&site_module.import_records[site_rec], midx)
+                    .then_some((site_module, site_rec))
+                });
+                match site {
+                  // A site with a wrapper runs its body in its init call, and the finalizer writes
+                  // the init calls of `export *` in place, so they cannot move with the init. Keep
+                  // the result without the tree-shaken filter: a tree-shaken first record moves
+                  // nothing.
+                  Some((site_module, site_rec))
+                    if is_wrapped(site_module.idx)
+                      || site_module.import_records.iter_enumerated().any(|(rec_idx, rec)| {
+                        rec_idx < site_rec && rec.meta.contains(ImportRecordMeta::IsExportStar)
+                      }) =>
+                  {
+                    if tree_shaken_first.contains(&midx) {
+                      continue;
+                    }
+                    insert_map.entry(module_idx).or_default().push((iidx, ridx));
+                  }
+                  Some((site_module, site_rec))
+                    if chunk_module_to_exec_order[&site_module.idx]
+                      <= chunk_module_to_exec_order[&module_idx] =>
+                  {
+                    // The init goes to the start of the site. The init calls of the earlier
+                    // imports of the site move there too, so they still run before it.
+                    let site = site_module.idx;
+                    let inserts = site_inserts.entry(site).or_default();
+                    for (rec_idx, rec) in site_module
+                      .import_records
+                      .iter_enumerated()
+                      .take_while(|(rec_idx, _)| *rec_idx < site_rec)
+                    {
+                      if rec.kind == ImportKind::Import
+                        && rec.resolved_module.is_some_and(|importee| {
+                          is_wrapped(importee) && !self.is_tree_shaken_cjs_import(rec, importee)
+                        })
+                        && !remove_map
+                          .get(&site)
+                          .is_some_and(|recs: &Vec<ImportRecordIdx>| recs.contains(&rec_idx))
+                      {
+                        inserts.push((rec_idx, (site, rec_idx)));
+                        remove_map.entry(site).or_default().push(rec_idx);
+                      }
+                    }
+                    inserts.push((site_rec, (iidx, ridx)));
+                  }
+                  _ => insert_map.entry(module_idx).or_default().push((iidx, ridx)),
+                }
                 remove_map.entry(iidx).or_default().push(ridx);
               }
             }
@@ -539,31 +629,57 @@ impl GenerateStage<'_> {
           }
         }
       }
+      // The loop handles the modules in execution order, which is not the record order of a site
+      // (a `require()` can give a later import of the site a lower execution order).
+      for (site, mut inserts) in site_inserts {
+        inserts.sort_unstable_by_key(|&(rec_idx, _)| rec_idx);
+        insert_map.entry(site).or_default().extend(inserts.into_iter().map(|(_, init)| init));
+      }
+      if keeps_deferral {
+        // Placement order includes deferred requests, so multiple calls moved to the same
+        // recipient can arrive out of eager order. Sort them by each target's first visit in
+        // `js_import_order` (its index in `start_records`).
+        for calls in insert_map.values_mut() {
+          if calls.len() > 1 {
+            calls.sort_by_key(|&(importer_idx, rec_idx)| {
+              let rank = self.link_output.module_table[importer_idx]
+                .as_normal()
+                .and_then(|module| module.import_records[rec_idx].resolved_module)
+                .and_then(|target| start_records.get_index_of(&target));
+              debug_assert!(rank.is_some());
+              rank.unwrap_or(usize::MAX)
+            });
+          }
+        }
+      }
       chunk.insert_map = insert_map;
       chunk.remove_map = remove_map;
     });
   }
 
-  /// The walk of `js_import_order` for a build that keeps the deferral of `import defer`. It also
-  /// skips the deferred records, because such a record evaluates nothing. Returns the modules in
-  /// the order of the walk, and the start record of each module that is not a root: the record
-  /// through which the walk first reaches the module, as the native evaluation does.
+  /// The walk of the eager imports of a chunk: both `require()` and `import()` are lazy
+  /// initialization. A build that keeps the deferral of `import defer` (`skips_deferred`) also skips
+  /// the deferred records, because such a record evaluates nothing. Returns the modules in the order
+  /// of the walk, and the start record of each module that is not a root: the record through which
+  /// the walk first reaches the module, as the native evaluation does.
   ///
   /// The first importer of a module in chunk order is not always its start. It can be a deferred
   /// module, which comes early in chunk order through the deferred record but runs late. In a
   /// cycle, it can be another module of the cycle, or a later module that imports a module of the
-  /// cycle other than the module that the evaluation enters first.
+  /// cycle other than the module that the evaluation enters first. An importer also runs after the
+  /// modules of its later imports, but it starts its first import before them.
   /// See internal-docs/import-defer/implementation.md ("Cycles").
-  fn eager_import_order(
+  fn js_import_order(
     &self,
     roots: &[ModuleIdx],
     chunk_modules_map: &FxHashMap<ModuleIdx, u32>,
-  ) -> (Vec<ModuleIdx>, FxHashMap<ModuleIdx, (ModuleIdx, ImportRecordIdx)>) {
+    skips_deferred: bool,
+  ) -> (Vec<ModuleIdx>, FxIndexMap<ModuleIdx, (ModuleIdx, ImportRecordIdx)>) {
     let mut stack: Vec<(ModuleIdx, Option<(ModuleIdx, ImportRecordIdx)>)> =
       roots.iter().rev().map(|&idx| (idx, None)).collect();
     let mut visited = FxHashSet::default();
     let mut order = vec![];
-    let mut start_records = FxHashMap::default();
+    let mut start_records = FxIndexMap::default();
     while let Some((module_idx, start_record)) = stack.pop() {
       if !visited.insert(module_idx) {
         continue;
@@ -578,7 +694,7 @@ impl GenerateStage<'_> {
       for (rec_idx, rec) in module.import_records.iter_enumerated().rev() {
         if let Some(dependency) = rec.resolved_module
           && rec.kind == ImportKind::Import
-          && !rec.is_defer_phase()
+          && !(skips_deferred && rec.is_defer_phase())
           && chunk_modules_map.contains_key(&dependency)
         {
           stack.push((dependency, Some((module_idx, rec_idx))));
@@ -588,37 +704,19 @@ impl GenerateStage<'_> {
     (order, start_records)
   }
 
-  /// Only considering module eager initialization order, both `require()` and `import()` are lazy
-  /// initialization.
-  fn js_import_order(
-    &self,
-    roots: &[ModuleIdx],
-    chunk_modules_map: &FxHashMap<ModuleIdx, u32>,
-  ) -> Vec<ModuleIdx> {
-    // traverse module graph with depth-first search to determine the order of JS imports
-    let mut stack: Vec<ModuleIdx> = roots.iter().copied().rev().collect();
-    let mut visited = FxHashSet::default();
-    let mut js_import_order = vec![];
-    while let Some(module_idx) = stack.pop() {
-      if !visited.insert(module_idx) {
-        continue;
-      }
-      let Some(normal_module) = self.link_output.module_table[module_idx].as_normal() else {
-        continue;
-      };
-      js_import_order.push(module_idx);
-      normal_module
-        .import_records
-        .iter()
-        .rev()
-        .filter_map(|rec| rec.resolved_module.map(|module_idx| (rec, module_idx)))
-        .for_each(|(rec, module_idx)| {
-          if rec.kind == ImportKind::Import && chunk_modules_map.contains_key(&module_idx) {
-            stack.push(module_idx);
-          }
-        });
-    }
-    js_import_order
+  /// Tree shaking removed the statement that declares the namespace of this CommonJS import, so
+  /// the importer has no `require_*()` call for it: the record is not an init position.
+  /// See internal-docs/code-splitting/implementation.md ("Lazy Module Initialization Order").
+  fn is_tree_shaken_cjs_import(&self, rec: &ResolvedImportRecord, importee: ModuleIdx) -> bool {
+    self.link_output.metas[importee].wrap_kind() == WrapKind::Cjs
+      && !self.cjs_namespace_stmt_is_included(rec.namespace_ref)
+  }
+
+  fn cjs_namespace_stmt_is_included(&self, namespace: SymbolRef) -> bool {
+    self.link_output.stmt_infos[namespace.owner]
+      .declared_stmts_by_symbol(&namespace)
+      .iter()
+      .all(|&idx| self.link_output.metas[namespace.owner].stmt_info_included.has_bit(idx))
   }
 
   pub fn merge_cjs_namespace(
@@ -633,20 +731,7 @@ impl GenerateStage<'_> {
         .namespace_refs
         .iter()
         .filter(|ns| !order_state.is_order_cjs_carrier_namespace(**ns))
-        .filter_map(|ns| {
-          // We must check statement inclusion here (not in linking stage) because
-          // `include_statements` runs after the pass that populates
-          // `safely_merge_cjs_ns_map` (`determine_safely_merge_cjs_ns`) and after
-          // `reference_needed_symbols`, which is the last point the map is read.
-          // At that point, we don't yet know which statements will be tree-shaken.
-          // related context: https://github.com/rolldown/rolldown/blob/dbd0f6de5d44be2327e7532bb6f0a38bc04a1047/crates/rolldown/src/stages/link_stage/reference_needed_symbols.rs#L187-L194
-          let importer = self.link_output.module_table[ns.owner].as_normal()?;
-          let is_stmt_included = self.link_output.stmt_infos[importer.idx]
-            .declared_stmts_by_symbol(ns)
-            .iter()
-            .all(|item| self.link_output.metas[importer.idx].stmt_info_included.has_bit(*item));
-          is_stmt_included.then_some(ns)
-        })
+        .filter(|ns| self.cjs_namespace_stmt_is_included(**ns))
         // Determine safely merged cjs ns binding should put in where
         // We should put it in the importRecord which first reference the cjs ns binding.
         .sorted_by_key(|item| self.link_output.module_table[item.owner].exec_order())
@@ -1202,6 +1287,19 @@ impl GenerateStage<'_> {
     }
   }
 
+  /// A user-defined wrapped CommonJS entry in `cjs` output with `exports` "auto" or "default":
+  /// its chunk renders `module.exports = require_x()` and none of the entry's other exports.
+  pub(super) fn cjs_entry_returns_module_exports(
+    &self,
+    kind: EntryPointKind,
+    entry: ModuleIdx,
+  ) -> bool {
+    matches!(kind, EntryPointKind::UserDefined)
+      && matches!(self.options.format, OutputFormat::Cjs)
+      && matches!(self.options.exports, OutputExports::Auto | OutputExports::Default)
+      && matches!(self.link_output.metas[entry].wrap_kind(), WrapKind::Cjs)
+  }
+
   fn init_entry_point(
     &self,
     chunk_graph: &mut ChunkGraph,
@@ -1238,11 +1336,7 @@ impl GenerateStage<'_> {
         match finalized_preserve_entry_signatures {
           // A CJS default entry returns module.exports; extra exports would overwrite that value.
           // See internal-docs/code-splitting/implementation.md.
-          _ if matches!(entry_point.kind, EntryPointKind::UserDefined)
-            && matches!(self.options.format, OutputFormat::Cjs)
-            && matches!(self.options.exports, OutputExports::Auto | OutputExports::Default)
-            && matches!(self.link_output.metas[module.idx].wrap_kind(), WrapKind::Cjs) =>
-          {
+          _ if self.cjs_entry_returns_module_exports(entry_point.kind, module.idx) => {
             Some(PreserveEntrySignatures::Strict)
           }
           PreserveEntrySignatures::AllowExtension

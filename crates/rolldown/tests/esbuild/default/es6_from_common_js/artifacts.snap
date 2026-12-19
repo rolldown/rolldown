@@ -23,7 +23,7 @@ var require_bar = /* @__PURE__ */ __commonJSMin(((exports) => {
 // entry.js
 var import_foo = require_foo();
 var import_bar = require_bar();
-assert.equal((0, import_foo.foo)(), "foo");
-assert.equal((0, import_bar.bar)(), "bar");
+assert.equal(import_foo.foo(), "foo");
+assert.equal(import_bar.bar(), "bar");
 
 ```

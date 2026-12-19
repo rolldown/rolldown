@@ -46,3 +46,5 @@ See [how to start independent requests together](/guide/code-splitting#start-ind
 When the bundled module graph contains top-level `await`, use ES module output.
 A synchronous `require()` of a bundled module with top-level `await`, even through a dependency, is a build error.
 To ship CommonJS, [put asynchronous setup in a function the caller awaits](/guide/code-splitting#support-a-commonjs-caller).
+
+With a [top-level `await import()` inside a manual code splitting group](./manual-code-splitting.md#why-does-a-top-level-await-import-inside-a-group-never-finish), two chunks can wait on each other unless `strictExecutionOrder: true` is enabled.

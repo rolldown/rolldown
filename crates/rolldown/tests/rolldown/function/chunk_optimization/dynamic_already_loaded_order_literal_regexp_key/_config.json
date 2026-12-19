@@ -1,9 +1,0 @@
-{
-  "_comment": "`data[/x/]` converts the RegExp to a key through `RegExp.prototype.toString`, which `shared.js` replaces. `main.js` runs `en-us.js` before `shared.js`, so `en-us.js` counts in the order check and does not fold into `main.js`, below the chunk of `shared.js`.",
-  "config": {
-    "input": [
-      { "name": "main", "import": "./main.js" },
-      { "name": "other", "import": "./other.js" }
-    ]
-  }
-}

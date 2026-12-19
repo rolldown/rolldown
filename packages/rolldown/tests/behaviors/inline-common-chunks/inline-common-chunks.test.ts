@@ -86,6 +86,250 @@ describe('inlineChunks', () => {
     expect(a.modules['./shared.js'].code).toContain('S body');
   });
 
+  test('an eager import and a deferred read share one inlined evaluation', async () => {
+    const warnings: string[] = [];
+    const pair = await buildBoth('import-defer', {
+      input: { eager: './eager.js', deferred: './deferred.js' },
+      inputOptions: {
+        experimental: { importDefer: true },
+        preserveEntrySignatures: 'exports-only',
+        onLog(level, log) {
+          if (level === 'warn') warnings.push(log.message);
+        },
+      },
+      modules: {
+        ...shared,
+        './eager.js': `
+          import { marker } from './shared.js';
+          globalThis.__log('eager', __id(marker));
+        `,
+        './deferred.js': `
+          import defer * as ns from './shared.js';
+          globalThis.__log('deferred');
+          export function read() { globalThis.__log(ns.bump(), ns.count, __id(ns.marker)); }
+        `,
+      },
+      // Call the export independently of loading either entry.
+      files: { 'read.js': "import { read } from './deferred.js'; read(); read();" },
+    });
+    expectInlined(pair, 'shared.js');
+    expect(carriers(pair.on)).toHaveLength(2);
+    const body = 'S body:string';
+    const eager = 'eager:string #1:string';
+    const deferred = 'deferred:string';
+    const reads = [
+      'this:undefined:string 1:number #1:string',
+      'this:undefined:string 2:number #1:string',
+    ];
+    function check(roots: string[], logs: string[]) {
+      const result = runRoots(pair.on, roots);
+      expect(result, roots.join(' → ')).toMatchObject({ error: null, logs });
+      expect(result).toEqual(runRoots(pair.off, roots));
+    }
+    check(['eager.js'], [body, eager]);
+    check(['deferred.js'], [deferred]);
+    check(['deferred.js', 'read.js'], [deferred, body, ...reads]);
+    check(['eager.js', 'deferred.js', 'read.js'], [body, eager, deferred, ...reads]);
+    check(['deferred.js', 'eager.js', 'read.js'], [deferred, body, eager, ...reads]);
+    check(['deferred.js', 'read.js', 'eager.js'], [deferred, body, ...reads, eager]);
+    expect(warnings).toEqual([]);
+  });
+
+  test('an eager import and a deferred read through ESM/CJS/nested re-export barrels share one inlined record', async () => {
+    const warnings: string[] = [];
+    const pair = await buildBoth('import-defer-reexport-barrel', {
+      input: { eager: './eager.js', deferred: './deferred.js' },
+      inputOptions: {
+        experimental: { importDefer: true },
+        preserveEntrySignatures: false,
+        onLog(level, log) {
+          if (level === 'warn') warnings.push(log.message);
+        },
+      },
+      modules: {
+        './random-impl.js': `
+          globalThis.__log('random body');
+          export const randomMarker = { tag: 'random' };
+          function random(min, max) { return (this === undefined ? 'unbound:' : 'bound:') + (min + max); }
+          export { random as t };
+        `,
+        './random.js': `import { t as random, randomMarker } from './random-impl.js'; export { random as default, randomMarker };`,
+        './cjs-impl.cjs': `globalThis.__log('cjs body'); module.exports = { value: 42, marker: { tag: 'cjs' } };`,
+        './cjs-inner.js': `export { value, marker as cjsMarker } from './cjs-impl.cjs';`,
+        './cjs-barrel.js': `export * from './cjs-inner.js';`,
+        './eager.js': `import random, { randomMarker } from './random.js'; import { value, cjsMarker } from './cjs-barrel.js'; globalThis.__log('eager', random(1, 6), __id(randomMarker), value, __id(cjsMarker));`,
+        './deferred.js': `import defer * as random from './random.js'; import defer * as cjs from './cjs-barrel.js'; globalThis.__log('deferred'); globalThis.__read = () => globalThis.__log('read', random.default(1, 6), __id(random.randomMarker), cjs.value, __id(cjs.cjsMarker));`,
+      },
+      files: { 'read.js': 'globalThis.__read(); globalThis.__read();' },
+    });
+    expectInlined(pair, 'random.js');
+    expectInlined(pair, 'cjs-barrel.js');
+    const [randomBody, cjsBody, deferred] = [
+      'random body:string',
+      'cjs body:string',
+      'deferred:string',
+    ];
+    const eager = 'eager:string unbound:7:string #1:string 42:number #2:string';
+    const read = 'read:string unbound:7:string #1:string 42:number #2:string';
+    for (const [roots, logs] of [
+      [['eager.js'], [randomBody, cjsBody, eager]],
+      [['deferred.js'], [deferred]],
+      [
+        ['deferred.js', 'read.js'],
+        [deferred, randomBody, cjsBody, read, read],
+      ],
+      [
+        ['eager.js', 'deferred.js', 'read.js'],
+        [randomBody, cjsBody, eager, deferred, read, read],
+      ],
+      [
+        ['deferred.js', 'eager.js', 'read.js'],
+        [deferred, randomBody, cjsBody, eager, read, read],
+      ],
+      [
+        ['deferred.js', 'read.js', 'eager.js'],
+        [deferred, randomBody, cjsBody, read, read, eager],
+      ],
+    ] as const) {
+      const result = runRoots(pair.on, [...roots]);
+      expect(result, roots.join(' → ')).toMatchObject({ error: null, logs: [...logs] });
+      expect(result).toEqual(runRoots(pair.off, [...roots]));
+    }
+    expect(warnings).toEqual([]);
+  });
+
+  test.each<{
+    name: string;
+    importDefer: boolean;
+    input: Record<string, string>;
+    modules: Modules;
+    files?: Record<string, string>;
+    checks: Array<{ roots: string[]; logs: string[] }>;
+  }>([
+    {
+      name: 'import-defer-treeshaken-lazy-cjs',
+      importDefer: true,
+      input: { a: './a.js', b: './b.js' },
+      modules: {
+        './dead.js': 'export const unused = 1;',
+        './lazy-a.cjs': "globalThis.__log('lazy-a'); module.exports = { a: 1 };",
+        './lazy-b.cjs': "globalThis.__log('lazy-b'); module.exports = { b: 2 };",
+        './barrel.js':
+          "import defer * as dead from './dead.js'; export { a } from './lazy-a.cjs'; export { b } from './lazy-b.cjs';",
+        './a.js': "import { a } from './barrel.js'; globalThis.__log('a', a);",
+        './b.js': "import { b } from './barrel.js'; globalThis.__log('b', b);",
+      },
+      checks: [
+        { roots: ['a.js'], logs: ['lazy-a:string', 'a:string 1:number'] },
+        { roots: ['b.js'], logs: ['lazy-b:string', 'b:string 2:number'] },
+      ],
+    },
+    {
+      name: 'unused-interop-reexport-lazy-cjs',
+      importDefer: false,
+      input: { a: './a.cjs' },
+      modules: {
+        './a.cjs':
+          "require('./parent.js'); globalThis.__go = async () => globalThis.__log('go', (await import('./barrel.js')).y); globalThis.__log('loaded');",
+        './parent.js': "import './mid.js'; export {};",
+        './mid.js': "globalThis.__log('start'); export { y } from './barrel.js';",
+        './barrel.js': "export { y } from './y.cjs';",
+        './y.cjs': "globalThis.__log('lazy'); exports.y = 1;",
+      },
+      files: { 'run-go.js': 'globalThis.__chain = globalThis.__go();' },
+      checks: [
+        { roots: ['a.js'], logs: ['start:string', 'loaded:string'] },
+        {
+          roots: ['a.js', 'run-go.js'],
+          logs: ['start:string', 'loaded:string', 'lazy:string', 'go:string 1:number'],
+        },
+      ],
+    },
+    {
+      name: 'discarded-require-forwarding-parent',
+      importDefer: false,
+      input: { a: './a.cjs', b: './b.js' },
+      modules: {
+        './a.cjs': "require('./parent.js'); globalThis.__log('loaded');",
+        './b.js': "import { y } from './barrel.js'; globalThis.__log(y);",
+        './parent.js': "export { y } from './mid.js';",
+        './mid.js': "globalThis.__log('start'); export { y } from './barrel.js';",
+        './barrel.js': "export { y } from './y.cjs';",
+        './y.cjs': "globalThis.__log('lazy'); exports.y = 1;",
+      },
+      checks: [
+        {
+          roots: ['a.js', 'b.js'],
+          logs: ['start:string', 'loaded:string', 'lazy:string', '1:number'],
+        },
+      ],
+    },
+    {
+      name: 'selected-namespace-in-mixed-reexport',
+      importDefer: false,
+      input: { a: './a.cjs', b: './b.js' },
+      modules: {
+        './a.cjs':
+          "const p = require('./parent.js'); globalThis.__log(Object.keys(p).join(','), p.x.num, 'loaded');",
+        './b.js': "import { y } from './barrel.js'; globalThis.__log(y);",
+        './parent.js': "export { x } from './mid.js';",
+        './mid.js': "export { x, y } from './barrel.js'; globalThis.__log('start');",
+        './barrel.js': "export * as x from './x.cjs'; export { y } from './y.cjs';",
+        './x.cjs': 'exports.num = 42;',
+        './y.cjs': "globalThis.__log('lazy'); exports.y = 1;",
+      },
+      checks: [
+        {
+          roots: ['a.js', 'b.js'],
+          logs: ['start:string', 'x:string 42:number loaded:string', 'lazy:string', '1:number'],
+        },
+      ],
+    },
+  ])(
+    'lazy CJS barrels stay out of startup under inlineChunks: $name',
+    async ({ name, importDefer, input, modules, files, checks }) => {
+      const pair = await buildBoth(name, {
+        input,
+        inputOptions: {
+          experimental: { importDefer },
+          preserveEntrySignatures: false,
+          treeshake: { moduleSideEffects: [{ test: /barrel\.js$/, sideEffects: false }] },
+        },
+        modules,
+        files,
+      });
+      for (const { roots, logs } of checks) {
+        const result = runRoots(pair.on, roots);
+        expect(result).toMatchObject({ error: null, logs });
+        expect(result).toEqual(runRoots(pair.off, roots));
+      }
+    },
+  );
+
+  test('import.defer() reads its deferred namespace from a file shared with an eager entry', async () => {
+    const pair = await differential('dynamic-defer', {
+      input: { eager: './eager.js', deferred: './deferred.js' },
+      inputOptions: { experimental: { importDefer: true } },
+      modules: {
+        ...shared,
+        './eager.js': `import { marker } from './shared.js'; globalThis.__log(__id(marker));`,
+        './deferred.js': `
+          globalThis.__chain = import.defer('./shared.js').then(ns => {
+            globalThis.__log('loaded');
+            globalThis.__log(__id(ns.marker));
+          });
+        `,
+      },
+    });
+    expectKeptAsFile(pair, 'shared.js');
+    expect(runRoots(pair.on, ['deferred.js', 'eager.js']).logs).toEqual([
+      'loaded:string',
+      'S body:string',
+      '#1:string',
+      '#1:string',
+    ]);
+  });
+
   test('a record reading another record: readers carry the closure, one runtime import each', async () => {
     const pair = await differential('record-reads-record', {
       input: { a: './a.js', b: './b.js', c: './c.js' },
@@ -1414,7 +1658,7 @@ describe('kept as a file', () => {
 describe('deprecated inline chunks option', () => {
   const enabled = { maxSize: Infinity };
   const ignored =
-    '`output.codeSplitting.experimentalInlineCommonChunks` is ignored because `output.codeSplitting.inlineChunks` is set.';
+    '`output.codeSplitting.experimentalInlineCommonChunks` option is ignored because `output.codeSplitting.inlineChunks` is set.';
   const deprecated =
     '`output.codeSplitting.experimentalInlineCommonChunks` is deprecated. Use `output.codeSplitting.inlineChunks`.';
 
@@ -1458,7 +1702,7 @@ describe('deprecated inline chunks option', () => {
       deprecated,
     ],
   ])('%s', async (_name, codeSplitting, preserveEntrySignatures, sharedCopies, warning) => {
-    const warn = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const bundle = await rolldown({
       input: { a: './a.js', b: './b.js' },
       plugins: [virtualPlugin(twoEntries)],

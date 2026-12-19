@@ -1,12 +1,13 @@
 use crate::stages::link_stage::{ModuleInclusionVec, ModuleNamespaceReasonVec, StmtInclusionVec};
-use oxc::semantic::{NodeId, SymbolId};
+use oxc::semantic::{NodeId, ReferenceId};
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
   ConcatenateWrappedModuleKind, EntryPointKind, ImportRecordIdx, IndexModules,
-  MemberExprRefResolutionMap, Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType,
-  NormalModule, OutputFormat, ResolvedExport, RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef,
-  SymbolRef, SymbolRefDb, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
+  MemberExprRefResolutionMap, MemberExprWriteKind, Module, ModuleIdx,
+  ModuleNamespaceIncludedReason, ModuleType, NormalModule, OutputFormat, ResolvedExport,
+  RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, WrapKind,
+  dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_utils::IndexBitSet;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -54,19 +55,20 @@ pub struct SharedDeferredEagerInit {
   pub synthetic_only: bool,
 }
 
-/// Context-dependent constant reads kept in `StmtInfo::referenced_symbols` only for their
-/// declaring module's side effects and initialization, not for a runtime binding.
-#[derive(Debug, Default)]
-pub struct InlinedConstantReads {
-  pub symbols: FxHashSet<(StmtInfoIdx, SymbolId)>,
-  pub members: FxHashSet<NodeId>,
-}
-
 #[derive(Debug)]
 pub struct InlinedDynamicNamespace {
   /// This link-time alias resolves to the ordinary namespace binding in the output.
   pub alias: SymbolRef,
   pub referenced_symbols: Vec<SymbolOrMemberExprRef>,
+}
+
+/// Reads replaced by literals that must still participate in chunk placement.
+/// Named references are shared by all reads of a binding in a statement. A member
+/// expression has its own reference ID, even when several reads share a namespace.
+#[derive(Debug, Default)]
+pub struct SmartInlinedReads {
+  pub symbols: FxHashSet<(StmtInfoIdx, SymbolRef)>,
+  pub members: FxHashSet<ReferenceId>,
 }
 
 /// Module metadata about linking
@@ -98,10 +100,16 @@ pub struct LinkingMetadata {
   /// `wrapper_ref` is the `require_cjs` identifier in above example.
   pub wrapper_ref: Option<SymbolRef>,
   pub wrapper_stmt_info: Option<StmtInfoIdx>,
+  /// The native `export default require_x()` binding of a preserved CommonJS chunk.
+  pub preserved_cjs_default_ref: Option<SymbolRef>,
   /// The module representation decided during linking.
   wrap_kind: WrapKind,
   // Store the export info for each module, including export named declaration and export star declaration.
   pub resolved_exports: FxHashMap<CompactStr, ResolvedExport>,
+  /// Top-level JSON property name -> local binding symbol for a default-only JSON module
+  /// (`with { type: 'json' }`). Kept out of `resolved_exports` so `import data from ...; data.key`
+  /// can tree-shake unused properties without exposing named exports on the module.
+  pub json_property_symbols: Option<Box<FxHashMap<CompactStr, SymbolRef>>>,
   /// Store the names of exclude ambiguous resolved exports.
   /// It will be used to generate chunk exports and module namespace binding.
   /// The second element means if the export is came from commonjs module.
@@ -190,6 +198,9 @@ pub struct LinkingMetadata {
   /// module first. The keys are the node ids of `resolved_member_expr_refs` and
   /// `folded_namespace_in_checks`.
   pub deferred_access_targets: FxHashMap<NodeId, DeferredAccess>,
+  /// Direct deferred namespace writes/deletes needing a local `TypeError` fallback in non-ESM
+  /// output when `strict` is not `Always`. See internal-docs/import-defer/implementation.md.
+  pub deferred_namespace_writes: FxHashMap<NodeId, MemberExprWriteKind>,
   pub star_exports_from_external_modules: Vec<ImportRecordIdx>,
   pub is_tla_or_contains_tla_dependency: bool,
   /// The place of the module in a deferred group (`GenerateStage::group_deferred_modules`).
@@ -227,9 +238,7 @@ pub struct LinkingMetadata {
   /// Known branch decisions shared by dependency pruning and AST finalization.
   /// `if`/ternary: whether the consequent executes; logical expression: whether the RHS executes.
   pub constant_branches: FxHashMap<NodeId, bool>,
-  /// Context-dependent constant reads kept in `StmtInfo::referenced_symbols` only for their
-  /// declaring module's side effects and initialization, not for a runtime binding.
-  pub inlined_constant_reads: Option<Box<InlinedConstantReads>>,
+  pub smart_inlined_reads: Option<Box<SmartInlinedReads>>,
   /// Tracks whether the module is included after tree-shaking.
   pub is_included: bool,
 }
@@ -264,28 +273,6 @@ impl LinkingMetadata {
     }
   }
 
-  /// Whether `reference` inside `stmt_idx` of `module_idx` is a smart-inlined constant read kept
-  /// only for its declaring module's side effects, not for a runtime binding.
-  #[inline]
-  pub fn is_inlined_constant_read(
-    &self,
-    module_idx: ModuleIdx,
-    stmt_idx: StmtInfoIdx,
-    reference: &SymbolOrMemberExprRef,
-  ) -> bool {
-    let Some(reads) = self.inlined_constant_reads.as_deref() else {
-      return false;
-    };
-    match reference {
-      SymbolOrMemberExprRef::Symbol(symbol) => {
-        symbol.owner == module_idx && reads.symbols.contains(&(stmt_idx, symbol.symbol))
-      }
-      SymbolOrMemberExprRef::MemberExpr(member) => {
-        !member.is_write && reads.members.contains(&member.node_id)
-      }
-    }
-  }
-
   /// Whether a dependency of the module, including an external one, has side effects.
   pub fn has_side_effectful_dependency(&self, modules: &IndexModules) -> bool {
     self
@@ -310,11 +297,13 @@ impl LinkingMetadata {
   }
 
   /// Whether the finalizer may fold the keys of `module`, the JSON module this metadata belongs
-  /// to, into its default-export object. A namespace object needs every key as a binding.
+  /// to, into its default-export object. A namespace object of a legacy JSON module needs every
+  /// key as a binding; a default-only JSON module (`with { type: 'json' }`) only exposes `default`.
   pub fn inlines_json_keys(&self, module: &NormalModule) -> bool {
     matches!(module.module_type, ModuleType::Json)
       && !module.exports_kind.is_commonjs()
-      && !self.namespace_included
+      && self.wrap_kind.is_none()
+      && (!self.namespace_included || module.is_default_only_json_module())
   }
 
   /// Whether `symbol_ref` is a key of JSON `module` that the finalizer folds into the

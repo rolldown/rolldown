@@ -45,6 +45,8 @@ The build follows the `Edit` and `Search` re-exports and skips `Trash`. A plugin
 | A consumer uses an export the barrel defines locally                                         | All of the barrel’s imports may need to load, since its own code can read them.                                                                                                 |
 | The barrel is an entry, or the consumer uses the whole namespace, `require()`, or `import()` | The complete set of exports may be needed. A nested barrel can still skip unused re-exports.                                                                                    |
 
+CommonJS modules and modules that use direct `eval` are not optimized: all their imports are loaded.
+
 Naming `Edit` in an import can cause its file to load even if the caller never uses it. Tree shaking can still remove it from the output.
 
 In `import Edit from './Edit'; export default Edit;`, the barrel evaluates `Edit` to define its own default export.

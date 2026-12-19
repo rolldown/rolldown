@@ -270,6 +270,7 @@ impl Plugin for Recorder {
         .load(
           &b.to_string_lossy(),
           ImportAttributes::default(),
+          false,
           None,
           ModuleDefFormat::default(),
           false,
@@ -513,6 +514,30 @@ async fn a_changed_tsconfig_makes_its_modules_run_again() {
     .write("tsconfig.json", r#"{ "compilerOptions": { "allowJs": true, "target": "es2022" } }"#);
   build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
   assert_eq!(calls.take().len(), 8, "every module under the tsconfig runs again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_extended_tsconfig_makes_its_modules_run_again() {
+  let project = basic_project();
+  project.write("tsconfig.json", r#"{ "extends": "./tsconfig.base.json" }"#);
+  project.write("tsconfig.base.json", r#"{ "extends": "./tsconfig.root.json" }"#);
+  project.write(
+    "tsconfig.root.json",
+    r#"{ "compilerOptions": { "allowJs": true, "target": "es2020" } }"#,
+  );
+  let (plugin, calls) = Recorder::new("p", Some(true));
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  calls.take();
+
+  project.write(
+    "tsconfig.root.json",
+    r#"{ "compilerOptions": { "allowJs": true, "target": "es2022" } }"#,
+  );
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  assert_eq!(calls.take().len(), 8, "every module under the tsconfig runs again");
+
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  assert_eq!(calls.take(), Vec::<String>::new(), "nothing changed");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1594,4 +1619,101 @@ async fn a_module_file_that_another_module_registered_and_that_changes_stops_the
 #[tokio::test(flavor = "multi_thread")]
 async fn a_module_file_that_changes_before_load_reads_it_stops_the_save() {
   assert!(!first_build_with_a_change(Change::LoadRewritesModule).await);
+}
+
+#[derive(Debug)]
+struct WriteOnLoadPlugin {
+  target: PathBuf,
+  write_file: bool,
+}
+
+impl Plugin for WriteOnLoadPlugin {
+  fn name(&self) -> Cow<'static, str> {
+    "write-on-load".into()
+  }
+
+  fn register_hook_usage(&self) -> HookUsage {
+    HookUsage::ResolveId | HookUsage::Load
+  }
+
+  fn resolve_id_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { cache: Some(true), ..Default::default() })
+  }
+
+  fn load_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { cache: Some(true), ..Default::default() })
+  }
+
+  async fn resolve_id(
+    &self,
+    _ctx: &PluginContext,
+    args: &HookResolveIdArgs<'_>,
+  ) -> HookResolveIdReturn {
+    if args.specifier == "./trigger" {
+      return Ok(Some(HookResolveIdOutput {
+        id: self.target.to_string_lossy().into_owned().into(),
+        ..Default::default()
+      }));
+    }
+    Ok(None)
+  }
+
+  async fn load(&self, _ctx: SharedLoadPluginContext, args: &HookLoadArgs<'_>) -> HookLoadReturn {
+    if Path::new(args.id) == self.target {
+      if self.write_file {
+        std::fs::write(&self.target, "export const v = 'from-js';\n").unwrap();
+        set_old_mtime(&self.target);
+      }
+      return Ok(Some(HookLoadOutput {
+        code: "import './consumer.js';\nexport const v = 'from-js';\n".into(),
+        ..Default::default()
+      }));
+    }
+    Ok(None)
+  }
+}
+
+/// A negative `is_file` check early in a scan must not be cached if a plugin creates that file
+/// later in the same scan; otherwise the saved resolution omits the existence check on reuse.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_written_later_in_a_scan_is_still_checked_on_reuse() {
+  let project = Project::new(&[
+    ("main.js", "import './trigger';\n"),
+    ("consumer.js", "import { v } from './gen';\nconsole.log(v);\n"),
+  ]);
+  let gen_js = PathBuf::from(project.id("gen.js"));
+
+  // Build 1: `main.js` resolves `./trigger` -> `gen.js` before `gen.js` exists (`is_file` is
+  // false). `load` of `gen.js` then writes `gen.js` to disk and imports `consumer.js`, which
+  // resolves `./gen` -> `gen.js` after it exists and must save `is_file: true`.
+  let first = build(
+    project.options(Some(project.cache())),
+    vec![WriteOnLoadPlugin::new_shared(WriteOnLoadPlugin {
+      target: gen_js.clone(),
+      write_file: true,
+    })],
+  )
+  .await;
+  assert!(first.files[0].1.contains("from-js"), "{:?}", first.files);
+
+  // Build 2: replace `gen.js` with `gen.ts`. `consumer.js` must detect that `gen.js` is gone
+  // and re-resolve `./gen` to `gen.ts`.
+  project.remove("gen.js");
+  project.write("gen.ts", "export const v: string = 'from-ts';\n");
+
+  let second = build(
+    project.options(Some(project.cache())),
+    vec![WriteOnLoadPlugin::new_shared(WriteOnLoadPlugin { target: gen_js, write_file: false })],
+  )
+  .await;
+  let clean = build(
+    project.options(None),
+    vec![WriteOnLoadPlugin::new_shared(WriteOnLoadPlugin {
+      target: PathBuf::from(project.id("gen.js")),
+      write_file: false,
+    })],
+  )
+  .await;
+  assert!(second.files[0].1.contains("from-ts"), "{:?}", second.files);
+  assert_eq!(second.files, clean.files);
 }

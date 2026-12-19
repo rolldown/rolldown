@@ -24,8 +24,7 @@ use rolldown_ecmascript::{EcmaAst, ToSourceString};
 use rolldown_ecmascript_utils::{
   BindingIdentifierFactoryExt as _, BindingPatternExt, CallExpressionExt,
   CallExpressionFactoryExt as _, ClassElementFactoryExt as _, ExpressionExt,
-  ExpressionFactoryExt as _, IdentifierNameFactoryExt as _, StatementExt, StatementFactoryExt as _,
-  parse_injected_expression,
+  ExpressionFactoryExt as _, StatementExt, StatementFactoryExt as _, parse_injected_expression,
 };
 use rolldown_error::{EmptyImportMetaKind, EventKindSwitcher};
 
@@ -65,12 +64,6 @@ mod source_phase;
 enum DeferredRequest {
   Static,
   Dynamic,
-}
-
-/// Helper enum for `try_rewrite_cjs_member_expr_assignment_target` to handle both static and computed member properties.
-enum CjsMemberProperty<'a, 'ast> {
-  Static(&'a str),
-  Computed(&'a ast::Expression<'ast>),
 }
 
 bitflags! {
@@ -152,7 +145,9 @@ pub struct ScopeHoistingFinalizer<'me, 'ast: 'me> {
   pub state: TraverseState,
   pub top_level_var_bindings: FxIndexSet<Ident<'ast>>,
   pub cur_stmt_index: usize,
-  pub keep_name_statement_to_insert: Vec<(usize, CompactStr, CompactStr)>,
+  /// `(insert position, original name, new name, only_default)`. See
+  /// `class_body_has_unknown_static_key` for `only_default`.
+  pub keep_name_statement_to_insert: Vec<(usize, CompactStr, CompactStr, bool)>,
   pub hoisted_keep_names: Vec<(CompactStr, CompactStr)>,
   pub needs_hosted_top_level_binding: bool,
   pub module_namespace_included: bool,
@@ -201,6 +196,9 @@ pub struct ScopeHoistingFinalizer<'me, 'ast: 'me> {
   /// `import()`. The flag is `true` when the call has a second argument, and `false` when
   /// `output.dynamicImportInCjs` keeps the native `import()`.
   pub lowered_external_dynamic_defer_imports: Vec<(Span, bool)>,
+  /// Member target currently lowered by an enclosing assignment/update, skipped in
+  /// `visit_simple_assignment_target`.
+  pub skip_deferred_write_target: Option<NodeId>,
 }
 
 impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
@@ -388,7 +386,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       moved_body_idxs.sort_unstable();
       let removed_before = |position: usize| moved_body_idxs.partition_point(|&idx| idx < position);
       *last_import_stmt_idx -= removed_before(*last_import_stmt_idx);
-      for (position, _, _) in &mut self.keep_name_statement_to_insert {
+      for (position, ..) in &mut self.keep_name_statement_to_insert {
         *position -= removed_before(*position);
       }
     }
@@ -1156,15 +1154,15 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     Some((bridge.as_str(), export_name.as_str()))
   }
 
-  /// Whether `ident_ref` resolves to a symbol read through an inline common chunk bridge. Such a
-  /// callee or template tag must render as `(0, bridge.f)` so the call sees `this === undefined`,
-  /// like a namespace member callee.
-  fn identifier_is_bridge_member(&self, ident_ref: &ast::IdentifierReference<'ast>) -> bool {
+  /// Optional calls and tagged templates need the same receiver check as ordinary calls
+  /// when an identifier becomes a namespace or inline common chunk bridge member.
+  fn identifier_becomes_member(&self, ident_ref: &ast::IdentifierReference<'ast>) -> bool {
     let Some(reference_id) = ident_ref.reference_id.get() else { return false };
     let Some(symbol_id) = self.scope.symbol_id_for(reference_id) else { return false };
     let symbol_ref: SymbolRef = (self.ctx.idx, symbol_id).into();
-    let canonical_ref = self.ctx.symbol_db.canonical_ref_resolving_namespace(symbol_ref);
-    self.inline_bridge_member(canonical_ref).is_some()
+    let canonical_ref = self.ctx.symbol_db.canonical_ref_for(symbol_ref);
+    self.ctx.symbol_db.get(canonical_ref).namespace_alias.is_some()
+      || self.inline_bridge_member(canonical_ref).is_some()
   }
 
   /// A member expression that resolves to exactly a bridge member (`ns.f` where `f` is owned by a
@@ -1190,11 +1188,16 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     }
     let canonical_ref = self.ctx.symbol_db.canonical_ref_resolving_namespace(*object_ref);
     self.inline_bridge_member(canonical_ref)?;
+    // Keep the original node for `wrap_deferred_access`. Its (init(), bridge.f) sequence
+    // both evaluates the target before the call and leaves the callee unbound.
+    // See internal-docs/inline-common-chunks/implementation.md ("Deferred imports").
+    if self.ctx.linking_info.deferred_access_targets.contains_key(&member_expr.node_id()) {
+      return None;
+    }
     let (expr, _) = self.finalized_expr_for_symbol_ref(
       *object_ref,
       true,
-      target_commonjs_exported_symbol_meta
-        .is_some_and(|(_symbol, is_exports_default)| !is_exports_default),
+      target_commonjs_exported_symbol_meta.is_some_and(|(_symbol, keeps_default)| !keeps_default),
     );
     Some(expr)
   }
@@ -1223,9 +1226,32 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     true
   }
 
+  /// The star export whose synthesized exports are declared at `rec_idx`, when `rec_idx` is the first included, non-deferred `import` of the same CommonJS module.
+  fn cjs_star_record_read_at(&self, rec_idx: ImportRecordIdx) -> Option<ImportRecordIdx> {
+    if !self.ctx.module.has_star_export() {
+      return None;
+    }
+    let records = &self.ctx.module.import_records;
+    let target = records[rec_idx].resolved_module;
+    let star_rec_idx = records.iter_enumerated().find_map(|(idx, rec)| {
+      (rec.meta.contains(ImportRecordMeta::CjsStarNamedExports) && rec.resolved_module == target)
+        .then_some(idx)
+    })?;
+    let first = self.ctx.stmt_infos.iter_enumerated().find_map(|(stmt_idx, stmt_info)| {
+      if !self.ctx.linking_info.stmt_info_included.has_bit(stmt_idx) {
+        return None;
+      }
+      stmt_info.import_records.iter().copied().find(|&idx| {
+        let rec = &records[idx];
+        rec.kind == ImportKind::Import && rec.resolved_module == target && !rec.is_defer_phase()
+      })
+    })?;
+    (first == rec_idx).then_some(star_rec_idx)
+  }
+
   /// Node reads the named exports of a CommonJS module when an `import` first loads the module, so
   /// the exports synthesized for a star export of it read their values right after `require`:
-  /// `var import_foo = require_foo(), a = __hasOwnProp.call(import_foo, "a") ? import_foo.a : void 0;`
+  /// `var import_foo = require_foo(), a = __cjsExport(import_foo, "a");`
   fn declare_cjs_star_named_exports(
     &self,
     stmt: &mut Statement<'ast>,
@@ -1238,34 +1264,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       if import.record_idx != rec_idx {
         continue;
       }
-      let namespace = || Expression::new_id_ref_expr(SPAN, namespace_name, self);
-      let has_own_prop_call = Expression::new_static_member_expression(
-        SPAN,
-        self.finalized_expr_for_runtime_symbol("__hasOwnProp"),
-        IdentifierName::new_id_name(SPAN, "call", self),
-        false,
-        self,
-      );
+      let namespace = Expression::new_id_ref_expr(SPAN, namespace_name, self);
       let key = Expression::new_string_literal(SPAN, ast::Str::from_str_in(name, self), None, self);
-      let has_own = Expression::new_call_expression(
+      let init = Expression::new_call_expression(
         SPAN,
-        has_own_prop_call,
+        self.finalized_expr_for_runtime_symbol("__cjsExport"),
         None,
-        allocator::Vec::from_iter_in([namespace().into(), key.into()], self),
+        allocator::Vec::from_iter_in([namespace.into(), key.into()], self),
         false,
-        self,
-      );
-      let value = Expression::new_member_expr_or_ident_ref(
-        namespace(),
-        &[MemberExprProp { name: name.clone(), span: SPAN, optional: false }],
-        SPAN,
-        self,
-      );
-      let init = Expression::new_conditional_expression(
-        SPAN,
-        has_own,
-        value,
-        Expression::new_void_0(SPAN, self),
         self,
       );
       let binding = ast::Str::from_str_in(self.canonical_name_for(import.imported_as), self);
@@ -1831,8 +1837,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             let declarator = ast::VariableDeclarator::new(SPAN, id, None, Some(init), false, self);
             decl.declarations.push(declarator);
           }
-          if rec.meta.contains(ImportRecordMeta::CjsStarNamedExports) {
-            self.declare_cjs_star_named_exports(stmt, rec_idx, binding_name_for_wrapper_call_ret);
+          if let Some(star_rec_idx) = self.cjs_star_record_read_at(rec_idx) {
+            self.declare_cjs_star_named_exports(
+              stmt,
+              star_rec_idx,
+              binding_name_for_wrapper_call_ret,
+            );
           }
         }
 
@@ -1901,10 +1911,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     true
   }
 
-  /// The callee of a plain call: an identifier callee is renamed with the callee flag set (a
-  /// namespace member or inline common chunk bridge member becomes `(0, ns.f)`), a call to a
-  /// side-effect-free function is marked pure, and any other callee that resolves to a bridge
-  /// member gets the same `this` guard.
+  /// Mark calls to side-effect-free functions pure. Pass the callee flag when rewriting
+  /// identifiers so a new member access gets a `this` guard whenever the receiver can matter.
   fn rewrite_call_callee(&self, call_expr: &mut ast::CallExpression<'ast>) {
     if let Some(ident_ref) = call_expr.callee.as_identifier_mut() {
       let is_pure_function = ident_ref
@@ -1930,18 +1938,16 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       if let Some(new_expr) = self.try_rewrite_identifier_reference_expr(ident_ref, true) {
         call_expr.callee = new_expr;
       }
-    } else if let Some(new_callee) = self.try_rewrite_bridge_callee(&call_expr.callee) {
+    } else if let Some(new_callee) = self.try_rewrite_member_callee(&call_expr.callee) {
       call_expr.callee = new_callee;
     }
   }
 
-  /// A callee or template tag that resolves to an inline common chunk bridge member (an
-  /// identifier, a member expression, or a parenthesized optional member such as `(ns?.f)`, which
-  /// still passes the bridge object as `this`), rewritten as `(0, bridge.f)`. Anything else is
-  /// left to the ordinary walk.
-  fn try_rewrite_bridge_callee(&self, callee: &ast::Expression<'ast>) -> Option<Expression<'ast>> {
+  /// A bare identifier can become a member during linking. An existing member expression
+  /// keeps its receiver unless it resolves to a bridge member, including `(ns?.f)`.
+  fn try_rewrite_member_callee(&self, callee: &ast::Expression<'ast>) -> Option<Expression<'ast>> {
     match callee {
-      ast::Expression::Identifier(ident_ref) if self.identifier_is_bridge_member(ident_ref) => {
+      ast::Expression::Identifier(ident_ref) if self.identifier_becomes_member(ident_ref) => {
         self.try_rewrite_identifier_reference_expr(ident_ref, true)
       }
       ast::Expression::ChainExpression(chain) => chain
@@ -1981,10 +1987,17 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let mut canonical_ref = self.ctx.symbol_db.canonical_ref_for(symbol_ref);
     let mut canonical_symbol = self.ctx.symbol_db.get(canonical_ref);
     let namespace_alias = canonical_symbol.namespace_alias.as_ref();
+    let mut needs_this_guard = false;
     if let Some(ns_alias) = namespace_alias {
       if let Some(expr) = self.try_inline_constant_from_namespace_alias(symbol_ref, ns_alias) {
         return expr;
       }
+      // A direct call is shorter and keeps the property read live. Check the import
+      // binding before following its alias, as each export has its own receiver semantics.
+      needs_this_guard = preserve_this_semantic_if_needed
+        && !canonical_ref
+          .flags(self.ctx.symbol_db)
+          .is_some_and(|flags| flags.contains(SymbolRefFlags::CjsFunctionNeverReadsThis));
       canonical_ref = ns_alias.namespace_ref;
       canonical_symbol = self.ctx.symbol_db.get(canonical_ref);
     }
@@ -1999,9 +2012,6 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       }
     }
     let mut hint = FinalizedExprProcessHint::empty();
-    // A property read of a bridge or a namespace binds `this` when called, so a callee is wrapped
-    // as `(0, expr)`.
-    let mut needs_this_guard = false;
     let mut expr = if self.ctx.modules[canonical_ref.owner].is_external() {
       // For mixed-mode externals, ESM importers use the node-mode binding name
       if self.ctx.module.should_consider_node_esm_spec_for_static_import() {
@@ -2015,7 +2025,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         Expression::new_id_ref_expr(SPAN, self.canonical_name_for(canonical_ref), self)
       }
     } else if let Some((bridge, export_name)) = self.inline_bridge_member(canonical_ref) {
-      needs_this_guard = true;
+      needs_this_guard = preserve_this_semantic_if_needed;
       Expression::new_member_access_expr(bridge, export_name, self)
     } else {
       match self.ctx.options.format {
@@ -2048,19 +2058,18 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       }
     };
 
-    if let Some(ns_alias) = namespace_alias {
-      if !optimize_namespace_alias_transform {
-        expr = Expression::new_member_expr_or_ident_ref(
-          expr,
-          &[MemberExprProp { name: ns_alias.property_name.clone(), span: SPAN, optional: false }],
-          SPAN,
-          self,
-        );
-      }
-      needs_this_guard = true;
+    if let Some(ns_alias) = namespace_alias
+      && !optimize_namespace_alias_transform
+    {
+      expr = Expression::new_member_expr_or_ident_ref(
+        expr,
+        &[MemberExprProp { name: ns_alias.property_name.clone(), span: SPAN, optional: false }],
+        SPAN,
+        self,
+      );
     }
 
-    if needs_this_guard && preserve_this_semantic_if_needed {
+    if needs_this_guard {
       expr = Expression::new_seq_in_parens(
         ast::Expression::new_numeric_literal(SPAN, 0.0, Some("0".into()), self),
         expr,
@@ -2857,7 +2866,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               object_ref,
               false,
               target_commonjs_exported_symbol_meta
-                .is_some_and(|(_symbol, is_exports_default)| !is_exports_default),
+                .is_some_and(|(_symbol, keeps_default)| !keeps_default),
             );
             object_ref_expr
           };
@@ -2873,93 +2882,6 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         })
         .or_else(|| Some(Expression::new_member_expr_with_void_zero_object(props, span, self))),
       _ => self.try_rewrite_import_meta_prop_expr(member_expr),
-    }
-  }
-
-  /// Try to rewrite a member expression assignment target when the object is a default import from CJS.
-  /// For `import_src.log = value`, if `import_src` is from a CJS module, we need to rewrite to
-  /// `import_src.default.log = value` because __toESM creates getter-only properties.
-  fn try_rewrite_cjs_member_expr_assignment_target(
-    &self,
-    target: &ast::SimpleAssignmentTarget<'ast>,
-  ) -> Option<ast::SimpleAssignmentTarget<'ast>> {
-    let (id_ref, property) = match target {
-      ast::SimpleAssignmentTarget::StaticMemberExpression(member_expr) => {
-        let ast::Expression::Identifier(id_ref) = &member_expr.object else {
-          return None;
-        };
-        (id_ref, CjsMemberProperty::Static(member_expr.property.name.as_str()))
-      }
-      ast::SimpleAssignmentTarget::ComputedMemberExpression(member_expr) => {
-        let ast::Expression::Identifier(id_ref) = &member_expr.object else {
-          return None;
-        };
-        (id_ref, CjsMemberProperty::Computed(&member_expr.expression))
-      }
-      _ => return None,
-    };
-
-    // Resolve the identifier to check if it's a CJS default import
-    let reference_id = id_ref.reference_id.get()?;
-    let symbol_id = self.scope.symbol_id_for(reference_id)?;
-    let symbol_ref: SymbolRef = (self.ctx.idx, symbol_id).into();
-    let canonical_ref = self.ctx.symbol_db.canonical_ref_for(symbol_ref);
-    let symbol = self.ctx.symbol_db.get(canonical_ref);
-
-    // Check if this symbol has a namespace_alias with property_name "default"
-    // This indicates it's a default import from a CJS module
-    let ns_alias = symbol.namespace_alias.as_ref()?;
-    if ns_alias.property_name.as_str() != "default" {
-      return None;
-    }
-
-    // Build `ns.default`, `ns` being the namespace binding: a bridge member when an inline common
-    // chunk record owns it, its name in this file otherwise. The resolved_member_expr_refs lookup
-    // is keyed by post-semantic NodeId, so this synthetic expression won't match scan-time
-    // records.
-    let ns_ref = self.ctx.symbol_db.canonical_ref_for(ns_alias.namespace_ref);
-    let ns_expr = match self.inline_bridge_member(ns_ref) {
-      Some((bridge, export_name)) => Expression::new_member_access_expr(bridge, export_name, self),
-      None => Expression::new_id_ref_expr(SPAN, self.canonical_name_for(ns_ref), self),
-    };
-    let default_access = ast::Expression::new_static_member_expression(
-      SPAN,
-      ns_expr,
-      ast::IdentifierName::new(SPAN, "default", self),
-      false,
-      self,
-    );
-
-    // Create: ns_name.default.property or ns_name.default[expression]
-    match property {
-      CjsMemberProperty::Static(property_name) => {
-        let final_access = ast::SimpleAssignmentTarget::new_static_member_expression(
-          SPAN,
-          default_access,
-          IdentifierName::new_id_name(SPAN, property_name, self),
-          false,
-          self,
-        );
-        Some(final_access)
-      }
-      CjsMemberProperty::Computed(expr) => {
-        // Finalize the computed key expression (e.g. inline constants) so that an
-        // inlined value is emitted instead of a reference to a tree-shaken binding.
-        let finalized_expr = match expr {
-          ast::Expression::Identifier(ident_ref) => self
-            .try_rewrite_identifier_reference_expr(ident_ref, false)
-            .unwrap_or_else(|| expr.clone_in(self.allocator())),
-          _ => expr.clone_in(self.allocator()),
-        };
-        let final_access = ast::SimpleAssignmentTarget::new_computed_member_expression(
-          SPAN,
-          default_access,
-          finalized_expr,
-          false,
-          self,
-        );
-        Some(final_access)
-      }
     }
   }
 
@@ -3851,6 +3773,11 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
 
               // Check if we need to add __name() helper for anonymous function/class expressions or arrow functions
               if self.ctx.options.keep_names {
+                let only_default = matches!(
+                  init_expr.without_parentheses(),
+                  ast::Expression::ClassExpression(class_expression)
+                    if Self::class_body_has_unknown_static_key(&class_expression.body)
+                );
                 let inner_expr = init_expr.without_parentheses_mut();
                 let needs_inline_name = match inner_expr {
                   ast::Expression::FunctionExpression(func) if func.id.is_none() => true,
@@ -3888,6 +3815,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                     init_expr,
                     finalized_callee,
                     true, // pure annotation for tree-shaking
+                    only_default,
                     self,
                   );
                 }
@@ -3919,6 +3847,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                     insert_position,
                     CompactStr::new("default"),
                     CompactStr::new(canonical_name_for_default_export_ref),
+                    false,
                   ));
                 }
               }
@@ -3966,11 +3895,13 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                 let (finalized_callee, _) =
                   self.finalized_expr_for_symbol_ref(name_ref, false, false);
                 class.r#type = ast::ClassType::ClassExpression;
+                let only_default = Self::class_body_has_unknown_static_key(&class.body);
                 let init_expr = Expression::new_keep_name_call(
                   "default",
                   Expression::ClassExpression(class),
                   finalized_callee,
                   true,
+                  only_default,
                   self,
                 );
                 top_stmt =
@@ -4093,7 +4024,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           let name_ref = self.canonical_ref_for_runtime("__name");
           let (finalized_callee, _) = self.finalized_expr_for_symbol_ref(name_ref, false, false);
           expr.replace_with(|fn_expr| {
-            Expression::new_keep_name_call(&original_name, fn_expr, finalized_callee, true, self)
+            Expression::new_keep_name_call(
+              &original_name,
+              fn_expr,
+              finalized_callee,
+              true,
+              false,
+              self,
+            )
           });
         }
       }
@@ -4104,7 +4042,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           let name_ref = self.canonical_ref_for_runtime("__name");
           let (finalized_callee, _) = self.finalized_expr_for_symbol_ref(name_ref, false, false);
           expr.replace_with(|fn_expr| {
-            Expression::new_keep_name_call(&original_name, fn_expr, finalized_callee, true, self)
+            Expression::new_keep_name_call(
+              &original_name,
+              fn_expr,
+              finalized_callee,
+              true,
+              false,
+              self,
+            )
           });
         }
       }
@@ -4154,12 +4099,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       return None;
     }
     let original_name = self.keep_name_for_class(id, class_body)?;
+    let only_default = Self::class_body_has_unknown_static_key(class_body);
     let name_ref = self.canonical_ref_for_runtime("__name");
     let (finalized_callee, _) = self.finalized_expr_for_symbol_ref(name_ref, false, false);
     if !self.ctx.options.transform_options.target.has_feature(ESFeature::ES2022ClassStaticBlock) {
       return Some(ClassElement::new_static_block_keep_name(
         &original_name,
         finalized_callee,
+        only_default,
         self,
       ));
     }
@@ -4170,6 +4117,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       &key,
       &original_name,
       finalized_callee,
+      only_default,
       self,
     ))
   }
@@ -4207,26 +4155,42 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let Some(original_name) = self.keep_name_for_class(id, &class_expression.body) else {
       return;
     };
+    let only_default = Self::class_body_has_unknown_static_key(&class_expression.body);
     let name_ref = self.canonical_ref_for_runtime("__name");
     let (finalized_callee, _) = self.finalized_expr_for_symbol_ref(name_ref, false, false);
     expr.replace_with(|class_expr| {
-      Expression::new_keep_name_call(&original_name, class_expr, finalized_callee, true, self)
+      Expression::new_keep_name_call(
+        &original_name,
+        class_expr,
+        finalized_callee,
+        true,
+        only_default,
+        self,
+      )
     });
   }
 
   /// Check if a class body has a static `name` property, method, or accessor.
   fn class_body_has_static_name(body: &ast::ClassBody<'ast>) -> bool {
-    body.body.iter().any(|element| match element {
-      ClassElement::MethodDefinition(method) => {
-        method.r#static && method.key.static_name().is_some_and(|name| name == "name")
-      }
-      ClassElement::PropertyDefinition(prop) => {
-        prop.r#static && prop.key.static_name().is_some_and(|name| name == "name")
-      }
-      ClassElement::AccessorProperty(accessor) => {
-        accessor.r#static && accessor.key.static_name().is_some_and(|name| name == "name")
-      }
-      _ => false,
+    Self::static_keys(body).any(|key| key.static_name().is_some_and(|name| name == "name"))
+  }
+
+  /// Whether a class body has a static member whose computed key has no known name, such as
+  /// `static [key]() {}`. The key can be `name` at runtime, so the class gets
+  /// `__name(<class>, "<name>", 1)`: the helper then keeps a `name` member that the class
+  /// defines. See `__name` in `runtime/runtime-base.js`.
+  fn class_body_has_unknown_static_key(body: &ast::ClassBody<'ast>) -> bool {
+    Self::static_keys(body).any(|key| !key.is_private_identifier() && key.static_name().is_none())
+  }
+
+  fn static_keys<'b>(
+    body: &'b ast::ClassBody<'ast>,
+  ) -> impl Iterator<Item = &'b ast::PropertyKey<'ast>> {
+    body.body.iter().filter_map(|element| match element {
+      ClassElement::MethodDefinition(method) if method.r#static => Some(&method.key),
+      ClassElement::PropertyDefinition(prop) if prop.r#static => Some(&prop.key),
+      ClassElement::AccessorProperty(accessor) if accessor.r#static => Some(&accessor.key),
+      _ => None,
     })
   }
 
@@ -4245,8 +4209,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let hoisted = self.keep_name_statement_to_insert.extract_if(.., |(stmt_index, ..)| {
       can_hoist && matches!(statements[*stmt_index - 1], Statement::FunctionDeclaration(_))
     });
-    self.hoisted_keep_names.extend(hoisted.map(|(_, original, renamed)| (original, renamed)));
-    for (stmt_index, original_name, new_name) in self.keep_name_statement_to_insert.iter().rev() {
+    self.hoisted_keep_names.extend(hoisted.map(|(_, original, renamed, _)| (original, renamed)));
+    for (stmt_index, original_name, new_name, only_default) in
+      self.keep_name_statement_to_insert.iter().rev()
+    {
       let name_ref = self.canonical_ref_for_runtime("__name");
       let (finalized_callee, _) = self.finalized_expr_for_symbol_ref(name_ref, false, false);
       let target = Expression::new_id_ref_expr(SPAN, new_name, self);
@@ -4254,7 +4220,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         *stmt_index,
         ast::Statement::new_expression_statement(
           SPAN,
-          Expression::new_keep_name_call(original_name, target, finalized_callee, false, self),
+          Expression::new_keep_name_call(
+            original_name,
+            target,
+            finalized_callee,
+            false,
+            *only_default,
+            self,
+          ),
           self,
         ),
       );

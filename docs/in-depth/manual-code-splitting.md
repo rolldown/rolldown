@@ -21,4 +21,56 @@ Check the generated exports before using this in a published library.
 
 ## Why is there a runtime chunk?
 
-Manual groups can introduce a cycle between output files. A separate runtime chunk lets each file import the initialization helpers before it uses them. Keep that file when deploying. If grouping moves a module’s top-level work earlier than expected, run the affected entries and compare their output with [strict execution order](./automatic-code-splitting#respecting-execution-order-doesn-t-take-precedence). [Chunk group options](/reference/TypeAlias.CodeSplittingGroup)
+Manual groups can introduce a cycle between output files. A separate runtime chunk lets each file import the initialization helpers before it uses them. Keep that file when deploying.
+
+Rolldown puts its runtime code in a `runtime.js` chunk when it can't safely put it into another chunk. When it is safe, Rolldown puts this code into another chunk instead, and the output has no `runtime.js`.
+
+With `runtime.js`, every chunk that uses runtime code loads `runtime.js` before it runs. This only covers chunks that use runtime code themselves. When two chunks import each other, one of them runs first. If it calls a function of the other chunk, and that function uses runtime code, the runtime code may not have run yet. This fails with an error like `__require is not a function`. Without `strictExecutionOrder`, Rolldown doesn't promise an execution order between chunks that import each other. Enable [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder) if your chunks import each other.
+
+If grouping moves a module’s top-level work earlier than expected, run the affected entries and compare their output with [strict execution order](./automatic-code-splitting#respecting-execution-order-doesn-t-take-precedence). [Chunk group options](/reference/TypeAlias.CodeSplittingGroup)
+
+## Why does a top-level `await import()` inside a group never finish?
+
+A circular wait can happen when a group contains a module with a top-level `await import()`.
+This occurs when the dynamically imported module stays outside the group, yet needs code from the group chunk.
+The two chunks wait on each other, and the program never finishes.
+
+For example:
+
+```js
+// main.js
+import { dep } from './dep.js';
+const { lazy } = await import('./lazy.js');
+console.log('main', dep.name, lazy);
+
+// dep.js
+export const dep = { name: 'dep' };
+
+// lazy.js
+import { dep } from './dep.js';
+export const lazy = 'lazy:' + dep.name;
+```
+
+With this group configuration:
+
+```js [rolldown.config.js]
+export default {
+  input: 'main.js',
+  output: {
+    format: 'esm',
+    codeSplitting: {
+      groups: [{ name: 'app', test: /main\.js|dep\.js/ }],
+    },
+  },
+};
+```
+
+Rolldown puts `main.js` and `dep.js` into the `app` chunk, while `lazy.js` stays in its own chunk.
+Because `lazy.js` needs `dep`, its chunk statically imports the `app` chunk.
+At runtime, the `app` chunk pauses at its top-level `await import()`.
+Meanwhile, the `lazy` chunk waits for the `app` chunk to finish evaluating.
+Neither chunk finishes.
+In Node.js, the process exits with code 13 and prints `Detected unsettled top-level await`.
+
+Set [`strictExecutionOrder: true`](/reference/OutputOptions.strictExecutionOrder) to fix this.
+With `strictExecutionOrder: true`, the group chunk finishes evaluating before the dynamic import runs, so both chunks complete.

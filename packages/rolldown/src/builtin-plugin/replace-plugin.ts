@@ -25,6 +25,7 @@ import { BuiltinPlugin, makeBuiltinPluginCallable } from './utils';
  *
  * @see https://rolldown.rs/builtin-plugins/replace
  * @category Builtin Plugins
+ * @since 1.0.0-beta.48
  */
 export function replacePlugin(
   values: BindingReplacePluginConfig['values'] = {},

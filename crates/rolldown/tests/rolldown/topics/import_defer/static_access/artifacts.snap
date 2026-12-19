@@ -41,7 +41,7 @@ const fooIn = (__esmDefer(init_x), true);
 const value = (__esmDefer(init_x), 1) + (__esmDefer(init_x), 2);
 const plainThen = void 0;
 const afterPlainThen = [...log];
-const inner = (__esmDefer(init_y), obj.inner);
+const inner = (__esmDefer(init_y), obj).inner;
 const afterInner = [...log];
 export { afterInner, afterPlainThen, afterRead, afterThen, before, fooIn, inner, plainThen, thenIn, thenValue, value };
 

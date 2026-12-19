@@ -47,6 +47,12 @@ With `-c --watch`, the CLI sets `ROLLDOWN_WATCH` and `ROLLUP_WATCH` to `'true'`.
 Plugins can read `this.meta.watchMode`.
 See [Watch Mode](/guide/watch-mode) for the `watch()` API and watcher options.
 
+## `--silent`
+
+Don't print warnings, logs or build summaries to the console, including the status messages of watch mode. Errors are still printed, and so is the bundle when it is written to stdout.
+
+If your config file contains an [`onLog`](/reference/InputOptions.onLog) or [`onwarn`](/reference/InputOptions.onwarn) handler, it is still called. The same goes for plugins with an [`onLog`](/reference/Interface.Plugin#onlog) hook. To prevent that as well, also set [`logLevel`](/reference/InputOptions.logLevel) or pass `--logLevel silent`.
+
 ## All flags
 
 Run `npx rolldown --help` for the flags supported by your installation and `npx rolldown --version` to print the version.

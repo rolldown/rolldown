@@ -2,13 +2,17 @@ use std::cell::Cell;
 use std::ops::{BitOr, BitOrAssign};
 
 use bitflags::bitflags;
+use oxc::allocator::Allocator;
 use oxc::ast::ast::{
-  self, Argument, AssignmentTarget, BindingPattern, CallExpression, ChainElement, Expression,
-  IdentifierReference, LogicalOperator, SpreadElement, UnaryOperator, VariableDeclarationKind,
+  self, Argument, AssignmentTarget, BinaryOperator, BindingPattern, CallExpression, ChainElement,
+  Expression, IdentifierReference, LogicalOperator, SpreadElement, UnaryOperator,
+  VariableDeclarationKind,
 };
+use oxc::ast::builder::AstBuilder;
 use oxc::ast::match_member_expression;
 use oxc::ast_visit::{VisitJs, walk_js};
 use oxc::semantic::{NodeId, ReferenceId, ScopeFlags, SymbolId};
+use oxc::span::SPAN;
 use oxc::transformer::EngineTargets;
 use oxc_ecmascript::side_effects::{
   MayHaveSideEffects, MayHaveSideEffectsContext, PropertyReadSideEffects,
@@ -146,15 +150,9 @@ impl ConstantSymbolLookup for FxHashMap<SymbolId, ConstExportMeta> {
   }
 }
 
-/// The own data properties of object literals that a statement can read without running code.
-pub trait OwnDataPropertyLookup {
-  fn has_own_data_property(&self, symbol_id: SymbolId, key: &str) -> bool;
-}
-
 /// Collect facts about evaluating a statement.
 ///
 /// The returned facts keep tree-shaking side effects separate from order-sensitive reasons.
-#[derive(Clone)]
 pub struct StmtEvalAnalyzer<'a> {
   scope: &'a AstScopes,
   options: &'a SharedNormalizedBundlerOptions,
@@ -171,8 +169,6 @@ pub struct StmtEvalAnalyzer<'a> {
   deferred_namespace_symbol_ids: Option<&'a FxHashSet<SymbolId>>,
   /// The constant values of bindings. See [`ConstantSymbolLookup`].
   constant_symbols: Option<&'a dyn ConstantSymbolLookup>,
-  /// A read of one of these properties is pure. See [`Self::with_own_data_properties`].
-  own_data_properties: Option<&'a dyn OwnDataPropertyLookup>,
   /// Whether the analysis of the current statement read a value from `constant_symbols`.
   read_constant: Cell<bool>,
   /// `false` while [`Self::analyze_stmt`] analyzes a statement again without constants.
@@ -200,7 +196,6 @@ impl<'a> StmtEvalAnalyzer<'a> {
       namespace_object_symbol_ids,
       deferred_namespace_symbol_ids: None,
       constant_symbols,
-      own_data_properties: None,
       read_constant: Cell::new(false),
       use_constants: Cell::new(true),
       top_level_return_ends_module: true,
@@ -226,41 +221,6 @@ impl<'a> StmtEvalAnalyzer<'a> {
   pub fn with_deferred_namespaces(mut self, ids: &'a FxHashSet<SymbolId>) -> Self {
     self.deferred_namespace_symbol_ids = Some(ids);
     self
-  }
-
-  /// A read of one of these properties, as in `data.key`, is pure. Use it only to decide whether a
-  /// statement's position matters: tree shaking still keeps such a read.
-  #[must_use]
-  pub fn with_own_data_properties(mut self, lookup: &'a dyn OwnDataPropertyLookup) -> Self {
-    self.own_data_properties = Some(lookup);
-    self
-  }
-
-  fn is_own_data_property_read(&self, member_expr: &ast::MemberExpression) -> bool {
-    let Some(lookup) = self.own_data_properties else {
-      return false;
-    };
-    let Some(ident) = member_expr.object().get_inner_expression().as_identifier() else {
-      return false;
-    };
-    // Any other computed key, such as a RegExp literal, converts to a string through code that
-    // another module can patch.
-    let key = match member_expr {
-      ast::MemberExpression::StaticMemberExpression(expr) => Some(expr.property.name.as_str()),
-      ast::MemberExpression::ComputedMemberExpression(expr) => match &expr.expression {
-        Expression::StringLiteral(literal) => literal.value.as_str(),
-        _ => None,
-      },
-      ast::MemberExpression::PrivateFieldExpression(_) => None,
-    };
-    let Some(key) = key else {
-      return false;
-    };
-    ident
-      .reference_id
-      .get()
-      .and_then(|reference_id| self.scope.symbol_id_for(reference_id))
-      .is_some_and(|symbol_id| lookup.has_own_data_property(symbol_id, key))
   }
 
   fn constant_value_for_reference_id(
@@ -314,9 +274,14 @@ impl<'a> StmtEvalAnalyzer<'a> {
   fn is_member_expr_root_global(&self, expr: &ast::MemberExpression) -> bool {
     let mut cur = expr.object();
     loop {
-      match cur {
+      match cur.get_inner_expression() {
         Expression::StaticMemberExpression(e) => cur = &e.object,
         Expression::ComputedMemberExpression(e) => cur = &e.object,
+        Expression::ChainExpression(chain) => match &chain.expression {
+          ChainElement::StaticMemberExpression(e) => cur = &e.object,
+          ChainElement::ComputedMemberExpression(e) => cur = &e.object,
+          _ => return false,
+        },
         Expression::Identifier(ident) => return self.is_unresolved_reference(ident),
         _ => return false,
       }
@@ -334,12 +299,126 @@ impl<'a> StmtEvalAnalyzer<'a> {
     }
   }
 
+  /// Static property name of a member expression (`a.b`, `a['b']`, `` a[`b`] ``), matching Oxc's
+  /// static-property rules. Excludes private fields (`#b`) and dynamic computed keys (`a[expr]`).
+  fn static_member_property_name<'b>(
+    member_expr: &'b ast::MemberExpression<'b>,
+  ) -> Option<&'b str> {
+    match member_expr {
+      ast::MemberExpression::StaticMemberExpression(e) => Some(e.property.name.as_str()),
+      ast::MemberExpression::ComputedMemberExpression(e) => match &e.expression {
+        Expression::StringLiteral(s) => s.value.as_str(),
+        Expression::TemplateLiteral(t) => t.single_quasi().and_then(oxc_str::JSStr::as_str),
+        _ => None,
+      },
+      ast::MemberExpression::PrivateFieldExpression(_) => None,
+    }
+  }
+
+  /// Whether `expr` refers to the unresolved global object `globalThis` (or `globalThis.globalThis...`).
+  fn is_unresolved_global_this(&self, expr: &Expression) -> bool {
+    match expr.get_inner_expression() {
+      Expression::Identifier(ident) => {
+        ident.name == "globalThis" && self.is_unresolved_reference(ident)
+      }
+      expr @ match_member_expression!(Expression) => {
+        let member = expr.to_member_expression();
+        Self::static_member_property_name(member) == Some("globalThis")
+          && self.is_unresolved_global_this(member.object())
+      }
+      Expression::ChainExpression(chain) => match &chain.expression {
+        match_member_expression!(ChainElement) => {
+          let member = chain.expression.to_member_expression();
+          Self::static_member_property_name(member) == Some("globalThis")
+            && self.is_unresolved_global_this(member.object())
+        }
+        _ => false,
+      },
+      _ => false,
+    }
+  }
+
+  /// Whether `member_expr` reads a known global identifier or known global property through the
+  /// unresolved `globalThis` object (e.g. `globalThis.File`, `globalThis.Array.isArray`,
+  /// `globalThis.Object.prototype.hasOwnProperty`).
+  ///
+  /// Delegates to Oxc's own `MayHaveSideEffects` tables after peeling leading `globalThis.` so
+  /// this stays in sync with bare global lookups (`File`, `Array.isArray`, ...) while keeping
+  /// unknown properties such as `globalThis.customGetter` conservatively side-effectful.
+  fn is_known_global_this_member_access(&self, member_expr: &ast::MemberExpression) -> bool {
+    let Some(prop) = Self::static_member_property_name(member_expr) else {
+      return false;
+    };
+    let obj = member_expr.object().get_inner_expression();
+
+    // 1-level: `globalThis.File`, `globalThis.RegExp`, `globalThis.undefined`, ...
+    if self.is_unresolved_global_this(obj) {
+      let allocator = Allocator::default();
+      let ast_builder = AstBuilder::new(&allocator);
+      let ident = IdentifierReference::new(SPAN, prop, &ast_builder);
+      return !ident.may_have_side_effects(&KnownGlobalProbeContext);
+    }
+
+    // 2-level: `globalThis.Array.isArray`, `globalThis.Math.PI`, `globalThis.Number.MAX_SAFE_INTEGER`, ...
+    let Some(parent_member) = obj.as_member_expression() else {
+      return false;
+    };
+    let Some(parent_prop) = Self::static_member_property_name(parent_member) else {
+      return false;
+    };
+    let parent_obj = parent_member.object().get_inner_expression();
+    if self.is_unresolved_global_this(parent_obj) {
+      let allocator = Allocator::with_capacity(256);
+      let ast_builder = AstBuilder::new(&allocator);
+      let member = ast::StaticMemberExpression::new(
+        SPAN,
+        Expression::new_identifier(SPAN, parent_prop, &ast_builder),
+        ast::IdentifierName::new(SPAN, prop, &ast_builder),
+        false,
+        &ast_builder,
+      );
+      return !member.may_have_side_effects(&KnownGlobalProbeContext);
+    }
+
+    // 3-level: `globalThis.Object.prototype.hasOwnProperty`, `globalThis.Array.prototype.indexOf`, ...
+    let Some(grandparent_member) = parent_obj.as_member_expression() else {
+      return false;
+    };
+    let Some(grandparent_prop) = Self::static_member_property_name(grandparent_member) else {
+      return false;
+    };
+    if self.is_unresolved_global_this(grandparent_member.object()) {
+      let allocator = Allocator::with_capacity(256);
+      let ast_builder = AstBuilder::new(&allocator);
+      let inner = Expression::new_static_member_expression(
+        SPAN,
+        Expression::new_identifier(SPAN, grandparent_prop, &ast_builder),
+        ast::IdentifierName::new(SPAN, parent_prop, &ast_builder),
+        false,
+        &ast_builder,
+      );
+      let member = ast::StaticMemberExpression::new(
+        SPAN,
+        inner,
+        ast::IdentifierName::new(SPAN, prop, &ast_builder),
+        false,
+        &ast_builder,
+      );
+      return !member.may_have_side_effects(&KnownGlobalProbeContext);
+    }
+
+    false
+  }
+
   /// Check if the member expression's direct object is an ES module namespace import.
   /// ES module namespace objects are frozen/sealed by spec — property reads on them
   /// can never have side effects (no getters possible).
   fn is_namespace_member_access(&self, member_expr: &ast::MemberExpression) -> Option<bool> {
+    if matches!(member_expr, ast::MemberExpression::PrivateFieldExpression(_)) {
+      return Some(false);
+    }
     let namespace_ids = self.namespace_object_symbol_ids?;
-    let ident = member_expr.object().as_identifier()?;
+    let ident = member_expr.object().get_inner_expression().as_identifier()?;
     let ref_id = ident.reference_id.get()?;
     let symbol_id = self.scope.symbol_id_for(ref_id)?;
     Some(
@@ -377,13 +456,12 @@ impl<'a> StmtEvalAnalyzer<'a> {
         _ => StmtEvalFacts::default(),
       };
     }
-    if Self::is_side_effect_free_import_meta_access(member_expr)
-      || self.is_own_data_property_read(member_expr)
-    {
+    if Self::is_side_effect_free_import_meta_access(member_expr) {
       return StmtEvalFacts::default();
     }
     let is_global = self.is_member_expr_root_global(member_expr);
-    let has_side_effect = member_expr.may_have_side_effects(self);
+    let has_side_effect = member_expr.may_have_side_effects(self)
+      && !(is_global && self.is_known_global_this_member_access(member_expr));
     let mut facts = StmtEvalFacts::from_tree_shaking_side_effect(has_side_effect);
     facts.set_order_sensitive_reason(StmtOrderSensitiveReasons::GlobalVarAccess, is_global);
     facts
@@ -441,10 +519,10 @@ impl<'a> StmtEvalAnalyzer<'a> {
       !self.flat_options.ignore_annotations() && (expr.pure || self.is_call_expr_marked_pure(expr));
 
     // For pure-annotated calls, the call itself is side-effect-free.
-    // We must check args via Rolldown's analyzer (not Oxc's) because Rolldown
-    // has bundler-specific overrides (e.g. import.meta.url is side-effect-free).
-    // Oxc's pure-call handling would still check args via its own may_have_side_effects,
-    // which doesn't know about these overrides.
+    // We check args via Rolldown's analyzer (not Oxc's) because Rolldown has
+    // bundler-specific overrides (e.g. namespace reads, `import.meta.url`,
+    // `globalThis.<KnownGlobal>`). Oxc's pure-call handling would still check
+    // args via its own `may_have_side_effects`, which doesn't know about them.
     let has_side_effect = if is_pure_annotated { false } else { expr.may_have_side_effects(self) };
 
     let is_global_call = !has_side_effect
@@ -460,15 +538,12 @@ impl<'a> StmtEvalAnalyzer<'a> {
       facts |= self.analyze_expr(&expr.callee).without_unknown_side_effect();
 
       if is_pure_annotated {
-        // Pure-annotated calls bypass Oxc's arg checking, so we must check args
-        // through Rolldown's analyzer which has bundler-specific overrides
-        // (e.g. import.meta.url is side-effect-free).
         for arg in &expr.arguments {
           facts |= match arg {
-            Argument::SpreadElement(_) => StmtEvalFacts::from_unknown_side_effect(),
+            Argument::SpreadElement(spread) => self.analyze_spread_argument(spread),
             _ => self.analyze_expr(arg.to_expression()),
           };
-          if facts.has_side_effect_for_tree_shaking() {
+          if facts.has_unknown_side_effect() {
             break;
           }
         }
@@ -492,6 +567,84 @@ impl<'a> StmtEvalAnalyzer<'a> {
     }
     let manual_pure_functions = self.options.treeshake.manual_pure_functions().unwrap();
     chain_root_ident(expr).is_some_and(|first| manual_pure_functions.contains(first))
+  }
+
+  /// Analyze an object literal directly through Rolldown's analyzer so bundler-specific
+  /// side-effect-free subexpressions (ESM namespace reads, `import.meta.url`,
+  /// `globalThis.<KnownGlobal>`, cross-module pure calls) are preserved inside nested objects
+  /// while keeping Oxc's exact semantics for computed keys, getters, and object spreads.
+  fn analyze_object_expr(
+    &self,
+    obj: &ast::ObjectExpression,
+    reject_getters: bool,
+  ) -> StmtEvalFacts {
+    let mut facts = StmtEvalFacts::default();
+    for prop in &obj.properties {
+      facts |= match prop {
+        ast::ObjectPropertyKind::ObjectProperty(p) => {
+          let mut prop_facts =
+            p.key.as_expression().map(|key| self.analyze_expr(key)).unwrap_or_default();
+          if !prop_facts.has_unknown_side_effect() {
+            prop_facts |= self.analyze_expr(&p.value);
+          }
+          prop_facts
+        }
+        ast::ObjectPropertyKind::MethodProperty(m) => {
+          if reject_getters && m.kind == ast::ObjectMethodKind::Get {
+            StmtEvalFacts::from_unknown_side_effect()
+          } else {
+            m.key.as_expression().map(|key| self.analyze_expr(key)).unwrap_or_default()
+          }
+        }
+        ast::ObjectPropertyKind::SpreadProperty(s) => self.analyze_object_spread(s),
+      };
+      if facts.has_unknown_side_effect() {
+        break;
+      }
+    }
+    facts
+  }
+
+  /// Analyze `{ ...operand }`, matching Oxc's `ObjectPropertyKind::SpreadProperty` rules while
+  /// routing safe subexpressions through [`Self::analyze_expr`].
+  fn analyze_object_spread(&self, spread: &SpreadElement) -> StmtEvalFacts {
+    if !self.flat_options.property_read_side_effects() {
+      return self.analyze_expr(&spread.argument);
+    }
+    match spread.argument.get_inner_expression() {
+      Expression::ArrayExpression(_) | Expression::TemplateLiteral(_) => {
+        self.analyze_expr(&spread.argument)
+      }
+      Expression::StringLiteral(_) => StmtEvalFacts::default(),
+      Expression::ObjectExpression(obj) => self.analyze_object_expr(obj, true),
+      _ => StmtEvalFacts::from_unknown_side_effect(),
+    }
+  }
+
+  fn analyze_array_expr(&self, arr: &ast::ArrayExpression) -> StmtEvalFacts {
+    let mut facts = StmtEvalFacts::default();
+    for elem in &arr.elements {
+      facts |= match elem {
+        ast::ArrayExpressionElement::Elision(_) => continue,
+        ast::ArrayExpressionElement::SpreadElement(s) => self.analyze_spread_argument(s),
+        e => self.analyze_expr(e.to_expression()),
+      };
+      if facts.has_unknown_side_effect() {
+        break;
+      }
+    }
+    facts
+  }
+
+  fn analyze_sequence_expr(&self, seq: &ast::SequenceExpression) -> StmtEvalFacts {
+    let mut facts = StmtEvalFacts::default();
+    for expr in &seq.expressions {
+      facts |= self.analyze_expr(expr);
+      if facts.has_unknown_side_effect() {
+        break;
+      }
+    }
+    facts
   }
 
   fn analyze_expr(&self, expr: &Expression) -> StmtEvalFacts {
@@ -531,13 +684,15 @@ impl<'a> StmtEvalAnalyzer<'a> {
         self.analyze_side_effect_free_write_target(&update_expr.argument)
       }
       Expression::NewExpression(expr) => {
-        let has_side_effect = expr.may_have_side_effects(self);
+        // Order sensitivity: marked with /*@__PURE__*/
+        let is_pure_annotated = !self.flat_options.ignore_annotations() && expr.pure;
+
+        let has_side_effect =
+          if is_pure_annotated { false } else { expr.may_have_side_effects(self) };
 
         // Order sensitivity: constructor is a known global
         let is_global_constructor = !has_side_effect
           && matches!(&expr.callee, Expression::Identifier(id) if self.is_unresolved_reference(id));
-        // Order sensitivity: marked with /*@__PURE__*/
-        let is_pure_annotated = !self.flat_options.ignore_annotations() && expr.pure;
 
         let mut facts = StmtEvalFacts::from_tree_shaking_side_effect(has_side_effect);
         facts.set_order_sensitive_reason(
@@ -548,52 +703,56 @@ impl<'a> StmtEvalAnalyzer<'a> {
           .set_order_sensitive_reason(StmtOrderSensitiveReasons::PureAnnotation, is_pure_annotated);
 
         if !has_side_effect {
-          // Oxc already verified args are side-effect-free; keep their order-sensitive reasons while
-          // discarding unknown side-effect markers from this side-effect-free constructor.
-          for arg in &expr.arguments {
-            if let Argument::SpreadElement(_) = arg {
-              break;
+          if is_pure_annotated {
+            facts |= self.analyze_expr(&expr.callee).without_unknown_side_effect();
+            for arg in &expr.arguments {
+              facts |= match arg {
+                Argument::SpreadElement(spread) => self.analyze_spread_argument(spread),
+                _ => self.analyze_expr(arg.to_expression()),
+              };
+              if facts.has_unknown_side_effect() {
+                break;
+              }
             }
-            facts |= self.analyze_expr(arg.to_expression()).without_unknown_side_effect();
+          } else {
+            // Oxc already verified args are side-effect-free; keep their order-sensitive reasons while
+            // discarding unknown side-effect markers from this side-effect-free constructor.
+            for arg in &expr.arguments {
+              if let Argument::SpreadElement(_) = arg {
+                break;
+              }
+              facts |= self.analyze_expr(arg.to_expression()).without_unknown_side_effect();
+            }
           }
         }
         facts
       }
       Expression::CallExpression(expr) => self.analyze_call_expr(expr),
 
-      // Transparent wrappers: oxc validates the boolean side-effect status,
-      // we then recurse children to collect order-sensitive reasons
-      // (`PureAnnotation`, `GlobalVarAccess`). Without this, a pure-annotated
-      // call buried inside `export default { foo: /* @__PURE__ */ ... }`
-      // loses its annotation at the catch-all and the bundler emits the
-      // module's var-init at top level rather than wrapping it.
-      // See rolldown/rolldown#9425.
-      Expression::ObjectExpression(obj) => self.fold_compound(
-        expr,
-        obj
-          .properties
-          .iter()
-          .flat_map(|prop| match prop {
-            ast::ObjectPropertyKind::ObjectProperty(p) => [p.key.as_expression(), Some(&p.value)],
-            ast::ObjectPropertyKind::MethodProperty(p) => [p.key.as_expression(), None],
-            ast::ObjectPropertyKind::SpreadProperty(s) => [Some(&s.argument), None],
-          })
-          .flatten(),
-      ),
-      Expression::ArrayExpression(arr) => self.fold_compound(
-        expr,
-        arr.elements.iter().filter_map(|elem| match elem {
-          ast::ArrayExpressionElement::SpreadElement(s) => Some(&s.argument),
-          ast::ArrayExpressionElement::Elision(_) => None,
-          e => Some(e.to_expression()),
-        }),
-      ),
-      Expression::SequenceExpression(s) => self.fold_compound(expr, &s.expressions),
+      // Compound expressions whose own evaluation adds no extra side effects beyond their
+      // children: analyze directly through `self` so bundler-specific overrides (namespace reads,
+      // `import.meta.url`, `globalThis.<KnownGlobal>`, cross-module pure calls) and order-sensitive
+      // reasons (`PureAnnotation`, `GlobalVarAccess`, see rolldown/rolldown#9425) both propagate.
+      Expression::ObjectExpression(obj) => self.analyze_object_expr(obj, false),
+      Expression::ArrayExpression(arr) => self.analyze_array_expr(arr),
+      Expression::SequenceExpression(s) => self.analyze_sequence_expr(s),
       Expression::TemplateLiteral(t) => self.fold_compound(expr, &t.expressions),
       Expression::ConditionalExpression(c) => match self.known_truthiness(&c.test) {
         Some(true) => self.analyze_expr(&c.test) | self.analyze_expr(&c.consequent),
         Some(false) => self.analyze_expr(&c.test) | self.analyze_expr(&c.alternate),
-        None => self.fold_compound(expr, [&c.test, &c.consequent, &c.alternate]),
+        None => {
+          let test = self.analyze_expr(&c.test);
+          if test.has_unknown_side_effect() {
+            return test;
+          }
+          let combined = test | self.analyze_expr(&c.consequent) | self.analyze_expr(&c.alternate);
+          // Preserve Oxc's `typeof x === 'undefined' ? fallback : x` guard recognition.
+          if combined.has_unknown_side_effect() && !expr.may_have_side_effects(self) {
+            combined.without_unknown_side_effect()
+          } else {
+            combined
+          }
+        }
       },
       Expression::LogicalExpression(e) => {
         let short_circuits = match e.operator {
@@ -604,11 +763,47 @@ impl<'a> StmtEvalAnalyzer<'a> {
         if short_circuits {
           self.analyze_expr(&e.left)
         } else {
-          self.fold_compound(expr, [&e.left, &e.right])
+          let left = self.analyze_expr(&e.left);
+          if left.has_unknown_side_effect() {
+            return left;
+          }
+          let combined = left | self.analyze_expr(&e.right);
+          // Preserve Oxc's `typeof x !== 'undefined' && x` / `typeof x === 'undefined' || x` guard.
+          if combined.has_unknown_side_effect() && !expr.may_have_side_effects(self) {
+            combined.without_unknown_side_effect()
+          } else {
+            combined
+          }
         }
       }
-      Expression::BinaryExpression(e) => self.fold_compound(expr, [&e.left, &e.right]),
-      Expression::UnaryExpression(e) => self.fold_compound(expr, [&e.argument]),
+      Expression::BinaryExpression(e) => match e.operator {
+        BinaryOperator::Equality
+        | BinaryOperator::Inequality
+        | BinaryOperator::StrictEquality
+        | BinaryOperator::StrictInequality
+        | BinaryOperator::LessThan
+        | BinaryOperator::LessEqualThan
+        | BinaryOperator::GreaterThan
+        | BinaryOperator::GreaterEqualThan => {
+          let left = self.analyze_expr(&e.left);
+          if left.has_unknown_side_effect() { left } else { left | self.analyze_expr(&e.right) }
+        }
+        _ => self.fold_compound(expr, [&e.left, &e.right]),
+      },
+      Expression::UnaryExpression(e) => match e.operator {
+        UnaryOperator::Delete => StmtEvalFacts::from_unknown_side_effect(),
+        UnaryOperator::Void | UnaryOperator::LogicalNot => self.analyze_expr(&e.argument),
+        UnaryOperator::Typeof => {
+          if matches!(&e.argument, Expression::Identifier(_)) {
+            self.analyze_expr(&e.argument).without_unknown_side_effect()
+          } else {
+            self.analyze_expr(&e.argument)
+          }
+        }
+        UnaryOperator::UnaryPlus | UnaryOperator::UnaryNegation | UnaryOperator::BitwiseNot => {
+          self.fold_compound(expr, [&e.argument])
+        }
+      },
 
       // Class expressions: same definition-time order-sensitivity as class declarations (heritage,
       // computed keys, static initializers, static blocks, decorators). Method/instance bodies are
@@ -662,7 +857,8 @@ impl<'a> StmtEvalAnalyzer<'a> {
         let mut facts = StmtEvalFacts::default();
         for declarator in &var_decl.declarations {
           facts |= match &declarator.id {
-            BindingPattern::ObjectPattern(_) if self.flat_options.property_read_side_effects() => {
+            // Default values and computed keys run code even when property reads don't.
+            BindingPattern::ObjectPattern(_) if declarator.id.may_have_side_effects(self) => {
               StmtEvalFacts::from_unknown_side_effect()
             }
             BindingPattern::ArrayPattern(pat)
@@ -1345,6 +1541,42 @@ pub fn chain_root_ident<'a>(expr: &'a Expression) -> Option<&'a str> {
 /// computed keys and call arguments (see [`EagerChild`]).
 fn for_each_eager_chain_child<'a>(expr: &'a Expression, visit: impl FnMut(EagerChild<'a>)) {
   let _ = chain_root_visiting_eager_children(expr, visit);
+}
+
+/// Minimal context used only to query Oxc's own known-global tables
+/// (`KNOWN_GLOBAL_IDENTIFIERS`, `is_known_global_property`, `is_known_global_property_deep`)
+/// after peeling a leading unresolved `globalThis.` chain.
+struct KnownGlobalProbeContext;
+
+impl<'ast> GlobalContext<'ast> for KnownGlobalProbeContext {
+  fn is_global_reference(&self, _reference: &IdentifierReference<'ast>) -> bool {
+    true
+  }
+
+  fn get_constant_value_for_reference_id(
+    &self,
+    _reference_id: ReferenceId,
+  ) -> Option<oxc_ecmascript::ConstantValue<'ast>> {
+    None
+  }
+}
+
+impl MayHaveSideEffectsContext<'_> for KnownGlobalProbeContext {
+  fn annotations(&self) -> bool {
+    false
+  }
+
+  fn manual_pure_functions(&self, _callee: &Expression) -> bool {
+    false
+  }
+
+  fn property_read_side_effects(&self) -> PropertyReadSideEffects {
+    PropertyReadSideEffects::All
+  }
+
+  fn unknown_global_side_effects(&self) -> bool {
+    true
+  }
 }
 
 impl<'ast> GlobalContext<'ast> for StmtEvalAnalyzer<'ast> {
@@ -3010,5 +3242,147 @@ let remove15 = class {
     let parser = Parser::new(&allocator, code, SourceType::ts());
     let expr = parser.parse_expression().unwrap();
     super::chain_root_ident(&expr).unwrap().to_string()
+  }
+
+  fn get_stmt_eval_with_namespaces(
+    code: &str,
+    namespaces: &[&str],
+    deferred: &[&str],
+  ) -> Vec<(StmtEvalFlags, bool)> {
+    let source_type = SourceType::tsx();
+    let mut ast = EcmaCompiler::parse("<Noop>", code, source_type).unwrap();
+    let program = ast.program();
+    let semantic = EcmaAst::make_semantic(program);
+    let scoping = semantic.into_scoping();
+    let ast_scopes = AstScopes::new(scoping);
+
+    let to_symbol_set = |names: &[&str]| {
+      names
+        .iter()
+        .map(|name| {
+          ast_scopes
+            .scoping()
+            .get_root_binding((*name).into())
+            .unwrap_or_else(|| panic!("`{name}` should be a root binding of {code:?}"))
+        })
+        .collect::<rustc_hash::FxHashSet<_>>()
+    };
+    let namespace_ids = to_symbol_set(namespaces);
+    let deferred_ids = to_symbol_set(deferred);
+
+    let options = Arc::new(NormalizedBundlerOptions::default());
+    let flags = FlatOptions::from_shared_options(&options);
+    program
+      .body
+      .iter()
+      .map(|stmt| {
+        let mut analyzer =
+          StmtEvalAnalyzer::new(&ast_scopes, flags, &options, None, Some(&namespace_ids), None);
+        if !deferred_ids.is_empty() {
+          analyzer = analyzer.with_deferred_namespaces(&deferred_ids);
+        }
+        let facts = analyzer.analyze_stmt(stmt);
+        (facts.tree_shaking_flags(), facts.is_order_sensitive())
+      })
+      .collect_vec()
+  }
+
+  #[test]
+  fn test_namespace_reads_in_nested_expressions() {
+    for code in [
+      "import * as ns from './ns.js'; const wrap = (x) => x; export const x = /* @__PURE__ */ wrap({ a: ns.f, fn: () => ns.g() });",
+      "import * as ns from './ns.js'; const x = [ns.f, ns.g];",
+      "import * as ns from './ns.js'; ns.f, ns.g;",
+      "import * as ns from './ns.js'; let c; const x = c ? ns.f : ns.g;",
+      "import * as ns from './ns.js'; const x = ns.f || ns.g;",
+      "import * as ns from './ns.js'; const x = !ns.f;",
+      "import * as ns from './ns.js'; const x = void ns.f;",
+      "import * as ns from './ns.js'; const x = typeof ns.f;",
+      "import * as ns from './ns.js'; const x = ns.f === ns.g;",
+      "import * as ns from './ns.js'; class B {} const x = /* @__PURE__ */ new B({ a: ns.f });",
+      "import * as ns from './ns.js'; const x = { ...{ a: ns.f } };",
+      "import * as ns from './ns.js'; const x = { a: (ns).f };",
+    ] {
+      let results = get_stmt_eval_with_namespaces(code, &["ns"], &[]);
+      assert_eq!(results.last().map(|(flags, _)| *flags), Some(StmtEvalFlags::empty()), "{code}");
+    }
+
+    // Soundness: genuinely potentially side-effectful forms must stay UnknownSideEffect.
+    for code in [
+      "import * as ns from './ns.js'; const x = { a: ns.a.b };",
+      "import * as ns from './ns.js'; const x = { a: ns[effect()] };",
+      "import * as ns from './ns.js'; const x = { ...ns };",
+      "import * as ns from './ns.js'; const x = { ...{ get a() { return ns.f; } } };",
+      "import * as ns from './ns.js'; const x = +ns.f;",
+      "import * as ns from './ns.js'; const x = ns.f + 1;",
+      "import * as ns from './ns.js'; const x = `${ns.f}`;",
+    ] {
+      let results = get_stmt_eval_with_namespaces(code, &["ns"], &[]);
+      assert_eq!(
+        results.last().map(|(flags, _)| *flags),
+        Some(StmtEvalFlags::UnknownSideEffect),
+        "{code}"
+      );
+    }
+
+    // Deferred namespace reads evaluate the deferred module and must stay side-effectful.
+    for code in [
+      "import * as ns from './ns.js'; const x = { a: ns.f };",
+      "import * as ns from './ns.js'; const wrap = (x) => x; const x = /* @__PURE__ */ wrap({ a: ns.f });",
+      "import * as ns from './ns.js'; ns.f, ns.g;",
+    ] {
+      let results = get_stmt_eval_with_namespaces(code, &["ns"], &["ns"]);
+      assert_eq!(
+        results.last().map(|(flags, _)| *flags),
+        Some(StmtEvalFlags::UnknownSideEffect),
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn test_global_this_known_global_member_access() {
+    for code in [
+      "const a = globalThis.File;",
+      "const a = globalThis.RegExp;",
+      "const a = globalThis.URL;",
+      "const a = globalThis.URLSearchParams;",
+      "const a = globalThis.Uint8Array;",
+      "const a = globalThis['File'];",
+      "const a = globalThis[`File`];",
+      "const a = globalThis.undefined;",
+      "const a = globalThis.globalThis.File;",
+      "const a = globalThis?.File;",
+      "const a = (globalThis).File;",
+      "const a = globalThis.Array.isArray;",
+      "const a = globalThis.Number.MAX_SAFE_INTEGER;",
+      "const a = globalThis.Object.prototype.hasOwnProperty;",
+      "const wrap = (x) => x; export const F = /* @__PURE__ */ wrap(globalThis.File, { deep: globalThis.Array.from });",
+    ] {
+      let results =
+        get_stmt_eval_with_options(code, &Arc::new(NormalizedBundlerOptions::default()));
+      assert_eq!(results.last(), Some(&(StmtEvalFlags::empty(), true)), "{code}");
+    }
+
+    // Unknown properties, prototype accessors, computed keys, and shadowed `globalThis` stay
+    // conservatively side-effectful.
+    for code in [
+      "const a = globalThis.customGetter;",
+      "const a = globalThis.Object.test;",
+      "const a = globalThis.Object.prototype.two;",
+      "const a = globalThis.Object.prototype.__proto__;",
+      "const a = globalThis.Function.prototype.caller;",
+      "const a = globalThis.File.unknown;",
+      "const a = globalThis[key()];",
+      "const globalThis = {}; const a = globalThis.File;",
+    ] {
+      let results =
+        get_stmt_eval_with_options(code, &Arc::new(NormalizedBundlerOptions::default()));
+      assert_eq!(
+        results.last().map(|(flags, _)| *flags),
+        Some(StmtEvalFlags::UnknownSideEffect),
+        "{code}"
+      );
+    }
   }
 }

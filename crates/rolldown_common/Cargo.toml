@@ -1,6 +1,6 @@
 [package]
 name = "rolldown_common"
-version = "1.4.0"
+version = "1.5.1"
 publish = true
 description = "This crate is mostly for sharing code between rolldwon crates."
 readme = "../../README.md"
@@ -51,6 +51,7 @@ num-bigint = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }
+tempfile = { workspace = true }
 
 [features]
 deserialize_bundler_options = ["dep:schemars", "dep:serde"]

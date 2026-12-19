@@ -489,6 +489,17 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     } else {
       self.top_level_this_expr_set.insert(it.node_id());
     }
+    if !self.is_nested_this_inside_class
+      && self.result.symbol_ref_db.scoping().root_unresolved_references().contains_key("exports")
+    {
+      let name = self
+        .visit_path
+        .last()
+        .and_then(AstKind::as_member_expression_kind)
+        .and_then(|member| member.static_property_name())
+        .and_then(JSStr::as_str);
+      self.cjs_this_reads.push((self.current_stmt_idx, name));
+    }
     walk_js::walk_this_expression(self, it);
   }
 

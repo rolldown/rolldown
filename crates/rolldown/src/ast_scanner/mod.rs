@@ -185,6 +185,8 @@ pub struct AstScanner<'me, 'ast> {
   last_nested_this_stmt_idx: Option<StmtInfoIdx>,
   /// Used in commonjs module it self
   cjs_named_exports_usage: FxHashMap<CompactStr, CommonjsExportSymbolUsage>,
+  /// Potential reads of `exports` through `this`, resolved once all export assignments are known.
+  cjs_this_reads: Vec<(StmtInfoIdx, Option<&'ast str>)>,
   /// `exports.f = function ...` or `exports.f = local`, with the local's symbol in the latter case.
   /// A function declaration can follow the assignment, so check its flags after the scan.
   cjs_function_exports: Vec<(SymbolRef, Option<SymbolId>)>,
@@ -350,6 +352,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         "__esModule".into(),
         CommonjsExportSymbolUsage { read: 0, write: 0, bailout: true },
       )]),
+      cjs_this_reads: Vec::new(),
       cjs_function_exports: Vec::new(),
       annex_b_writes: Vec::new(),
       has_cjs_exports_reassignment: false,
@@ -492,6 +495,22 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
     if exports_kind.is_commonjs() {
       self.record_cjs_function_exports(program);
+      if self.result.ast_usage.contains(EcmaModuleAstUsage::AllStaticExportPropertyAccess) {
+        // Calling `service.getConfig()` can read another export via `this._cfg` (#12429).
+        // Keep that export only if the statement containing the read survives tree shaking.
+        for &(stmt_idx, name) in &self.cjs_this_reads {
+          let symbol = if let Some(name) = name {
+            let Some([export]) = self.result.commonjs_exports.get(name).map(Vec::as_slice) else {
+              continue;
+            };
+            export.referenced
+          } else {
+            // A computed key or an escaping receiver can expose every export.
+            self.result.namespace_object_ref
+          };
+          self.result.stmt_infos[stmt_idx].referenced_symbols.push(symbol.into());
+        }
+      }
     }
 
     // If some commonjs module facade exports was used locally, we need to explicitly mark them as

@@ -15,13 +15,26 @@ var require_basic_ns = /* @__PURE__ */ __commonJSMin(((exports) => {
 // src/basic_ref_with_named_default/index.js
 var require_basic_ref_with_named_default = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = "basic-ref-with-named-default-a";
+	exports.getConfig = function() {
+		return this._cfg;
+	};
+	exports._cfg = { port: 3e3 };
+}));
+// src/dynamic_this.cjs
+var require_dynamic_this = /* @__PURE__ */ __commonJSMin(((exports) => {
+	function get(key) {
+		return this[key];
+	}
+	exports.get = get;
+	exports.answer = 42;
 }));
 // src/export_star_from_cjs/cjs.js
 var require_cjs$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = "export-star-from-cjs-a";
 }));
 require_basic_ns();
-require_basic_ref_with_named_default();
+var import_basic_ref_with_named_default = /* @__PURE__ */ __toESM(require_basic_ref_with_named_default());
+var import_dynamic_this = /* @__PURE__ */ __toESM(require_dynamic_this());
 __reExport(/* @__PURE__ */ __exportAll({}, 2), /* @__PURE__ */ __toESM(require_cjs$2()));
 __reExport(/* @__PURE__ */ __exportAll({}, 2), /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = "nested-export-star-from-cjs-a";
@@ -42,6 +55,8 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 })))();
 assert.equal("basic-a", "basic-a");
 assert.equal("basic-ref-with-named-default-a", "basic-ref-with-named-default-a");
+assert.equal(import_basic_ref_with_named_default.getConfig().port, 3e3);
+assert.equal(import_dynamic_this.get("answer"), 42);
 assert.equal("export-star-from-cjs-a", "export-star-from-cjs-a");
 assert.equal(named_import_export_star_from_cjs_exports.a, "named-import-export-star-from-cjs-a");
 assert.equal("nested-export-star-from-cjs-a", "nested-export-star-from-cjs-a");

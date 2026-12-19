@@ -65,6 +65,16 @@ impl LinkStage<'_> {
         let mut record_meta_pairs: Vec<(ImportRecordIdx, ImportRecordMeta)> = vec![];
         let importer_idx = importer.idx;
         let mut symbols_to_be_declared = vec![];
+        let concurrent =
+          importer.import_defer_scan.as_ref().is_some_and(|scan| scan.concurrent_dependencies);
+        let check_startup = concurrent
+          && importer.import_records.iter().any(|rec| {
+            rec.kind == ImportKind::Import
+              && !rec.is_defer_phase()
+              && rec
+                .resolved_module
+                .is_some_and(|idx| self.metas[idx].is_tla_or_contains_tla_dependency)
+          });
         let mut references_esm_dep_done = false;
         let deferred_access_targets = &self.metas[importer_idx].deferred_access_targets;
         stmt_infos.infos.iter_mut_enumerated().for_each(|(stmt_info_idx, stmt_info)| {
@@ -336,6 +346,16 @@ impl LinkStage<'_> {
                             stmt_info
                               .referenced_symbols
                               .push(self.runtime.resolve_symbol("__esmGather").into());
+                            if concurrent {
+                              stmt_info
+                                .referenced_symbols
+                                .push(self.runtime.resolve_symbol("__esmStart").into());
+                              if check_startup {
+                                stmt_info
+                                  .referenced_symbols
+                                  .push(self.runtime.resolve_symbol("__esmDepDone").into());
+                              }
+                            }
                           } else if self.metas[importer_idx].import_defer_tracked_deps.is_some() {
                             // `__esmDepDone(init_foo(init_bar), init_foo, init_bar) || await ...`.
                             // The wrapper of `bar` references the helper, not this statement:

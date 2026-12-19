@@ -62,6 +62,7 @@ mod source_phase;
 
 #[derive(Clone, Copy)]
 enum DeferredRequest {
+  Siblings,
   Static,
   Dynamic,
 }
@@ -460,22 +461,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     }
   }
 
-  /// `init_foo(init_bar)`: when the importer `bar` and the importee `foo` are both tracked
-  /// (`import defer`), the eager import passes the init function of the importer. `__esmState`
-  /// reads its record to follow the evaluation walk (spec `InnerModuleEvaluation`).
-  /// Returns true when it passed the caller.
-  fn pass_tracked_caller(
-    &self,
-    init_expr: &mut ast::Expression<'ast>,
-    importee_idx: ModuleIdx,
-  ) -> bool {
-    if self.ctx.linking_infos[importee_idx].import_defer_tracked_deps.is_none() {
-      return false;
-    }
-    let Some(caller_expr) = self.tracked_caller_expr() else { return false };
-    let ast::Expression::CallExpression(call) = init_expr else { return false };
-    call.arguments.push(caller_expr.into());
-    true
+  fn starts_async_siblings(&self) -> bool {
+    self.ctx.module.import_defer_scan.as_ref().is_some_and(|scan| scan.concurrent_dependencies)
   }
 
   /// `init_bar`, the init symbol of this module, when the module is tracked (`import defer`).
@@ -517,23 +504,29 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     if !tla_tainted {
       return init_call;
     }
-    let (true, Some(caller_ref)) = (is_tracked, caller_ref) else {
+    if !is_tracked || (caller_ref.is_none() && !self.starts_async_siblings()) {
       return ast::Expression::new_await_expression(SPAN, init_call, self);
-    };
+    }
+    // Even an untracked importer must stop a concurrent walk when a
+    // dependency throws during synchronous startup of an async wrapper.
     let (importee_init, _) = self.finalized_expr_for_symbol_ref(init_ref, false, false);
-    let (caller_expr, _) = self.finalized_expr_for_symbol_ref(caller_ref, false, false);
-    let dep_done = ast::Expression::new_call_expression(
+    let mut dep_done = ast::CallExpression::new(
       SPAN,
       self.finalized_expr_for_runtime_symbol("__esmDepDone"),
       None,
-      [init_call.into(), importee_init.into(), caller_expr.into()],
+      [init_call.into(), importee_init.into()],
       false,
       self,
     );
+    if let Some(caller_ref) = caller_ref {
+      dep_done
+        .arguments
+        .push(self.finalized_expr_for_symbol_ref(caller_ref, false, false).0.into());
+    }
     let await_call = make_call(false);
     ast::Expression::new_logical_expression(
       SPAN,
-      dep_done,
+      Expression::CallExpression(dep_done.into_in(self.allocator())),
       ast::LogicalOperator::Or,
       ast::Expression::new_await_expression(SPAN, await_call, self),
       self,
@@ -572,42 +565,19 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   ///   they are both tracked and `foo` is TLA-tainted. The import waits only when `foo` did not
   ///   finish, so that the body of `bar` runs synchronously after a deferred import prepared it.
   fn import_stmt_init_expr(&self, importee_idx: ModuleIdx, span: Span) -> ast::Expression<'ast> {
-    let mut init_call = self.wrapped_esm_init_call_expr(importee_idx, span, true, false);
-    let tracked = self.pass_tracked_caller(&mut init_call, importee_idx);
-    let tla_tainted = self
+    let meta = &self.ctx.linking_infos[importee_idx];
+    let target = self
       .ctx
       .order_wrap_state
-      .esm_init_target(importee_idx, &self.ctx.linking_infos[importee_idx])
-      .is_some_and(|target| target.tla_tainted);
-    if !tla_tainted {
-      return init_call;
-    }
-    let (true, Some(caller_expr)) = (tracked, self.tracked_caller_expr()) else {
-      return ast::Expression::new_await_expression(SPAN, init_call, self);
-    };
-    let importee_init = self
-      .finalized_expr_for_symbol_ref(
-        self.ctx.linking_infos[importee_idx].wrapper_ref.expect("a tracked module is wrapped"),
-        false,
-        false,
-      )
-      .0;
-    let dep_done = ast::Expression::new_call_expression(
-      SPAN,
-      self.finalized_expr_for_runtime_symbol("__esmDepDone"),
-      None,
-      [init_call.into(), importee_init.into(), caller_expr.into()],
-      false,
-      self,
-    );
-    let mut await_call = self.wrapped_esm_init_call_expr(importee_idx, span, false, false);
-    self.pass_tracked_caller(&mut await_call, importee_idx);
-    ast::Expression::new_logical_expression(
-      SPAN,
-      dep_done,
-      ast::LogicalOperator::Or,
-      ast::Expression::new_await_expression(SPAN, await_call, self),
-      self,
+      .esm_init_target(importee_idx, meta)
+      .expect("wrapped ESM init call should have an init target");
+    self.tracked_init_call_expr(
+      target.wrapper_ref,
+      meta.import_defer_tracked_deps.is_some(),
+      target.tla_tainted,
+      self.tracked_caller_ref(),
+      self.ctx.final_esm_init_metadata.init_is_noop(importee_idx),
+      span,
     )
   }
 
@@ -672,7 +642,63 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     ))
   }
 
-  /// Both forms skip the await for an empty gather. Static requests continue the importer’s
+  /// Start all the generated static initializers before waiting for any of them.
+  /// Operate on the actual dependency prefix so deduplication, tree-shaken
+  /// barrels and moved initializers agree with ordinary import lowering.
+  /// See internal-docs/import-defer/implementation.md#top-level-await.
+  fn start_async_siblings(&self, body: &mut allocator::Vec<'ast, Statement<'ast>>) {
+    if body.len() < 2 {
+      return;
+    }
+    let mut requests = allocator::Vec::new_in(self);
+    let mut enqueue = |expr: Expression<'ast>| {
+      // Only generated waits contribute a promise. In particular a CommonJS
+      // factory result can be a thenable and must never be awaited here.
+      let start = match expr {
+        Expression::AwaitExpression(wait) => wait.unbox().argument,
+        Expression::LogicalExpression(mut guard)
+          if matches!(guard.right, Expression::AwaitExpression(_)) =>
+        {
+          let Expression::AwaitExpression(wait) = guard.right.take_in(self) else { unreachable!() };
+          guard.right = wait.unbox().argument;
+          Expression::LogicalExpression(guard)
+        }
+        expr => Expression::new_unary_expression(SPAN, ast::UnaryOperator::Void, expr, self),
+      };
+      requests.push(Expression::new_arrow_returning(start, self).into());
+    };
+    for stmt in body.take_in(self) {
+      let expr = match stmt {
+        Statement::ExpressionStatement(stmt) => stmt.unbox().expression,
+        Statement::VariableDeclaration(mut decl) => {
+          // Keep import bindings in module scope. Only their assignments
+          // belong inside the start callbacks.
+          let (expr, bindings) = self
+            .var_declaration_to_expr_seq_and_bindings(&mut decl, TraverseState::TopLevel)
+            .expect("generated import declarations use var");
+          body.extend(
+            bindings.into_iter().map(|name| Statement::new_var_decl_no_init(name.as_str(), self)),
+          );
+          expr
+        }
+        _ => unreachable!("only generated dependency initializers precede the module body"),
+      };
+      match expr {
+        Expression::SequenceExpression(seq) => {
+          seq.unbox().expressions.into_iter().for_each(&mut enqueue);
+        }
+        expr => enqueue(expr),
+      }
+    }
+    let starts = Expression::new_array_expression(SPAN, requests, self);
+    body.push(Statement::new_expression_statement(
+      SPAN,
+      self.esm_gather_expr(starts, DeferredRequest::Siblings),
+      self,
+    ));
+  }
+
+  /// All forms skip the await for an empty gather. Static requests continue the importer’s
   /// evaluation walk. A dynamic request independently evaluates each gathered root.
   fn esm_gather_expr(
     &self,
@@ -680,6 +706,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     request: DeferredRequest,
   ) -> Expression<'ast> {
     let (helper, caller_expr) = match request {
+      DeferredRequest::Siblings => ("__esmStart", None),
       DeferredRequest::Static => ("__esmGather", self.tracked_caller_expr()),
       DeferredRequest::Dynamic => ("__esmGatherDynamic", None),
     };
@@ -3463,6 +3490,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     // emit an initializer, so count the actual output prefix for a tracked async body.
     let tracked_tla = self.ctx.module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait)
       && self.ctx.linking_info.import_defer_tracked_deps.is_some();
+    let concurrent = self.starts_async_siblings();
     let mut user_body_start = None;
     let warns_dropped_import_attributes =
       self.ctx.options.checks.contains(EventKindSwitcher::DroppedImportAttribute)
@@ -3473,8 +3501,13 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     // skip first statement info to make sure `program.body` has same index as `stmt_infos`
     old_body.into_iter().enumerate().zip(self.ctx.stmt_infos.iter_enumerated().skip(1)).for_each(
       |((_top_stmt_idx, mut top_stmt), (stmt_info_idx, stmt_info))| {
-        if tracked_tla && user_body_start.is_none() && !top_stmt.is_module_declaration_with_source()
+        if (tracked_tla || concurrent)
+          && user_body_start.is_none()
+          && !top_stmt.is_module_declaration_with_source()
         {
+          if concurrent {
+            self.start_async_siblings(&mut program.body);
+          }
           user_body_start = Some(program.body.len());
         }
         // Runs for excluded statements too. An `export *` from an external is excluded, but its
@@ -4019,7 +4052,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       },
     );
     debug_assert!(self.pending_group_init.is_none(), "a group statement did not reach the body");
-    let mut last_import_stmt_idx = if tracked_tla {
+    if concurrent && user_body_start.is_none() {
+      self.start_async_siblings(&mut program.body);
+    }
+    let mut last_import_stmt_idx = if tracked_tla || concurrent {
       user_body_start.unwrap_or(program.body.len())
     } else {
       last_import_stmt_idx.unwrap_or(0)

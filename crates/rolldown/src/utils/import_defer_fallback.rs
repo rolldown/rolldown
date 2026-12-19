@@ -130,7 +130,16 @@ fn unsupported_reason(
   {
     return Some(UnsupportedReason::PreservedImporterCycle(module));
   }
-  unsupported_async_import_order(output, options, &closures)
+  let mut concurrent = vec![];
+  if let Some(reason) = unsupported_async_import_order(output, options, &closures, &mut concurrent)
+  {
+    return Some(reason);
+  }
+  for idx in concurrent {
+    let module = output.module_table.modules[idx].as_normal_mut().unwrap();
+    module.ecma_view.import_defer_scan.get_or_insert_default().concurrent_dependencies = true;
+  }
+  None
 }
 
 /// A group can create a cycle even in an acyclic source graph:
@@ -470,6 +479,7 @@ fn unsupported_async_import_order(
   output: &NormalizedScanStageOutput,
   options: &NormalizedBundlerOptions,
   closures: &IndexBitSet<ModuleIdx>,
+  concurrent: &mut Vec<ModuleIdx>,
 ) -> Option<UnsupportedReason> {
   let modules = &output.module_table.modules;
   let normal_modules = || modules.iter().filter_map(Module::as_normal);
@@ -532,6 +542,7 @@ fn unsupported_async_import_order(
     if !eager.has_bit(module.idx) {
       return None;
     }
+    let mut needs_concurrent_start = false;
     let mut after_async_import = false;
     let mut consecutive_deferred = true;
     let mut batch_can_split =
@@ -556,6 +567,11 @@ fn unsupported_async_import_order(
         && (multiple_chunks || modules[target].is_normal())
       {
         return Some(UnsupportedReason::ImportAfterAsyncDeferredImport(module.idx));
+      }
+      // A later eager import can itself belong to a deferred closure (#12365).
+      // Its init stays in this body and can release an earlier pending await.
+      if after_async_deferred_import && !rec.is_defer_phase() && closures.has_bit(target) {
+        needs_concurrent_start = true;
       }
       // Native module loading starts siblings before waiting for their async evaluations.
       // A deferred preparation in the importer body cannot start while an earlier import
@@ -596,6 +612,9 @@ fn unsupported_async_import_order(
       }
       after_async_import |= is_async;
       after_async_deferred_import |= rec.is_defer_phase() && is_async;
+    }
+    if needs_concurrent_start {
+      concurrent.push(module.idx);
     }
     None
   })

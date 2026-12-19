@@ -140,34 +140,7 @@ var __esmPrepare = (d, importer, evaluate) => {
     for (var i = 0; i < d.length; i++) d[i] = d[i](__esmState);
     for (i = 0; i < d.length; i++) walk(d[i]);
   }
-  if (!g.length && !started.length) return true;
-  var pending = g.length, failure, finish, p;
-  var observe = async (p) => {
-    try {
-      await p;
-    } catch (e) {
-      if (!failure) failure = [e];
-    }
-    if ((--pending === 0 || failure) && finish) finish();
-  };
-  for (var sibling of g) {
-    p = evaluate(sibling, importer);
-    if (g.length !== 1) observe(p);
-  }
-  __esmStack.w = (async () => {
-    if (g.length === 1) await p;
-    else if (g.length) {
-      // Await supplies intrinsic resolving functions on the next microtask.
-      await {
-        then(resolve, reject) {
-          finish = () => failure ? reject(failure[0]) : resolve();
-          if (!pending || failure) finish();
-        },
-      };
-    }
-    for (var m of started) await __esmSettled(m.f());
-  })();
-  return false;
+  return __esmRunRequests(g, evaluate, importer, started);
 };
 // InnerModuleEvaluation visits all static requests in one walk. Propagate an abrupt
 // completion immediately, after observing the rejection of the generated async wrapper.
@@ -358,3 +331,48 @@ export var __cjsNamespace = (key, load, isNodeMode) => {
 };
 export var __deferCJS = (read) =>
   read.deferred || (read.deferred = __deferNs(read, void 0, read.record));
+
+// Start requests in source order. A synchronous throw stops the walk. Attach
+// observers as we go so a later throw cannot strand an earlier rejection.
+// A completed synchronous request returns void or true and adds no wait.
+var __esmRunRequests = (g, evaluate, importer, started) => {
+  var pending = 0, failure, finish, p;
+  var observe = async (p) => {
+    try {
+      await p;
+    } catch (e) {
+      if (!failure) failure = [e];
+    }
+    if ((--pending === 0 || failure) && finish) finish();
+  };
+  for (var sibling of g) {
+    var result = evaluate(sibling, importer);
+    if (result && result !== true) {
+      pending++;
+      p = result;
+      if (g.length !== 1) observe(p);
+    }
+  }
+  if (!pending && !(started && started.length)) return true;
+  // Forward a single wait from a nested gather without adding another job.
+  if (pending === 1 && !started) return (__esmStack.w = p), false;
+  __esmStack.w = (async () => {
+    if (pending === 1) await p;
+    else if (pending) {
+      // Await supplies intrinsic resolving functions on the next microtask.
+      await {
+        then(resolve, reject) {
+          finish = () => failure ? reject(failure[0]) : resolve();
+          if (!pending || failure) finish();
+        },
+      };
+    }
+    if (started) for (var m of started) await __esmSettled(m.f());
+  })();
+  return false;
+};
+// A mixed list can start another gather. It consumes its wait immediately,
+// before the next sibling starts and before the outer list publishes a wait.
+export var __esmStart = (requests) => requests
+  ? __esmRunRequests(requests, (start) => start())
+  : __esmPrepare();

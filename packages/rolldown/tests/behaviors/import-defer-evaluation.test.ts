@@ -668,6 +668,75 @@ test('a shared await resumes ready siblings even when the first throws', async (
   ).toEqual(['a', 'first', 'second undefined', 'caught undefined']);
 });
 
+test.each([
+  {},
+  { strictExecutionOrder: true },
+  { preserveModules: true, minify: true },
+  { codeSplitting: { groups: [{ name: 'deps', test: /[\\/](wait|release)\.mjs$/ }] } },
+])(
+  'a later eager sibling deferred by another entry releases the wait (#12365), %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'main.mjs':
+          "import defer * as ns from './wait.mjs'; import { value } from './release.mjs'; console.log('main', value, typeof ns);",
+        'other.mjs': "import defer * as r from './release.mjs'; console.log('other', typeof r);",
+        'wait.mjs': waitsForRelease,
+        'release.mjs': "console.log('release'); globalThis.release(); export const value = 1;",
+      },
+      output,
+      ['main', 'other'],
+    );
+    expect(run()).toEqual(['a start', 'release', 'a end', 'main 1 object']);
+    expect(run('other')).toEqual(['other object']);
+  },
+);
+
+test.each([
+  { source: "import './bad.mjs'; await 0;", stdout: 'pending\nbad\n' },
+  {
+    source: "if (globalThis.Promise) throw new Error('boom'); await 0;",
+    stdout: 'pending\nlast\n',
+  },
+  { source: "await 0; throw new Error('boom');", stdout: 'pending\nlast\n' },
+])('a mixed wait preserves the origin of a throw in $source', async ({ source, stdout }) => {
+  const run = await bundle(
+    {
+      'main.mjs':
+        "import defer * as pending from './pending.mjs'; import './throw.mjs'; import './last.mjs'; console.log('unreachable');",
+      'other.mjs':
+        "import defer * as t from './throw.mjs'; import defer * as last from './last.mjs'; console.log(typeof t, typeof last);",
+      'pending.mjs': "console.log('pending'); await new Promise(() => {});",
+      'throw.mjs': source,
+      'bad.mjs': "console.log('bad'); throw new Error('boom');",
+      'last.mjs': "console.log('last');",
+    },
+    {},
+    ['main', 'other'],
+  );
+  expect(() => run('main', ['--unhandled-rejections=strict'])).toThrow(
+    expect.objectContaining({ status: 1, stdout, stderr: expect.stringContaining('Error: boom') }),
+  );
+});
+
+test('a synchronous CommonJS sibling can export a thenable without adding a wait', async () => {
+  const run = await bundle(
+    {
+      'main.mjs':
+        "import defer * as ns from './wait.mjs'; import data from './release.cjs'; console.log('main', data.value, typeof ns);",
+      'other.mjs':
+        "import defer * as data from './release.cjs'; console.log('other', typeof data);",
+      'wait.mjs': waitsForRelease,
+      'release.cjs':
+        "console.log('release'); globalThis.release(); exports.then = () => console.log('then'); exports.value = 1;",
+    },
+    {},
+    ['main', 'other'],
+  );
+  expect(run()).toEqual(['a start', 'release', 'a end', 'main 1 object']);
+  expect(run('other')).toEqual(['other object']);
+});
+
 test.each([false, true])(
   'a synchronous sibling releases the only top-level await, separate wait chunk %s',
   async (separateWait) => {

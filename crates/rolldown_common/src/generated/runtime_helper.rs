@@ -58,6 +58,8 @@ bitflags! {
     const CommonJsShared = 1 << 50;
     const CjsNamespace = 1 << 51;
     const DeferCjs = 1 << 52;
+    const EsmRunRequests = 1 << 53;
+    const EsmStart = 1 << 54;
   }
 }
 
@@ -88,7 +90,7 @@ impl DependedRuntimeHelperMap {
   }
 }
 
-pub const RUNTIME_HELPER_NAMES: [&str; 53] = [
+pub const RUNTIME_HELPER_NAMES: [&str; 55] = [
   "__create",
   "__defProp",
   "__name",
@@ -142,10 +144,12 @@ pub const RUNTIME_HELPER_NAMES: [&str; 53] = [
   "__commonJSShared",
   "__cjsNamespace",
   "__deferCJS",
+  "__esmRunRequests",
+  "__esmStart",
 ];
 
 /// The helpers that the runtime module has only when `experimental.importDefer` is on.
-pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 26] = [
+pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 28] = [
   "__esmStack",
   "__esmState",
   "__esmEnd",
@@ -172,4 +176,6 @@ pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 26] = [
   "__commonJSShared",
   "__cjsNamespace",
   "__deferCJS",
+  "__esmRunRequests",
+  "__esmStart",
 ];

@@ -36,6 +36,8 @@ pub struct ImportDeferScan {
   /// A preserved importer in an eager cycle must load the declarations of
   /// its static deferred targets before a sibling can call back into it.
   pub preload_hosts: bool,
+  /// Start later dependency initializers before waiting for an async request.
+  pub concurrent_dependencies: bool,
 }
 
 /// The data of the `assign_to_import` error of a write to a deferred namespace.

@@ -5,17 +5,23 @@ import path from 'node:path';
 import { rolldown, type OutputOptions } from 'rolldown';
 import { expect, onTestFinished, test } from 'vitest';
 
-async function buildEntries(main: string, target: string, output: OutputOptions, emitted: boolean) {
+async function buildEntries(
+  main: string,
+  target: string,
+  output: OutputOptions,
+  emitted: boolean,
+  targetName = 'target.mjs',
+) {
   const cwd = await mkdtemp(path.join(tmpdir(), 'rolldown-defer-entries-'));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   await writeFile(path.join(cwd, 'main.mjs'), main);
-  await writeFile(path.join(cwd, 'target.mjs'), target);
+  await writeFile(path.join(cwd, targetName), target);
   const ext = output.format === 'cjs' ? 'cjs' : 'mjs';
   const fileName = emitted ? `public.${ext}` : `target.${ext}`;
   const warnings: string[] = [];
   const build = await rolldown({
     cwd,
-    input: emitted ? ['main.mjs'] : ['main.mjs', 'target.mjs'],
+    input: emitted ? ['main.mjs'] : ['main.mjs', targetName],
     experimental: { importDefer: true },
     onLog(level, log) {
       if (level === 'warn') warnings.push(log.message);
@@ -25,7 +31,7 @@ async function buildEntries(main: string, target: string, output: OutputOptions,
           {
             name: 'public-entry',
             buildStart() {
-              this.emitFile({ type: 'chunk', id: './target.mjs', fileName });
+              this.emitFile({ type: 'chunk', id: `./${targetName}`, fileName });
             },
           },
         ]
@@ -40,7 +46,7 @@ async function buildEntries(main: string, target: string, output: OutputOptions,
     });
     expect(warnings).toEqual([]);
     const entry = result.output.find((item) => item.fileName === fileName);
-    expect(entry).toMatchObject({ facadeModuleId: expect.stringMatching(/target\.mjs$/) });
+    expect(entry).toMatchObject({ facadeModuleId: expect.stringContaining(targetName) });
   } finally {
     await build.close();
   }
@@ -112,3 +118,37 @@ test('an unused deferred binding does not load the public entry', async () => {
     'evaluate',
   ]);
 });
+
+test.each([
+  { format: 'esm', preserveModules: true, strictExecutionOrder: false },
+  { format: 'esm', preserveModules: true, strictExecutionOrder: true },
+  { format: 'cjs', preserveModules: true, strictExecutionOrder: true },
+  { format: 'cjs', preserveModules: false, strictExecutionOrder: false },
+] satisfies OutputOptions[])(
+  'a deferred CommonJS entry shares its factory with direct loads, %j',
+  async (output) => {
+    const run = await buildEntries(
+      "import defer * as ns from './target.cjs'; export const get = () => ns;",
+      "console.log('factory'); module.exports = { value: 42 };",
+      output,
+      false,
+      'target.cjs',
+    );
+    const direct = output.format === 'esm' ? '(await direct()).default' : 'direct()';
+    expect(
+      run(`
+    const ns = (await main()).get();
+    console.log('deferred');
+    console.log(ns.default.value);
+    console.log(ns.default === ${direct});
+  `),
+    ).toEqual(['deferred', 'factory', '42', 'true']);
+    expect(
+      run(`
+    const entry = ${direct};
+    console.log('direct');
+    console.log(entry === (await main()).get().default);
+  `),
+    ).toEqual(['factory', 'direct', 'true']);
+  },
+);

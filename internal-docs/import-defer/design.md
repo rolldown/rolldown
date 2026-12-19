@@ -14,18 +14,16 @@ A build with a shape that deferral does not support lowers each deferred import 
 
 ### Decisions
 
-- The decision is for the whole build, not for each import. The conditions (no `import.defer()` of a CommonJS module, no external module that the output format evaluates before the first access, no CommonJS file that runs its module at load, the order rule of top-level `await`) are properties of the module graph and the options. A decision for each import needs rules for deferred and eager closures across chunks, cycles and async modules.
+- The decision is for the whole build, not for each import. The conditions (no `import.defer()` of a CommonJS module, no external module that the output format evaluates before the first access, the order rule of top-level `await`) are properties of the module graph and the options. A decision for each import needs rules for deferred and eager closures across chunks, cycles and async modules.
 - The decision runs after the scan and before the link stage, in `scan_modules_impl`. With `experimental.incrementalBuild`, the scan sees only the changed modules, and the normalized scan output has all modules. An error (a write to a deferred namespace in a build that falls back) then fails the build as a scan error does: `buildEnd` and `closeBundle` get the error, and no link step adds more errors.
 - The scanner keeps the eager results and saves the deferred results apart. Thus a fallback gives the scan results of the option-off build exactly. A second analysis at link time cannot give the same results, because the scan reads a partial `constant_export_map` that the link stage does not have.
 - The conditions are conservative. For example, an import of an external module after a deferred import of a module with top-level `await` counts in each build that can make more than one chunk, also when the build makes only one chunk.
 - A build falls back when a code splitting group sets `includeDependenciesRecursively: false`. Such a group can make two chunks import each other. In such a cycle, a chunk can call an init function or a runtime helper of the other chunk before that chunk runs, and the build throws a `TypeError`. The build without `import defer` has no such calls.
-- A build falls back when the output file of a CommonJS module of a closure runs the module at load: with `preserveModules` and `esm` output, and for a CommonJS user entry in `cjs` output. A deferred importer imports that file, so the module runs before the first access, and the build gives no warning. The fallback gives the same order of that module, with a warning.
 
 ### Rejected alternatives
 
 - A decision at the start of the link stage. `buildEnd` then gets no error for a write to a deferred namespace, and the build fails later than with the option off.
 - An analysis of the statements at link time with the eager rules, instead of the saved scan results. The results can differ from the option-off build (see the `constant_export_map` above).
-- A file for a CommonJS module that does not run it at load, in `esm` output with `preserveModules`. The file must export a `default` binding that `require_x()` assigns, so the wrapper needs a new form.
 
 ## Shared CommonJS namespaces
 
@@ -35,6 +33,7 @@ The proposal gives one deferred namespace for each module. Without a merge, each
 
 ### Decisions
 
+- A preserved ES module file for a CommonJS factory must export the result of `require_x()` as its default. A public CommonJS entry can also assign that result to `module.exports`. Keep the call on a facade and let deferred importers load the factory directly. An eager importer can use the same facade to start the module at its original evaluation point. This preserves the default binding that a cycle can read before the importer's body runs.
 - The deferred records have their own groups, apart from the groups of `merge_cjs_namespace`. An eager import assigns `import_x` at the import statement, and a deferred access assigns it at the first access. One shared binding would get two `__toESM` objects in one run.
 - The interop mode is part of the key. The eager merge keys by module only, so its merged binding has the mode of the first importer. A deferred access assigns `import_x` with the mode of its own importer, so a merge by module only would make the mode depend on the access that runs first.
 - Only importers with no wrapper take part in the declaration merge, as in the eager merge. A wrapped importer declares its symbols inside its wrapper, where other modules cannot read them.
@@ -246,7 +245,7 @@ The bench has one chunk, so no chunk runs a deferred module at load (see the dec
 
 ## Unresolved questions
 
-- When can we lift the restrictions on `includeDependenciesRecursively: false`, CommonJS files that run their module at load, and `import.defer()` calls of CommonJS modules?
+- When can we lift the restrictions on `includeDependenciesRecursively: false`, and `import.defer()` calls of CommonJS modules?
 - Can the check of `esm` output skip an external module that an eager importer outside the closures, in the same chunk, also imports? The check runs before the chunks exist.
 - Can `esm` output keep `import.defer()` for a call that the build does not process: a call with a `/* @vite-ignore */` comment, or with a specifier that is not static? The runtime then defers the module, but it must support `import.defer()`.
 - Can the preparation run at the position of the deferred import in a module with no wrapper? It must run before the code of the first later import, at the top level of the chunk, as `ensure_lazy_module_initialization_order` moves an init call (`Chunk::insert_map`). Then the order rule can go away.

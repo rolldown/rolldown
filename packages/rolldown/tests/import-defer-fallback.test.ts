@@ -25,10 +25,7 @@ const AFTER_ASYNC_DEFER = {
 const AFTER_ASYNC_DEFER_LOGS = { on: ['y', 'x'], off: ['x', 'y'] };
 const AFTER_ASYNC_DEFER_REASON =
   'an import in `main.js` comes after a deferred import of a module that has a top-level `await` or imports one';
-const CJS_MAIN_JS = "import defer * as ns from './x.cjs';\nexport const read = () => ns.value;\n";
 const CJS_X = 'exports.value = 1;\n';
-const CJS_RUN_AT_LOAD_REASON = (id: string) =>
-  `a deferred import evaluates the CommonJS module \`${id}\`, and the output file of that module runs it when the file loads`;
 const EXTERNAL_MAIN_JS = "import defer * as ns from 'ext';\nexport const read = () => ns.value;\n";
 const EXTERNAL_REASON = (format: 'iife' | 'umd') =>
   `a deferred import evaluates the external module \`ext\`, and \`${format}\` output gets that module as a global or as a wrapper argument`;
@@ -171,32 +168,6 @@ const cases: Case[] = [
     reason: EXTERNAL_STAR_REASON,
   },
   {
-    // The file of `x.cjs` ends with `export default require_x();`.
-    name: 'a CommonJS module in a deferred closure, with preserveModules',
-    files: { 'main.js': CJS_MAIN_JS, 'x.cjs': CJS_X },
-    output: { preserveModules: true },
-    reason: CJS_RUN_AT_LOAD_REASON('x.cjs'),
-  },
-  {
-    // The `require()` makes `c.js` a CommonJS module, though `c.js` has no module syntax.
-    name: 'a required module in a deferred closure, with preserveModules',
-    files: {
-      'main.js': MAIN_JS,
-      'x.js': "require('./c.js');\n" + X_JS,
-      'c.js': 'globalThis.c = 1;\n',
-    },
-    output: { preserveModules: true },
-    reason: CJS_RUN_AT_LOAD_REASON('c.js'),
-  },
-  {
-    // The chunk of the entry `x.cjs` ends with `module.exports = require_x();`.
-    name: 'a CommonJS user entry in a deferred closure, with cjs output',
-    files: { 'main.js': CJS_MAIN_JS, 'x.cjs': CJS_X },
-    input: ['main.js', 'x.cjs'],
-    output: { format: 'cjs' },
-    reason: CJS_RUN_AT_LOAD_REASON('x.cjs'),
-  },
-  {
     name: 'a read statement',
     files: {
       'main.js':
@@ -234,6 +205,34 @@ const keptCases: KeptCase[] = [
       'main.js': LOGGED_MAIN('./x.cjs'),
       'x.cjs': "require('./log.js').log.push('x');\nexports.value = 1;\n",
     },
+    steps: [['read', 1, ['x']]],
+  },
+  {
+    name: 'a preserved CommonJS target',
+    files: {
+      'main.js': LOGGED_MAIN('./x.cjs'),
+      'x.cjs': "require('./log.js').log.push('x'); exports.value = 1;",
+    },
+    output: { preserveModules: true },
+    steps: [['read', 1, ['x']]],
+  },
+  {
+    name: 'a required script in a preserved deferred closure',
+    files: {
+      'main.js': LOGGED_MAIN('./x.js'),
+      'x.js': "require('./c.js'); log.push(globalThis.c);\n" + X_JS,
+      'c.js': "globalThis.c = 'c';",
+    },
+    output: { preserveModules: true },
+    steps: [['read', 1, ['c', 'x']]],
+  },
+  {
+    name: 'a CommonJS user entry in a deferred closure',
+    files: {
+      'main.js': LOGGED_MAIN('./x.cjs'),
+      'x.cjs': "require('./log.js').log.push('x'); exports.value = 1;",
+    },
+    input: ['main.js', 'x.cjs'],
     steps: [['read', 1, ['x']]],
   },
   {

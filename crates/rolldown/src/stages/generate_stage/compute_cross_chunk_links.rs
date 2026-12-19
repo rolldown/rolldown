@@ -634,6 +634,14 @@ impl GenerateStage<'_> {
       match chunk_graph.module_to_chunk[module_idx] {
         Some(importee) if importee != chunk_idx => {
           ranks.entry(importee).or_insert_with(&mut take_rank);
+          if self.options.preserve_modules
+            && self.link_output.metas[module_idx].wrapped_by_import_defer
+            && self.link_output.metas[module_idx].preserved_cjs_default_ref.is_some()
+            && let Some(&facade) = chunk_graph.entry_module_to_entry_chunk.get(&module_idx)
+            && imports[chunk_idx].contains(&facade)
+          {
+            ranks.entry(facade).or_insert_with(&mut take_rank);
+          }
         }
         Some(_) => {
           walked += 1;
@@ -1964,6 +1972,12 @@ impl GenerateStage<'_> {
             }
 
             if matches!(entry_meta.wrap_kind(), WrapKind::Cjs) {
+              if let Some(default) = entry_meta.preserved_cjs_default_ref
+                && chunk_graph.module_to_chunk[entry.idx] != Some(chunk_id)
+              {
+                // `export default require_x()` is declared on the eager facade.
+                cross_owner_declared.push((default, chunk_id));
+              }
               depended_symbols
                 .insert(entry_meta.wrapper_ref.expect("CJS entry should have a wrapper"));
             } else if let Some(targets) = order_state.consumer_local_namespace_targets(entry.idx) {

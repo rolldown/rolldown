@@ -1100,7 +1100,10 @@ impl GenerateStage<'_> {
           _ => 0,
         };
         previous = Some((after, offset + 1));
-        let init_idx = if let Some(&init_idx) = init_chunk_by_head.get(&head) {
+        let init_idx = if matches!(self.link_output.metas[head].wrap_kind(), WrapKind::Cjs) {
+          // The preserved facade is already an initializer for this factory.
+          chunk_graph.entry_module_to_entry_chunk[&head]
+        } else if let Some(&init_idx) = init_chunk_by_head.get(&head) {
           init_idx
         } else {
           let modules: Vec<ModuleIdx> = run.iter().map(|init| init.module).collect();
@@ -2080,8 +2083,15 @@ impl LazyHostInitPlanner<'_> {
   /// imports statically (`collapse_carries_trigger`), into a common chunk that does not run it at
   /// load, also without `import defer`. Its importers then keep the order of that build.
   fn init_host(&self, module_idx: ModuleIdx) -> Option<ChunkIdx> {
-    let host_idx =
-      self.chunk_graph.deferred_init_host(module_idx, &self.link_output.metas[module_idx])?;
+    let meta = &self.link_output.metas[module_idx];
+    if meta.wrapped_by_import_defer
+      && matches!(meta.wrap_kind(), WrapKind::Cjs)
+      && self.options.preserve_modules
+      && self.options.format.is_esm()
+    {
+      return self.chunk_graph.module_to_chunk[module_idx];
+    }
+    let host_idx = self.chunk_graph.deferred_init_host(module_idx, meta)?;
     let collapsed_entry = self.options.is_strict_execution_order_enabled()
       && matches!(self.chunk_graph.chunk_table[host_idx].kind, ChunkKind::Common)
       // Public preserved entries have a facade specifically for deferral. Their
@@ -2137,7 +2147,18 @@ impl LazyHostInitPlanner<'_> {
     // A body following an async split group chunk would wait for its completion. An init chunk
     // after that import instead starts the sibling while the split group member is suspended.
     let earlier_async = summary.first_split_async_pos.is_some_and(|first| first <= position);
-    (later_import_runs_code || earlier_async)
+    // A preserved CommonJS file used to evaluate at load, also as the last
+    // import after a pending top-level await. A default binding read by a
+    // cycle can already import its facade directly.
+    let cjs = matches!(target_meta.wrap_kind(), WrapKind::Cjs);
+    if cjs
+      && chunk
+        .imports_from_other_chunks
+        .contains_key(&chunk_graph.entry_module_to_entry_chunk[&target_idx])
+    {
+      return None;
+    }
+    (cjs || later_import_runs_code || earlier_async)
       .then_some((LazyHostInit { after, host: host_idx, module: target_idx }, position))
   }
 

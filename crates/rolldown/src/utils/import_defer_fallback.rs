@@ -4,9 +4,9 @@
 use oxc::diagnostics::LabeledSpan;
 use oxc_index::IndexVec;
 use rolldown_common::{
-  EcmaModuleAstUsage, EntryPointKind, ExportsKind, ExternalModule, ImportKind, ImportRecordMeta,
-  IndexModules, Module, ModuleIdx, NormalizedBundlerOptions, OutputFormat, ResolvedImportRecord,
-  StmtEvalFlags, side_effects::DeterminedSideEffects,
+  EcmaModuleAstUsage, ExportsKind, ExternalModule, ImportKind, ImportRecordMeta, IndexModules,
+  Module, ModuleIdx, NormalizedBundlerOptions, OutputFormat, ResolvedImportRecord, StmtEvalFlags,
+  side_effects::DeterminedSideEffects,
 };
 use rolldown_error::{BuildDiagnostic, EventKind};
 use rolldown_utils::{IndexBitSet, node_builtin::is_node_like_builtin};
@@ -63,8 +63,6 @@ enum UnsupportedReason {
   /// A deferred import evaluates this external module, and the output format evaluates it before
   /// the first access (`deferred_closures`).
   ExternalModule(ModuleIdx, OutputFormat),
-  /// A deferred closure has this CommonJS module, and its output file runs it at load.
-  CommonJsRunAtLoad(ModuleIdx),
   /// This module is outside the deferred closures. It has a deferred import of a module that
   /// reaches a top-level `await`, and a later import of a module outside the closures.
   ImportAfterAsyncDeferredImport(ModuleIdx),
@@ -102,10 +100,6 @@ impl UnsupportedReason {
         "a deferred import evaluates the external module `{}`, and `{format}` output gets that module as a global or as a wrapper argument",
         modules[*idx].stable_id()
       ),
-      Self::CommonJsRunAtLoad(idx) => format!(
-        "a deferred import evaluates the CommonJS module `{}`, and the output file of that module runs it when the file loads",
-        modules[*idx].stable_id()
-      ),
       Self::ImportAfterAsyncDeferredImport(idx) => format!(
         "an import in `{}` comes after a deferred import of a module that has a top-level `await` or imports one",
         modules[*idx].stable_id()
@@ -140,9 +134,6 @@ fn unsupported_reason(
     Ok(closures) => closures,
     Err(external) => return Some(UnsupportedReason::ExternalModule(external, options.format)),
   };
-  if let Some(module) = commonjs_module_run_at_load(output, options, &closures, &commonjs) {
-    return Some(UnsupportedReason::CommonJsRunAtLoad(module));
-  }
   if options.preserve_modules
     && let Some(module) = preserved_importer_cycle(output)
   {
@@ -619,34 +610,6 @@ impl EarlierRequests {
     }
     self.new_bodies.iter().any(|idx| !self.waits_for_all.contains(idx))
   }
-}
-
-/// The first CommonJS module of the deferred closures whose output file runs the module at load.
-/// A deferred importer imports that file, so the module runs before the first access:
-/// - With `preserveModules` and `esm` output, the file of each CommonJS module ends with
-///   `export default require_x();`. In `cjs` output, the file exports a `default` getter.
-/// - In `cjs` output, the chunk of a user-defined entry resolves its own export mode
-///   (`export_mode_module`), and it can end with `module.exports = require_x();`. In `esm` output
-///   without `preserveModules`, such a chunk gets a facade (`preserve_strict_entry_signatures`).
-fn commonjs_module_run_at_load(
-  output: &NormalizedScanStageOutput,
-  options: &NormalizedBundlerOptions,
-  closures: &IndexBitSet<ModuleIdx>,
-  commonjs: &IndexBitSet<ModuleIdx>,
-) -> Option<ModuleIdx> {
-  let each_file = options.preserve_modules && matches!(options.format, OutputFormat::Esm);
-  if !each_file && !matches!(options.format, OutputFormat::Cjs) {
-    return None;
-  }
-  if each_file {
-    return closures.index_of_one().find(|&idx| commonjs.has_bit(idx));
-  }
-  output
-    .entry_points
-    .iter()
-    .filter(|entry| matches!(entry.kind, EntryPointKind::UserDefined))
-    .map(|entry| entry.idx)
-    .find(|&idx| closures.has_bit(idx) && commonjs.has_bit(idx))
 }
 
 /// Whether the build can make more than one chunk. A build with one user-defined or emitted entry,

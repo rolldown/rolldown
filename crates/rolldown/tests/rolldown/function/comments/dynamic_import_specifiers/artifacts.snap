@@ -3,6 +3,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ---
 # Assets
 
+## assets/lazy-DXynaPfv.js
+
 ## chunks/lazy.js
 
 ```js
@@ -15,6 +17,7 @@ export { value };
 ## main.js
 
 ```js
+// HIDDEN [\0rolldown/runtime.js]
 // main.js
 const load = () => import(
 	/* webpackChunkName: "lazy" */
@@ -28,6 +31,19 @@ const loadTemplate = () => import(
 	/* webpackIgnore: true */
 	"cdn-pkg"
 );
-export { load, loadExternal, loadTemplate };
+const loadSource = () => import.source(
+	/* webpackIgnore: true */
+	"cdn-pkg"
+);
+const loadRequired = () => __require(
+	/* webpackIgnore: true */
+	"cdn-pkg"
+);
+const asset = new URL(
+	/* webpackIgnore: true */
+	"assets/lazy-DXynaPfv.js?raw#part",
+	import.meta.url
+);
+export { asset, load, loadExternal, loadRequired, loadSource, loadTemplate };
 
 ```

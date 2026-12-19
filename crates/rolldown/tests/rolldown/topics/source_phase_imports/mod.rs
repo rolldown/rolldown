@@ -411,7 +411,7 @@ async fn wasm_dynamic_preserve_and_default_import() {
     ),
     (
       "cross_main.js",
-      "export const loadAdd = () => import.source('./add.wasm');\nexport const loadLazy = () => import('./cross_lazy.js');\n",
+      "export const loadAdd = () => import.source(/* webpackIgnore: true */ './add.wasm');\nexport const loadLazy = () => import('./cross_lazy.js');\n",
     ),
     ("cross_lazy.js", "import source wasm from './add.wasm';\nexport { wasm };\n"),
     ("bare_unused.js", "import.source('./bad.wasm');\n"),
@@ -495,7 +495,11 @@ async fn wasm_dynamic_preserve_and_default_import() {
   let chunks = output_chunks(&output);
   assert_eq!(chunks.len(), 2);
   let main_chunk = chunks.iter().find(|c| c.filename == "main.js").unwrap();
-  assert!(main_chunk.code.contains("import.source(\"./assets/add-DkMAU0Nf.wasm\")"));
+  assert!(
+    main_chunk
+      .code
+      .contains("import.source(\n\t/* webpackIgnore: true */\n\t\"./assets/add-DkMAU0Nf.wasm\"\n)")
+  );
   run_node_esm(
     &dist,
     "import { loadAdd, loadLazy } from './main.js'; assert.equal(await loadAdd(), (await loadLazy()).wasm);",

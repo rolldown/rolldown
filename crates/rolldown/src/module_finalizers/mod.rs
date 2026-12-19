@@ -894,7 +894,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         self,
       )
     } else {
-      self.rewrite_import_source(&mut expr.source, &import_path);
+      self.rewrite_specifier(&mut expr.source, &import_path);
       expr.options = None;
       expr.phase = None;
       Expression::ImportExpression(expr.take_in_box(self))
@@ -2825,12 +2825,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let specifier = rec.module_request.as_str();
     import_path.push_str(&specifier[clean_url(specifier).len()..]);
 
-    *first_arg_expr = ast::Expression::new_string_literal(
-      first_arg_expr.span(),
-      oxc::ast::ast::Str::from_str_in(&import_path, self),
-      None,
-      self,
-    );
+    self.rewrite_specifier(first_arg_expr, &import_path);
     None
   }
 
@@ -3082,17 +3077,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           Module::External(importee) => {
             self.rendered_external_imports.push(importee.idx);
             let request_path =
-              call_expr.arguments.get_mut(0).expect("require should have an argument");
+              call_expr.arguments.first_mut().expect("require should have an argument");
             // Rewrite `require('xxx')` to `require('fs')`, if there is an alias that maps 'xxx' to 'fs'
-            *request_path = ast::Argument::new_string_literal(
-              request_path.span(),
-              oxc::ast::ast::Str::from_str_in(
-                &importee.get_import_path(self.ctx.chunk, self.ctx.resolved_paths),
-                self,
-              ),
-              None,
-              self,
-            );
+            let import_path = importee.get_import_path(self.ctx.chunk, self.ctx.resolved_paths);
+            self.rewrite_specifier(request_path.to_expression_mut(), &import_path);
             None
           }
         };
@@ -4611,7 +4599,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     }
   }
 
-  fn rewrite_import_source(&self, source: &mut Expression<'ast>, path: &str) {
+  fn rewrite_specifier(&self, source: &mut Expression<'ast>, path: &str) {
     let value = ast::Str::from_str_in(path, self);
     if let Expression::StringLiteral(literal) = source {
       literal.value = value.into();
@@ -4742,7 +4730,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         };
         if let Some(loaded_chunk) = loaded_chunk {
           let import_path = self.ctx.chunk.import_path_for(loaded_chunk);
-          self.rewrite_import_source(&mut expr.source, &import_path);
+          self.rewrite_specifier(&mut expr.source, &import_path);
         }
 
         if let Some(rewritten_expr) = self.rewrite_dynamic_import_for_merged_entry(
@@ -4826,7 +4814,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         let file_name = importee.get_file_name(self.ctx.resolved_paths);
         let import_path = importee.import_path_from_file_name(self.ctx.chunk, file_name.clone());
         if str != import_path.as_str() {
-          self.rewrite_import_source(&mut expr.source, &import_path);
+          self.rewrite_specifier(&mut expr.source, &import_path);
         }
         if expr.options.is_some() {
           // Attributes are load-bearing for an external import: the host resolves the specifier

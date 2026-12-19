@@ -22,7 +22,7 @@ use rolldown_utils::{
   indexmap::FxIndexMap,
   rayon::{IntoParallelRefMutIterator, ParallelIterator},
 };
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use smallvec::smallvec;
 
 use super::LinkStage;
@@ -110,6 +110,23 @@ impl LinkStage<'_> {
       module.exports_kind = ExportsKind::Esm;
     }
   }
+
+  /// Wait for all included importers before editing the single lazy assignment. An entry's
+  /// exports are public, and a `transform_ast` hook can add effects to the JSON expression.
+  pub(super) fn prune_required_json(
+    &mut self,
+    reads: FxHashMap<ModuleIdx, Option<FxHashSet<CompactStr>>>,
+  ) {
+    for (idx, keys) in reads {
+      if let Some(keys) = keys
+        && !self.entries.contains_key(&idx)
+        && !self.scan_time_side_effects[idx].side_effects.has_side_effects()
+        && let Some(ast) = &mut self.ast_table[idx]
+      {
+        retain_json_keys(ast, &keys);
+      }
+    }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -133,6 +150,39 @@ fn replace_first_expr_stmt(ecma_ast: &mut EcmaAst, kind: LazyExportWrap) {
         LazyExportWrap::EsmDefault => Statement::new_export_default_stmt(expr, &ast_builder),
       }
     });
+  });
+}
+
+/// A CommonJS JSON module has a single lazy assignment. Keep that assignment and the shared
+/// object, even when only a few keys are needed. See internal-docs/json-modules/implementation.md.
+fn retain_json_keys(ast: &mut EcmaAst, keys: &FxHashSet<CompactStr>) {
+  // SAFETY: Removing properties leaves every remaining node in the original arena.
+  unsafe { ast.program_cell_mut() }.with_mut(|fields| {
+    let [Statement::ExpressionStatement(stmt)] = fields.program.body.as_mut_slice() else {
+      return;
+    };
+    let Expression::AssignmentExpression(assignment) = &mut stmt.expression else { return };
+    let Expression::ObjectExpression(object) = assignment.right.without_parentheses_mut() else {
+      return;
+    };
+    if keys.len() >= object.properties.len() {
+      return;
+    }
+    // JSON keys are unique after parsing. A missing key can invoke an inherited getter with
+    // the entire object as its receiver.
+    let is_read = |prop: &ast::ObjectPropertyKind<'_>| {
+      let ast::ObjectPropertyKind::ObjectProperty(prop) = prop else { return None };
+      let key = prop.key.static_name()?.into_cow_str()?;
+      Some(keys.contains(key.as_ref()))
+    };
+    let mut found = 0;
+    for prop in &object.properties {
+      let Some(read) = is_read(prop) else { return };
+      found += usize::from(read);
+    }
+    if found == keys.len() {
+      object.properties.retain(|prop| is_read(prop) == Some(true));
+    }
   });
 }
 

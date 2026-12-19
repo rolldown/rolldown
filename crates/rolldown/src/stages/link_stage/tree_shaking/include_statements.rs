@@ -1,6 +1,7 @@
 use itertools::Itertools;
 use oxc::semantic::NodeId;
 use oxc_index::IndexVec;
+use oxc_str::CompactStr;
 use rolldown_common::{
   ConstExportMeta, EcmaViewMeta, ExportsKind, ExternalInteropUse, ImportKind, ImportRecordIdx,
   ImportRecordMeta, IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason,
@@ -172,6 +173,9 @@ pub struct IncludeContext<'a> {
   pub pending_dynamic_entries: FxIndexSet<ModuleIdx>,
   pub module_namespace_included_reason: &'a mut ModuleNamespaceReasonVec,
   pub json_module_none_self_reference_included_symbol: FxHashMap<ModuleIdx, FxHashSet<SymbolRef>>,
+  /// Top-level keys read from lazy CommonJS JSON objects. A whole-object use wins over all
+  /// named reads, including ones discovered later through a dynamic entry.
+  required_json_keys: FxHashMap<ModuleIdx, Option<FxHashSet<CompactStr>>>,
   /// User-defined entry modules (static and emitted, NOT dynamic). Exempt from
   /// on-demand side-effect inclusion: they are the requested program. Dynamic
   /// entries join through namespace/own-export body demand instead.
@@ -248,6 +252,7 @@ impl<'a> IncludeContext<'a> {
       pending_dynamic_entries: FxIndexSet::default(),
       module_namespace_included_reason,
       json_module_none_self_reference_included_symbol: FxHashMap::default(),
+      required_json_keys: FxHashMap::default(),
       entry_module_idxs,
       body_demand_keys,
       body_demand_swept: FxHashSet::default(),
@@ -498,11 +503,15 @@ impl LinkStage<'_> {
     self.inlined_constant_folded_owners =
       std::mem::take(&mut context.inlined_constant_folded_owners);
 
+    let required_json_keys = std::mem::take(&mut context.required_json_keys);
+
     // Setting the json module none self reference included symbol map
     for (mi, set) in std::mem::take(&mut context.json_module_none_self_reference_included_symbol) {
       let module = self.module_table[mi].as_normal_mut().expect("should be a normal module");
       _ = module.ecma_view.json_module_none_self_reference_included_symbol.insert(Box::new(set));
     }
+
+    self.prune_required_json(required_json_keys);
 
     let dropped_source_phase_calls = if self.options.treeshake.is_some() {
       dropped_source_phase_calls(&self.module_table)
@@ -1527,6 +1536,26 @@ fn scan_import_records_for_export_usage(
         continue;
       }
       ExportsKind::None => continue,
+    }
+    if m.module_type == ModuleType::Json
+      && m.meta.has_lazy_export()
+      && ctx.options.treeshake.commonjs_require_usage()
+    {
+      // Only a tracked require sees exactly these keys. An import, re-export or call with
+      // the object as `this` may observe every key (e.g. obj.hasOwnProperty('x')).
+      let keys =
+        ctx.required_json_keys.entry(module_idx).or_insert_with(|| Some(FxHashSet::default()));
+      if import_record.kind == ImportKind::Require
+        && let Some(reads) = module.ecma_view.require_named_reads.get(&rec_idx)
+        && !reads.iter().any(|read| read.called)
+      {
+        if let Some(keys) = keys {
+          keys.extend(reads.iter().map(|read| read.name.clone()));
+        }
+      } else {
+        *keys = None;
+      }
+      continue;
     }
     if import_record.kind == ImportKind::Import {
       continue;

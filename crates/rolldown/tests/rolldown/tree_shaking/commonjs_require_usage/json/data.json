@@ -1,0 +1,1 @@
+{ "foo": 1, "bar": "json-dead", "nested": { "value": 2 }, "late-key": "late", "__proto__": "own" }

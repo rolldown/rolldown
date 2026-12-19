@@ -36,7 +36,7 @@ assert.strictEqual(lateTwoNarrow.b, 'esm-two-narrow-b');
 
 assert.strictEqual(require('./esm_safe_constant.js').keep, 'esm-safe-constant-keep');
 
-// A JSON module is not narrowed.
+// The JSON object keeps the property read by the direct require call.
 assert.strictEqual(require('./data.json').keep, 'json-keep');
 
 require('./esm_unused.js');

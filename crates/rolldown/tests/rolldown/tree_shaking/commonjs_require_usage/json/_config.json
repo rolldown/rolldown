@@ -1,0 +1,23 @@
+{
+  "config": {
+    "treeshake": {
+      "commonjs": {
+        "requireUsage": true
+      }
+    },
+    "experimental": {
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "require-usage-off",
+      "treeshake": {
+        "moduleSideEffects": true,
+        "commonjs": true
+      }
+    }
+  ]
+}

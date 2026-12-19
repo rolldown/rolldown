@@ -159,6 +159,7 @@ export type TreeshakingOptions = {
    *   - `require('./lib.js').foo`
    *   - `const { foo } = require('./lib.js')`
    *
+   *   For a JSON object, these forms also allow Rolldown to remove unused top-level keys.
    *   Any other use of the `require()` result, such as passing it to a function, keeps all exports of the module. Defaults to `false`.
    *
    * @example

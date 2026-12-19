@@ -177,10 +177,7 @@ var init_esm_safe_constant = __esmMin((() => {
 }));
 // data.json
 var require_data = /* @__PURE__ */ __commonJSMin(((exports, module) => {
-	module.exports = {
-		"keep": "json-keep",
-		"other": "json-other"
-	};
+	module.exports = { "keep": "json-keep" };
 }));
 var init_esm_unused = __esmMin((() => {
 	globalThis.esmUnusedEvaluated = true;

@@ -27,6 +27,12 @@ To preserve tree-shaking of `import data from './x.json' with { type: 'json' }; 
 
 The builtin Vite JSON plugin uses the same fallback for its ESM conversion. It emits named bindings only when `namedExports` is enabled and the module has no `type: 'json'` attribute and reuses each binding on the default object, keeping object identity intact. In stringify mode it validates the exceptional input and keeps its raw JSON text for the runtime `JSON.parse`, including when minification was requested.
 
+## JSON loaded with `require()`
+
+With `treeshake.commonjs.requireUsage`, the linker collects the top-level keys read by included calls to `require('./data.json')`. It waits for dynamic entries to join before pruning the object literal in the lazy `module.exports` assignment. This preserves allocation on first use, shared object identity, property order and the computed `["__proto__"]` data property. A read of a nested object keeps its entire value.
+
+The object stays intact if a consumer can observe other keys. Examples include a static or dynamic import, an untracked call, a method call that uses the object as its receiver, and a missing key that could invoke an inherited getter. Entry exports, effectful expressions and non-object roots also stay intact. See [CommonJS require tracking](../commonjs-require-tracking/implementation.md).
+
 ## Files
 
 - `crates/rolldown_common/src/ecmascript/json_to_program.rs` — parsing and AST construction

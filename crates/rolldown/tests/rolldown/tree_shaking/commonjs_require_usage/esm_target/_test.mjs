@@ -10,12 +10,11 @@ const code = fs
   .join('\n');
 
 // An unread export keeps neither its value nor a namespace getter.
-assert.doesNotMatch(code, /dead/);
+assert.doesNotMatch(code, /dead|json-other/);
 for (const name of [
   'esm-called-this-other',
   'esm-module-exports-unread',
   'esm-star-commonjs-unread',
-  'json-other',
 ]) {
   assert.ok(code.includes(`"${name}"`), `keeps ${name}`);
 }

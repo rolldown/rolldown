@@ -223,7 +223,7 @@ The dead code elimination before the scan splits a `var` list with unused bindin
 - **Code splitting.** `called_export_may_read_this` in `create_exports_for_ecma_modules.rs` returns `true` for every module that is not an ES module. Thus the CommonJS facade flags do not change the code-splitting decisions.
 - **Cross-chunk links.** `compute_cross_chunk_links.rs` reads `referenced_symbols` of the included statements. The `require()` statement keeps its reference to `namespace_object_ref`, so the namespace object stays linked across chunks. A narrow namespace statement still references every export, but `cross_chunk_symbol_is_live` drops a symbol that is not used. Thus no chunk imports an unread export.
 - **Constants.** A require read does not join `resolved_member_expr_refs`, so the finalizer inlines no CommonJS constant through a require binding. The inclusion bypass does not apply to CommonJS export constants, because their `commonjs_export` is `true`. A change that inlines such reads must keep both rules the same.
-- **JSON.** A `require()`d JSON module is wrapped with `module.exports = { … }`, so the `module` rule keeps all its properties.
+- **JSON.** A JSON object has one lazy `module.exports` assignment. `scan_import_records_for_export_usage` collects the union of named reads in `required_json_keys`. A whole-object use sets the value to `None` permanently. After inclusion, `prune_required_json` removes unused top-level keys from the literal. See [JSON modules](../json-modules/implementation.md).
 
 ## Fixtures
 

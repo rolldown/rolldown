@@ -1,0 +1,193 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## escaped.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// data.json
+var require_data = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = {
+		"foo": 1,
+		"nested": { "value": 2 },
+		"late-key": "late",
+		["__proto__"]: "own"
+	};
+}));
+// escaped.json
+var require_escaped = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = {
+		"foo": 1,
+		"other": "escaped"
+	};
+}));
+export { __toESM as i, require_data as n, __commonJSMin as r, require_escaped as t };
+
+```
+
+## late.js
+
+```js
+import { n as require_data, t as require_escaped } from "./escaped.js";
+// late.js
+const value = require_data()["late-key"];
+const keys = Object.keys(require_escaped());
+export { keys, value };
+
+```
+
+## main.js
+
+```js
+import assert from "node:assert";
+import { i as __toESM, n as require_data, r as __commonJSMin, t as require_escaped } from "./escaped.js";
+// mixed.json
+var require_mixed = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = {
+		"foo": 1,
+		"other": "mixed"
+	};
+}));
+// array.json
+var require_array = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = [42, 43];
+}));
+// called.json
+var require_called = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = {
+		"foo": 1,
+		"other": "called"
+	};
+}));
+// inherited.json
+var require_inherited = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = {
+		"foo": 1,
+		"other": "inherited-value"
+	};
+}));
+// main.js
+var import_mixed = /* @__PURE__ */ __toESM(require_mixed());
+const data = require_data();
+assert.strictEqual(data.foo, 1);
+const { nested } = require_data();
+assert.strictEqual(nested, data.nested);
+assert.deepStrictEqual(nested, { value: 2 });
+assert.strictEqual(data.__proto__, "own");
+assert.strictEqual(require_array().length, 2);
+assert.strictEqual(require_mixed().foo, 1);
+assert.strictEqual(import_mixed.default.other, "mixed");
+assert.strictEqual(require_called().hasOwnProperty("other"), true);
+assert.strictEqual(require_escaped().foo, 1);
+Object.defineProperty(Object.prototype, "inherited", {
+	configurable: true,
+	get() {
+		return this.other;
+	}
+});
+assert.strictEqual(require_inherited().inherited, "inherited-value");
+delete Object.prototype.inherited;
+const late = await import("./late.js");
+assert.strictEqual(late.value, "late");
+assert.deepStrictEqual(late.keys, ["foo", "other"]);
+
+```
+
+# Variant: require-usage-off: [treeshake: Option(InnerOptions { module_side_effects: Boolean(true), annotations: None, manual_pure_functions: None, unknown_global_side_effects: None, commonjs: Some(Bool(true)), property_read_side_effects: None, property_write_side_effects: None, invalid_import_side_effects: None })]
+
+## Assets
+
+### escaped.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// data.json
+var require_data = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = {
+		"foo": 1,
+		"bar": "json-dead",
+		"nested": { "value": 2 },
+		"late-key": "late",
+		["__proto__"]: "own"
+	};
+}));
+// escaped.json
+var require_escaped = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = {
+		"foo": 1,
+		"other": "escaped"
+	};
+}));
+export { __toESM as i, require_data as n, __commonJSMin as r, require_escaped as t };
+
+```
+
+### late.js
+
+```js
+import { n as require_data, t as require_escaped } from "./escaped.js";
+// late.js
+const value = require_data()["late-key"];
+const keys = Object.keys(require_escaped());
+export { keys, value };
+
+```
+
+### main.js
+
+```js
+import assert from "node:assert";
+import { i as __toESM, n as require_data, r as __commonJSMin, t as require_escaped } from "./escaped.js";
+// mixed.json
+var require_mixed = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = {
+		"foo": 1,
+		"other": "mixed"
+	};
+}));
+// array.json
+var require_array = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = [42, 43];
+}));
+// called.json
+var require_called = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = {
+		"foo": 1,
+		"other": "called"
+	};
+}));
+// inherited.json
+var require_inherited = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = {
+		"foo": 1,
+		"other": "inherited-value"
+	};
+}));
+// main.js
+var import_mixed = /* @__PURE__ */ __toESM(require_mixed());
+const data = require_data();
+assert.strictEqual(data.foo, 1);
+const { nested } = require_data();
+assert.strictEqual(nested, data.nested);
+assert.deepStrictEqual(nested, { value: 2 });
+assert.strictEqual(data.__proto__, "own");
+assert.strictEqual(require_array().length, 2);
+assert.strictEqual(require_mixed().foo, 1);
+assert.strictEqual(import_mixed.default.other, "mixed");
+assert.strictEqual(require_called().hasOwnProperty("other"), true);
+assert.strictEqual(require_escaped().foo, 1);
+Object.defineProperty(Object.prototype, "inherited", {
+	configurable: true,
+	get() {
+		return this.other;
+	}
+});
+assert.strictEqual(require_inherited().inherited, "inherited-value");
+delete Object.prototype.inherited;
+const late = await import("./late.js");
+assert.strictEqual(late.value, "late");
+assert.deepStrictEqual(late.keys, ["foo", "other"]);
+
+```

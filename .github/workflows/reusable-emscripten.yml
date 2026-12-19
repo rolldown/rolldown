@@ -1,0 +1,81 @@
+name: Emscripten
+
+permissions: {}
+
+on:
+  workflow_call:
+    inputs:
+      changed:
+        required: true
+        type: boolean
+
+jobs:
+  run:
+    name: Emscripten
+    if: ${{ inputs.changed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Emscripten target needs the CLI of napi-rs/napi-rs#3781, which is not released yet.
+      # Build it at the revision that `.cargo/emscripten.toml` pins for the napi crates, fetched by
+      # its hash, which the repository keeps after the pull request's branch is gone.
+      - name: Build the napi-rs CLI
+        run: |
+          rev="$(sed -n 's|^napi = { git = "https://github.com/napi-rs/napi-rs", rev = "\([0-9a-f]*\)" }$|\1|p' .cargo/emscripten.toml)"
+          test -n "$rev"
+          git init --quiet "$RUNNER_TEMP/napi-rs"
+          cd "$RUNNER_TEMP/napi-rs"
+          git fetch --quiet --depth=1 https://github.com/napi-rs/napi-rs "$rev"
+          git checkout --quiet FETCH_HEAD
+          corepack enable
+          yarn workspaces focus @napi-rs/cli
+          yarn workspace @napi-rs/cli build
+
+      - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+        with:
+          version: '1.11.0'
+          cache: true
+
+      - name: Setup Rust
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
+        with:
+          tools: just
+          cache-key: emscripten-build
+          save-cache: ${{ github.ref_name == 'main' }}
+
+      # `build-binding.ts` builds std for this target with `-Zbuild-std`, which needs the std source.
+      - name: Add the Emscripten target
+        run: rustup target add wasm32-unknown-emscripten && rustup component add rust-src
+
+      - uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
+        with:
+          version: '7.0.4'
+          actions-cache-folder: emsdk-cache
+
+      # `build.ts` bundles `@rolldown/workerd` with Rolldown itself, so it needs the native binding.
+      - name: Build Rolldown
+        run: just build-rolldown
+
+      # `pnpm run` checks the installed dependencies first (`verifyDepsBeforeRun`) and would put the
+      # released CLI back, so that check is off here.
+      - name: Build `@rolldown/workerd`
+        working-directory: packages/rolldown
+        env:
+          pnpm_config_verify_deps_before_run: 'false'
+        run: |
+          ln -sfn "$RUNNER_TEMP/napi-rs/cli" node_modules/@napi-rs/cli
+          pnpm build-binding:emscripten:release
+          TARGET=workerd pnpm build-node
+
+      - name: Test `@rolldown/workerd` in workerd
+        working-directory: packages/workerd-tests
+        run: node suite.mjs
+
+      # A web page and a Web Worker without cross-origin isolation, in the runner's system Chrome.
+      - name: Test `@rolldown/workerd` in Chrome
+        working-directory: packages/workerd-tests
+        run: node web.mjs

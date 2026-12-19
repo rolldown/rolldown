@@ -1,0 +1,51 @@
+{
+  "name": "@rolldown/workerd",
+  "version": "1.5.0",
+  "private": true,
+  "description": "Rolldown on single-thread WebAssembly, for runtimes without WebAssembly threads, such as workerd (Cloudflare Workers) and web pages without cross-origin isolation.",
+  "keywords": [
+    "bundler",
+    "cloudflare-workers",
+    "esbuild-wasm",
+    "rolldown",
+    "wasm",
+    "workerd"
+  ],
+  "homepage": "https://rolldown.rs/",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rolldown/rolldown.git",
+    "directory": "packages/workerd"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "THIRD-PARTY-LICENSE"
+  ],
+  "type": "module",
+  "main": "./dist/workerd.mjs",
+  "module": "./dist/workerd.mjs",
+  "types": "./dist/workerd.d.mts",
+  "exports": {
+    ".": {
+      "types": "./dist/workerd.d.mts",
+      "default": "./dist/workerd.mjs"
+    },
+    "./rolldown.wasm": {
+      "types": "./dist/workerd-wasm.d.ts",
+      "default": "./dist/rolldown-binding.wasm32-emscripten.wasm"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "pnpm run build:debug",
+    "build:debug": "pnpm run --filter rolldown build-workerd-pkg:debug",
+    "build:release": "pnpm run --filter rolldown build-workerd-pkg:release",
+    "build-node": "TARGET='workerd' pnpm run --filter rolldown build-node"
+  }
+}

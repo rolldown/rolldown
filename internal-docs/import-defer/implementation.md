@@ -386,7 +386,7 @@ The reasons for the rules are in [design.md](./design.md#external-modules).
 - A native deferred request and an eager request of the same external share its identity but have separate positions in the import list (#12294). For `import defer * as ns from 'x'; import 'y'; import 'x'`, the async dependencies of `x` start before `y`, and the synchronous body of `x` runs at the eager import. `chunk_import_ranks` records both positions. Only mixed requests need a second `StaticImport::DeferredExternal` slot. The chunk metadata still lists the external once, at its first request.
 - The output keeps `import defer * as ns from 'ext'` and `import.defer('ext')`. `render_named_imports` (`crates/rolldown/src/ecmascript/format/esm.rs`) renders a deferred namespace import as its own `import defer` declaration. The chunk renders a bare `import "ext"` for the side effects of the external module only when a module of the chunk has an eager import of it (`has_evaluation_phase_import`). The finalizer sets the phase of an `import.defer()` call of an external module (`try_rewrite_import_expression`).
 - An unused `import defer * as ns from 'ext'` still runs any top-level `await` of `ext` in native ESM. When `ext` has side effects (or tree shaking is off), `handle_include_module` (`include_statements.rs`) marks its binding as used so `render_named_imports` keeps `import defer * as ns from "ext"` and `deconflict_chunk_symbols` reserves its name, and `render_chunks.rs` (`has_external_phase_import`) sets `invalid_import_side_effects` so the minifier (`dce-only` and `minify: true`) does not remove the unused declaration. When `ext` is side-effect free and tree shaking is on, the unused import leaves the output.
-- The chunk imports each external module at its start. Thus the build falls back when a module of a closure has an eager import or re-export of an external module.
+- The chunk imports each external module at its start. For an eager import or re-export in a deferred closure, `initial_external_imports` intersects the leading eager external requests of all entries. If the external is in that intersection, even the first entry to load the host already requested the external. The check uses the resolved module identity (including attributes) and stops at the first bundled, deferred or source phase request.
 
 ### `iife` and `umd` output
 
@@ -394,7 +394,7 @@ The output gets each external module as a global or as a wrapper argument, so it
 
 ### Limits
 
-- In `esm` output, the check also counts an external module that a module outside the closures imports eagerly. The check runs before the chunks and tree shaking exist. Such a build falls back, also when the eager import of the other module evaluates the external module first in native Node.
+- In `esm` output the scan cannot prove which entries load each chunk. A later eager request, or an eager request in only one of several entries, still falls back.
 - In `cjs` output, `require()` throws for an ES module with top-level `await` (`ERR_REQUIRE_ASYNC_MODULE`). Thus a static deferred import of such a module, and an import of it in a module of a closure, throw at the first access. The build with the option off also loads these modules with `require()`, and throws when the chunk loads.
 
 Tests:

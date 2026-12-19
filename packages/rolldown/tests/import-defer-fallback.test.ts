@@ -161,6 +161,26 @@ const cases: Case[] = [
       'a deferred import evaluates the external module `ext`, and `esm` output imports that module at the start of the chunk',
   },
   {
+    name: 'another entry can load the shared host before the eager external',
+    files: {
+      'main.js': "import 'ext';" + MAIN_JS,
+      'other.js': MAIN_JS,
+      'x.js': "import 'ext';" + X_JS,
+    },
+    input: ['main.js', 'other.js'],
+    inputOptions: { external: ['ext'] },
+    reason: 'a deferred import evaluates the external module `ext`',
+  },
+  {
+    name: 'a later eager external cannot move ahead of a sibling',
+    files: {
+      'main.js': MAIN_JS + "import 'middle'; import 'ext';",
+      'x.js': "import 'ext';" + X_JS,
+    },
+    inputOptions: { external: ['ext', 'middle'] },
+    reason: 'a deferred import evaluates the external module `ext`',
+  },
+  {
     name: 'external module in the closure, umd output',
     files: { 'main.js': MAIN_JS, 'x.js': "import 'ext';\n" + X_JS },
     inputOptions: { external: ['ext'] },

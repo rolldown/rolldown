@@ -1589,6 +1589,32 @@ test.each(
   },
 );
 
+test.each([{}, { preserveModules: true }, { strictExecutionOrder: true }])(
+  'all entries request an external before a deferred module imports it, %j',
+  async (output) => {
+    const prefix = "import 'before'; import 'ext'; import defer * as ns from './lazy.mjs';";
+    const run = await bundle(
+      {
+        'node_modules/before/package.json': '{"name":"before","main":"index.mjs"}',
+        'node_modules/before/index.mjs': "console.log('before');",
+        'node_modules/ext/package.json': '{"name":"ext","main":"index.mjs"}',
+        'node_modules/ext/index.mjs':
+          "console.log('start'); await 0; console.log('ready'); export const value = 1;",
+        'main.mjs': `${prefix} console.log('main'); console.log(ns.value);`,
+        'idle.mjs': `${prefix} console.log('idle', typeof ns);`,
+        'lazy.mjs': "export { value } from 'ext'; console.log('lazy');",
+      },
+      output,
+      ['main', 'idle'],
+      false,
+      undefined,
+      ['before', 'ext'],
+    );
+    expect(run()).toEqual(['before', 'start', 'ready', 'main', 'lazy', '1']);
+    expect(run('idle')).toEqual(['before', 'start', 'ready', 'idle object']);
+  },
+);
+
 test('a deferred named re-export initializes its external across preserved files', async () => {
   const run = await bundle(
     {

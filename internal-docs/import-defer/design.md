@@ -161,12 +161,12 @@ A deferred import of an external module, and an import of an external module in 
 ### Decisions
 
 - `cjs` output loads an external module with `require()` at the place of the import, in the init of the module of the closure. A deferred import loads the external module at the first access. `require()` is synchronous, so a deferred namespace can call it at the first access.
-- `esm` output keeps `import defer` and `import.defer()` of an external module, and the runtime defers the module. An eager import of an external module in a module of a closure makes the build fall back. The chunk imports the external module at its start, so the module evaluates when the chunk loads.
+- `esm` output keeps `import defer` and `import.defer()` of an external module, and the runtime defers the module. The chunk imports an eager external dependency of a deferred closure at its start. Keep deferral if each entry already starts by importing that external. A later eager import alone cannot justify the move because an intervening request may run code or start an async dependency.
 - `iife` and `umd` output get an external module as a global or as a wrapper argument, so the module evaluates before the bundle runs. The build falls back for each import of an external module in a closure, and for each deferred import of an external module.
 - A builtin module and an external module with no side effects do not make a build fall back. Their early evaluation is not observable.
 - In `cjs` output with `dynamicImportInCjs: true`, `import.defer('ext')` keeps `import()`, with a warning. `require()` throws for an ES module with top-level `await` (`ERR_REQUIRE_ASYNC_MODULE`), but `import()` loads it. The build with the option off keeps `import()` too, so `require()` would make a working build fail. With `dynamicImportInCjs: false`, the build with the option off also loads the module with `require()`, so the call gets a deferred namespace.
 - In `cjs` output, the build falls back when the `export *` chain of a module of a closure reaches an external module, and the module can be the entry module of an output file. The file copies the keys of the external module to its exports when it loads. Thus the external module evaluates at load, and the module of the closure at the first access. Neither native Node nor the build with the option off gives this order.
-- The checks run before the link stage, with the other conditions of the fallback (see "Whole-build fallback"). They do not know the chunks. Thus an external module that an eager importer outside the closures also imports still makes an `esm` build fall back.
+- The checks run before the link stage, with the other conditions of the fallback (see "Whole-build fallback"). They do not know which entries can load a given chunk. A second entry could load a shared host without first loading the external, so every entry must satisfy the check.
 
 ### Rejected alternatives
 
@@ -245,7 +245,7 @@ The bench has one chunk, so no chunk runs a deferred module at load (see the dec
 ## Unresolved questions
 
 - Can the splitter handle arbitrary non-recursive groups with callback filters or dependencies between groups?
-- Can the check of `esm` output skip an external module that an eager importer outside the closures, in the same chunk, also imports? The check runs before the chunks exist.
+- Can the check for external dependencies use the entry sets of the actual chunks?
 - Can `esm` output keep `import.defer()` for a call that the build does not process: a call with a `/* @vite-ignore */` comment, or with a specifier that is not static? The runtime then defers the module, but it must support `import.defer()`.
 - Can the preparation run at the position of the deferred import in a module with no wrapper? It must run before the code of the first later import, at the top level of the chunk, as `ensure_lazy_module_initialization_order` moves an init call (`Chunk::insert_map`). Then the order rule can go away.
 - Can a group move the private declarations of its members into the wrapper of the root? In a model build, the saving was near the noise floor.

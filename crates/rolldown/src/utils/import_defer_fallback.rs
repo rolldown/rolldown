@@ -1,6 +1,8 @@
 //! The decision, once for each build, whether the build keeps the deferred evaluation of
 //! `import defer`. See internal-docs/import-defer/implementation.md ("Whole-build fallback").
 
+use std::cell::OnceCell;
+
 use oxc::diagnostics::LabeledSpan;
 use oxc_index::IndexVec;
 use rolldown_common::{
@@ -314,6 +316,36 @@ fn preserved_importer_cycle(
   None
 }
 
+/// Only count eager requests before the first bundled or deferred request.
+/// A later import can be separated by a side effect or the start of a
+/// top-level await. Check every entry, since a different entry may be the
+/// first to load a shared chunk. External IDs include their import attributes.
+/// See internal-docs/import-defer/implementation.md#external-modules.
+fn initial_external_imports(output: &NormalizedScanStageOutput) -> FxHashSet<ModuleIdx> {
+  let modules = &output.module_table.modules;
+  let mut common: Option<FxHashSet<ModuleIdx>> = None;
+  for entry in &output.entry_points {
+    let mut initial = FxHashSet::default();
+    for rec in
+      modules[entry.idx].import_records().iter().filter(|rec| rec.kind == ImportKind::Import)
+    {
+      let Some(idx) = rec.resolved_module else { break };
+      if rec.is_defer_phase() || rec.is_source_phase() || !modules[idx].is_external() {
+        break;
+      }
+      initial.insert(idx);
+    }
+    if let Some(previous) = &common {
+      initial.retain(|idx| previous.contains(idx));
+    }
+    if initial.is_empty() {
+      return initial;
+    }
+    common = Some(initial);
+  }
+  common.unwrap_or_default()
+}
+
 /// The modules of the deferred closures, or `Err` with the first external module that a record
 /// of a closure evaluates before the first access. A closure is a deferred target and its static
 /// dependencies. The link stage wraps these modules (`wrap_import_defer_closures`), and this walk
@@ -328,7 +360,8 @@ fn preserved_importer_cycle(
 ///   or the target of an `import()` or `import.defer()` call). The check does not know the chunks,
 ///   so it also counts an entry module that gets an entry facade.
 /// - `esm` output: an eager import or re-export of an external module in a module of a closure.
-///   The chunk imports the external module at its start. The output keeps a deferred import of
+///   The chunk imports the external module at its start. This is safe if all entries already
+///   start with that external (`initial_external_imports`). The output keeps a deferred import of
 ///   an external module (`import defer`, `import.defer()`). A `require()` call stays at its
 ///   position.
 /// - `iife` and `umd` output: also a deferred import of an external module. The output gets an
@@ -347,6 +380,7 @@ fn deferred_closures(
   let is_observable = |external: &ExternalModule| {
     external.side_effects.has_side_effects() && !is_node_like_builtin(external.id.as_str())
   };
+  let initial = OnceCell::new();
   let evaluates_external_early = |rec: &ResolvedImportRecord, external: &ExternalModule| {
     let early = match format {
       OutputFormat::Cjs => false,
@@ -355,7 +389,10 @@ fn deferred_closures(
         rec.kind == ImportKind::Import || rec.is_defer_phase()
       }
     };
-    early && is_observable(external)
+    early
+      && is_observable(external)
+      && !(format.is_esm()
+        && initial.get_or_init(|| initial_external_imports(output)).contains(&external.idx))
   };
   let mut stack = vec![];
   // Adds the target of `rec` to the walk, or returns the external module that it evaluates early.

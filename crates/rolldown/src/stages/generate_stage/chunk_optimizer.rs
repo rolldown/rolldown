@@ -466,17 +466,20 @@ impl GenerateStage<'_> {
       })
       .collect();
 
-    // Second pass: apply chunk assignments
-    let can_skip_reexport_chunks = self.options.input.len() > 1
-      && self.options.has_manual_code_splitting_groups()
-      && self.options.inline_common_chunks.is_none()
-      && !self.options.is_strict_execution_order_enabled();
-    let pending_entry_merge_targets = if can_skip_reexport_chunks {
-      assignments.iter().filter_map(|(_, _, _, target)| *target).collect()
-    } else {
-      FxHashSet::default()
-    };
-    for (bits, temp_chunk_idx, chunk_idxs, merge_target) in assignments {
+    // A pure re-export barrel can only be dropped safely after the chunks of its side-effectful
+    // targets exist. Process it after all other pending chunks so the direct imports that keep
+    // those targets alive can be verified in the same pass.
+    let (reexport_candidates, assignments): (Vec<_>, Vec<_>) =
+      assignments.into_iter().partition(|(_, temp_chunk_idx, _, merge_target)| {
+        merge_target.is_none()
+          && matches!(
+            temp_chunk_graph.chunks[*temp_chunk_idx].modules.as_slice(),
+            [module_idx] if self.is_redundant_reexport_candidate(*module_idx)
+          )
+      });
+    for (bits, temp_chunk_idx, chunk_idxs, merge_target) in
+      assignments.into_iter().chain(reexport_candidates)
+    {
       // Check if merging would create a circular dependency
       let merge_target = match merge_target {
         Some(target_chunk_idx)
@@ -491,18 +494,16 @@ impl GenerateStage<'_> {
 
       let temp_modules = &temp_chunk_graph.chunks[temp_chunk_idx].modules;
       if merge_target.is_none()
-        && can_skip_reexport_chunks
         && let [forwarder_idx] = *temp_modules.as_slice()
-        && let Some(owner) = self.find_redundant_reexport_target(
+        && self.is_redundant_reexport_candidate(forwarder_idx)
+        && self.can_drop_redundant_reexport_chunk(
           forwarder_idx,
-          &bits,
+          temp_chunk_graph,
           chunk_graph,
-          &pending_entry_merge_targets,
           used_symbol_refs,
         )
-        && let Some(owner_temp_idx) = temp_chunk_graph.to_temp_idx(owner)
-        && !temp_chunk_graph.is_reachable(owner_temp_idx, temp_chunk_idx)
       {
+        self.link_output.metas[forwarder_idx].is_included = false;
         continue;
       }
       match self.assign_modules_to_chunk(
@@ -530,103 +531,104 @@ impl GenerateStage<'_> {
     }
   }
 
-  /// A bare re-export needs no chunk if all its importers already load its
-  /// only effectful chunk before they would load the re-export.
-  /// See internal-docs/code-splitting/implementation.md#common-module-merging-try_insert_common_module_to_exist_chunk.
-  fn find_redundant_reexport_target(
-    &mut self,
-    module_idx: ModuleIdx,
-    bits: &BitSet,
-    chunk_graph: &ChunkGraph,
-    pending_entry_merge_targets: &FxHashSet<ChunkIdx>,
-    used_symbol_refs: UsedSymbolRefsView<'_>,
-  ) -> Option<ChunkIdx> {
-    let module = self.link_output.module_table[module_idx].as_normal()?;
+  /// Whether a module contains only re-exports that can be omitted when its importers already
+  /// load every effectful target.
+  fn is_redundant_reexport_candidate(&mut self, module_idx: ModuleIdx) -> bool {
+    let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+      return false;
+    };
     let meta = &self.link_output.metas[module_idx];
-    let program = self.ast_table[module_idx].as_mut()?.program();
-    if self.link_output.entries.contains_key(&module_idx)
-      || !module.exports_kind.is_esm()
-      || matches!(module.side_effects, DeterminedSideEffects::NoTreeshake)
-      || !meta.wrap_kind().is_none()
-      || meta.has_dynamic_exports
-      || !meta.module_namespace_included_reason.is_empty()
-      || !meta.execution_dependencies.is_empty()
-      || !meta.shimmed_missing_exports.is_empty()
-      || !meta.depended_runtime_helper.is_empty()
-      || meta.has_side_effectful_runtime_dep
-      || module.importers_idx.is_empty()
-      || meta.canonical_exports(false).any(|(_, export)| {
+    let Some(program) = self.ast_table[module_idx].as_mut().map(|ast| ast.program()) else {
+      return false;
+    };
+    !self.link_output.entries.contains_key(&module_idx)
+      && module.exports_kind.is_esm()
+      && matches!(module.side_effects, DeterminedSideEffects::Analyzed(true))
+      && meta.wrap_kind().is_none()
+      && !meta.has_dynamic_exports
+      && meta.module_namespace_included_reason.is_empty()
+      && meta.shimmed_missing_exports.is_empty()
+      && meta.depended_runtime_helper.is_empty()
+      && !meta.has_side_effectful_runtime_dep
+      && !module.importers_idx.is_empty()
+      && !meta.canonical_exports(false).any(|(_, export)| {
         self.link_output.symbol_db.canonical_ref_for(export.symbol_ref).owner == module_idx
       })
-      || !program.directives.is_empty()
-      || program.comments.iter().any(Comment::is_legal)
-      || !is_reexport_body(&program.body)
-    {
-      return None;
-    }
+      && program.directives.is_empty()
+      && !program.comments.iter().any(Comment::is_legal)
+      && is_reexport_body(&program.body)
+  }
 
-    let mut owner = None;
+  /// A bare re-export needs no chunk if all its importers already load its
+  /// effectful targets before they would load the re-export.
+  /// See internal-docs/code-splitting/implementation.md#common-module-merging-try_insert_common_module_to_exist_chunk.
+  fn can_drop_redundant_reexport_chunk(
+    &self,
+    module_idx: ModuleIdx,
+    temp_chunk_graph: &ChunkOptimizationGraph,
+    chunk_graph: &ChunkGraph,
+    used_symbol_refs: UsedSymbolRefsView<'_>,
+  ) -> bool {
+    let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+      return false;
+    };
+    let mut owners = FxHashSet::default();
     for rec in &module.import_records {
-      let importee_idx = rec.resolved_module?;
-      let importee = self.link_output.module_table[importee_idx].as_normal()?;
+      if rec.kind != ImportKind::Import {
+        return false;
+      }
+      let Some(importee_idx) = rec.resolved_module else {
+        return false;
+      };
+      let Some(importee) = self.link_output.module_table[importee_idx].as_normal() else {
+        return false;
+      };
       let importee_meta = &self.link_output.metas[importee_idx];
       if !importee.exports_kind.is_esm()
         || !importee_meta.wrap_kind().is_none()
         || importee_meta.has_dynamic_exports
       {
-        return None;
+        return false;
       }
       if !importee.side_effects.has_side_effects() {
         continue;
       }
+      let Some(owner) = chunk_graph.module_to_chunk[importee_idx] else {
+        return false;
+      };
+      owners.insert(owner);
+    }
+    if owners.is_empty() {
+      return false;
+    }
 
-      let importee_chunk_idx = chunk_graph.module_to_chunk[importee_idx]?;
-      let importee_chunk = &chunk_graph.chunk_table[importee_chunk_idx];
-      if !matches!(importee_chunk.kind, ChunkKind::Common)
-        || importee_chunk.chunk_reason_type.group_index().is_none()
-        || &importee_chunk.bits != bits
-        || importee.exec_order >= module.exec_order
-        || owner.is_some_and(|other| other != importee_chunk_idx)
-      {
-        return None;
+    let Some(module_temp_chunk_idx) = temp_chunk_graph.module_to_chunk[module_idx] else {
+      return false;
+    };
+    for &owner in &owners {
+      let Some(owner_temp_chunk_idx) = temp_chunk_graph.to_temp_idx(owner) else {
+        return false;
+      };
+      if temp_chunk_graph.is_reachable(owner_temp_chunk_idx, module_temp_chunk_idx) {
+        return false;
       }
-      owner = Some(importee_chunk_idx);
-    }
-    let owner = owner?;
-    if chunk_graph.chunk_table[owner]
-      .modules
-      .iter()
-      .any(|module_idx| self.link_output.entries.contains_key(module_idx))
-    {
-      return None;
-    }
-
-    // With a single source import target, removing its rank does not permute
-    // the remaining imports. The already imported group has an earlier exec_order.
-    module
-      .importers_idx
-      .iter()
-      .all(|&importer_idx| {
-        let Some(importer_chunk_idx) = chunk_graph.module_to_chunk[importer_idx] else {
-          return false;
-        };
-        let importer_chunk = &chunk_graph.chunk_table[importer_chunk_idx];
-        importer_chunk.user_defined_entry_module_idx() == Some(importer_idx)
-          && importer_chunk.modules.as_slice() == [importer_idx]
-          && !pending_entry_merge_targets.contains(&importer_chunk_idx)
-          && self.link_output.module_table[importer_idx].as_normal().is_some_and(|importer| {
-            importer.import_records.iter().all(|record| {
-              record.kind == ImportKind::Import && record.resolved_module == Some(module_idx)
-            })
-          })
-          && self.imports_chunk_via_included_reference(
+      for &importer_idx in &module.importers_idx {
+        if !self.link_output.metas[importer_idx].is_included {
+          continue;
+        }
+        if chunk_graph.module_to_chunk[importer_idx].is_none()
+          || !self.imports_chunk_via_included_reference(
             importer_idx,
             owner,
             chunk_graph,
             used_symbol_refs,
           )
-      })
-      .then_some(owner)
+        {
+          return false;
+        }
+      }
+    }
+    true
   }
 
   /// Assigns modules to either an existing entry chunk or a new common chunk.

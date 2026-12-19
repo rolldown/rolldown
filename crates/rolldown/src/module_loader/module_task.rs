@@ -219,6 +219,14 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       action_count: recorder.action_count(),
     });
 
+    // After the transform hooks, the chain is read only when sourcemaps are rendered.
+    // Incremental builds keep it.
+    if !self.ctx.options.is_sourcemap_enabled()
+      && !self.ctx.options.experimental.is_incremental_build_enabled()
+    {
+      sourcemap_chain = Vec::new();
+    }
+
     let stable_id = id.stabilize(&self.ctx.options.cwd);
 
     if matches!(module_type, ModuleType::Css) {

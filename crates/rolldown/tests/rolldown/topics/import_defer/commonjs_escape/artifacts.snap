@@ -19,17 +19,17 @@ var require_cjs = /* @__PURE__ */ __commonJSShared(((exports) => {
 	exports.then = "then";
 	exports.hidden = "hidden";
 }));
+var cjs_deferred = /* @__PURE__ */ __deferCJS(/* @__PURE__ */ __cjsNamespace(require_cjs));
 // barrel.js
 var import_log = /* @__PURE__ */ __toESM(require_log());
-var import_cjs$1, cjs_deferred = /* @__PURE__ */ __deferCJS(import_cjs$1 || (import_cjs$1 = /* @__PURE__ */ __cjsNamespace(require_cjs)));
+var import_cjs$1;
 // user.js
 const readFoo = () => cjs_deferred.foo;
 // wrapped.js
-var import_cjs, cjs_deferred$1, get;
+var get;
 function init_wrapped() {
 	return (init_wrapped = __esmSync((() => {
-		cjs_deferred$1 = /* @__PURE__ */ __deferCJS(import_cjs || (import_cjs = /* @__PURE__ */ __cjsNamespace(require_cjs)));
-		get = () => cjs_deferred$1;
+		get = () => cjs_deferred;
 	})))();
 }
 // main.js

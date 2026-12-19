@@ -391,7 +391,7 @@ impl LinkStage<'_> {
         stack.push(target);
         if matches!(target_module.exports_kind, ExportsKind::CommonJs) {
           // Even a single record can be read again before its factory returns.
-          self.metas[target].deferred_cjs_target = true;
+          self.metas[target].deferred_cjs_target.get_or_insert_default();
           self.metas[module.idx]
             .deferred_cjs_namespace_imports
             .insert(*local_ref, named_import.record_idx);
@@ -412,7 +412,7 @@ impl LinkStage<'_> {
         }
         stack.push(target);
         if target_module.exports_kind.is_commonjs() {
-          self.metas[target].deferred_cjs_target = true;
+          self.metas[target].deferred_cjs_target.get_or_insert_default();
         } else {
           esm_targets.push(target);
         }
@@ -773,13 +773,11 @@ impl LinkStage<'_> {
     }
   }
 
-  /// Creates the deferred namespace object of each `import defer * as ns from './x'` where `./x`
-  /// is a CommonJS module. The importer owns the object, because the interop mode of `__toESM`
-  /// comes from the importer. The finalizer declares it with `import_x`, when tree shaking keeps
-  /// the facade statement:
-  /// `var import_x, x_deferred = __deferCJS(import_x || (import_x = __cjsNamespace(...)))`.
-  /// Only an escape (`f(ns)`, `export { ns }`) needs the proxy. Static accesses use the
-  /// reader. External modules in CommonJS output use `__deferNsCached` instead.
+  /// A hoisted function or re-export can expose a proxy before its importer
+  /// runs. Declare it with the factory, once per interop mode. The statement
+  /// is live only for escapes, and static reads still use the shared reader.
+  /// External requests in CJS output have no bundled factory.
+  /// See internal-docs/import-defer/implementation.md#commonjs-targets.
   fn create_deferred_cjs_namespaces(&mut self) {
     let defer_ns_cached_ref = self.runtime.resolve_symbol("__deferNsCached");
     let defer_cjs_ref = self.runtime.resolve_symbol("__deferCJS");
@@ -797,21 +795,24 @@ impl LinkStage<'_> {
       for rec_idx in records {
         let rec = &importer.import_records[rec_idx];
         let Some(target) = rec.resolved_module else { continue };
-        let mut referenced_symbols = vec![rec.namespace_ref.into()];
-        let name = match &self.module_table.modules[target] {
-          Module::Normal(target_module) => {
-            let Some(wrapper_ref) = self.metas[target].wrapper_ref else { continue };
-            referenced_symbols.extend([defer_cjs_ref.into(), wrapper_ref.into()]);
-            target_module.repr_name.as_str()
+        let mode = usize::from(importer.should_consider_node_esm_spec_for_static_import());
+        let (owner, name, referenced_symbols) = match &self.module_table.modules[target] {
+          Module::Normal(module) => {
+            let meta = &self.metas[target];
+            if meta.deferred_cjs_target.as_ref().is_some_and(|slots| slots[mode].is_some()) {
+              continue;
+            }
+            let Some(wrapper) = meta.wrapper_ref else { continue };
+            (target, module.repr_name.as_str(), vec![defer_cjs_ref.into(), wrapper.into()])
           }
-          // The import statement declares `import_ext` and references `__toESMCached`.
-          Module::External(external) => {
-            referenced_symbols.push(defer_ns_cached_ref.into());
-            external.identifier_name.as_str()
-          }
+          Module::External(external) => (
+            importer_idx,
+            external.identifier_name.as_str(),
+            vec![rec.namespace_ref.into(), defer_ns_cached_ref.into()],
+          ),
         };
         let symbol_ref =
-          self.symbols.create_facade_root_symbol_ref(importer_idx, &format!("{name}_deferred"));
+          self.symbols.create_facade_root_symbol_ref(owner, &format!("{name}_deferred"));
         let stmt_info = StmtInfo {
           declared_symbols: smallvec![TaggedSymbolRef::normal(symbol_ref)],
           referenced_symbols,
@@ -822,15 +823,14 @@ impl LinkStage<'_> {
           meta: StmtInfoMeta::default(),
           force_tree_shaking: true,
         };
-        let stmt_info_idx = self.stmt_infos[importer_idx].add_stmt_info(stmt_info);
-        // Only a live access or escape keeps interop. See internal-docs/import-defer/implementation.md.
-        if matches!(self.module_table.modules[target], Module::Normal(_)) {
-          self.depended_runtime_helper[importer_idx]
-            .push(RuntimeHelper::CjsNamespace, stmt_info_idx);
+        let stmt_info_idx = self.stmt_infos[owner].add_stmt_info(stmt_info);
+        let proxy = DeferredCjsNamespace { symbol_ref, stmt_info_idx };
+        if owner == target {
+          self.depended_runtime_helper[owner].push(RuntimeHelper::CjsNamespace, stmt_info_idx);
+          self.metas[owner].deferred_cjs_target.as_mut().unwrap()[mode] = Some(proxy);
+        } else {
+          self.metas[owner].deferred_external_namespaces.insert(rec_idx, proxy);
         }
-        self.metas[importer_idx]
-          .deferred_cjs_namespaces
-          .insert(rec_idx, DeferredCjsNamespace { symbol_ref, stmt_info_idx });
       }
     }
   }

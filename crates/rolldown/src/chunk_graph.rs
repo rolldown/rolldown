@@ -27,7 +27,7 @@ pub struct ChunkGraph {
   /// execution order, whose import statement declares the namespace. It is not always the canonical symbol (see
   /// `cjs_namespace_link_root`).
   pub finalized_cjs_ns_map_idx_vec: IndexVec<ChunkIdx, FxHashMap<SymbolRef, SymbolRef>>,
-  /// The `import_x` and `x_deferred` symbols of `import defer * as ns from './x.cjs'` that the
+  /// The `import_x` symbols of `import defer * as ns from './x.cjs'` that the
   /// finalizer does not declare. `merge_deferred_cjs_namespaces` puts each symbol of a group here
   /// except the first one by execution order. The first record declares the shared binding under
   /// the name of the canonical symbol, also when a later record owns that symbol.

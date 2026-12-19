@@ -16,6 +16,7 @@ var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 	require_log().log.push("x");
 	exports.foo = "x-foo";
 }));
+var x_deferred = /* @__PURE__ */ __deferCJS(/* @__PURE__ */ __cjsNamespace(require_x));
 // c.js
 var import_log = require_log();
 require_x();
@@ -26,7 +27,7 @@ var require_y = /* @__PURE__ */ __commonJSShared(((exports) => {
 }));
 const yFoo = require_y().foo;
 // main.js
-var import_x, x_deferred = /* @__PURE__ */ __deferCJS(import_x || (import_x = /* @__PURE__ */ __cjsNamespace(require_x)));
+var import_x;
 var import_y;
 const before = [...import_log.log];
 const values = [
@@ -58,6 +59,7 @@ var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 	require_log().log.push("x");
 	exports.foo = "x-foo";
 }));
+var x_deferred = /* @__PURE__ */ __deferCJS(/* @__PURE__ */ __cjsNamespace(require_x));
 // c.js
 var import_log = require_log();
 require_x();
@@ -68,7 +70,7 @@ var require_y = /* @__PURE__ */ __commonJSShared(((exports) => {
 }));
 const yFoo = require_y().foo;
 // main.js
-var import_x, x_deferred = /* @__PURE__ */ __deferCJS(import_x || (import_x = /* @__PURE__ */ __cjsNamespace(require_x)));
+var import_x;
 var import_y;
 const before = [...import_log.log];
 const values = [

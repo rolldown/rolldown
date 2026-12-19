@@ -91,11 +91,11 @@ const cases: Case[] = [
     reason: 'a static import cycle can access the deferred namespace in `main.js`',
   })),
   {
-    name: 'a preserved deferred CommonJS namespace belongs to the importer',
+    name: 'a preserved CommonJS factory can require the reader again',
     files: {
       'main.js': "import defer * as ns from './x.cjs'; import './reader.js'; export { ns };",
       'reader.js': "import { ns } from './main.js'; console.log(ns.value);",
-      'x.cjs': 'exports.value = 1;',
+      'x.cjs': "require('./reader.js'); exports.value = 1;",
     },
     output: { preserveModules: true },
     reason: 'a static import cycle can access the deferred namespace in `main.js`',

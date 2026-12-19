@@ -23,9 +23,8 @@ pub enum DeferredAccess {
   Cjs(ImportRecordIdx),
 }
 
-/// The deferred namespace object of one `import defer * as ns from './x'`, where `./x` is a
-/// CommonJS module: `x_deferred = __deferNs(() => import_x || (import_x = __toESM(require_x())))`.
-/// The importer declares it next to `import_x`, and the two share one namespace object.
+/// An escaping deferred namespace. A bundled target declares one per
+/// interop mode alongside its factory. External records stay in the importer.
 #[derive(Debug, Clone, Copy)]
 pub struct DeferredCjsNamespace {
   pub symbol_ref: SymbolRef,
@@ -167,8 +166,9 @@ pub struct LinkingMetadata {
   /// reads `x_exports`, and also `init_x` when `strictExecutionOrder` gives the module an
   /// execution-order wrapper (`rewrite_dynamic_import_of_defer_target`).
   pub dynamic_defer_target: bool,
-  /// A direct deferred target needs a shared record for reentry, failure and namespace identity.
-  pub deferred_cjs_target: bool,
+  /// A direct deferred CommonJS target owns its factory record and up to
+  /// two static proxies, indexed by the importer's Node interop mode.
+  pub deferred_cjs_target: Option<Box<[Option<DeferredCjsNamespace>; 2]>>,
   /// Set on each external module that a module of a deferred closure loads lazily in CommonJS
   /// output, with an included import that needs `__toESMCached` (`lazy_external_import_stmt`).
   /// Each chunk then renders its own binding of the external with `__toESMCached` too, so that
@@ -192,9 +192,8 @@ pub struct LinkingMetadata {
   /// CommonJS module, mapped to the import record of `./x`. An access through the local binding
   /// reads `import_x` directly (`DeferredAccess::Cjs`).
   pub deferred_cjs_namespace_imports: FxHashMap<SymbolRef, ImportRecordIdx>,
-  /// The deferred namespace object of each import record in `deferred_cjs_namespace_imports`.
-  /// The local binding links to it, so that an escape (`f(ns)`, `export { ns }`) reads the object.
-  pub deferred_cjs_namespaces: FxHashMap<ImportRecordIdx, DeferredCjsNamespace>,
+  /// A deferred external in CJS output has no bundled factory to own its proxy.
+  pub deferred_external_namespaces: FxHashMap<ImportRecordIdx, DeferredCjsNamespace>,
   /// The accesses to a deferred namespace (`ns.foo`, `'foo' in ns`) that evaluate the deferred
   /// module first. The keys are the node ids of `resolved_member_expr_refs` and
   /// `folded_namespace_in_checks`.
@@ -264,8 +263,16 @@ impl LinkingMetadata {
       || self.shared_deferred_eager_init.as_ref().is_some_and(|eager| eager.synthetic_only)
   }
 
+  pub fn is_deferred_cjs_namespace(&self, symbol: SymbolRef) -> bool {
+    self
+      .deferred_cjs_target
+      .as_deref()
+      .is_some_and(|modes| modes.iter().flatten().any(|ns| ns.symbol_ref == symbol))
+      || self.deferred_external_namespaces.values().any(|ns| ns.symbol_ref == symbol)
+  }
+
   pub fn commonjs_wrapper_helper(&self, profiler_names: bool) -> &'static str {
-    if self.deferred_cjs_target {
+    if self.deferred_cjs_target.is_some() {
       "__commonJSShared"
     } else if profiler_names {
       "__commonJS"

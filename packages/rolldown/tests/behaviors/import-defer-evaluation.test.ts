@@ -968,6 +968,56 @@ test.each([
   },
 );
 
+test.each([
+  {},
+  { format: 'cjs', strictExecutionOrder: true },
+  { preserveModules: true },
+  { preserveModules: true, minify: true },
+] satisfies OutputOptions[])(
+  'a cyclic reader sees the CommonJS proxy before its importer runs, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'main.mjs': `
+        import './reader.mjs';
+        import defer * as ns from './target.cjs';
+        export { ns };
+        export function get() { return ns; }
+        console.log('main', ns.value);
+      `,
+        'reader.mjs': `
+        import { get, ns } from './main.mjs';
+        const early = get();
+        console.log('reader', typeof early, early === ns);
+        console.log('keys', Object.keys(early).join(','));
+      `,
+        'target.cjs': "console.log('factory'); exports.value = 42; exports.extra = 1;",
+      },
+      output,
+    );
+    expect(run()).toEqual(['reader object true', 'factory', 'keys default,extra,value', 'main 42']);
+  },
+);
+
+test('a preserved cycle can read a CommonJS property without a proxy', async () => {
+  const run = await bundle(
+    {
+      'main.mjs': `
+        import './reader.mjs';
+        import defer * as ns from './target.cjs';
+        export function read() { return ns.value; }
+        console.log('main');
+      `,
+      'reader.mjs':
+        "import { read } from './main.mjs'; console.log('reader'); console.log(read());",
+      'target.cjs': "console.log('factory'); exports.value = 42;",
+    },
+    { preserveModules: true },
+  );
+  expect(run()).toEqual(['reader', 'factory', '42', 'main']);
+  expect(run.chunks.some((chunk) => chunk.code.includes('__deferCJS'))).toBe(false);
+});
+
 test('a cyclic reader sees the deferred namespace before its importer evaluates', async () => {
   const run = await bundle({
     'main.mjs':

@@ -469,6 +469,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
           self.ctx.linking_info.is_tla_or_contains_tla_dependency,
           self,
         ));
+        self.push_deferred_cjs_proxies(program, wrap_ref_name);
       }
       ModuleWrapperMode::InteropEsm(target) | ModuleWrapperMode::ExecutionOrder(target) => {
         let group_kind = self.ctx.linking_info.concatenated_wrapped_module_kind;
@@ -1070,6 +1071,26 @@ fn has_optional_member_access(expr: &Expression) -> bool {
 }
 
 impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
+  /// Even a hoisted function in a cycle can expose this binding before
+  /// its importer runs. Only live escapes need a proxy.
+  /// See internal-docs/import-defer/implementation.md#commonjs-targets.
+  fn push_deferred_cjs_proxies(&self, program: &mut ast::Program<'ast>, wrapper_name: &str) {
+    let meta = self.ctx.linking_info;
+    let Some(slots) = meta.deferred_cjs_target.as_deref() else { return };
+    for (mode, proxy) in slots.iter().enumerate() {
+      if let Some(proxy) = proxy
+        && meta.stmt_info_included.has_bit(proxy.stmt_info_idx)
+      {
+        let factory = Expression::new_id_ref_expr(SPAN, wrapper_name, self);
+        program.body.push(Statement::new_var_decl(
+          self.canonical_name_for(proxy.symbol_ref),
+          self.deferred_cjs_proxy(factory, mode != 0),
+          self,
+        ));
+      }
+    }
+  }
+
   /// `function init_foo() { return (init_foo = __esmMin(() => { <statements> }))(); }` or the
   /// `var` form, at the end of `program`.
   fn push_esm_wrapper_stmt(

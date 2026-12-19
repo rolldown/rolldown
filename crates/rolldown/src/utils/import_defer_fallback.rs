@@ -293,7 +293,8 @@ fn preserved_importer_cycle(
   // Every file along these paths contains only lazy wrappers and namespace
   // declarations. An external request can suspend or run user code. A cycle
   // can return to the reader before the namespace declaration has executed.
-  // A CommonJS namespace is declared in the importer itself.
+  // A CommonJS leaf declares its proxy with its factory. A require edge
+  // could return to a caller before that declaration has run.
   let mut seen = FxHashSet::default();
   let mut stack = Vec::new();
   for &idx in &candidates {
@@ -321,7 +322,8 @@ fn preserved_importer_cycle(
           module.module_type,
           ModuleType::Js | ModuleType::Jsx | ModuleType::Ts | ModuleType::Tsx
         )
-        || !matches!(module.exports_kind, ExportsKind::Esm)
+        || !(module.exports_kind == ExportsKind::Esm
+          || (module.exports_kind == ExportsKind::CommonJs && module.import_records.is_empty()))
         || module.meta.has_lazy_export()
         || has_syntactic_tla(module)
       {

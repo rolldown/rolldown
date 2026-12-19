@@ -423,7 +423,7 @@ impl LinkStage<'_> {
                   ImportKind::DynamicImport => {
                     let is_dynamic_defer =
                       rec.is_defer_phase() && importee_linking_info.dynamic_defer_target;
-                    if is_dynamic_defer && importee_linking_info.deferred_cjs_target {
+                    if is_dynamic_defer && importee_linking_info.deferred_cjs_target.is_some() {
                       // Only inline calls statically reference the factory. Split
                       // calls read it through the result of the chunk load.
                       if self.options.code_splitting.is_disabled() {

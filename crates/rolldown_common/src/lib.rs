@@ -23,7 +23,6 @@ pub mod bundler_options {
     },
   };
 
-  pub use crate::inner_bundler_options::cache_hash::options_cache_hash;
   #[cfg(feature = "deserialize_bundler_options")]
   pub use crate::inner_bundler_options::types::optimization::deserialize_inline_const;
   pub use crate::inner_bundler_options::{
@@ -105,6 +104,10 @@ pub mod bundler_options {
       wasm_source_phase::{InvalidWasmModule, UnsupportedWasmSourcePhase, WasmSourcePhase},
       watch_option::{OnInvalidate, WatchOption, WatcherFileWatcherOptions},
     },
+  };
+  pub use crate::inner_bundler_options::{
+    cache_hash::options_cache_hash,
+    cache_path_relocator::{CachePathRelocator, PortablePath},
   };
 
   pub use crate::utils::enhanced_transform::{

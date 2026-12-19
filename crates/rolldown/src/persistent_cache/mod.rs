@@ -20,6 +20,7 @@ use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
 use rolldown_cache_store::{CacheReader, CacheStore, Key, StoreOptions};
 use rolldown_common::{
   Log, LogLevel, ModuleId, NormalizedBundlerOptions, SharedNormalizedBundlerOptions,
+  bundler_options::CachePathRelocator,
 };
 use rolldown_fs::{FileStat, FileSystem};
 use rolldown_plugin::TransformDependencyObserver;
@@ -37,6 +38,45 @@ const ROLLDOWN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub type SharedPersistentScanCache = Arc<PersistentScanCache>;
 
+/// Precompiled substring matchers for detecting literal occurrences of `cwd` (in logical,
+/// canonicalized, forward-slash, or JSON-escaped forms) inside encoded saved results.
+struct CwdMatcher {
+  finders: Vec<memchr::memmem::Finder<'static>>,
+}
+
+impl std::fmt::Debug for CwdMatcher {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("CwdMatcher").field("patterns", &self.finders.len()).finish()
+  }
+}
+
+impl CwdMatcher {
+  fn new(relocator: &CachePathRelocator) -> Self {
+    let mut patterns: Vec<Vec<u8>> = Vec::new();
+    for prefix in relocator.all_prefixes() {
+      let bytes = prefix.as_bytes().to_vec();
+      if !patterns.contains(&bytes) {
+        patterns.push(bytes);
+      }
+      if prefix.contains('\\') {
+        let escaped = prefix.replace('\\', r"\\").into_bytes();
+        if !patterns.contains(&escaped) {
+          patterns.push(escaped);
+        }
+      }
+    }
+    let finders = patterns
+      .into_iter()
+      .map(|pattern| memchr::memmem::Finder::new(&pattern).into_owned())
+      .collect();
+    Self { finders }
+  }
+
+  fn contains_cwd(&self, haystack: &[u8]) -> bool {
+    self.finders.iter().any(|finder| finder.find(haystack).is_some())
+  }
+}
+
 /// Lives as long as the `BundleFactory`, so watch mode and the dev engine keep one store open
 /// across rebuilds.
 #[derive(Debug)]
@@ -48,6 +88,11 @@ pub struct PersistentScanCache {
   /// Empty when the option is not set, or when `resolve.symlinks` is `false`.
   assume_unchanged: Vec<StringOrRegex>,
   cwd: String,
+  relocator: CachePathRelocator,
+  cwd_matcher: CwdMatcher,
+  /// Mixed into `key1` when a saved result depends on `cwd` (embeds `cwd` in opaque payloads or
+  /// references absolute paths outside `cwd`).
+  cwd_scope_hash: u128,
   pending_flush: Mutex<Option<std::thread::JoinHandle<std::io::Result<()>>>>,
   /// The hash of the build dependencies at the first scan. The options and plugins of this
   /// factory were made from them. See `start_scan`.
@@ -79,6 +124,13 @@ impl PersistentScanCache {
     }
 
     let cwd = &options.cwd;
+    let relocator = CachePathRelocator::new(cwd);
+    let cwd_matcher = CwdMatcher::new(&relocator);
+    let mut cwd_hasher = Xxh3Default::new();
+    hash_str(&mut cwd_hasher, &cwd.to_string_lossy());
+    hash_str(&mut cwd_hasher, &options.normalized_cwd.to_string_lossy());
+    let cwd_scope_hash = cwd_hasher.digest128();
+
     let max_age = cache_options
       .max_age
       .filter(|ms| ms.is_finite() && *ms >= 0.0)
@@ -100,9 +152,19 @@ impl PersistentScanCache {
         vec![]
       },
       cwd: cwd.to_string_lossy().into_owned(),
+      relocator,
+      cwd_matcher,
+      cwd_scope_hash,
       pending_flush: Mutex::new(None),
       first_build_dependencies_hash: std::sync::OnceLock::new(),
     }))
+  }
+
+  fn cwd_scoped_key1(&self, portable_key1: Key) -> Key {
+    let mut hasher = Xxh3Default::new();
+    hasher.update(&portable_key1.to_le_bytes());
+    hasher.update(&self.cwd_scope_hash.to_le_bytes());
+    hasher.digest128()
   }
 
   /// Starts the cache for one scan. Only a full scan reads saved results. An incremental scan
@@ -138,7 +200,7 @@ impl PersistentScanCache {
     let mut hasher = Xxh3Default::new();
     for path in &self.build_dependencies {
       let path = path.to_string_lossy();
-      hash_str(&mut hasher, &path);
+      self.relocator.hash_path_str(&path, |bytes| hasher.update(bytes));
       session.file_state(fs, &path).await.hash_into(&mut hasher);
     }
     let build_dependencies_hash = hasher.digest128();
@@ -374,7 +436,7 @@ impl ScanCacheSession {
     let raw_id = id.raw_id();
     let mut hasher = Xxh3Default::new();
     hasher.update(&self.key1_base.to_le_bytes());
-    hash_str(&mut hasher, id.as_str());
+    self.cache.relocator.hash_path_str(id.as_str(), |bytes| hasher.update(bytes));
     if self.cache.assumed_unchanged(raw_id) {
       let is_file = if self.verified_files.contains(raw_id) {
         true
@@ -405,7 +467,25 @@ impl ScanCacheSession {
   }
 
   /// The saved result of a module, newest dependency list first.
+  ///
+  /// Checks the portable `key1` first, then the `cwd`-scoped key for modules whose saved results
+  /// depend on `cwd` (embed `cwd` in opaque payloads or reference absolute paths outside `cwd`).
   pub async fn lookup<Fs: FileSystem + Clone + 'static>(
+    &self,
+    fs: &Fs,
+    key1: Key,
+  ) -> Option<SavedResult> {
+    if let Some(result) = self.lookup_under_key(fs, key1).await {
+      return Some(result);
+    }
+    if self.cache.relocator.is_enabled() {
+      let scoped = self.cache.cwd_scoped_key1(key1);
+      return self.lookup_under_key(fs, scoped).await;
+    }
+    None
+  }
+
+  async fn lookup_under_key<Fs: FileSystem + Clone + 'static>(
     &self,
     fs: &Fs,
     key1: Key,
@@ -416,9 +496,9 @@ impl ScanCacheSession {
     // process removed makes it refresh the index.
     let lists = self.reader.dependency_lists(key1);
     for list in lists {
-      let key2 = self.dependency_key(fs, &list, &[]).await;
+      let key2 = self.dependency_key_from_portable(fs, &list).await;
       if let Some(bytes) = self.reader.get(key1, key2) {
-        if let Some(result) = SavedResult::decode(&bytes) {
+        if let Some(result) = SavedResult::decode(&bytes, &self.cache.relocator) {
           return Some(result);
         }
       }
@@ -440,13 +520,26 @@ impl ScanCacheSession {
     dependencies.dedup();
     let by_path = self.registered.remove(module_id).map(|(_, by_path)| by_path).unwrap_or_default();
     let registered = dependencies.iter().map(|path| by_path.get(path).copied()).collect();
+    let encoded = result.encode(&self.cache.relocator);
+    let is_cwd_dependent = encoded.references_outside_cwd
+      || dependencies.iter().any(|path| self.cache.relocator.is_outside_cwd_abs(path))
+      || self.cache.cwd_matcher.contains_cwd(&encoded.bytes);
+    let key1 = if is_cwd_dependent && self.cache.relocator.is_enabled() {
+      tracing::debug!(
+        module = %module_id,
+        "persistent cache entry depends on cwd; storing under cwd-scoped key",
+      );
+      self.cache.cwd_scoped_key1(key1)
+    } else {
+      key1
+    };
     let save = PendingSave {
       module_id: module_id.clone(),
       key1,
       dependencies: dependencies.into(),
       registered,
       module_file,
-      value: result.encode(),
+      value: encoded.bytes,
     };
     if let Ok(mut pending) = self.pending_saves.lock() {
       pending.push(save);
@@ -501,7 +594,12 @@ impl ScanCacheSession {
           });
         }
         let key2 = self.dependency_key(fs, &save.dependencies, &states).await;
-        self.cache.store.put(save.key1, save.dependencies, key2, save.value);
+        let portable_dependencies: Arc<[String]> = save
+          .dependencies
+          .iter()
+          .map(|path| self.cache.relocator.to_portable_str(path).into_owned())
+          .collect();
+        self.cache.store.put(save.key1, portable_dependencies, key2, save.value);
       }
     }
     // Release open segment handles and flush buffered usage marks before maintenance runs.
@@ -565,8 +663,9 @@ impl ScanCacheSession {
     .await
   }
 
-  /// The dependency key: each path of a dependency list and the state of the file at that path.
-  /// `registered` gives the states that a module task got when it registered the files.
+  /// The dependency key: each path of a dependency list (in portable form) and the state of the
+  /// file at that path. `registered` gives the states that a module task got when it registered
+  /// the files.
   async fn dependency_key<Fs: FileSystem + Clone + 'static>(
     &self,
     fs: &Fs,
@@ -575,13 +674,32 @@ impl ScanCacheSession {
   ) -> Key {
     let mut hasher = Xxh3Default::new();
     for (index, path) in dependencies.iter().enumerate() {
-      hash_str(&mut hasher, path);
+      self.cache.relocator.hash_path_str(path, |bytes| hasher.update(bytes));
       if self.cache.assumed_unchanged(path) {
         hasher.update(&[2]);
       } else if let Some(Some(state)) = registered.get(index) {
         state.hash_into(&mut hasher);
       } else {
         self.file_state(fs, path).await.hash_into(&mut hasher);
+      }
+    }
+    hasher.digest128()
+  }
+
+  /// Like [`Self::dependency_key`], for a portable dependency list read back from `CacheStore`.
+  async fn dependency_key_from_portable<Fs: FileSystem + Clone + 'static>(
+    &self,
+    fs: &Fs,
+    portable_dependencies: &[String],
+  ) -> Key {
+    let mut hasher = Xxh3Default::new();
+    for portable in portable_dependencies {
+      let path = self.cache.relocator.from_portable_str(portable);
+      self.cache.relocator.hash_path_str(&path, |bytes| hasher.update(bytes));
+      if self.cache.assumed_unchanged(&path) {
+        hasher.update(&[2]);
+      } else {
+        self.file_state(fs, &path).await.hash_into(&mut hasher);
       }
     }
     hasher.digest128()

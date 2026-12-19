@@ -311,10 +311,10 @@ impl ChunkGraph {
       != Some(&PostChunkOptimizationOperation::Removed)
   }
 
-  /// For an ESM module of a deferred closure (`import defer`), the dynamic entry chunk that holds
+  /// For a module of a deferred closure (`import defer`), the dynamic entry chunk that holds
   /// the code of the module. The tail of this chunk does not call `init_x()`: another chunk can
   /// import this chunk statically for a deferred access, and the load must not evaluate the
-  /// module. Each `import()` of the module then calls `init_x()` itself. `None` when the module is
+  /// module. Each `import()` then calls `init_x()` or the CommonJS factory itself. `None` when the module is
   /// in a chunk with no such tail (a common chunk behind a facade) or in a user-defined or emitted
   /// entry chunk, whose tail must stay.
   pub fn lazy_dynamic_defer_host(
@@ -322,19 +322,27 @@ impl ChunkGraph {
     module_idx: ModuleIdx,
     meta: &LinkingMetadata,
   ) -> Option<ChunkIdx> {
-    if !meta.wrapped_by_import_defer || !matches!(meta.wrap_kind(), WrapKind::Esm) {
+    if !meta.wrapped_by_import_defer || meta.wrap_kind().is_none() {
       return None;
     }
     let chunk_idx = self.module_to_chunk[module_idx]?;
     match self.chunk_table[chunk_idx].kind {
       ChunkKind::EntryPoint { module, meta: chunk_meta, .. }
         if module == module_idx
+          && (matches!(meta.wrap_kind(), WrapKind::Esm)
+            || chunk_meta.contains(ChunkMeta::DynamicImported))
           && !chunk_meta.intersects(ChunkMeta::UserDefinedEntry | ChunkMeta::EmittedChunk) =>
       {
         Some(chunk_idx)
       }
       _ => None,
     }
+  }
+
+  /// Redirect a dynamic load of internal bindings if a callable `then`
+  /// could intercept promise resolution.
+  pub fn deferred_import_chunk(&self, host: ChunkIdx) -> ChunkIdx {
+    self.deferred_import_facades.get(&host).copied().unwrap_or(host)
   }
 
   /// Whether this import loads internal bindings (init and namespace) from the module's

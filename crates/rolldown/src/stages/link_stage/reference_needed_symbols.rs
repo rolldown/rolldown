@@ -396,6 +396,18 @@ impl LinkStage<'_> {
                   ImportKind::DynamicImport => {
                     let is_dynamic_defer =
                       rec.is_defer_phase() && importee_linking_info.dynamic_defer_target;
+                    if is_dynamic_defer && importee_linking_info.deferred_cjs_target {
+                      // Only inline calls statically reference the factory. Split
+                      // calls read it through the result of the chunk load.
+                      if self.options.code_splitting.is_disabled() {
+                        stmt_info
+                          .referenced_symbols
+                          .push(importee_linking_info.wrapper_ref.unwrap().into());
+                      }
+                      depended_runtime_helper_map.push(RuntimeHelper::CjsNamespace, stmt_info_idx);
+                      depended_runtime_helper_map.push(RuntimeHelper::DeferCjs, stmt_info_idx);
+                      return;
+                    }
                     if is_dynamic_defer
                       && importee_linking_info.import_defer_tracked_deps.is_some()
                       && importee_linking_info.is_tla_or_contains_tla_dependency

@@ -963,6 +963,86 @@ test('a sibling that waits for just one of two async dependencies can release th
   expect(run()).toEqual(['a start', 'ready', 'release', 'a end', 'parent', 'main object']);
 });
 
+test.each([
+  { format: 'esm' },
+  { format: 'cjs', strictExecutionOrder: true },
+  { format: 'esm', preserveModules: true, minify: true },
+  { format: 'cjs', preserveModules: true },
+  { format: 'esm', codeSplitting: false },
+  { format: 'cjs', codeSplitting: false, minify: true },
+] satisfies OutputOptions[])(
+  'a dynamic CommonJS target is lazy until a read or eager import, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'main.mjs': `async function test() {
+      const a = await import.defer('./target.cjs');
+      const b = await import.defer('./target.cjs');
+      console.log('loaded', a === b, a.then, Object.prototype.toString.call(a));
+      if (!globalThis.eager) console.log('deferred', a.default.value);
+      const ordinary = await import('./target.cjs');
+      console.log('eager', ordinary.default.value, ordinary.default === b.default);
+    }
+    test();`,
+        'target.cjs': "console.log('factory'); module.exports = { value: 42 };",
+      },
+      output,
+    );
+    const ready = 'loaded true undefined [object Deferred Module]';
+    expect(run()).toEqual([ready, 'factory', 'deferred 42', 'eager 42 true']);
+    expect(run('main', ['--import', 'data:text/javascript,globalThis.eager=true'])).toEqual([
+      ready,
+      'factory',
+      'eager 42 true',
+    ]);
+    const main = run.chunks.find((chunk) => chunk.fileName.startsWith('main.'))!;
+    expect(main.dynamicImports).toHaveLength(
+      output.codeSplitting === false
+        ? 0
+        : output.preserveModules && output.format === 'esm'
+          ? 2
+          : 1,
+    );
+  },
+);
+
+test.each(['esm', 'cjs'] as const)(
+  'static and dynamic readers share a deferred CommonJS namespace across files, %s',
+  async (format) => {
+    const run = await bundle(
+      {
+        'main.mjs': `async function test() {
+      const ns = await import.defer('./target.cjs');
+      const other = await import('./other.mjs');
+      console.log('same', other.ns === ns, 'then' in ns);
+      console.log('value', ns.value, other.ns.default.value);
+    }
+    test();`,
+        'other.mjs': "import defer * as ns from './target.cjs'; export { ns };",
+        'target.cjs': `console.log('factory');
+      exports.then = () => { throw Error('assimilated'); };
+      exports.value = 1;`,
+      },
+      { format },
+    );
+    expect(run()).toEqual(['same true false', 'factory', 'value 1 1']);
+  },
+);
+
+test('import.defer() resolves before a throwing CommonJS factory runs', async () => {
+  const run = await bundle({
+    'main.mjs': `globalThis.failure = {};
+      const ns = await import.defer('./target.cjs');
+      console.log('loaded');
+      for (const target of [ns, await import.defer('./target.cjs')]) {
+        try { console.log(target.default); }
+        catch (error) { console.log('caught', error === globalThis.failure); }
+      }`,
+    'target.cjs': "console.log('factory'); throw globalThis.failure;",
+  });
+  expect(run()).toEqual(['loaded', 'factory', 'caught true', 'caught true']);
+});
+
 test.each(['then', 'other'])('dynamic imports of a target exporting %s', async (name) => {
   const sources: Record<string, string> = {
     'main.mjs':

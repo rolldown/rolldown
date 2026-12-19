@@ -152,3 +152,25 @@ test.each([
     ).toEqual(['factory', 'direct', 'true']);
   },
 );
+
+test.each(['esm', 'cjs'] as const)(
+  'a public CommonJS entry can also be loaded with import.defer(), %s',
+  async (format) => {
+    const run = await buildEntries(
+      "export const get = () => import.defer('./target.cjs');",
+      "console.log('factory'); module.exports = { value: 42 };",
+      { format },
+      false,
+      'target.cjs',
+    );
+    const direct = format === 'esm' ? '(await direct()).default' : 'direct()';
+    expect(
+      run(`
+    const ns = await (await main()).get();
+    console.log('deferred');
+    const entry = ${direct};
+    console.log('direct', entry.value, entry === ns.default);
+  `),
+    ).toEqual(['deferred', 'factory', 'direct 42 true']);
+  },
+);

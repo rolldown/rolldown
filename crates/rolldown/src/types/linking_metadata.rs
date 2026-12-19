@@ -158,7 +158,8 @@ pub struct LinkingMetadata {
   /// An order-sensitive eager sibling needs a module-level arrow for its lexical scope.
   /// Its body must also stay out of another module's hoisted wrapper.
   pub needs_lexical_esm_wrapper: bool,
-  /// Set on each ESM module that an `import.defer()` call targets. The chunk that holds the
+  /// Set on each `import.defer()` target. CommonJS importers load the factory and create
+  /// the deferred namespace in their own interop mode. For ESM the chunk that holds the
   /// module must not evaluate it when the chunk loads, unless the module has no interop wrapper
   /// (a JSON module). Each `import.defer()` of the module reads `x_deferred` from that chunk. Each
   /// `import()` of it reads `init_x` and `x_exports` when the chunk is a lazy host

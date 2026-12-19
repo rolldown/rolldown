@@ -769,6 +769,94 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     )
   }
 
+  fn deferred_chunk_load(
+    &self,
+    expr: &mut ast::ImportExpression<'ast>,
+    host_chunk: &Chunk,
+  ) -> Expression<'ast> {
+    let import_path = self.ctx.chunk.import_path_for(host_chunk);
+    // `import('./chunk.js')`, or `require('./chunk.js')` in CommonJS output.
+    if matches!(self.ctx.options.format, OutputFormat::Cjs) {
+      ast::Expression::new_call_expression(
+        SPAN,
+        ast::Expression::new_identifier(SPAN, "require", self),
+        None,
+        [ast::Argument::new_string_literal(
+          expr.span,
+          oxc::ast::ast::Str::from_str_in(&import_path, self),
+          None,
+          self,
+        )],
+        false,
+        self,
+      )
+    } else {
+      expr.source = Expression::new_string_literal(
+        expr.source.span(),
+        oxc::ast::ast::Str::from_str_in(&import_path, self),
+        None,
+        self,
+      );
+      expr.options = None;
+      expr.phase = None;
+      Expression::ImportExpression(expr.take_in_box(self))
+    }
+  }
+
+  fn await_deferred_chunk_load(&self, load_expr: Expression<'ast>) -> Expression<'ast> {
+    // `n = await import('./chunk.js')`. In CommonJS output, `await 0` first: `require()` loads
+    // at once, and the module must not load in the call of `import.defer()`.
+    if matches!(self.ctx.options.format, OutputFormat::Cjs) {
+      let mut expressions = oxc::allocator::Vec::with_capacity_in(2, self);
+      expressions.push(Expression::new_await_expression(
+        SPAN,
+        Expression::new_number_0(SPAN, self),
+        self,
+      ));
+      expressions.push(load_expr);
+      Expression::new_parenthesized_expression(
+        SPAN,
+        Expression::new_sequence_expression(SPAN, expressions, self),
+        self,
+      )
+    } else {
+      Expression::new_await_expression(SPAN, load_expr, self)
+    }
+  }
+
+  /// A deferred CommonJS request loads the factory but never calls it during
+  /// promise resolution. Ordinary imports of the same lazy chunk call it here.
+  /// See internal-docs/import-defer/implementation.md#commonjs-targets.
+  fn dynamic_cjs_namespace(
+    &self,
+    factory: Expression<'ast>,
+    target: ModuleIdx,
+    is_defer: bool,
+  ) -> Expression<'ast> {
+    let node_mode = self.ctx.module.should_consider_node_esm_spec_for_dynamic_import();
+    if is_defer {
+      let reader = self.cjs_namespace_helper_call(
+        "__cjsNamespace",
+        self.bundled_cjs_cache_key(self.ctx.modules[target].exec_order()),
+        factory,
+        node_mode,
+      );
+      Expression::new_call_with_arg(
+        self.finalized_expr_for_runtime_symbol("__deferCJS"),
+        reader,
+        true,
+        self,
+      )
+    } else {
+      Expression::new_to_esm_wrapper(
+        self.finalized_expr_for_runtime_symbol("__toESM"),
+        Expression::new_call_expression(SPAN, factory, None, [], false, self),
+        node_mode,
+        self,
+      )
+    }
+  }
+
   /// The lowering of `import.defer('./foo')` when `foo` is an `import.defer()` target, and of
   /// `import('./foo')` when the chunk that holds `foo` does not evaluate it at load
   /// (`ChunkGraph::lazy_dynamic_defer_host`) or when `foo` is an `import.defer()` target with no
@@ -802,6 +890,38 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     is_defer: bool,
   ) -> Option<Expression<'ast>> {
     let info = &self.ctx.linking_infos[importee_idx];
+    let host = if self.ctx.options.code_splitting.is_disabled() {
+      self.ctx.chunk_idx
+    } else {
+      self.ctx.chunk_graph.module_to_chunk[importee_idx]?
+    };
+
+    if matches!(info.wrap_kind(), WrapKind::Cjs) {
+      let wrapper_ref = info.wrapper_ref?;
+      let factory = if host == self.ctx.chunk_idx {
+        // Even an inlined import must start in a promise job. A hoisted
+        // function may have called it before the factory's declaration.
+        Expression::new_seq_in_parens(
+          Expression::new_await_expression(SPAN, Expression::new_number_0(SPAN, self), self),
+          self.finalized_expr_for_symbol_ref(wrapper_ref, false, false).0,
+          self,
+        )
+      } else {
+        let load_chunk = self.ctx.chunk_graph.deferred_import_chunk(host);
+        let chunk = &self.ctx.chunk_graph.chunk_table[load_chunk];
+        let name = chunk.exports_to_other_chunks.get(&wrapper_ref)?.first()?;
+        let load = self.deferred_chunk_load(expr?, chunk);
+        Expression::new_static_member_expression(
+          SPAN,
+          self.await_deferred_chunk_load(load),
+          IdentifierName::new(SPAN, oxc::ast::ast::Str::from_str_in(name, self), self),
+          false,
+          self,
+        )
+      };
+      let body = self.dynamic_cjs_namespace(factory, importee_idx, is_defer);
+      return Some(self.async_arrow_iife(None, body));
+    }
     // The interop wrapper, or the execution-order wrapper that `strictExecutionOrder` can give to
     // a module with no interop wrapper (a JSON module).
     let wrapper_ref =
@@ -812,12 +932,6 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let tla_tainted = info.is_tla_or_contains_tla_dependency;
     let needs_preparation =
       tla_tainted && info.import_defer_tracked_deps.is_some() && wrapper_ref.is_some();
-    let host = if self.ctx.options.code_splitting.is_disabled() {
-      self.ctx.chunk_idx
-    } else {
-      self.ctx.chunk_graph.module_to_chunk[importee_idx]?
-    };
-
     if host == self.ctx.chunk_idx {
       if let Some(deferred_ref) = deferred_ref {
         let deferred = self.finalized_expr_for_symbol_ref(deferred_ref, false, false).0;
@@ -861,8 +975,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     // `inline_common_chunk_module_bailout` keeps the chunk of an `import.defer()` target a file,
     // and a lazy host is an entry chunk. Thus the chunk has exports.
     debug_assert!(self.ctx.inline_state.record(host).is_none());
-    let load_chunk =
-      self.ctx.chunk_graph.deferred_import_facades.get(&host).copied().unwrap_or(host);
+    let load_chunk = self.ctx.chunk_graph.deferred_import_chunk(host);
     let host_chunk = &self.ctx.chunk_graph.chunk_table[load_chunk];
     let name_of = |symbol_ref: SymbolRef| {
       host_chunk.exports_to_other_chunks.get(&symbol_ref).and_then(|names| names.first())
@@ -877,33 +990,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       Some(deferred_ref) => Some(name_of(deferred_ref)?),
       None => None,
     };
-    let import_path = self.ctx.chunk.import_path_for(host_chunk);
-    // `import('./chunk.js')`, or `require('./chunk.js')` in CommonJS output.
-    let load_expr = if matches!(self.ctx.options.format, OutputFormat::Cjs) {
-      ast::Expression::new_call_expression(
-        SPAN,
-        ast::Expression::new_identifier(SPAN, "require", self),
-        None,
-        [ast::Argument::new_string_literal(
-          expr.span,
-          oxc::ast::ast::Str::from_str_in(&import_path, self),
-          None,
-          self,
-        )],
-        false,
-        self,
-      )
-    } else {
-      expr.source = Expression::new_string_literal(
-        expr.source.span(),
-        oxc::ast::ast::Str::from_str_in(&import_path, self),
-        None,
-        self,
-      );
-      expr.options = None;
-      expr.phase = None;
-      Expression::ImportExpression(expr.take_in_box(self))
-    };
+    let load_expr = self.deferred_chunk_load(expr, host_chunk);
 
     if !is_defer && !tla_tainted {
       // `import('./chunk.js').then((n) => (n.init_foo(), n.foo_exports))`, or
@@ -925,24 +1012,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       ));
     }
 
-    // `n = await import('./chunk.js')`. In CommonJS output, `await 0` first: `require()` loads
-    // at once, and the module must not load in the call of `import.defer()`.
-    let loaded = if matches!(self.ctx.options.format, OutputFormat::Cjs) {
-      let mut expressions = oxc::allocator::Vec::with_capacity_in(2, self);
-      expressions.push(Expression::new_await_expression(
-        SPAN,
-        Expression::new_number_0(SPAN, self),
-        self,
-      ));
-      expressions.push(load_expr);
-      Expression::new_parenthesized_expression(
-        SPAN,
-        Expression::new_sequence_expression(SPAN, expressions, self),
-        self,
-      )
-    } else {
-      Expression::new_await_expression(SPAN, load_expr, self)
-    };
+    let loaded = self.await_deferred_chunk_load(load_expr);
     let mut expressions = oxc::allocator::Vec::with_capacity_in(3, self);
     expressions.push(Expression::new_assignment_expression(
       SPAN,
@@ -2111,7 +2181,11 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     // For CJS-wrapped entry chunks, we access the wrapped module directly via `require_binding`
     // or `require_binding.default` depending on OutputExports.
     // See https://github.com/rolldown/rolldown/blob/16349a4efa8d841d3b5ca8e2ebabf24a1e1c406f/crates/rolldown/src/utils/chunk/render_chunk_exports.rs?plain=1#L159-L182
-    if is_entry_chunk_for_symbol && matches!(wrap_kind, WrapKind::Cjs) {
+    if is_entry_chunk_for_symbol
+      && matches!(wrap_kind, WrapKind::Cjs)
+      && self.ctx.chunk_graph.lazy_dynamic_defer_host(canonical_ref.owner, meta)
+        != Some(target_chunk_idx)
+    {
       // Cases #1-3: Entry + Cjs
       let expr = match chunk.output_exports {
         // Case #1: Entry + Cjs + Default + default → require_binding

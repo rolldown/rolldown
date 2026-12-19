@@ -62,6 +62,9 @@ bitflags! {
     const EsmRunRequests = 1 << 54;
     const EsmStartRequest = 1 << 55;
     const EsmStart = 1 << 56;
+    const EsmWait = 1 << 57;
+    const EsmPrepareAsync = 1 << 58;
+    const EsmAsyncDependency = 1 << 59;
   }
 }
 
@@ -92,7 +95,7 @@ impl DependedRuntimeHelperMap {
   }
 }
 
-pub const RUNTIME_HELPER_NAMES: [&str; 57] = [
+pub const RUNTIME_HELPER_NAMES: [&str; 60] = [
   "__create",
   "__defProp",
   "__name",
@@ -150,10 +153,13 @@ pub const RUNTIME_HELPER_NAMES: [&str; 57] = [
   "__esmRunRequests",
   "__esmStartRequest",
   "__esmStart",
+  "__esmWait",
+  "__esmPrepareAsync",
+  "__esmAsyncDependency",
 ];
 
 /// The helpers that the runtime module has only when `experimental.importDefer` is on.
-pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 30] = [
+pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 33] = [
   "__esmStack",
   "__esmState",
   "__esmEnd",
@@ -184,4 +190,7 @@ pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 30] = [
   "__esmRunRequests",
   "__esmStartRequest",
   "__esmStart",
+  "__esmWait",
+  "__esmPrepareAsync",
+  "__esmAsyncDependency",
 ];

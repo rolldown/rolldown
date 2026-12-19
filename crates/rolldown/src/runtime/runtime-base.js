@@ -112,9 +112,11 @@ export var __esmAsync = /* @__PURE__ */ (() => {
       if (m.z) m.z(e);
       for (var x of m.p) __asyncFail(x, e);
     };
-  return (fn, deps) => {
+  // A dependency can supply an existing evaluation promise instead of
+  // an async function. Await that promise directly in __asyncStart.
+  return (fn, deps, tla) => {
     var m = { s: 0, p: [], f: typeof fn == 'function' ? fn : fn[__getOwnPropNames(fn)[0]] };
-    m.t = m.f instanceof __asyncStart.constructor;
+    m.t = tla || m.f instanceof __asyncStart.constructor;
     var evaluate = (returnResult) => {
       var parent = __asyncCurrent,
         x;

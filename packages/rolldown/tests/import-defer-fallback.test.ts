@@ -132,6 +132,17 @@ const cases: Case[] = [
     reason: AFTER_ASYNC_DEFER_REASON,
   },
   {
+    name: 'a native import after a nested preparation needs a separate loader boundary',
+    files: {
+      'main.js': "import './middle.js'; import 'ext';",
+      'middle.js': MAIN_JS,
+      ...AFTER_ASYNC_DEFER,
+    },
+    inputOptions: { external: ['ext'] },
+    output: { preserveModules: true },
+    reason: 'the imports in `main.js` can start a later dependency',
+  },
+  {
     name: 'external target, iife output',
     files: { 'main.js': EXTERNAL_MAIN_JS },
     inputOptions: { external: ['ext'] },

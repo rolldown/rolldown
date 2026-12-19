@@ -432,8 +432,61 @@ impl LinkStage<'_> {
     } else {
       self.track_import_defer_modules(&visited, &esm_targets)
     };
+    self.schedule_async_importers(&mut eager_siblings, &visited);
     self.wrap_defer_dependencies(eager_siblings, &mut visited, true);
     (esm_targets, visited, dominated_modules)
+  }
+
+  /// A chain of ordinary imports can lead to a preparation. Waiting for
+  /// each parent in a separate async function inserts a microtask between
+  /// synchronous parents. Use the async scheduler on the eager side of
+  /// the graph. The deferred side keeps its observable state records.
+  /// See internal-docs/import-defer/implementation.md#top-level-await.
+  fn schedule_async_importers(
+    &mut self,
+    eager_siblings: &mut Vec<ModuleIdx>,
+    closures: &IndexBitSet<ModuleIdx>,
+  ) {
+    if eager_siblings.is_empty() {
+      return;
+    }
+    let modules = &self.module_table.modules;
+    let mut pending = vec![];
+    let mut checked = IndexBitSet::new(modules.len());
+    for &idx in &*eager_siblings {
+      if !closures.has_bit(idx)
+        && self.metas[idx].is_tla_or_contains_tla_dependency
+        && checked.set_bit(idx)
+        && modules[idx].import_records().iter().any(|rec| {
+          rec.kind == ImportKind::Import
+            && rec
+              .resolved_module
+              .is_some_and(|dep| self.metas[dep].is_tla_or_contains_tla_dependency)
+        })
+      {
+        pending.push(idx);
+      }
+    }
+    while let Some(idx) = pending.pop() {
+      let meta = &mut self.metas[idx];
+      if closures.has_bit(idx) || meta.uses_esm_async || !meta.is_tla_or_contains_tla_dependency {
+        continue;
+      }
+      let Some(module) = modules[idx].as_normal() else { continue };
+      if module.exports_kind == ExportsKind::CommonJs {
+        continue;
+      }
+      meta.uses_esm_async = true;
+      eager_siblings.push(idx);
+      pending.extend(module.importers_idx.iter().copied());
+      pending.extend(
+        module
+          .import_records
+          .iter()
+          .filter(|rec| rec.kind == ImportKind::Import && !rec.is_defer_phase())
+          .filter_map(|rec| rec.resolved_module),
+      );
+    }
   }
 
   fn wrap_defer_dependencies(
@@ -460,10 +513,10 @@ impl LinkStage<'_> {
       // module-level arrow wrapper if a hoisted function would capture their free
       // `arguments` or change the enclosing function seen by direct eval.
       if eager_siblings && meta.wrap_kind() == WrapKind::Esm {
-        // Only the root can have an await. It needs a record so a
-        // synchronous dependency failure aborts the sibling walk. No
-        // deferred read can reach this additional wrapper.
-        if meta.is_tla_or_contains_tla_dependency {
+        // An independent async root needs a record so a synchronous
+        // dependency failure aborts the sibling walk. In a chain, the
+        // scheduler already propagates startup errors.
+        if meta.is_tla_or_contains_tla_dependency && !meta.uses_esm_async {
           meta.import_defer_tracked_deps = Some(Vec::new());
         }
         let scope = self.symbols.local_db(module_idx).scoping();

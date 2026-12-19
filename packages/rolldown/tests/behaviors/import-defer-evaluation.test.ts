@@ -497,6 +497,80 @@ test('nested awaits and text do not make a deferred module asynchronous', async 
 });
 
 test.each([
+  {},
+  { preserveModules: true, minify: true },
+  { strictExecutionOrder: true },
+  { codeSplitting: { groups: [{ name: 'deps', test: /[\\\\/](middle|release)\\.mjs$/ }] } },
+])(
+  'a nested preparation lets a later sibling start and resumes its parents together, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'main.mjs': "import './parent.mjs'; console.log('main');",
+        'parent.mjs': "import './middle.mjs'; import './release.mjs'; console.log('parent');",
+        'middle.mjs': `
+        import defer * as ns from './target.mjs';
+        console.log('middle', typeof ns);
+        queueMicrotask(() => console.log('queued'));
+      `,
+        'target.mjs': "import './a.mjs'; console.log('lazy');",
+        'a.mjs': waitsForRelease,
+        'release.mjs':
+          "console.log('release'); globalThis.release(); await 0; console.log('released');",
+      },
+      output,
+    );
+    expect(run()).toEqual([
+      'a start',
+      'release',
+      'a end',
+      'released',
+      'middle object',
+      'parent',
+      'main',
+      'queued',
+    ]);
+  },
+);
+
+test('an eager async chain and a deferred preparation share the startup walk', async () => {
+  const run = await bundle({
+    'main.mjs': `
+      import './middle.mjs';
+      import defer * as release from './release.mjs';
+      import './release.mjs';
+      console.log('main', typeof release);
+    `,
+    'middle.mjs':
+      "import './a.mjs'; console.log('middle'); queueMicrotask(() => console.log('queued'));",
+    'a.mjs': waitsForRelease,
+    'release.mjs': "console.log('release'); globalThis.release(); await 0;",
+  });
+  expect(run()).toEqual(['a start', 'release', 'a end', 'middle', 'main object', 'queued']);
+});
+
+test.each([true, false])(
+  'startup errors in a nested preparation reject the dynamic import, splitting %s',
+  async (codeSplitting) => {
+    const run = await bundle(
+      {
+        'main.mjs': `
+          globalThis.failure = {};
+          await import('./parent.mjs').catch(error => console.log(error === globalThis.failure));
+        `,
+        'parent.mjs': "import './middle.mjs'; import './later.mjs';",
+        'middle.mjs': "import defer * as ns from './target.mjs'; console.log(typeof ns);",
+        'target.mjs': "import './bad.mjs'; await 0;",
+        'bad.mjs': "console.log('bad'); throw globalThis.failure;",
+        'later.mjs': "console.log('unreachable');",
+      },
+      { codeSplitting },
+    );
+    expect(run('main', ['--unhandled-rejections=strict'])).toEqual(['bad', 'true']);
+  },
+);
+
+test.each([
   { source: "import './bad.mjs'; await 0;", stdout: 'bad\n' },
   { source: "if (globalThis.Promise) throw new Error('boom'); await 0;", stdout: 'b\n' },
   { source: "await 0; throw new Error('boom');", stdout: 'b\n' },

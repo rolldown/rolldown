@@ -386,3 +386,18 @@ var __esmStartRequest = (start, importer, add, started) => {
 export var __esmStart = (requests, importer) => requests
   ? __esmRunRequests(requests, __esmStartRequest, importer, [], true)
   : __esmPrepare();
+
+// Register each evaluation promise as an async child of the current
+// eager importer. Evaluate outside the async callback so a synchronous
+// dependency failure still aborts startup, before the next sibling.
+// See internal-docs/import-defer/implementation.md#top-level-await.
+var __esmWait = (p) => __esmAsync(() => p, void 0, 1)();
+export var __esmPrepareAsync = (d) => {
+  var started = [];
+  for (var m of __esmCollect(d, void 0, started)) __esmWait(__esmEvaluateDependency(m));
+  for (var m of started) __esmWait(__esmSettled(m.f()));
+};
+export var __esmAsyncDependency = (init) => {
+  var m = init(__esmState);
+  if (!__esmDepDone(m.f(), m.f)) __esmWait(m.p);
+};

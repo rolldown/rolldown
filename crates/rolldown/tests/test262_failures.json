@@ -221,9 +221,6 @@
   "language/import/import-defer/errors/resolution-error/import-defer-of-missing-module-fails.js": {
     "reason": "Rolldown reports a module that it cannot resolve as a build error, not as a rejection of `import()` at runtime"
   },
-  "language/import/import-defer/evaluation-top-level-await/async-cycle-dependency-of-deferred-module/main.js": {
-    "reason": "Rolldown does not support preserving TLA semantics perfectly"
-  },
   "language/import/import-defer/evaluation-triggers/ignore-private-name-access.js": {
     "reason": "Node.js 24.12.0 does not support `nonextensible-applies-to-private`, so it adds a private field to a non-extensible object with no TypeError"
   }

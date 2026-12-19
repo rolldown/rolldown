@@ -486,17 +486,34 @@ fn deferred_closures(
   Ok(visited)
 }
 
-/// An ordinary sibling can run in an initializer instead of
-/// at chunk load. Check its full static graph before wrapping it. An
-/// external would still load at the top of the chunk, and an async consumer
-/// of the earlier await can need its own native evaluation boundary. An
-/// independent root with its own await and synchronous children is safe.
+/// Mark each static importer of the roots once. Both the async status
+/// and the need for preparation propagate through ordinary imports.
+fn static_ancestors(
+  mut roots: Vec<ModuleIdx>,
+  importers: &IndexVec<ModuleIdx, Vec<ModuleIdx>>,
+) -> IndexBitSet<ModuleIdx> {
+  let mut seen = IndexBitSet::new(importers.len());
+  roots.retain(|&idx| seen.set_bit(idx));
+  while let Some(idx) = roots.pop() {
+    roots.extend(importers[idx].iter().copied().filter(|&parent| seen.set_bit(parent)));
+  }
+  seen
+}
+
+/// An eager sibling can run in an initializer when the static graph is
+/// self-contained. A deferred edge already has its own preparation. An
+/// ordinary async dependency can in turn reach one, or be a single,
+/// private final request. A shared async consumer may need a native
+/// evaluation boundary for the order of its synchronous ancestors.
 /// See internal-docs/import-defer/implementation.md#top-level-await.
 fn can_wrap_eager_sibling(
   target: ModuleIdx,
   modules: &IndexModules,
   visited: &mut FxHashSet<ModuleIdx>,
   reaches_tla: &IndexBitSet<ModuleIdx>,
+  prepares: &IndexBitSet<ModuleIdx>,
+  closures: &IndexBitSet<ModuleIdx>,
+  importers: &IndexVec<ModuleIdx, Vec<ModuleIdx>>,
 ) -> bool {
   let mut stack = vec![target];
   while let Some(idx) = stack.pop() {
@@ -511,15 +528,25 @@ fn can_wrap_eager_sibling(
     {
       return false;
     }
+    let mut async_tail = false;
     for rec in &module.import_records {
-      if rec.kind.is_static() {
-        let Some(dep) = rec.resolved_module else { return false };
-        if reaches_tla.has_bit(dep) || !matches!(rec.kind, ImportKind::Import | ImportKind::Require)
-        {
+      if !rec.kind.is_static() {
+        continue;
+      }
+      let Some(dep) = rec.resolved_module else { return false };
+      if async_tail || !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
+        return false;
+      }
+      if rec.is_defer_phase() && closures.has_bit(dep) {
+        continue;
+      }
+      if reaches_tla.has_bit(dep) {
+        if rec.kind != ImportKind::Import || closures.has_bit(dep) || importers[dep].len() != 1 {
           return false;
         }
-        stack.push(dep);
+        async_tail = !prepares.has_bit(dep);
       }
+      stack.push(dep);
     }
   }
   true
@@ -545,7 +572,7 @@ fn unsupported_async_import_order(
   let modules = &output.module_table.modules;
   let normal_modules = || modules.iter().filter_map(Module::as_normal);
   let multiple_chunks = can_have_more_chunks(output, options);
-  let mut queue = normal_modules()
+  let queue = normal_modules()
     .filter(|module| has_syntactic_tla(module))
     .map(|module| module.idx)
     .collect::<Vec<_>>();
@@ -553,6 +580,7 @@ fn unsupported_async_import_order(
     return None;
   }
   let mut eager_roots = queue.clone();
+  let mut deferred = Vec::new();
   let mut importers = IndexVec::<ModuleIdx, Vec<ModuleIdx>>::from_vec(vec![vec![]; modules.len()]);
   for module in normal_modules() {
     for rec in &module.import_records {
@@ -560,6 +588,9 @@ fn unsupported_async_import_order(
         && let Some(dependency) = rec.resolved_module
       {
         importers[dependency].push(module.idx);
+        if rec.is_defer_phase() {
+          deferred.push((module.idx, dependency));
+        }
       } else if matches!(rec.kind, ImportKind::DynamicImport | ImportKind::Require)
         && !rec.is_defer_phase()
         && let Some(target) = rec.resolved_module
@@ -568,17 +599,13 @@ fn unsupported_async_import_order(
       }
     }
   }
-  let mut reaches_tla = IndexBitSet::new(modules.len());
-  for &idx in &queue {
-    reaches_tla.set_bit(idx);
-  }
-  while let Some(dependency) = queue.pop() {
-    for &importer in &importers[dependency] {
-      if reaches_tla.set_bit(importer) {
-        queue.push(importer);
-      }
-    }
-  }
+  let reaches_tla = static_ancestors(queue, &importers);
+  // An ordinary importer can suspend the chunk on a preparation in a
+  // child, even when it has no deferred request of its own.
+  let prepares = static_ancestors(
+    deferred.into_iter().filter_map(|(idx, dep)| reaches_tla.has_bit(dep).then_some(idx)).collect(),
+    &importers,
+  );
   // Preparation starts modules with their own TLA and follows their eager imports. User
   // entries and ordinary dynamic imports can also start a closure without preparing it.
   // All other wrapped bodies run after preparation has finished their async dependencies.
@@ -618,6 +645,7 @@ fn unsupported_async_import_order(
     let mut after_async_import = false;
     let mut consecutive_deferred = true;
     let mut after_async_deferred_import = false;
+    let mut after_nested_preparation = false;
     let mut evaluation = None;
     let mut checked = 0;
     for (index, rec) in module.import_records.iter().enumerate() {
@@ -631,11 +659,18 @@ fn unsupported_async_import_order(
           && modules[target].as_normal().is_some_and(|m| m.exports_kind != ExportsKind::CommonJs);
       }
       // A later eager sibling can release the pending await (#12365).
-      if after_async_deferred_import && !rec.is_defer_phase() {
+      // A native request cannot join the generated startup walk, even
+      // when the preparation happens in a child.
+      if !rec.is_defer_phase() {
         if !wrapped && multiple_chunks && modules[target].is_external() {
-          return Some(UnsupportedReason::ImportAfterAsyncDeferredImport(module.idx));
+          if after_async_deferred_import {
+            return Some(UnsupportedReason::ImportAfterAsyncDeferredImport(module.idx));
+          }
+          if after_nested_preparation {
+            return Some(UnsupportedReason::SerialAsyncImports(module.idx));
+          }
         }
-        needs_concurrent_start |= modules[target].is_normal();
+        needs_concurrent_start |= after_async_deferred_import && modules[target].is_normal();
       }
       // Native module loading starts siblings before waiting for their async evaluations.
       // A deferred preparation in the importer body cannot start while an earlier import
@@ -643,7 +678,8 @@ fn unsupported_async_import_order(
       let later_init = if rec.is_defer_phase() {
         is_async
       } else {
-        body_inits && modules[target].side_effects().has_side_effects()
+        (body_inits || after_nested_preparation)
+          && modules[target].side_effects().has_side_effects()
       };
       // A consecutive run of deferred ESM requests uses one gather,
       // including roots in separate hosts.
@@ -671,6 +707,7 @@ fn unsupported_async_import_order(
       }
       after_async_import |= is_async;
       after_async_deferred_import |= rec.is_defer_phase() && is_async;
+      after_nested_preparation |= !rec.is_defer_phase() && prepares.has_bit(target);
     }
     if needs_concurrent_start {
       // If the first async request is eager, include it too. Leaving even
@@ -695,7 +732,15 @@ fn unsupported_async_import_order(
           }
           if !options.format.is_esm()
             || options.is_dev_mode_enabled()
-            || !can_wrap_eager_sibling(target, modules, checked_siblings, &reaches_tla)
+            || !can_wrap_eager_sibling(
+              target,
+              modules,
+              checked_siblings,
+              &reaches_tla,
+              &prepares,
+              closures,
+              &importers,
+            )
           {
             return Some(if deferred {
               UnsupportedReason::ImportAfterAsyncDeferredImport(module.idx)
@@ -891,7 +936,12 @@ fn lower_deferred_imports(
         .with_severity_warning(),
       );
     }
-    if check_async_chunks && has_static_defer {
+    if check_async_chunks
+      && (has_static_defer
+        || matches!(reason, UnsupportedReason::SerialAsyncImports(idx) if *idx == module.idx))
+    {
+      // The importer of a nested preparation can have only eager
+      // requests of its own. Its siblings need loader boundaries too.
       output.async_fallback_importers.push(module.idx);
     }
     if let Some(scan) = module.ecma_view.import_defer_scan.take() {

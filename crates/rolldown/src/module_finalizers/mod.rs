@@ -462,7 +462,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   }
 
   fn starts_async_siblings(&self) -> bool {
-    self.ctx.module.import_defer_scan.as_ref().is_some_and(|scan| scan.concurrent_dependencies)
+    !self.ctx.linking_info.uses_esm_async
+      && self.ctx.module.import_defer_scan.as_ref().is_some_and(|scan| scan.concurrent_dependencies)
   }
 
   /// `init_bar`, the init symbol of this module, when the module is tracked (`import defer`).
@@ -500,6 +501,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       }
       call
     };
+    if tla_tainted && is_tracked && self.async_dep_inits.is_some() {
+      return Expression::new_call_with_arg(
+        self.finalized_expr_for_runtime_symbol("__esmAsyncDependency"),
+        self.finalized_expr_for_symbol_ref(init_ref, false, false).0,
+        false,
+        self,
+      );
+    }
     let init_call = make_call(mark_pure && !is_tracked);
     if !tla_tainted {
       return init_call;
@@ -641,7 +650,18 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     };
     // `__esmStart` takes a callback returning the roots, so it can
     // observe their promises directly alongside the eager requests.
-    let expr = if concurrent { init } else { self.esm_gather_expr(init, DeferredRequest::Static) };
+    let expr = if concurrent {
+      init
+    } else if self.async_dep_inits.is_some() {
+      Expression::new_call_with_arg(
+        self.finalized_expr_for_runtime_symbol("__esmPrepareAsync"),
+        init,
+        false,
+        self,
+      )
+    } else {
+      self.esm_gather_expr(init, DeferredRequest::Static)
+    };
     Some(Statement::new_expression_statement(SPAN, expr, self))
   }
 

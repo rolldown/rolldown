@@ -83,6 +83,8 @@ pub enum EsmWrapperBodyKind {
 pub enum EsmWrapperDeclKind {
   Var,
   HoistedFunction,
+  /// Forward the dynamic request flag on the first call to an inline async entry.
+  HoistedAsyncEntry,
 }
 
 /// rolldown's recurring `Expression` constructions.
@@ -1020,8 +1022,10 @@ pub trait StatementFactoryExt<'ast> {
       builder,
     );
     let mut call_expr = CallExpression::new(SPAN, assignment_expr, None, [], false, builder);
-    if has_state {
-      // `arguments[0]`
+    if has_state || matches!(decl_kind, EsmWrapperDeclKind::HoistedAsyncEntry) {
+      // Forward the tracked caller or the dynamic request flag. A first
+      // dynamic call that loses its flag could throw synchronously.
+      // See internal-docs/import-defer/implementation.md#top-level-await.
       call_expr.arguments.push(
         Expression::new_computed_member_expression(
           SPAN,

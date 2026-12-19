@@ -65,8 +65,9 @@ impl LinkStage<'_> {
         let mut record_meta_pairs: Vec<(ImportRecordIdx, ImportRecordMeta)> = vec![];
         let importer_idx = importer.idx;
         let mut symbols_to_be_declared = vec![];
-        let concurrent =
-          importer.import_defer_scan.as_ref().is_some_and(|scan| scan.concurrent_dependencies);
+        let async_parents = self.metas[importer_idx].uses_esm_async;
+        let concurrent = !async_parents
+          && importer.import_defer_scan.as_ref().is_some_and(|scan| scan.concurrent_dependencies);
         let check_startup = concurrent
           && importer.import_records.iter().any(|rec| {
             rec.kind == ImportKind::Import
@@ -354,11 +355,15 @@ impl LinkStage<'_> {
                             // __esmGather()`, must stay also when `foo` has no side effects.
                             stmt_info.eval_flags = true.into();
                             if !concurrent {
+                              let helper =
+                                if async_parents { "__esmPrepareAsync" } else { "__esmGather" };
                               stmt_info
                                 .referenced_symbols
-                                .push(self.runtime.resolve_symbol("__esmGather").into());
+                                .push(self.runtime.resolve_symbol(helper).into());
                             }
-                          } else if self.metas[importer_idx].import_defer_tracked_deps.is_some() {
+                          } else if async_parents
+                            || self.metas[importer_idx].import_defer_tracked_deps.is_some()
+                          {
                             // `__esmDepDone(init_foo(init_bar), init_foo, init_bar) || await ...`.
                             // The wrapper of `bar` references the helper, not this statement:
                             // when tree shaking removes the statement, the finalizer can still
@@ -502,9 +507,10 @@ impl LinkStage<'_> {
         // Tree shaking keeps the wrapper statement of a module together with the module.
         if let Some(wrapper_stmt_idx) = self.metas[importer_idx].wrapper_stmt_info {
           if references_esm_dep_done || check_startup {
+            let helper = if async_parents { "__esmAsyncDependency" } else { "__esmDepDone" };
             stmt_infos[wrapper_stmt_idx]
               .referenced_symbols
-              .push(self.runtime.resolve_symbol("__esmDepDone").into());
+              .push(self.runtime.resolve_symbol(helper).into());
           }
           if concurrent {
             // A deferred closure can contain a parent with only eager

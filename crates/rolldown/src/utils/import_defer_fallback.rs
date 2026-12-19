@@ -364,8 +364,8 @@ fn initial_external_imports(output: &NormalizedScanStageOutput) -> FxHashSet<Mod
 ///   start with that external (`initial_external_imports`). The output keeps a deferred import of
 ///   an external module (`import defer`, `import.defer()`). A `require()` call stays at its
 ///   position.
-/// - `iife` and `umd` output: also a deferred import of an external module. The output gets an
-///   external module as a global or as a wrapper argument.
+/// - `iife` and `umd` output: a static deferred import gets its external as a global or as a
+///   wrapper argument. A dynamic external goes through the native loader, as in ESM output.
 ///
 /// A builtin module and an external module with no side effects do not count: their early
 /// evaluation is not observable. See internal-docs/import-defer/implementation.md ("External
@@ -382,17 +382,17 @@ fn deferred_closures(
   };
   let initial = OnceCell::new();
   let evaluates_external_early = |rec: &ResolvedImportRecord, external: &ExternalModule| {
-    let early = match format {
-      OutputFormat::Cjs => false,
-      OutputFormat::Esm => rec.kind == ImportKind::Import && !rec.is_defer_phase(),
-      OutputFormat::Iife | OutputFormat::Umd => {
-        rec.kind == ImportKind::Import || rec.is_defer_phase()
-      }
-    };
-    early
-      && is_observable(external)
-      && !(format.is_esm()
-        && initial.get_or_init(|| initial_external_imports(output)).contains(&external.idx))
+    if rec.kind != ImportKind::Import
+      || matches!(format, OutputFormat::Cjs)
+      || !is_observable(external)
+    {
+      return false;
+    }
+    if rec.is_defer_phase() {
+      // An IIFE or UMD parameter cannot supply a deferred namespace.
+      return !format.is_esm();
+    }
+    !initial.get_or_init(|| initial_external_imports(output)).contains(&external.idx)
   };
   let mut stack = vec![];
   // Adds the target of `rec` to the walk, or returns the external module that it evaluates early.

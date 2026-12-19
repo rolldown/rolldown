@@ -4868,9 +4868,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         needs_to_esm_helper = importee.exports_kind.is_commonjs();
       }
       Module::External(importee) => {
-        // `import.defer('ext')` keeps its phase in ESM output. `apply_import_defer_support`
-        // lowers the deferred imports of an IIFE or UMD build with a deferred external module.
-        if rec.is_defer_phase() && matches!(self.ctx.options.format, OutputFormat::Esm) {
+        // Unlike static imports, external dynamic imports in scripts use the
+        // host loader too. Keep the phase and options on its request.
+        // See internal-docs/import-defer/implementation.md#external-modules.
+        if rec.is_defer_phase() && !matches!(self.ctx.options.format, OutputFormat::Cjs) {
           expr.phase = Some(ast::ImportPhase::Defer);
         }
         self.rewrite_external_import_options(expr, &rec.attributes, &importee.attributes);

@@ -354,7 +354,7 @@ Tests:
 - `preserve_modules` and `user_entry_dynamic_target`: a call with `preserveModules`, and a call of a user-defined entry.
 - `non_literal_specifier` and `vite_ignore_specifier`: the warnings for a specifier that is not static and for a call with a `/* @vite-ignore */` comment.
 - `dynamic_conditional_specifier`: a call with a conditional specifier defers the module of the branch that runs.
-- The Node test `packages/rolldown/tests/import-defer-fallback.test.ts`: the fallback for an external target in `iife` output, for a CommonJS target, and for a module with no module syntax with `codeSplitting: false`, and a kept call.
+- The Node test `packages/rolldown/tests/import-defer-fallback.test.ts`: retention of the phase and import options of external dynamic requests in script output. Bundled CommonJS targets are tested in `behaviors/import-defer-evaluation.test.ts`.
 - The test262 tests in `language/expressions/dynamic-import/import-defer` (`crates/rolldown/tests/integration/test262.rs`).
 
 ## External modules
@@ -390,7 +390,7 @@ The reasons for the rules are in [design.md](./design.md#external-modules).
 
 ### `iife` and `umd` output
 
-The output gets each external module as a global or as a wrapper argument, so it cannot delay the external module. The build falls back when a module of a closure imports an external module, and for each deferred import of an external module. A build with no such import keeps the deferral. `iife` and `umd` output make one chunk, so they have no lazy host.
+The output gets each static external as a global or as a wrapper argument. A module in a deferred closure can use an external that the entry already eagerly imports at the start (`initial_external_imports`). Direct `import defer` of an observable external and other early static loads still trigger the fallback. Dynamic external imports use the native loader, so `import.defer()` keeps its phase, path mapping and attributes. As in ESM, the host must support that syntax. A separate unsupported static request still lowers all deferred imports in the build.
 
 ### Limits
 

@@ -146,14 +146,6 @@ const cases: Case[] = [
     reason: EXTERNAL_REASON('umd'),
   },
   {
-    // The output keeps a native `import()` of the external module.
-    name: 'external target of import.defer(), iife output',
-    files: { 'main.js': "export const load = () => import.defer('ext');\n" },
-    inputOptions: { external: ['ext'] },
-    output: { format: 'iife', name: 'lib' },
-    reason: EXTERNAL_REASON('iife'),
-  },
-  {
     name: 'external module in the closure',
     files: { 'main.js': MAIN_JS, 'x.js': "import 'ext';\n" + X_JS },
     inputOptions: { external: ['ext'] },
@@ -644,6 +636,68 @@ describe('import defer fallback', () => {
     expect(on.output).toHaveLength(1);
     expect(run(root, on.output, ['read'])).toStrictEqual({ before: [], steps: [[1, ['x']]] });
   });
+
+  test.each(['iife', 'umd'] as const)(
+    'a dynamic external uses the native loader in %s',
+    async (format) => {
+      const files = {
+        'main.js':
+          "export const load = () => import.defer('ext', { with: { type: 'json' } }); export const plain = () => import.defer('other');",
+      };
+      const on = await build(
+        writeFiles(files),
+        {
+          name: format,
+          files,
+          inputOptions: { external: ['ext', 'other'] },
+          output: { format, name: 'lib', paths: { ext: './data.json' } },
+        },
+        true,
+      );
+      expect(on.error).toBeUndefined();
+      expect(on.warnings).toStrictEqual([]);
+      const code = on.output[0].content;
+      expect(code).toContain('import.defer("./data.json",');
+      expect(code).toContain('type: "json"');
+      expect(code).toContain('import.defer("other")');
+    },
+  );
+
+  test.each(['iife', 'umd'] as const)(
+    'a deferred module can use an initial external in %s',
+    async (format) => {
+      const files = {
+        'main.js':
+          "import { value } from 'ext'; export const start = value;" + LOGGED_MAIN('./x.js'),
+        'x.js':
+          "import { value as v } from 'ext'; import { log } from './log.js'; log.push('x'); export const value = v + 1;",
+      };
+      const on = await build(
+        writeFiles(files),
+        {
+          name: format,
+          files,
+          inputOptions: { external: ['ext'] },
+          output: { format, name: 'lib', globals: { ext: 'Ext' } },
+        },
+        true,
+      );
+      expect(on.error).toBeUndefined();
+      expect(on.warnings).toStrictEqual([]);
+      const Ext = { value: 1 };
+      const context: {
+        Ext: typeof Ext;
+        lib?: { log: string[]; start: number; read: () => number };
+      } = { Ext };
+      vm.runInNewContext(on.output[0].content, context);
+      const lib = context.lib!;
+      expect(lib.start).toBe(1);
+      expect([...lib.log]).toStrictEqual([]);
+      Ext.value = 2;
+      expect(lib.read()).toBe(3);
+      expect([...lib.log]).toStrictEqual(['x']);
+    },
+  );
 
   // IIFE and UMD output make one chunk. The output sets the global `lib`.
   test.each(['iife', 'umd'] as const)('a build keeps the deferral: %s output', async (format) => {

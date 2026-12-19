@@ -768,8 +768,9 @@ export interface InputOptions {
      * Some builds cannot keep deferred evaluation yet. In those builds Rolldown lowers every
      * deferred import to a normal import and emits a warning with the reason.
      *
-     * In `esm` output, a deferred import of an external module stays `import defer` or
-     * `import.defer()`, so the target runtime must support them.
+     * For external modules, `esm` output keeps static `import defer` declarations.
+     * The `esm`, `iife` and `umd` formats keep dynamic `import.defer()` calls.
+     * The target runtime must support the retained syntax.
      *
      * @see {@link https://github.com/rolldown/rolldown/discussions/11887 | RFC}
      * @see {@link https://github.com/rolldown/rolldown/issues/11980 | Tracking issue}

@@ -187,7 +187,13 @@ pub async fn create_ecma_view(
     deferred_computed_member_writes,
   };
 
-  let ecma_related = EcmaRelated { ast, symbols, preserve_jsx, stmt_infos };
+  let ecma_related = EcmaRelated {
+    // The parse arena has free space and dead nodes, and a module keeps its AST until it is rendered.
+    ast: ast.clone_with_another_arena(),
+    symbols,
+    preserve_jsx,
+    stmt_infos,
+  };
   Ok(CreateEcmaViewReturn { ecma_view, ecma_related, raw_import_records, tla_keyword_span })
 }
 

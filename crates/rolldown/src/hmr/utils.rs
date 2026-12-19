@@ -189,7 +189,7 @@ pub trait HmrAstBuilder<'any, 'ast> {
 #[cfg(feature = "experimental")]
 impl<'any, 'ast> HmrAstBuilder<'any, 'ast> for HmrAstFinalizer<'any, 'ast> {
   fn builder(&self) -> AstBuilder<'ast> {
-    AstBuilder::new(self.ast_builder.allocator())
+    AstBuilder::from_counter(self.ast_builder.allocator(), self.ast_builder.counter())
   }
 
   fn module(&self) -> &NormalModule {
@@ -218,7 +218,7 @@ impl<'any, 'ast> HmrAstBuilder<'any, 'ast> for HmrAstFinalizer<'any, 'ast> {
 
 impl<'any, 'ast> HmrAstBuilder<'any, 'ast> for ScopeHoistingFinalizer<'any, 'ast> {
   fn builder(&self) -> AstBuilder<'ast> {
-    AstBuilder::new(self.ast_builder.allocator())
+    AstBuilder::from_counter(self.ast_builder.allocator(), self.ast_builder.counter())
   }
 
   fn module(&self) -> &NormalModule {

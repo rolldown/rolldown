@@ -1477,17 +1477,21 @@ test.each(['esm', 'cjs'] as const)(
       const ns = await import.defer('./target.cjs');
       const other = await import('./other.mjs');
       console.log('same', other.ns === ns, 'then' in ns);
+      console.log('receiver', other.call() === ns, ns.self() === ns);
       console.log('value', ns.value, other.ns.default.value);
     }
     test();`,
-        'other.mjs': "import defer * as ns from './target.cjs'; export { ns };",
+        'other.mjs': `import defer * as ns from './target.cjs';
+      export { ns };
+      export const call = () => ns.self();`,
         'target.cjs': `console.log('factory');
       exports.then = () => { throw Error('assimilated'); };
+      exports.self = function () { return this; };
       exports.value = 1;`,
       },
       { format },
     );
-    expect(run()).toEqual(['same true false', 'factory', 'value 1 1']);
+    expect(run()).toEqual(['same true false', 'factory', 'receiver true true', 'value 1 1']);
   },
 );
 
@@ -2023,6 +2027,31 @@ test.each([
     );
     expect(run('idle')).toEqual(['loaded object']);
     expect(run('main')).toEqual(['before', 'ext evaluated', 'read ext', 'again ext']);
+  },
+);
+
+test.each([false, true])(
+  'a cyclic external method call has the deferred namespace as its receiver, strict %s',
+  async (strictExecutionOrder) => {
+    const run = await bundle(
+      {
+        'node_modules/ext/index.js':
+          "console.log('ext'); exports.self = function () { return this; };",
+        'main.mjs': `import './reader.mjs';
+          import defer * as ns from 'ext';
+          export function call() { return ns.self(); }
+          console.log('main', globalThis.early === ns);`,
+        'reader.mjs': `import { call } from './main.mjs';
+          console.log('reader');
+          globalThis.early = call();`,
+      },
+      { format: 'cjs', strictExecutionOrder },
+      ['main'],
+      false,
+      undefined,
+      ['ext'],
+    );
+    expect(run()).toEqual(['reader', 'ext', 'main true']);
   },
 );
 

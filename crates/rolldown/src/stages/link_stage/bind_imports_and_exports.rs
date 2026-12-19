@@ -1259,7 +1259,22 @@ impl LinkStage<'_> {
                     );
                     return;
                   }
-                  deferred_access_targets.insert(member_expr_ref.node_id, deferred_access);
+                  // A method can expose `this` even when the source has no other
+                  // use of `ns`. Keep the same proxy as an escaping namespace or
+                  // `import.defer()`. See internal-docs/import-defer/implementation.md.
+                  let access = if member_expr_ref.is_deferred_receiver
+                    && let DeferredAccess::Cjs(rec_idx) = deferred_access
+                  {
+                    if !self.metas[module.idx].deferred_external_namespaces.contains_key(&rec_idx) {
+                      return;
+                    }
+                    // An external proxy lives in the importer. An eager cycle
+                    // can call a hoisted function before its declaration runs.
+                    DeferredAccess::ExternalCall(rec_idx)
+                  } else {
+                    deferred_access
+                  };
+                  deferred_access_targets.insert(member_expr_ref.node_id, access);
                 }
                 if member_expr_ref.prop_and_span_list.is_empty() {
                   // `'key' in ns` with a known result reads nothing from `ns`. Without a

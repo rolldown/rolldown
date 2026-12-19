@@ -1354,6 +1354,22 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
+  /// A direct call or tag observes the member's base object as `this`.
+  fn member_is_called(&self, member_idx: usize) -> bool {
+    let mut callee_id = self.visit_path[member_idx].node_id();
+    for ancestor in self.visit_path[..member_idx].iter().rev() {
+      match ancestor {
+        AstKind::ParenthesizedExpression(_) | AstKind::ChainExpression(_) => {
+          callee_id = ancestor.node_id();
+        }
+        AstKind::CallExpression(call) => return call.callee.node_id() == callee_id,
+        AstKind::TaggedTemplateExpression(tagged) => return tagged.tag.node_id() == callee_id,
+        _ => return false,
+      }
+    }
+    false
+  }
+
   /// StaticMemberExpression or ComputeMemberExpression with static key
   pub fn try_extract_parent_static_member_expr_chain(
     &self,

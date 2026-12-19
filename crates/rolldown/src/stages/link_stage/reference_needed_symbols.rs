@@ -95,6 +95,10 @@ impl LinkStage<'_> {
               })
               .filter_map(|access| match *access {
                 DeferredAccess::Esm(target) => Some(target),
+                DeferredAccess::ExternalCall(_) => {
+                  interop_helpers |= RuntimeHelper::DeferNsCached;
+                  None
+                }
                 DeferredAccess::Cjs(rec_idx) => {
                   let target = importer.import_records[rec_idx].resolved_module?;
                   if matches!(self.module_table[target], Module::Normal(_)) {

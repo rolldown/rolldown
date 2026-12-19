@@ -18,9 +18,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub enum DeferredAccess {
   /// An ESM module: `(init_x(), <access>)`.
   Esm(ModuleIdx),
-  /// The import record of a CommonJS module:
-  /// `(import_x || (import_x = __toESM(require_x())), <access>)`.
+  /// Read the interop namespace of a deferred CommonJS module.
   Cjs(ImportRecordIdx),
+  /// Get the shared external proxy at the call site, even in an early cyclic read.
+  ExternalCall(ImportRecordIdx),
 }
 
 /// An escaping deferred namespace. A bundled target declares one per

@@ -101,8 +101,8 @@ In CommonJS output, a user entry can assign the result of `require_x()` to `modu
 
 `import defer * as ns from './x.cjs'` uses two bindings (`create_deferred_cjs_namespaces` in `crates/rolldown/src/stages/link_stage/wrapping.rs`):
 
-- `import_x` holds the reader from `__cjsNamespace`. A static access calls it, also when an export was inlined. A member call keeps the returned interop namespace as its receiver. An `in` check uses the returned namespace as its right operand.
-- `x_deferred` is the deferred object from `__deferCJS`. Only an escape (`f(ns)`, `export { ns }`) needs it. Its keys come from the first completed evaluation. `push_deferred_cjs_proxies` declares each live object next to `require_x` in the target. A hoisted function and a re-export in an eager cycle can then expose the object before the importer runs. A preserved ESM cycle loads a CommonJS leaf's declarations before its readers, just as for ESM hosts. `update_cjs_module_meta` records the proxy as a namespace of its target, so tree shaking retains the keys when the object escapes.
+- `import_x` holds the reader from `__cjsNamespace`. A static access calls it, also when an export was inlined. A nested call such as `ns.obj.method()` keeps `obj` as its receiver. An `in` check uses the returned namespace as its right operand.
+- `x_deferred` is the deferred object from `__deferCJS`. An escape (`f(ns)`, `export { ns }`), a write or a direct method call or tag needs it. The scanner marks `ns.fn()` and `ns.fn?.()` with `MemberExprRef::is_deferred_receiver`. The linker keeps the proxy for these calls because a method can return `this`, exposing the namespace even without another escape in the same file. Its keys come from the first completed evaluation. `push_deferred_cjs_proxies` declares each live object next to `require_x` in the target. A hoisted function and a re-export in an eager cycle can then expose the object before the importer runs. A preserved ESM cycle loads a CommonJS leaf's declarations before its readers, just as for ESM hosts. `update_cjs_module_meta` records the proxy as a namespace of its target, so tree shaking retains the keys when the object escapes.
 
 The import statement declares `import_x` and references `require_x` (`crates/rolldown/src/stages/link_stage/reference_needed_symbols.rs`). Two rules differ from an eager import:
 
@@ -115,7 +115,7 @@ An unread deferred import still keeps `require_x` and `var import_x;`, and nothi
 
 ### Shared CommonJS namespaces
 
-`deferred_cjs_target` holds the two optional proxy declarations, one per interop mode. A static import that escapes binds to the appropriate symbol in the target. A dynamic request passes the factory to `__cjsNamespace` and gets the same object via `__deferCJS`. An external in CommonJS output still uses a local declaration because it has no bundled factory.
+`deferred_cjs_target` holds the two optional proxy declarations, one per interop mode. A static import that escapes binds to the appropriate symbol in the target. A dynamic request passes the factory to `__cjsNamespace` and gets the same object via `__deferCJS`. An external in CommonJS output uses a local declaration because it has no bundled factory. A direct method call or tag can run before that declaration in an eager cycle. `DeferredAccess::ExternalCall` gets the same proxy via `__deferNsCached` at the call site.
 
 `merge_deferred_cjs_namespaces` (`crates/rolldown/src/stages/generate_stage/code_splitting.rs`) shares the local reader variable after `merge_cjs_namespace`. It groups unwrapped importers by chunk, CommonJS module and interop mode. Strict order wrappers are assigned later, so this merge is disabled with `strictExecutionOrder`.
 
@@ -548,7 +548,6 @@ The Node tests cover non-recursive groups with and without outgoing dependencies
 - With the option on, the devtools event `ChunkGraphReady` comes after the export modes and the init plan, so that it lists the init chunks. Thus a build whose export modes fail sends no such event. With the option off, the event keeps its place.
 - In `cjs` output with `strictExecutionOrder`, the runtime module goes into its own chunk. The link stage wraps the closure modules, and the order lowering then moves the runtime out of the entry chunk. It moves the runtime back only for `esm` output (`fold_runtime_chunk_after_order_lowering`). A build with the option off has the same layout when the link stage wraps a module, for example a CommonJS module.
 - In a closure module, a top-level `arguments` is the arguments object of `init_x`, and direct `eval` code runs in `init_x`. The RFC (discussion #11887) lists this limitation for users.
-- A call `ns.fn()` of a CommonJS target gets `import_x` as `this`, not the deferred namespace object. Thus `this === ns` gives `false` in `fn` when `ns` escapes (`ns` is then `x_deferred`). Native Node and the eager import give `true`. A call through `x_deferred` gives the native result, but each call then goes through the `Proxy`.
 - The deferred namespace object of a CommonJS module, or of a module with dynamic exports, gets its keys at the first evaluation. Before that, `Object.isExtensible(ns)` gives `true`, and after `Object.preventExtensions(ns)`, the first evaluation throws a `TypeError` when the namespace has keys (see `__deferNs`).
 - The test262 test `promise-prototype-then-not-called` fails: the output loads the chunk of the target with a native `import()`, and the `import()` of Node.js calls `Promise.prototype.then`.
 

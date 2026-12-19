@@ -26,11 +26,12 @@ ns.obj.value = 2;
 export const objValue = ns.obj.value;
 
 // Each call form keeps the namespace object as `this`.
-const isNamespace = (value) => value !== undefined && value !== globalThis && 'self' in value;
+const isNamespace = (value) => value === ns;
 export const calls = [
   isNamespace(ns.self()),
   isNamespace(ns.self?.()),
   isNamespace(ns?.self()),
+  isNamespace((ns?.self)()),
   isNamespace(ns['self']()),
   isNamespace(ns.tag`x`),
 ];

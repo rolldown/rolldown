@@ -34,6 +34,9 @@ pub struct MemberExprRef {
   /// Whether the recorded expression or a member below it is assigned or deleted
   /// (`ns.a = 1`, `ns.a[k] = 1`). Set from oxc's `MemberWriteTarget` flag or `write_target`.
   pub is_write: bool,
+  /// A direct call (`ns.fn()`) or tagged template on a deferred star import.
+  /// A call on an export such as `ns.obj.fn()` has a different receiver.
+  pub is_deferred_receiver: bool,
   /// How the recorded expression (`object_ref` plus `prop_and_span_list`) is itself written, if it
   /// is. `ns.a[k] = 1` records only `ns.a`, so `is_write` is true but this is `None`.
   pub write_target: Option<MemberExprWriteKind>,

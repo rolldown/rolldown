@@ -1656,6 +1656,11 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     prepared: PreparedDeferredAccess,
   ) {
     let (evaluate, cjs_namespace_name) = match prepared.access {
+      DeferredAccess::ExternalCall(rec_idx) => {
+        let Some(proxy) = self.deferred_external_proxy(rec_idx) else { return };
+        let name = self.canonical_name_for(self.ctx.module.import_records[rec_idx].namespace_ref);
+        (proxy, Some(name))
+      }
       DeferredAccess::Cjs(rec_idx) => {
         let Some((binding, is_reader)) = self.cjs_deferred_namespace_binding(rec_idx) else {
           return;

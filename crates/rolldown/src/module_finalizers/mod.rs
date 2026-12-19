@@ -1740,6 +1740,21 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       && self.ctx.linking_info.wrapped_by_import_defer
   }
 
+  /// A direct external call may precede the importer's own proxy declaration.
+  /// Both accesses use the same cache key and interop mode.
+  fn deferred_external_proxy(&self, rec_idx: ImportRecordIdx) -> Option<Expression<'ast>> {
+    let rec = &self.ctx.module.import_records[rec_idx];
+    let (init_body, _) = self.cjs_deferred_namespace_binding(rec_idx)?;
+    let Module::External(external) = &self.ctx.modules[rec.resolved_module?] else {
+      unreachable!();
+    };
+    Some(self.deferred_ns_cached_call(
+      self.external_cjs_cache_key(&external.get_file_name(self.ctx.resolved_paths)),
+      init_body,
+      self.ctx.module.should_consider_node_esm_spec_for_static_import(),
+    ))
+  }
+
   /// Declare the local reader unless a merged record already declares it.
   /// Only an external proxy still needs a declaration in the importer.
   fn deferred_cjs_import_decl(
@@ -1756,17 +1771,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     if !meta.stmt_info_included.has_bit(deferred.stmt_info_idx) {
       return decl;
     }
-    let Some((init_body, _)) = self.cjs_deferred_namespace_binding(rec_idx) else {
-      return decl;
-    };
-    let Module::External(external) = &self.ctx.modules[rec.resolved_module?] else {
-      unreachable!();
-    };
-    let deferred_ns = self.deferred_ns_cached_call(
-      self.external_cjs_cache_key(&external.get_file_name(self.ctx.resolved_paths)),
-      init_body,
-      self.ctx.module.should_consider_node_esm_spec_for_static_import(),
-    );
+    let deferred_ns = self.deferred_external_proxy(rec_idx)?;
     let deferred_decl =
       Statement::new_var_decl(self.canonical_name_for(deferred.symbol_ref), deferred_ns, self);
     match (&mut decl, deferred_decl) {

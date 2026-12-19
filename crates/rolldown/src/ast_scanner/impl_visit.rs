@@ -814,6 +814,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               object_ref_type: ty,
               reference_id: ident_ref.reference_id.get(),
               is_write: false,
+              is_deferred_receiver: false,
               write_target: None,
             });
           } else if let Some((node_id, span, props)) =
@@ -838,6 +839,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               }
               // The chain holds the nearest ancestors, so its last prop is at this index.
               let chain_idx = self.visit_path.len() - props.len();
+              let is_deferred_receiver = props.len() == 1
+                && !self.deferred_namespace_symbol_ids.is_empty()
+                && self.result.import_records[named_import.record_idx].is_defer_phase()
+                && self.member_is_called(chain_idx);
               let write_target = self.member_expr_write_kind(chain_idx);
               if let Some(parent_idx) = chain_idx.checked_sub(1)
                 && let Some(computed_write) = self.parent_computed_member_write(parent_idx, node_id)
@@ -858,6 +863,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 reference_id: ident_ref.reference_id.get(),
                 // oxc does not flag `delete ns.a?.b` (oxc-project/oxc#27419).
                 is_write: is_member_write || write_target.is_some(),
+                is_deferred_receiver,
                 write_target,
               });
             }

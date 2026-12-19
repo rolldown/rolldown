@@ -43,13 +43,14 @@ const deleteThrows = throws(() => delete t_deferred.foo) && throws(() => delete 
 const afterDelete = [...import_log.default];
 t_deferred.obj.value = 2;
 const objValue = (import_t || (import_t = /* @__PURE__ */ __cjsNamespace(require_t)))().obj.value;
-const isNamespace = (value) => value !== void 0 && value !== globalThis && "self" in value;
+const isNamespace = (value) => value === t_deferred;
 const calls = [
-	isNamespace((import_t || (import_t = /* @__PURE__ */ __cjsNamespace(require_t)))().self()),
-	isNamespace((import_t || (import_t = /* @__PURE__ */ __cjsNamespace(require_t)))().self?.()),
-	isNamespace((import_t || (import_t = /* @__PURE__ */ __cjsNamespace(require_t)))()?.self()),
-	isNamespace((import_t || (import_t = /* @__PURE__ */ __cjsNamespace(require_t)))().self()),
-	isNamespace((import_t || (import_t = /* @__PURE__ */ __cjsNamespace(require_t)))().tag`x`)
+	isNamespace(t_deferred.self()),
+	isNamespace(t_deferred.self?.()),
+	isNamespace(t_deferred?.self()),
+	isNamespace((t_deferred?.self)()),
+	isNamespace(t_deferred["self"]()),
+	isNamespace(t_deferred.tag`x`)
 ];
 export { afterDelete, afterSet, calls, deleteThrows, objValue, setThrows };
 

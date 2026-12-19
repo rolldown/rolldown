@@ -1,11 +1,13 @@
 import { extendConfig } from '@voidzero-dev/vitepress-theme/config';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { type DefaultTheme, defineConfig } from 'vitepress';
+import { type DefaultTheme, type HeadConfig, defineConfig } from 'vitepress';
 import { groupIconMdPlugin, groupIconVitePlugin } from 'vitepress-plugin-group-icons';
 import llmstxt from 'vitepress-plugin-llms';
 import { addOgImage } from 'vitepress-plugin-og';
 import { graphvizMarkdownPlugin } from 'vitepress-plugin-graphviz';
+import { changelogLastmods, changelogSidebar, loadReleases } from './changelog.ts';
+import { changelogMarkdownPlugin } from './markdown-changelog.ts';
 import { createHooksGraphProcessor } from './markdown-hooks-graph.ts';
 
 const sidebarForGuide: DefaultTheme.SidebarItem[] = [
@@ -246,6 +248,9 @@ const sidebarForResources: DefaultTheme.SidebarItem[] = [
   },
 ];
 
+const SITE_URL = 'https://rolldown.rs';
+const releases = loadReleases();
+
 // https://vitepress.dev/reference/site-config
 const config = defineConfig({
   title: 'Rolldown',
@@ -253,7 +258,14 @@ const config = defineConfig({
   lastUpdated: true,
   cleanUrls: true,
   sitemap: {
-    hostname: 'https://rolldown.rs',
+    hostname: SITE_URL,
+    transformItems(items) {
+      const changelogDates = changelogLastmods(releases);
+      return items.map((item) => ({
+        ...item,
+        lastmod: changelogDates.get(item.url) ?? item.lastmod,
+      }));
+    },
   },
   head: [
     [
@@ -330,12 +342,17 @@ const config = defineConfig({
       { text: 'REPL', link: 'https://repl.rolldown.rs/' },
       {
         text: 'Resources',
-        activeMatch: '/(team|acknowledgements|contribution-guide|development-guide)',
+        activeMatch: '/(team|acknowledgements|changelog|contribution-guide|development-guide)',
         items: [
           {
             text: 'Team',
             activeMatch: '/(team|acknowledgements)',
             link: '/team.md',
+          },
+          {
+            text: 'Changelog',
+            activeMatch: '/changelog',
+            link: '/changelog/',
           },
           {
             text: 'Contribute',
@@ -364,6 +381,7 @@ const config = defineConfig({
       // --- Resources ---
       '/team': sidebarForResources,
       '/acknowledgements': sidebarForResources,
+      '/changelog/': changelogSidebar(releases),
     },
     outline: 'deep',
     socialLinks: [
@@ -392,7 +410,10 @@ const config = defineConfig({
         },
         {
           title: 'Resources',
-          items: [{ text: 'Team', link: '/team' }],
+          items: [
+            { text: 'Team', link: '/team' },
+            { text: 'Changelog', link: '/changelog/' },
+          ],
         },
       ],
       social: [
@@ -421,7 +442,13 @@ const config = defineConfig({
         },
       }) as any,
       llmstxt({
-        ignoreFiles: ['development-guide/**/*', 'index.md', 'README.md', 'team.md'],
+        ignoreFiles: [
+          'development-guide/**/*',
+          'index.md',
+          'README.md',
+          'team.md',
+          'changelog/**/*',
+        ],
         description: 'Fast Rust-based bundler for JavaScript with Rollup-compatible API',
         details: '',
       }),
@@ -430,10 +457,24 @@ const config = defineConfig({
   markdown: {
     async config(md) {
       md.use(groupIconMdPlugin);
+      md.use(changelogMarkdownPlugin);
       await graphvizMarkdownPlugin(md as any, {
         processors: { 'hooks-graph': createHooksGraphProcessor() },
       });
     },
+  },
+  // The site-wide `og:title` and `og:url` describe the homepage, so give every other page its own.
+  transformHead({ pageData, title, description }) {
+    if (pageData.isNotFound || pageData.relativePath === '404.md') return;
+    const pagePath = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '');
+    const url = new URL(pagePath, `${SITE_URL}/`).href;
+    const head: HeadConfig[] = [
+      ['link', { rel: 'canonical', href: url }],
+      ['meta', { property: 'og:url', content: url }],
+      ['meta', { property: 'og:description', content: description }],
+    ];
+    if (pagePath !== '') head.push(['meta', { property: 'og:title', content: title }]);
+    return head;
   },
   async transformPageData(pageData, ctx) {
     // Disable "Edit this page on GitHub" for auto-generated reference docs
@@ -443,7 +484,15 @@ const config = defineConfig({
 
     // Automatically handle OG images for all markdown files.
     if (!pageData.frontmatter.image && pageData.relativePath !== 'index.md') {
-      await addOgImage(pageData, ctx, {
+      // Dynamic routes share one template file, so name and title their images per route.
+      const ogPageData = pageData.params
+        ? {
+            ...pageData,
+            filePath: pageData.relativePath,
+            title: pageData.params.title ?? pageData.title,
+          }
+        : pageData;
+      await addOgImage(ogPageData, ctx, {
         domain: 'https://rolldown.rs',
         maxTitleSizePerLine: 16,
       });

@@ -43,7 +43,7 @@ owns an Emscripten module, an emnapi context and a linear memory.
   exception instructions at all (the prebuilt std kept 264 unused legacy `try`
   blocks under `panic=abort`).
 - The crates that this target needs and that are not released yet (`napi` of
-  napi-rs/napi-rs#3781, the Tokio of tokio-rs/tokio#8479, `oxc-browserslist` of
+  napi-rs/napi-rs#3781, Tokio master with tokio-rs/tokio#8479, `oxc-browserslist` of
   oxc-project/oxc-browserslist#921) are patched in `.cargo/emscripten.toml`,
   which only `build-binding.ts` loads for this target. The native and WASI
   builds, which a release publishes, keep the released crates of `Cargo.lock`.

@@ -1,4 +1,6 @@
 import assert from 'node:assert';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { decodedMappings, TraceMap } from '@jridgewell/trace-mapping';
 import { RolldownMagicString as MagicString } from 'rolldown';
 import { describe, it } from 'vitest';
@@ -475,6 +477,25 @@ describe('isRolldownMagicString', () => {
     assert.ok(!isNative({}));
     assert.ok(!isNative('string'));
     assert.ok(!isNative(null));
+  });
+});
+
+describe('realms', () => {
+  // The native addon is shared by every realm (VM context) that loads rolldown in a process. If
+  // the realm evaluating rolldown assigned the wrappers to the prototype, they would keep that
+  // realm, with its whole module graph, alive until the process exits. The native binding
+  // installs them itself when it loads; WASI bindings leave it to `binding-magic-string.ts`.
+  it('installs the wrappers from the native binding', () => {
+    const bindingPath = fileURLToPath(new URL('../../src/binding.cjs', import.meta.url));
+    const script = `
+      const { BindingMagicString, __napiBindingTarget } = require(${JSON.stringify(bindingPath)});
+      const installed = Object.hasOwn(BindingMagicString.prototype, 'isRolldownMagicString');
+      console.log(JSON.stringify([__napiBindingTarget, installed]));
+    `;
+    const [target, installed] = JSON.parse(
+      execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }),
+    );
+    assert.strictEqual(installed, target === 'native');
   });
 });
 

@@ -509,6 +509,7 @@ fn static_ancestors(
 /// consumer may need a native boundary for its synchronous ancestors.
 /// See internal-docs/import-defer/implementation.md#top-level-await.
 fn can_wrap_eager_sibling(
+  importer: ModuleIdx,
   target: ModuleIdx,
   modules: &IndexModules,
   visited: &mut FxHashSet<ModuleIdx>,
@@ -540,10 +541,18 @@ fn can_wrap_eager_sibling(
       if rec.is_defer_phase() && closures.has_bit(dep) {
         continue;
       }
-      if reaches_tla.has_bit(dep)
-        && (rec.kind != ImportKind::Import || closures.has_bit(dep) || importers[dep].len() != 1)
-      {
-        return false;
+      if reaches_tla.has_bit(dep) {
+        if rec.kind != ImportKind::Import || closures.has_bit(dep) {
+          return false;
+        }
+        // The caller already accounts for one import of the sibling.
+        // A second edge from its own dependency is a return to the same
+        // evaluation. The eager scheduler handles this back edge.
+        let back_edge =
+          target != importer && dep == target && idx != importer && importers[dep].len() == 2;
+        if importers[dep].len() != 1 && !back_edge {
+          return false;
+        }
       }
       stack.push(dep);
     }
@@ -732,6 +741,7 @@ fn unsupported_async_import_order(
           if !options.format.is_esm()
             || options.is_dev_mode_enabled()
             || !can_wrap_eager_sibling(
+              module.idx,
               target,
               modules,
               checked_siblings,

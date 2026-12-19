@@ -530,6 +530,56 @@ test.each([
   ]);
 });
 
+test.each([{}, { codeSplitting: false }, { preserveModules: true, strictExecutionOrder: true }])(
+  'a private async cycle can return to the pending sibling, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'main.mjs':
+          "import defer * as ns from './target.mjs'; import './later.mjs'; console.log('main', typeof ns);",
+        'target.mjs': "import './wait.mjs'; console.log('lazy');",
+        'wait.mjs': waitsForRelease,
+        'later.mjs': `import './child.mjs';
+        import './release.mjs';
+        export function read() { return 'cycle'; }
+        console.log('later');`,
+        'child.mjs': `import './back.mjs';
+        await new Promise(resolve => globalThis.finish = resolve);
+        console.log('child');`,
+        'back.mjs': "import { read } from './later.mjs'; console.log(read());",
+        'release.mjs': "console.log('release'); globalThis.finish(); globalThis.release();",
+      },
+      output,
+    );
+    expect(run()).toEqual([
+      'a start',
+      'cycle',
+      'release',
+      'child',
+      'a end',
+      'later',
+      'main object',
+    ]);
+  },
+);
+
+test('an independent importer makes an async cycle shared', async () => {
+  const run = await bundle(
+    {
+      'main.mjs':
+        "import defer * as ns from './target.mjs'; import './later.mjs'; console.log('main', typeof ns);",
+      'target.mjs': 'await 0;',
+      'other.mjs': "import './later.mjs'; console.log('other');",
+      'later.mjs': "import './back.mjs'; await 0; console.log('later');",
+      'back.mjs': "import './later.mjs'; console.log('back');",
+    },
+    {},
+    ['main', 'other'],
+    'comes after a deferred import',
+  );
+  expect(run('other')).toEqual(['back', 'later', 'other']);
+});
+
 test('a deferred and an eager request can observe the same pending evaluation', async () => {
   const run = await bundle({
     'main.mjs':

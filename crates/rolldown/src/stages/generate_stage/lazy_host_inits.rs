@@ -2075,7 +2075,7 @@ impl LazyHostInitPlanner<'_> {
   }
 
   /// The host of a deferred module (`ChunkGraph::deferred_init_host`). With
-  /// `strictExecutionOrder`, a common chunk that holds an entry module is not a host.
+  /// `strictExecutionOrder`, a common chunk that holds a dynamic-only entry is not a host.
   /// `preserveModules` moves such an entry, for example a dynamic entry that another file also
   /// imports statically (`collapse_carries_trigger`), into a common chunk that does not run it at
   /// load, also without `import defer`. Its importers then keep the order of that build.
@@ -2084,7 +2084,11 @@ impl LazyHostInitPlanner<'_> {
       self.chunk_graph.deferred_init_host(module_idx, &self.link_output.metas[module_idx])?;
     let collapsed_entry = self.options.is_strict_execution_order_enabled()
       && matches!(self.chunk_graph.chunk_table[host_idx].kind, ChunkKind::Common)
-      && self.link_output.entries.contains_key(&module_idx);
+      // Public preserved entries have a facade specifically for deferral. Their
+      // eager consumers still need the original evaluation point.
+      && self.link_output.entries.get(&module_idx).is_some_and(|entries| {
+        entries.iter().all(|entry| entry.kind.is_dynamic_import())
+      });
     (!collapsed_entry).then_some(host_idx)
   }
 

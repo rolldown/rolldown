@@ -409,6 +409,29 @@ async fn lazy_host_init_noop_skip() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn preserved_entry_eager_import_order() {
+  for strict in [false, true] {
+    let bundle = TempBundle::build(
+      "preserved-entry",
+      &[
+        ("a.js", "globalThis.__initLog.push('a'); export const a = 1;"),
+        ("b.js", "globalThis.__initLog.push('b');"),
+        ("eager.js", "import { a } from './a.js'; import './b.js'; export const result = a;"),
+        ("defer.js", "import defer * as ns from './a.js'; export const read = () => ns.a;"),
+      ],
+      &["a", "defer", "eager"],
+      BundlerOptions {
+        preserve_modules: Some(true),
+        strict_execution_order: Some(strict),
+        ..Default::default()
+      },
+    )
+    .await;
+    assert_eq!(bundle.run_eager("eager.js"), json!({ "result": 1, "log": ["a", "b"] }));
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn lazy_host_init_tla_promise_gate() {
   let files = [
     ("a.js", "globalThis.__initLog.push('a'); globalThis.__finishB?.(); export const a = 2;"),
@@ -1329,8 +1352,11 @@ async fn lazy_host_init_external_tla() {
       },
     )
     .await;
-    let expected_init_files =
-      if preserve_modules { vec!["_virtual/a.init.js"] } else { vec!["a.init.js", "b.init.js"] };
+    let expected_init_files = if preserve_modules {
+      vec!["_virtual/a.init.js", "_virtual/b.init.js"]
+    } else {
+      vec!["a.init.js", "b.init.js"]
+    };
     assert_eq!(bundle.init_files(), expected_init_files, "preserve_modules={preserve_modules}");
     assert_eq!(
       bundle.run_node(
@@ -1340,11 +1366,9 @@ async fn lazy_host_init_external_tla() {
       ),
       json!({ "result": [1, 2, 1], "log": ["ext-start", "a", "ext-end", "b", "later", "eager"] }),
     );
-    let expected_defer = if preserve_modules {
-      json!({ "atLoad": ["ext-start", "ext-end", "b"], "value": [2, 1], "log": ["ext-start", "ext-end", "b", "a", "later"] })
-    } else {
-      json!({ "atLoad": ["ext-start", "ext-end"], "value": [2, 1], "log": ["ext-start", "ext-end", "a", "b", "later"] })
-    };
+    // Only the external starts at load. The entry facade for b runs its body on
+    // a direct import, while later imports the implementation for deferred access.
+    let expected_defer = json!({ "atLoad": ["ext-start", "ext-end"], "value": [2, 1], "log": ["ext-start", "ext-end", "a", "b", "later"] });
     assert_eq!(
       bundle.run_node(
         "defer.js",
@@ -1355,7 +1379,7 @@ async fn lazy_host_init_external_tla() {
     );
   }
 
-  // `import defer` of an external module under default treeshake also preserves `_virtual/a.init.js`.
+  // Both initializers also stay in order with a deferred external under default treeshake.
   let defer_ext_files = [
     ("b.js", "import defer * as ext from 'ext-tla'; export const b = () => ext.extVal;"),
     ("a.js", "globalThis.__initLog.push('a'); export const a = 2;"),
@@ -1380,7 +1404,7 @@ async fn lazy_host_init_external_tla() {
     },
   )
   .await;
-  assert_eq!(defer_ext_bundle.init_files(), vec!["_virtual/a.init.js"]);
+  assert_eq!(defer_ext_bundle.init_files(), vec!["_virtual/a.init.js", "_virtual/b.init.js"]);
 }
 
 #[tokio::test]

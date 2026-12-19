@@ -3236,6 +3236,8 @@ export interface BindingPluginOptions {
   renderChunk?: (ctx: BindingPluginContext, code: string, chunk: BindingRenderedChunk, opts: BindingNormalizedOptions, meta: BindingRenderedChunkMeta) => MaybePromise<VoidNullable<BindingHookRenderChunkOutput>>
   renderChunkMeta?: BindingPluginHookMeta
   renderChunkFilter?: BindingHookFilter
+  renderBundle?: (ctx: BindingPluginContext, opts: BindingNormalizedOptions, chunks: BindingRenderBundleChunk[]) => MaybePromise<VoidNullable<BindingRenderBundleEdit[]>>
+  renderBundleMeta?: BindingPluginHookMeta
   augmentChunkHash?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => MaybePromise<void | string>
   augmentChunkHashMeta?: BindingPluginHookMeta
   resolveFileUrl?: (ctx: BindingPluginContext, args: BindingHookResolveFileUrlArgs) => MaybePromise<void | string | null>
@@ -3325,6 +3327,16 @@ export declare enum BindingPropertyWriteSideEffects {
 export declare enum BindingRebuildStrategy {
   Always = 0,
   Never = 1,
+}
+
+export interface BindingRenderBundleChunk {
+  chunk: BindingRenderedChunk
+  code: string
+}
+
+export interface BindingRenderBundleEdit {
+  fileName: string
+  output: BindingHookRenderChunkOutput
 }
 
 export interface BindingReplacePluginConfig {

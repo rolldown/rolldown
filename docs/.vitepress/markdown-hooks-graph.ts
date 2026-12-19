@@ -461,8 +461,13 @@ function toInterpolatedDot(parsed: ParsedDsl): string {
 
   for (const groupName of clusterNames) {
     lines.push(`    subgraph cluster_${slugify(groupName)} {`);
-    lines.push('        style=invis;');
-    lines.push('        label="";');
+    lines.push('        style=rounded;');
+    lines.push(`        color=${textColor};`);
+    lines.push(`        fontcolor=${textColor};`);
+    lines.push('        fontname="Arial";');
+    lines.push(`        label=${ensureQuoted(groupName)};`);
+    lines.push('        labeljust=l;');
+    lines.push('        margin=12;');
     lines.push('');
     const edgesInGroup = clusterEdges.filter((edge) => groupByNode.get(edge.from) === groupName);
     for (const edge of edgesInGroup) {

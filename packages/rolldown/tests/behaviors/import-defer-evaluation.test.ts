@@ -496,6 +496,40 @@ test('nested awaits and text do not make a deferred module asynchronous', async 
   expect(run()).toEqual(['main object']);
 });
 
+test.each([
+  {},
+  { codeSplitting: false },
+  { preserveModules: true, minify: true },
+  { strictExecutionOrder: true },
+  { codeSplitting: { groups: [{ name: 'async', test: /[\\/](later|child|release)\.mjs$/ }] } },
+])('a later private dependency can release both asynchronous branches, %j', async (output) => {
+  const run = await bundle(
+    {
+      'main.mjs':
+        "import defer * as ns from './target.mjs'; import './later.mjs'; console.log('main', typeof ns);",
+      'target.mjs': "import './wait.mjs'; console.log('lazy');",
+      'wait.mjs': waitsForRelease,
+      'later.mjs': "import './child.mjs'; import './release.mjs'; console.log('later');",
+      'child.mjs': `console.log('child');
+        await new Promise(resolve => globalThis.finish = resolve);
+        console.log('child end');
+        queueMicrotask(() => console.log('queued'));`,
+      'release.mjs': "console.log('release'); globalThis.finish(); globalThis.release();",
+    },
+    output,
+  );
+  expect(run()).toEqual([
+    'a start',
+    'child',
+    'release',
+    'child end',
+    'a end',
+    'queued',
+    'later',
+    'main object',
+  ]);
+});
+
 test('a deferred and an eager request can observe the same pending evaluation', async () => {
   const run = await bundle({
     'main.mjs':

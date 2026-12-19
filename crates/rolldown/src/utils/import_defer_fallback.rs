@@ -503,17 +503,16 @@ fn static_ancestors(
 }
 
 /// An eager sibling can run in an initializer when the static graph is
-/// self-contained. A deferred edge already has its own preparation. An
-/// ordinary async dependency can in turn reach one, or be a single,
-/// private final request. A shared async consumer may need a native
-/// evaluation boundary for the order of its synchronous ancestors.
+/// self-contained. A deferred edge already has its own preparation.
+/// The ESM scheduler starts all private async dependencies in source
+/// order, including siblings that release earlier waits. A shared async
+/// consumer may need a native boundary for its synchronous ancestors.
 /// See internal-docs/import-defer/implementation.md#top-level-await.
 fn can_wrap_eager_sibling(
   target: ModuleIdx,
   modules: &IndexModules,
   visited: &mut FxHashSet<ModuleIdx>,
   reaches_tla: &IndexBitSet<ModuleIdx>,
-  prepares: &IndexBitSet<ModuleIdx>,
   closures: &IndexBitSet<ModuleIdx>,
   importers: &IndexVec<ModuleIdx, Vec<ModuleIdx>>,
 ) -> bool {
@@ -530,23 +529,21 @@ fn can_wrap_eager_sibling(
     {
       return false;
     }
-    let mut async_tail = false;
     for rec in &module.import_records {
       if !rec.kind.is_static() {
         continue;
       }
       let Some(dep) = rec.resolved_module else { return false };
-      if async_tail || !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
+      if !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
         return false;
       }
       if rec.is_defer_phase() && closures.has_bit(dep) {
         continue;
       }
-      if reaches_tla.has_bit(dep) {
-        if rec.kind != ImportKind::Import || closures.has_bit(dep) || importers[dep].len() != 1 {
-          return false;
-        }
-        async_tail = !prepares.has_bit(dep);
+      if reaches_tla.has_bit(dep)
+        && (rec.kind != ImportKind::Import || closures.has_bit(dep) || importers[dep].len() != 1)
+      {
+        return false;
       }
       stack.push(dep);
     }
@@ -739,7 +736,6 @@ fn unsupported_async_import_order(
               modules,
               checked_siblings,
               &reaches_tla,
-              &prepares,
               closures,
               &importers,
             )

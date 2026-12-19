@@ -144,7 +144,7 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
       let mut finalizer = ScopeHoistingFinalizer {
         ctx: self,
         scope: ast_scope,
-        ast_builder: AstBuilder::new(alloc),
+        ast_builder: AstBuilder::from_program(alloc, oxc_program),
         prepared_through: None,
         generated_init_esm_importee_ids: FxHashSet::default(),
         generated_order_cjs_carriers: FxHashSet::default(),

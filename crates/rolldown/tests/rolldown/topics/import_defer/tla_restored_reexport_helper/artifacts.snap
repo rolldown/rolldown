@@ -36,10 +36,12 @@ function init_a() {
 	}), () => [init_log, init_b], 1))(arguments[0]);
 }
 // main.js
-init_log();
-await init_b();
-__esmGather(init_a) || await __esmGather();
-log.push("main y=2 x=" + (__esmDefer(init_a), 1));
+function init_main() {
+	return (init_main = __esmAsync((() => {
+		log.push("main y=2 x=" + (__esmDefer(init_a), 1));
+	}), () => (init_log(), __esmAsyncDependency(init_b), __esmPrepareAsync(init_a))))();
+}
+await init_main();
 export { log };
 
 ```

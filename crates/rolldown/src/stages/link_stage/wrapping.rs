@@ -437,6 +437,41 @@ impl LinkStage<'_> {
     (esm_targets, visited, dominated_modules)
   }
 
+  /// GatherAsynchronousTransitiveDependencies walks through synchronous
+  /// modules and stops at each module with its own top-level await. Mark
+  /// where a single deferred request can therefore wait for multiple
+  /// roots. A diamond can count twice here. The runtime deduplicates it.
+  fn multiple_async_roots(&self, closures: &IndexBitSet<ModuleIdx>) -> IndexBitSet<ModuleIdx> {
+    let modules = &self.module_table.modules;
+    let mut multiple = IndexBitSet::new(modules.len());
+    let mut stack = vec![];
+    for idx in closures.index_of_one() {
+      if self.metas[idx].is_tla_or_contains_tla_dependency
+        && self.async_requests(idx).nth(1).is_some()
+      {
+        stack.push(idx);
+      }
+    }
+    while let Some(idx) = stack.pop() {
+      if closures.has_bit(idx)
+        && let Some(module) = modules[idx].as_normal()
+        && !module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait)
+        && multiple.set_bit(idx)
+      {
+        stack.extend(module.importers_idx.iter().copied());
+      }
+    }
+    multiple
+  }
+
+  fn async_requests(&self, idx: ModuleIdx) -> impl Iterator<Item = (ModuleIdx, bool)> + '_ {
+    self.module_table[idx].import_records().iter().filter_map(|rec| {
+      let dep = rec.resolved_module?;
+      (rec.kind == ImportKind::Import && self.metas[dep].is_tla_or_contains_tla_dependency)
+        .then_some((dep, rec.is_defer_phase()))
+    })
+  }
+
   /// A chain of ordinary imports can lead to a preparation. Waiting for
   /// each parent in a separate async function inserts a microtask between
   /// synchronous parents. Use the async scheduler on the eager side of
@@ -447,22 +482,39 @@ impl LinkStage<'_> {
     eager_siblings: &mut Vec<ModuleIdx>,
     closures: &IndexBitSet<ModuleIdx>,
   ) {
-    if eager_siblings.is_empty() {
-      return;
-    }
     let modules = &self.module_table.modules;
     let mut pending = vec![];
+    // Joining multiple promises and then awaiting the result lets other
+    // microtasks run before the importer's body. Resume it directly from
+    // the last async dependency, including through a single deferred edge.
+    if self.tla_module_count != 0 && !closures.is_empty() {
+      // Two requests can observe the same pending root. Only a single
+      // gather is guaranteed to have deduplicated it.
+      let multiple = (self.tla_module_count > 1).then(|| self.multiple_async_roots(closures));
+      for module in modules.iter().filter_map(Module::as_normal) {
+        if closures.has_bit(module.idx) || !self.metas[module.idx].is_tla_or_contains_tla_dependency
+        {
+          continue;
+        }
+        let mut deferred = false;
+        for (i, (dep, is_deferred)) in self.async_requests(module.idx).enumerate() {
+          deferred |= is_deferred;
+          if deferred && (i > 0 || multiple.as_ref().is_some_and(|roots| roots.has_bit(dep))) {
+            pending.push(module.idx);
+            break;
+          }
+        }
+      }
+    }
+    if eager_siblings.is_empty() && pending.is_empty() {
+      return;
+    }
     let mut checked = IndexBitSet::new(modules.len());
     for &idx in &*eager_siblings {
       if !closures.has_bit(idx)
         && self.metas[idx].is_tla_or_contains_tla_dependency
         && checked.set_bit(idx)
-        && modules[idx].import_records().iter().any(|rec| {
-          rec.kind == ImportKind::Import
-            && rec
-              .resolved_module
-              .is_some_and(|dep| self.metas[dep].is_tla_or_contains_tla_dependency)
-        })
+        && self.async_requests(idx).next().is_some()
       {
         pending.push(idx);
       }

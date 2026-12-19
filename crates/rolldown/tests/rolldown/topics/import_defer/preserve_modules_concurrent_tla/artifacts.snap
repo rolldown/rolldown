@@ -7,7 +7,22 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmDefer, __esmDepDone, __esmEnd, __esmFail, __esmGather, __esmState };
+export { __esmAsync, __esmDefer, __esmDepDone, __esmEnd, __esmFail, __esmPrepareAsync, __esmState };
+
+```
+
+## _virtual/main.js
+
+```js
+import { __esmAsync, __esmDefer, __esmPrepareAsync } from "./_rolldown/runtime.js";
+import { init_target } from "../target.js";
+// main.js
+function init_main() {
+	return (init_main = __esmAsync((() => {
+		console.log("main", (__esmDefer(init_target), 1));
+	}), () => __esmPrepareAsync(init_target)))();
+}
+export { init_main };
 
 ```
 
@@ -58,11 +73,9 @@ export { init_b };
 ## main.js
 
 ```js
-import { __esmDefer, __esmGather } from "./_virtual/_rolldown/runtime.js";
-import { init_target } from "./target.js";
-// main.js
-__esmGather(init_target) || await __esmGather();
-console.log("main", (__esmDefer(init_target), 1));
+import "./target.js";
+import { init_main } from "./_virtual/main.js";
+await init_main();
 
 ```
 

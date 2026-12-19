@@ -496,6 +496,57 @@ test('nested awaits and text do not make a deferred module asynchronous', async 
   expect(run()).toEqual(['main object']);
 });
 
+test('a deferred and an eager request can observe the same pending evaluation', async () => {
+  const run = await bundle({
+    'main.mjs':
+      "import defer * as ns from './a.mjs'; import './a.mjs'; console.log('main', ns.value);",
+    'a.mjs': `console.log('a'); export const value = await 1;
+      queueMicrotask(() => {
+        console.log('first');
+        queueMicrotask(() => console.log('second'));
+      });`,
+  });
+  expect(run()).toEqual(['a', 'first', 'main 1', 'second']);
+});
+
+test.each([
+  ['deferred first', "import defer * as a from './a.mjs'; import './b.mjs';", {}],
+  [
+    'eager first',
+    "import './a.mjs'; import defer * as b from './b.mjs';",
+    { strictExecutionOrder: true },
+  ],
+  [
+    'both deferred',
+    "import defer * as a from './a.mjs'; import defer * as b from './b.mjs';",
+    { codeSplitting: false },
+  ],
+  [
+    'one target',
+    "import defer * as ns from './target.mjs';",
+    { preserveModules: true, minify: true },
+  ],
+] as const)(
+  'the last async dependency resumes the importer before the next microtask, %s',
+  async (_, imports, output) => {
+    const run = await bundle(
+      {
+        'main.mjs': `${imports} console.log('main');`,
+        'target.mjs': "import './middle.mjs'; console.log('lazy');",
+        'middle.mjs': "import './a.mjs'; import './b.mjs'; console.log('also lazy');",
+        'a.mjs': `console.log('a'); await 0;
+          queueMicrotask(() => {
+            console.log('first');
+            queueMicrotask(() => console.log('second'));
+          });`,
+        'b.mjs': "console.log('b'); await 0; console.log('done');",
+      },
+      output,
+    );
+    expect(run()).toEqual(['a', 'b', 'done', 'first', 'main', 'second']);
+  },
+);
+
 test.each([
   {},
   { preserveModules: true, minify: true },

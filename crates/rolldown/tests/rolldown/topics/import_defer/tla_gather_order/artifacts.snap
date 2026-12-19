@@ -66,10 +66,14 @@ function init_d() {
 	], 1))(arguments[0]);
 }
 // main.js
-init_log();
-__esmGather(init_d) || await __esmGather();
-log.push("main");
-const value = (__esmDefer(init_d), "d");
+var value;
+function init_main() {
+	return (init_main = __esmAsync((() => {
+		log.push("main");
+		value = (__esmDefer(init_d), "d");
+	}), () => (init_log(), __esmPrepareAsync(init_d))))();
+}
+await init_main();
 export { log, value };
 
 ```

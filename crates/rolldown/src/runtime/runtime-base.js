@@ -44,7 +44,9 @@ export var __esmAsync = /* @__PURE__ */ (() => {
     __asyncImportOrder = 0,
     __asyncCurrent,
     __asyncStack = [],
-    __asyncPromise = Promise,
+    // Module evaluation uses the realm's intrinsic promise even when an
+    // earlier module replaced the global Promise binding.
+    __asyncPromise = (async () => {})().constructor,
     __asyncResult = (root) =>
       root.c ||
       (root.c = new __asyncPromise((res, rej) => {

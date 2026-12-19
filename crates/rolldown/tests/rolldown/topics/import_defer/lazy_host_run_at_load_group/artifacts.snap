@@ -3,26 +3,25 @@ source: crates/rolldown_testing/src/integration_test.rs
 ---
 # Assets
 
-## a.init.js
-
-```js
-import { t as init_a } from "./vendor.js";
-await init_a();
-
-```
-
 ## main.js
 
 ```js
-import { i as __esmGather, t as __esmDefer } from "./rolldown-runtime.js";
-import { t as init_a } from "./vendor.js";
-import "./a.init.js";
-import "./w.js";
+import { n as __esmAsyncDependency, r as __esmDefer, s as __esmPrepareAsync, t as __esmAsync } from "./rolldown-runtime.js";
+import { n as init_a, t as init_w } from "./vendor.js";
 // b.js
-globalThis.log.push("b");
+function init_b() {
+	return (init_b = __esmAsync((() => {
+		globalThis.log.push("b");
+	}), () => (__esmAsyncDependency(init_a), init_w())))();
+}
 // main.js
-__esmGather(init_a) || await __esmGather();
-const read = () => (__esmDefer(init_a), "a");
+var read;
+function init_main() {
+	return (init_main = __esmAsync((() => {
+		read = () => (__esmDefer(init_a), "a");
+	}), () => (init_b(), __esmPrepareAsync(init_a))))();
+}
+await init_main();
 export { read };
 
 ```
@@ -31,14 +30,14 @@ export { read };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmState as a, __esmGather as i, __esmEnd as n, __esmFail as r, __esmDefer as t };
+export { __esmFail as a, __esmState as c, __esmEnd as i, __esmAsyncDependency as n, __esmMin as o, __esmDefer as r, __esmPrepareAsync as s, __esmAsync as t };
 
 ```
 
 ## vendor.js
 
 ```js
-import { a as __esmState, n as __esmEnd, r as __esmFail } from "./rolldown-runtime.js";
+import { a as __esmFail, c as __esmState, i as __esmEnd, o as __esmMin } from "./rolldown-runtime.js";
 function init_a() {
 	return (init_a = __esmState((async () => {
 		try {
@@ -51,14 +50,12 @@ function init_a() {
 		__esmEnd(init_a);
 	}), () => [], 3))(arguments[0]);
 }
-export { init_a as t };
-
-```
-
-## w.js
-
-```js
 // w.js
-globalThis.log.push("w");
+function init_w() {
+	return (init_w = __esmMin((() => {
+		globalThis.log.push("w");
+	})))();
+}
+export { init_a as n, init_w as t };
 
 ```

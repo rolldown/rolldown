@@ -125,9 +125,13 @@ function init_m0() {
 	}), () => [init_log, init_m3], 1))(arguments[0]);
 }
 // main.js
-init_log();
-__esmGather([init_m0, init_m2]) || await __esmGather();
-const read = () => [(__esmDefer(init_m0), 0), (__esmDefer(init_m2), 2)];
+var read;
+function init_main() {
+	return (init_main = __esmAsync((() => {
+		read = () => [(__esmDefer(init_m0), 0), (__esmDefer(init_m2), 2)];
+	}), () => (init_log(), __esmPrepareAsync([init_m0, init_m2]))))();
+}
+await init_main();
 export { log, read };
 
 ```

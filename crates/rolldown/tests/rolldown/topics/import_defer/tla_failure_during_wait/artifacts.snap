@@ -32,8 +32,12 @@ function init_b() {
 	}), () => [init_log], 3))(arguments[0]);
 }
 // starter.js
-init_log();
-init_b().then(() => b_exports).catch(() => log.push("b rejects (import)"));
+function init_starter() {
+	return (init_starter = __esmMin((() => {
+		init_log();
+		init_b().then(() => b_exports).catch(() => log.push("b rejects (import)"));
+	})))();
+}
 // a.js
 function init_a() {
 	return (init_a = __esmState((async () => {
@@ -71,8 +75,15 @@ function init_d() {
 	], 1))(arguments[0]);
 }
 // i.js
-init_log();
-__esmGather(init_d) || await __esmGather();
-log.push("i reads d: " + (__esmDefer(init_d), "ok"));
+function init_i() {
+	return (init_i = __esmAsync((() => {
+		log.push("i reads d: " + (__esmDefer(init_d), "ok"));
+	}), () => (init_log(), __esmPrepareAsync(init_d))))();
+}
+// main.js
+function init_main() {
+	return (init_main = __esmAsync((() => {}), () => (init_starter(), init_i())))();
+}
+await init_main();
 
 ```

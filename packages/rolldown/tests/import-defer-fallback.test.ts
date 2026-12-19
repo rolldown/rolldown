@@ -66,14 +66,37 @@ const cases: Case[] = [
     ['anonymous default function', 'export default function () { return ns.value; }'],
     ['re-exported namespace', 'export { ns as default };'],
   ].map(([name, declaration]) => ({
-    name: `preserved importer cycle (${name})`,
+    name: `preserved importer cycle with a suspending dependency (${name})`,
     files: {
       'main.js': `import defer * as ns from './x.js';\nimport './reader.js';\n${declaration}\n`,
+      'x.js': "import './async.js'; export const value = 1;",
+      'async.js': 'await 0;',
       'reader.js': "import value from './main.js';\nconsole.log(value);\n",
     },
     output: { preserveModules: true },
     reason: 'a static import cycle can access the deferred namespace in `main.js`',
   })),
+  {
+    name: 'a preserved deferred CommonJS namespace belongs to the importer',
+    files: {
+      'main.js': "import defer * as ns from './x.cjs'; import './reader.js'; export { ns };",
+      'reader.js': "import { ns } from './main.js'; console.log(ns.value);",
+      'x.cjs': 'exports.value = 1;',
+    },
+    output: { preserveModules: true },
+    reason: 'a static import cycle can access the deferred namespace in `main.js`',
+  },
+  {
+    name: 'a preserved deferred host reaches back into the reader',
+    files: {
+      'main.js':
+        "import defer * as ns from './x.js'; import './reader.js'; export function read() { return ns.value; }",
+      'reader.js': "import { read } from './main.js'; console.log(read);",
+      'x.js': "import './reader.js'; export const value = 1;",
+    },
+    output: { preserveModules: true },
+    reason: 'a static import cycle can access the deferred namespace in `main.js`',
+  },
   {
     name: 'an import after a deferred import of a module with top-level await',
     files: {

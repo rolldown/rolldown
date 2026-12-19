@@ -711,6 +711,41 @@ test('a later deferred request can reject while an earlier request is pending', 
   expect(run()).toEqual(['waiting', 'rejecting', 'failed']);
 });
 
+test.each([
+  ['property', 'export function read() { return ns.value; }', 'import { read }', 'read()'],
+  ['anonymous', 'export default function () { return ns; }', 'import read', 'read().value'],
+  ['re-export', 'export { ns as read };', 'import { read }', 'read.value'],
+  [
+    'escape',
+    'export function read() { return ns; }',
+    'import { read }',
+    'Object.prototype.toString.call(read())',
+  ],
+])(
+  'a preserved cyclic reader can use an early deferred binding (%s)',
+  async (kind, declaration, binding, read) => {
+    for (const first of [false, true]) {
+      const deferred = "import defer * as ns from './target.mjs';";
+      const sibling = "import './reader.mjs';";
+      const run = await bundle(
+        {
+          'main.mjs': `${first ? deferred + sibling : sibling + deferred} ${declaration} console.log('main');`,
+          'reader.mjs': `${binding} from './main.mjs'; console.log('reader'); console.log(${read});`,
+          'target.mjs':
+            "import { value as v } from './dep.mjs'; console.log('target'); export const value = v + 1;",
+          'dep.mjs': "console.log('dep'); export const value = 1;",
+        },
+        { preserveModules: true, minify: first },
+      );
+      expect(run()).toEqual(
+        kind === 'escape'
+          ? ['reader', '[object Deferred Module]', 'main']
+          : ['reader', 'dep', 'target', '2', 'main'],
+      );
+    }
+  },
+);
+
 test('a cyclic reader sees the deferred namespace before its importer evaluates', async () => {
   const run = await bundle({
     'main.mjs':

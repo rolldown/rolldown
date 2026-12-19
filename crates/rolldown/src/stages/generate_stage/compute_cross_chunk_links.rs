@@ -431,9 +431,38 @@ impl GenerateStage<'_> {
       &index_import_ranks,
       order_state,
     );
+    if self.options.preserve_modules && self.options.experimental.is_import_defer_enabled() {
+      self.preload_deferred_cycle_hosts(chunk_graph);
+    }
     #[cfg(debug_assertions)]
     self.debug_assert_committed_cross_chunk_links(chunk_graph, predicted_static_import_edges);
     self.remove_unreferenced_constant_chunks(chunk_graph, inlined_constant_chunks);
+  }
+
+  /// Place the physical hosts ahead of every possible reader, including
+  /// unranked imports. These hosts only declare bindings.
+  /// See internal-docs/import-defer/implementation.md#whole-build-fallback.
+  fn preload_deferred_cycle_hosts(&self, graph: &mut ChunkGraph) {
+    for module in self.link_output.module_table.iter().filter_map(Module::as_normal) {
+      if !module.import_defer_scan.as_ref().is_some_and(|scan| scan.preload_hosts) {
+        continue;
+      }
+      let Some(importer) = graph.module_to_chunk[module.idx] else { continue };
+      let hosts = module
+        .import_records
+        .iter()
+        .filter(|rec| rec.kind == ImportKind::Import && rec.is_defer_phase())
+        .filter_map(|rec| graph.module_to_chunk[rec.resolved_module?])
+        .collect::<FxHashSet<_>>();
+      let chunk = &mut graph.chunk_table[importer];
+      chunk
+        .static_imports
+        .sort_by_key(|item| !matches!(item, StaticImport::Chunk(idx) if hosts.contains(idx)));
+      chunk.cross_chunk_imports.sort_by_key(|idx| !hosts.contains(idx));
+      chunk
+        .imports_from_other_chunks
+        .sort_by(|a, _, b, _| hosts.contains(b).cmp(&hosts.contains(a)));
+    }
   }
 
   /// Only the committed imports tell us whether another reader still needs a binding.

@@ -5,8 +5,8 @@ use oxc::diagnostics::LabeledSpan;
 use oxc_index::IndexVec;
 use rolldown_common::{
   EcmaModuleAstUsage, ExportsKind, ExternalModule, ImportKind, ImportRecordMeta, IndexModules,
-  Module, ModuleIdx, NormalizedBundlerOptions, OutputFormat, ResolvedImportRecord, StmtEvalFlags,
-  side_effects::DeterminedSideEffects,
+  Module, ModuleIdx, ModuleType, NormalizedBundlerOptions, OutputFormat, ResolvedImportRecord,
+  StmtEvalFlags, side_effects::DeterminedSideEffects,
 };
 use rolldown_error::{BuildDiagnostic, EventKind};
 use rolldown_utils::{IndexBitSet, node_builtin::is_node_like_builtin};
@@ -111,7 +111,7 @@ impl UnsupportedReason {
 }
 
 fn unsupported_reason(
-  output: &NormalizedScanStageOutput,
+  output: &mut NormalizedScanStageOutput,
   options: &NormalizedBundlerOptions,
 ) -> Option<UnsupportedReason> {
   // In a cycle of chunk imports, a chunk can run before another chunk of the cycle exports its
@@ -125,7 +125,7 @@ fn unsupported_reason(
     Err(external) => return Some(UnsupportedReason::ExternalModule(external, options.format)),
   };
   if options.preserve_modules
-    && let Some(module) = preserved_importer_cycle(output)
+    && let Some(module) = preserved_importer_cycle(output, options, &closures)
   {
     return Some(UnsupportedReason::PreservedImporterCycle(module));
   }
@@ -133,12 +133,16 @@ fn unsupported_reason(
 }
 
 /// A sibling in an eager cycle can call an exported function or read a re-exported namespace
-/// before the deferred host and its helpers load. Declarations in separate files cannot move
-/// ahead of that call. See internal-docs/import-defer/implementation.md.
-fn preserved_importer_cycle(output: &NormalizedScanStageOutput) -> Option<ModuleIdx> {
+/// before the deferred host and its helpers load. In preserved ESM we can load
+/// declaration-only hosts first. See internal-docs/import-defer/implementation.md.
+fn preserved_importer_cycle(
+  output: &mut NormalizedScanStageOutput,
+  options: &NormalizedBundlerOptions,
+  closures: &IndexBitSet<ModuleIdx>,
+) -> Option<ModuleIdx> {
   let modules = &output.module_table.modules;
   let mut cycles = None;
-  modules
+  let mut candidates = modules
     .iter()
     .filter_map(Module::as_normal)
     .filter(|module| {
@@ -164,8 +168,65 @@ fn preserved_importer_cycle(output: &NormalizedScanStageOutput) -> Option<Module
         .get_or_insert_with(|| crate::utils::eager_import_cycle_modules(modules))
         .contains(&module.idx)
     })
-    .min_by_key(|module| &module.stable_id)
     .map(|module| module.idx)
+    .collect::<Vec<_>>();
+  let cycles = cycles?;
+  candidates.sort_unstable_by_key(|&idx| modules[idx].stable_id());
+
+  // Every file along these paths contains only lazy wrappers and namespace
+  // declarations. An external request can suspend or run user code. A cycle
+  // can return to the reader before the namespace declaration has executed.
+  // A CommonJS namespace is declared in the importer itself.
+  let mut seen = FxHashSet::default();
+  let mut stack = Vec::new();
+  for &idx in &candidates {
+    // An order wrapper can also place the cyclic import on a separate
+    // entry facade, before the implementation loads.
+    if !options.format.is_esm()
+      || options.is_dev_mode_enabled()
+      || options.is_strict_execution_order_enabled()
+      || closures.has_bit(idx)
+    {
+      return Some(idx);
+    }
+    stack.extend(modules[idx].import_records().iter().filter_map(|rec| {
+      rec.resolved_module.filter(|&target| {
+        rec.kind == ImportKind::Import && rec.is_defer_phase() && modules[target].is_normal()
+      })
+    }));
+    while let Some(target) = stack.pop() {
+      if !seen.insert(target) {
+        continue;
+      }
+      let Some(module) = modules[target].as_normal() else { return Some(idx) };
+      if cycles.contains(&target)
+        || !matches!(
+          module.module_type,
+          ModuleType::Js | ModuleType::Jsx | ModuleType::Ts | ModuleType::Tsx
+        )
+        || !matches!(module.exports_kind, ExportsKind::Esm)
+        || module.meta.has_lazy_export()
+        || module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait)
+      {
+        return Some(idx);
+      }
+      for rec in &module.import_records {
+        if rec.kind != ImportKind::Import
+          || rec.is_defer_phase()
+          || rec.resolved_module == Some(target)
+        {
+          return Some(idx);
+        }
+        let Some(dep) = rec.resolved_module else { return Some(idx) };
+        stack.push(dep);
+      }
+    }
+  }
+  for importer in candidates {
+    let module = output.module_table.modules[importer].as_normal_mut().unwrap();
+    module.ecma_view.import_defer_scan.get_or_insert_default().preload_hosts = true;
+  }
+  None
 }
 
 /// The modules of the deferred closures, or `Err` with the first external module that a record

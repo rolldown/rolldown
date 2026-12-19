@@ -1,31 +1,24 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
 ---
-# warnings
+# Assets
 
-## UNSUPPORTED_FEATURE
+## _virtual/_rolldown/runtime.js
 
-```text
-[UNSUPPORTED_FEATURE] `import defer` is currently lowered to a normal import, because `preserveModules` is on and a static import cycle can access the deferred namespace in `main.js` before its runtime helpers load. This changes execution timing because side effects run immediately instead of when the deferred import is first used. `experimental.importDefer` does not keep the deferred evaluation in this build yet.
-   ╭─[ main.js:1:1 ]
-   │
- 1 │ import defer * as ns from './target.js';
-   │ ────────────────────┬───────────────────  
-   │                     ╰───────────────────── The deferred phase is removed here.
-───╯
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmSync };
 
 ```
-
-# Assets
 
 ## main.js
 
 ```js
-import "./target.js";
+import { init_target } from "./target.js";
 import "./reader.js";
 // main.js
 function read() {
-	return 1;
+	return init_target(true), 1;
 }
 console.log("main");
 export { read };
@@ -44,7 +37,12 @@ console.log("reader", read());
 ## target.js
 
 ```js
-// target.js
-console.log("target");
+import { __esmSync } from "./_virtual/_rolldown/runtime.js";
+function init_target() {
+	return (init_target = __esmSync((() => {
+		console.log("target");
+	})))();
+}
+export { init_target };
 
 ```

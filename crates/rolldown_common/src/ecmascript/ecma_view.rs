@@ -33,6 +33,9 @@ pub struct ImportDeferScan {
   /// write is an `assign_to_import` error. A build that keeps the deferral keeps the write: the
   /// namespace object rejects it at run time, and the write does not evaluate the module.
   pub namespace_writes: Vec<DeferredNamespaceWrite>,
+  /// A preserved importer in an eager cycle must load the declarations of
+  /// its static deferred targets before a sibling can call back into it.
+  pub preload_hosts: bool,
 }
 
 /// The data of the `assign_to_import` error of a write to a deferred namespace.

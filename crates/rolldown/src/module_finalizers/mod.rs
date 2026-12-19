@@ -894,6 +894,26 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     )
   }
 
+  /// `import()` observes the scheduler's dynamic result, also after
+  /// loading a separate host. Startup failures reject the request.
+  /// See internal-docs/import-defer/implementation.md#top-level-await.
+  fn dynamic_esm_init_call(
+    &self,
+    callee: Expression<'ast>,
+    uses_esm_async: bool,
+  ) -> Expression<'ast> {
+    if uses_esm_async {
+      Expression::new_call_with_arg(
+        callee,
+        Expression::new_boolean_literal(SPAN, true, self),
+        false,
+        self,
+      )
+    } else {
+      Expression::new_call_expression(SPAN, callee, None, [], false, self)
+    }
+  }
+
   /// The lowering of `import.defer('./foo')` when `foo` is an `import.defer()` target, and of
   /// `import('./foo')` when the chunk that holds `foo` does not evaluate it at load
   /// (`ChunkGraph::lazy_dynamic_defer_host`) or when `foo` is an `import.defer()` target with no
@@ -1007,7 +1027,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         return Some(Expression::new_promise_resolve_then(namespace, self));
       };
       let init_expr = self.finalized_expr_for_symbol_ref(wrapper_ref, false, false).0;
-      let init_call = Expression::new_call_expression(SPAN, init_expr, None, [], false, self);
+      let init_call = self.dynamic_esm_init_call(init_expr, info.uses_esm_async);
       return Some(if tla_tainted {
         Expression::new_callee_then_call(init_call, namespace, self)
       } else {
@@ -1077,17 +1097,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       }
       expressions.push(Self::chunk_namespace_member(deferred_name, self));
     } else {
-      // `await n.init_foo()`
       if let Some(init_name) = init_name {
         expressions.push(Expression::new_await_expression(
           SPAN,
-          Expression::new_call_expression(
-            SPAN,
+          self.dynamic_esm_init_call(
             Self::chunk_namespace_member(init_name, self),
-            None,
-            [],
-            false,
-            self,
+            info.uses_esm_async,
           ),
           self,
         ));
@@ -3414,22 +3429,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
 
               if importee_linking_info.is_tla_or_contains_tla_dependency {
                 let callee = Expression::new_id_ref_expr(SPAN, importee_wrapper_ref_name, self);
-                let init = if importee_linking_info.uses_esm_async {
-                  // Observe the cycle's result without adding a static dependency.
-                  Expression::new_call_with_arg(
-                    callee,
-                    Expression::new_boolean_literal(SPAN, true, self),
-                    false,
-                    self,
-                  )
-                } else if importee_linking_info.import_defer_tracked_deps.is_none() {
+                let init = self.dynamic_esm_init_call(callee, importee_linking_info.uses_esm_async);
+                let init = if !importee_linking_info.uses_esm_async
+                  && importee_linking_info.import_defer_tracked_deps.is_none()
+                {
                   // Defer evaluation of the wrapper to a promise job, as with native `import()`.
-                  Expression::new_promise_resolve_then(
-                    Expression::new_call_expression(SPAN, callee, None, [], false, self),
-                    self,
-                  )
+                  Expression::new_promise_resolve_then(init, self)
                 } else {
-                  Expression::new_call_expression(SPAN, callee, None, [], false, self)
+                  init
                 };
                 Some(Expression::new_callee_then_call(
                   init,

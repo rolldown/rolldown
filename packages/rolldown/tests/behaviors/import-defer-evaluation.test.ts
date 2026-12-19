@@ -684,6 +684,37 @@ test('an eager async chain and a deferred preparation share the startup walk', a
   expect(run()).toEqual(['a start', 'release', 'a end', 'middle', 'main object', 'queued']);
 });
 
+test.each([{}, { preserveModules: true }, { codeSplitting: false }])(
+  'a scheduled dynamic entry rejects after jobs queued by the released dependency, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'main.mjs': `globalThis.failure = {};
+          const result = import('./parent.mjs');
+          console.log('returned');
+          await result.catch(error => console.log('caught', error === globalThis.failure));`,
+        'parent.mjs': `import defer * as ns from './wait.mjs';
+          import './child.mjs';
+          import './release.mjs';
+          console.log('unreachable', typeof ns);`,
+        'wait.mjs': waitsForRelease + "queueMicrotask(() => console.log('queued'));",
+        'child.mjs': "console.log('child'); await 0;",
+        'release.mjs': "console.log('release'); globalThis.release(); throw globalThis.failure;",
+      },
+      output,
+    );
+    expect(run('main', ['--unhandled-rejections=strict'])).toEqual([
+      'returned',
+      'a start',
+      'child',
+      'release',
+      'a end',
+      'queued',
+      'caught true',
+    ]);
+  },
+);
+
 test.each([true, false])(
   'startup errors in a nested preparation reject the dynamic import, splitting %s',
   async (codeSplitting) => {

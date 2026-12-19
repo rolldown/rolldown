@@ -1178,7 +1178,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         && !self.ctx.linking_info.needs_lexical_esm_wrapper)
     {
       if self.ctx.linking_info.uses_esm_async
-        && self.ctx.options.code_splitting.is_disabled()
+        && (self.ctx.options.code_splitting.is_disabled()
+          || self.ctx.linking_info.wrapped_by_import_defer)
         && !self.ctx.module.dynamic_importers_idx.is_empty()
       {
         EsmWrapperDeclKind::HoistedAsyncEntry

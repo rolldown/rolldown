@@ -83,7 +83,7 @@ pub enum EsmWrapperBodyKind {
 pub enum EsmWrapperDeclKind {
   Var,
   HoistedFunction,
-  /// Forward the dynamic request flag on the first call to an inline async entry.
+  /// Forward the dynamic request flag on the first call to a lazy async entry.
   HoistedAsyncEntry,
 }
 

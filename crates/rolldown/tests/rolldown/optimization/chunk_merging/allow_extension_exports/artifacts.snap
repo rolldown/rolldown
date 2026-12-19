@@ -42,6 +42,6 @@ var lib3_exports = /* @__PURE__ */ __exportAll({
 });
 const value3 = "lib3-value";
 const value4 = "lib3-value4";
-export { value1$1 as n, lib3_exports as t, value1, value2, value3, value4 };
+export { value1, value2, value3, value4, lib3_exports as t, value1$1 as n };
 
 ```

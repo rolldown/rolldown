@@ -61,7 +61,7 @@ init_b();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```
 
@@ -87,6 +87,6 @@ function init_shared() {
 		shared_hot.accept();
 	})))();
 }
-export { url as n, init_shared as t };
+export { init_shared as t, url as n };
 
 ```

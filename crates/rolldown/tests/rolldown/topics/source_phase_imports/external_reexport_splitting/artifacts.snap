@@ -13,7 +13,7 @@ function checkShadow(addModule$1) {
 }
 // c.js
 const getLocalShared = () => addModule;
-export { checkShadow as n, addModule as r, getLocalShared as t };
+export { getLocalShared as t, checkShadow as n, addModule as r };
 
 ```
 

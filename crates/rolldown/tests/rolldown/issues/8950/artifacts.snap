@@ -20,7 +20,7 @@ var init_createIcon = __esmMin((() => {
 	SvgIcon = { muiName: "SvgIcon" };
 }));
 
-export { createIcon_exports as n, init_createIcon as r, createIcon as t };
+export { createIcon as t, createIcon_exports as n, init_createIcon as r };
 ```
 
 ## entry1.js

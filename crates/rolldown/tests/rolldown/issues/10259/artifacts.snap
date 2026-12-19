@@ -43,7 +43,7 @@ function init_app_theming() {
 		(globalThis.sideEffectLog ??= []).push("app-theming");
 	})))();
 }
-export { init_app_admin as n, init_app_personal as r, init_app_theming as t };
+export { init_app_theming as t, init_app_admin as n, init_app_personal as r };
 
 ```
 
@@ -76,7 +76,7 @@ function init_personal() {
 		(globalThis.sideEffectLog ??= []).push("personal");
 	})))();
 }
-export { PaletteIcon as n, init_palette_icon as r, init_personal as t };
+export { init_personal as t, PaletteIcon as n, init_palette_icon as r };
 
 ```
 
@@ -148,7 +148,7 @@ function init_app_theming() {
 		(globalThis.sideEffectLog ??= []).push("app-theming");
 	})))();
 }
-export { init_app_admin as n, init_app_personal as r, init_app_theming as t };
+export { init_app_theming as t, init_app_admin as n, init_app_personal as r };
 
 ```
 
@@ -181,7 +181,7 @@ function init_personal() {
 		(globalThis.sideEffectLog ??= []).push("personal");
 	})))();
 }
-export { PaletteIcon as n, init_palette_icon as r, init_personal as t };
+export { init_personal as t, PaletteIcon as n, init_palette_icon as r };
 
 ```
 

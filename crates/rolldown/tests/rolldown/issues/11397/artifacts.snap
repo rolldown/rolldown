@@ -22,7 +22,7 @@ let count = 0;
 function increment() {
 	count++;
 }
-export { count, increment, translations_default as n, form_exports as t, transferForm, translations };
+export { count, increment, transferForm, translations, form_exports as t, translations_default as n };
 
 ```
 

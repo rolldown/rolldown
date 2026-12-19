@@ -70,7 +70,7 @@ init_main();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n };
 
 ```
 
@@ -145,6 +145,6 @@ init_main();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n };
 
 ```

@@ -23,7 +23,7 @@ function init_a() {
 		console.log("a");
 	})))();
 }
-export { init_a as n, a_deferred as t };
+export { a_deferred as t, init_a as n };
 
 ```
 

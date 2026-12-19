@@ -44,6 +44,6 @@ assert.deepStrictEqual(globalThis.evaluated, [
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __toESM as i, __commonJSMin as n, __reExport as r, __cjsExport as t };
+export { __cjsExport as t, __commonJSMin as n, __reExport as r, __toESM as i };
 
 ```

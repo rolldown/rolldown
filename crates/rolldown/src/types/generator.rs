@@ -1,4 +1,3 @@
-use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
   Chunk, ChunkIdx, InstantiatedChunk, ModuleIdx, NormalizedBundlerOptions, OutputExports,
@@ -6,7 +5,7 @@ use rolldown_common::{
 };
 use rolldown_error::BuildDiagnostic;
 use rolldown_plugin::SharedPluginDriver;
-use rolldown_utils::{ecmascript::property_access_str, indexmap::FxIndexMap};
+use rolldown_utils::ecmascript::property_access_str;
 use rustc_hash::FxHashMap;
 
 use crate::{
@@ -31,14 +30,6 @@ pub struct GenerateContext<'a> {
   pub order_wrap_state: &'a OrderWrapState,
   pub chunk_graph: &'a ChunkGraph,
   pub plugin_driver: &'a SharedPluginDriver,
-  /// The key of the map is exported item symbol,
-  /// the value of the map is optional alias. e.g.
-  /// - chunkB.js
-  /// ```js
-  /// export const a = 10000000;
-  /// export {a as b}; // symbol_ref points to `a`, and alias is `b`
-  /// ```
-  pub render_export_items_index_vec: &'a IndexVec<ChunkIdx, FxIndexMap<SymbolRef, Vec<CompactStr>>>,
   /// Pre-resolved paths for external modules (always a `FxHashMap` variant).
   /// Used instead of `options.paths` in sync rendering code to avoid deadlocks.
   pub resolved_paths: Option<&'a PathsOutputOption>,

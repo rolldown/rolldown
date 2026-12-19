@@ -63,7 +63,7 @@ function init_main() {
 		nodeAssert.strictEqual(globalThis.foo, "foo");
 	})))();
 }
-export { init_read as n, read as r, init_main as t };
+export { init_main as t, init_read as n, read as r };
 
 ```
 
@@ -139,7 +139,7 @@ function init_main() {
 		nodeAssert.strictEqual(globalThis.foo, "foo");
 	})))();
 }
-export { init_read as n, read as r, init_main as t };
+export { init_main as t, init_read as n, read as r };
 
 ```
 

@@ -67,7 +67,7 @@ function init_shared() {
 		LOCAL = "local";
 	})))();
 }
-export { init_shared as n, LOCAL as t };
+export { LOCAL as t, init_shared as n };
 
 ```
 
@@ -139,7 +139,7 @@ function init_shared() {
 		LOCAL = "local";
 	})))();
 }
-export { init_shared as n, LOCAL as t };
+export { LOCAL as t, init_shared as n };
 
 ```
 

@@ -59,7 +59,7 @@ function init_mixed() {
 		LOCAL = "local";
 	})))();
 }
-export { init_mixed as n, LOCAL as t };
+export { LOCAL as t, init_mixed as n };
 
 ```
 

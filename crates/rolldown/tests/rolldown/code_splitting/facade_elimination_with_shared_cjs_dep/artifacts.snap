@@ -26,7 +26,7 @@ var ar_EG_exports = /* @__PURE__ */ __exportAll({
 	DatePicker: () => locale$1,
 	locale: () => "ar"
 });
-export { require_common as n, ar_EG_exports as t };
+export { ar_EG_exports as t, require_common as n };
 
 ```
 
@@ -71,6 +71,6 @@ main();
 
 # Output Stats
 
-- i18n-ar.js, is_entry false, is_dynamic_entry false, exports ["n", "t"]
+- i18n-ar.js, is_entry false, is_dynamic_entry false, exports ["t", "n"]
 - i18n-en-US.js, is_entry false, is_dynamic_entry true, exports ["DatePicker", "locale"]
 - main.js, is_entry true, is_dynamic_entry false, exports []

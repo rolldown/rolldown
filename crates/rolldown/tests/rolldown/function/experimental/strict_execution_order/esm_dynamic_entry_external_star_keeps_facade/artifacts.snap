@@ -35,7 +35,7 @@ function init_reader() {
 		init_target();
 	})))();
 }
-export { read as n, init_reader as t };
+export { init_reader as t, read as n };
 
 ```
 
@@ -73,7 +73,7 @@ function init_target() {
 		read();
 	})))();
 }
-export { x as n, init_target as t };
+export { init_target as t, x as n };
 
 ```
 

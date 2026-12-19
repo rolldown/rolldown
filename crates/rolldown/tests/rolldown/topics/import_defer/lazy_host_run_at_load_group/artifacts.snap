@@ -22,7 +22,7 @@ export { read };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmState as a, __esmGather as i, __esmEnd as n, __esmFail as r, __esmDefer as t };
+export { __esmDefer as t, __esmEnd as n, __esmFail as r, __esmGather as i, __esmState as a };
 
 ```
 

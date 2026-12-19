@@ -1,0 +1,7 @@
+{
+  "config": {
+    "treeshake": false,
+    "minifyInternalExports": false
+  },
+  "configVariants": [{ "_configName": "cjs", "format": "cjs" }]
+}

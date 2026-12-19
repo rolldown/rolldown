@@ -1,0 +1,8 @@
+{
+  "config": {
+    "format": "cjs",
+    "entryFilenames": "[name].cjs",
+    "treeshake": false,
+    "minifyInternalExports": false
+  }
+}

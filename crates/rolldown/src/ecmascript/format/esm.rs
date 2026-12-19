@@ -530,9 +530,7 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
           namespace_imported = true;
           return None;
         }
-        let alias = &ctx.render_export_items_index_vec[exporter_id]
-          .get(&item.import_ref)
-          .expect("should have export item index")[0];
+        let alias = &importee_chunk.exports_to_other_chunks[&item.import_ref][0];
         if alias.as_str() == imported {
           Some(to_module_import_export_name_with_ascii(alias.as_str(), ascii_only))
         } else {

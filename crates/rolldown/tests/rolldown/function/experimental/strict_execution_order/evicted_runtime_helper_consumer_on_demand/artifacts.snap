@@ -54,7 +54,7 @@ function init_b() {
 		console.log("B", Object.keys(d_exports).join());
 	})))();
 }
-export { p as n, init_b as t };
+export { init_b as t, p as n };
 
 ```
 
@@ -80,7 +80,7 @@ var __exportAll = (all, flags) => {
 	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
 	return flags & 2 ? target : Object.preventExtensions(target);
 };
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```
 
@@ -108,7 +108,7 @@ function init_z() {
 		console.log("Z");
 	})))();
 }
-export { init_q as n, init_z as t };
+export { init_z as t, init_q as n };
 
 ```
 
@@ -241,16 +241,16 @@ function init_z() {
 		console.log("Z");
 	})))();
 }
-Object.defineProperty(exports, "init_q", {
-	enumerable: true,
-	get: function() {
-		return init_q;
-	}
-});
 Object.defineProperty(exports, "init_z", {
 	enumerable: true,
 	get: function() {
 		return init_z;
+	}
+});
+Object.defineProperty(exports, "init_q", {
+	enumerable: true,
+	get: function() {
+		return init_q;
 	}
 });
 

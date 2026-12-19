@@ -25,12 +25,6 @@ function init_lazy() {
 		init_b(), require_shared.init_shared();
 	})))();
 }
-Object.defineProperty(exports, "init_b", {
-	enumerable: true,
-	get: function() {
-		return init_b;
-	}
-});
 Object.defineProperty(exports, "init_lazy", {
 	enumerable: true,
 	get: function() {
@@ -41,6 +35,12 @@ Object.defineProperty(exports, "lazy_exports", {
 	enumerable: true,
 	get: function() {
 		return lazy_exports;
+	}
+});
+Object.defineProperty(exports, "init_b", {
+	enumerable: true,
+	get: function() {
+		return init_b;
 	}
 });
 
@@ -116,12 +116,6 @@ Object.defineProperty(exports, "LOCAL", {
 		return LOCAL;
 	}
 });
-Object.defineProperty(exports, "init_b", {
-	enumerable: true,
-	get: function() {
-		return require_lazy.init_b;
-	}
-});
 Object.defineProperty(exports, "init_shared", {
 	enumerable: true,
 	get: function() {
@@ -134,6 +128,12 @@ Object.defineProperty(exports, "shared_exports", {
 		return shared_exports;
 	}
 });
+Object.defineProperty(exports, "init_b", {
+	enumerable: true,
+	get: function() {
+		return require_lazy.init_b;
+	}
+});
 
 ```
 
@@ -144,7 +144,7 @@ Object.defineProperty(exports, "shared_exports", {
 ### lazy.js
 
 ```js
-const e=require("./rolldown-runtime.js"),t=require("./shared.js");var n;function r(){return(r=e.t((()=>{n={value:`b`}})))()}var i=/* @__PURE__ */ e.n({read:()=>a});function a(){return n.value}function o(){return(o=e.t((()=>{r(),t.n()})))()}Object.defineProperty(exports,"n",{enumerable:!0,get:function(){return i}}),Object.defineProperty(exports,"r",{enumerable:!0,get:function(){return r}}),Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return o}});
+const e=require("./rolldown-runtime.js"),t=require("./shared.js");var n;function r(){return(r=e.t((()=>{n={value:`b`}})))()}var i=/* @__PURE__ */ e.n({read:()=>a});function a(){return n.value}function o(){return(o=e.t((()=>{r(),t.n()})))()}Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return o}}),Object.defineProperty(exports,"n",{enumerable:!0,get:function(){return i}}),Object.defineProperty(exports,"r",{enumerable:!0,get:function(){return r}});
 ```
 
 ### main.js
@@ -156,13 +156,13 @@ Object.defineProperty(exports,Symbol.toStringTag,{value:`Module`});const e=requi
 ### rolldown-runtime.js
 
 ```js
-var e=Object.defineProperty,t=(e,t,n)=>()=>{if(n)throw n[0];try{return e&&(t=e(e=0)),t}catch(e){throw n=[e],e}},n=(t,n)=>{let r=Object.setPrototypeOf({},null);for(var i in t)e(r,i,{get:t[i],enumerable:!0});return n&1||e(r,Symbol.toStringTag,{value:`Module`}),n&2?r:Object.preventExtensions(r)};Object.defineProperty(exports,"n",{enumerable:!0,get:function(){return n}}),Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return t}});
+var e=Object.defineProperty,t=(e,t,n)=>()=>{if(n)throw n[0];try{return e&&(t=e(e=0)),t}catch(e){throw n=[e],e}},n=(t,n)=>{let r=Object.setPrototypeOf({},null);for(var i in t)e(r,i,{get:t[i],enumerable:!0});return n&1||e(r,Symbol.toStringTag,{value:`Module`}),n&2?r:Object.preventExtensions(r)};Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return t}}),Object.defineProperty(exports,"n",{enumerable:!0,get:function(){return n}});
 ```
 
 ### shared.js
 
 ```js
-const e=require("./rolldown-runtime.js"),t=require("./lazy.js");var n;function r(){return(r=e.t((()=>{n={value:`a`}})))()}var i=/* @__PURE__ */ e.n({A:()=>n}),a;function o(){return(o=e.t((()=>{r(),a=`local`})))()}Object.defineProperty(exports,"i",{enumerable:!0,get:function(){return t.r}}),Object.defineProperty(exports,"n",{enumerable:!0,get:function(){return o}}),Object.defineProperty(exports,"r",{enumerable:!0,get:function(){return i}}),Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return a}});
+const e=require("./rolldown-runtime.js"),t=require("./lazy.js");var n;function r(){return(r=e.t((()=>{n={value:`a`}})))()}var i=/* @__PURE__ */ e.n({A:()=>n}),a;function o(){return(o=e.t((()=>{r(),a=`local`})))()}Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return a}}),Object.defineProperty(exports,"n",{enumerable:!0,get:function(){return o}}),Object.defineProperty(exports,"r",{enumerable:!0,get:function(){return i}}),Object.defineProperty(exports,"i",{enumerable:!0,get:function(){return t.r}});
 ```
 
 # Variant: on-demand: [on_demand_wrapping: true]

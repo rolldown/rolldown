@@ -34,7 +34,7 @@ const get1 = () => v1;
 // z1.js
 const v1 = helper1();
 const loadZ2 = () => import("./z22.js");
-export { v1 as n, get1 as r, loadZ2 as t };
+export { loadZ2 as t, v1 as n, get1 as r };
 
 ```
 
@@ -54,7 +54,7 @@ const get2 = () => v2;
 // z2.js
 const v2 = helper2();
 const loadA = () => import("./a.js");
-export { v2 as n, get2 as r, loadA as t };
+export { loadA as t, v2 as n, get2 as r };
 
 ```
 

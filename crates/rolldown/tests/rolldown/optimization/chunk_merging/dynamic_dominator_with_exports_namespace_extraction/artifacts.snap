@@ -13,7 +13,7 @@ const sharedDynamic = true;
 var dynamic1_exports = /* @__PURE__ */ __exportAll({ promise: () => promise });
 console.log(true);
 const promise = import("./dynamic2.js");
-export { sharedDynamic as n, promise, dynamic1_exports as t };
+export { promise, dynamic1_exports as t, sharedDynamic as n };
 
 ```
 

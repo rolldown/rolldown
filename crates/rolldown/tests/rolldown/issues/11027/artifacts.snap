@@ -32,10 +32,10 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		shared: shared.value
 	};
 }));
-Object.defineProperty(exports, "__toESM", {
+Object.defineProperty(exports, "require_lib", {
 	enumerable: true,
 	get: function() {
-		return __toESM;
+		return require_lib;
 	}
 });
 Object.defineProperty(exports, "init_shared", {
@@ -44,16 +44,16 @@ Object.defineProperty(exports, "init_shared", {
 		return init_shared;
 	}
 });
-Object.defineProperty(exports, "require_lib", {
-	enumerable: true,
-	get: function() {
-		return require_lib;
-	}
-});
 Object.defineProperty(exports, "value", {
 	enumerable: true,
 	get: function() {
 		return value;
+	}
+});
+Object.defineProperty(exports, "__toESM", {
+	enumerable: true,
+	get: function() {
+		return __toESM;
 	}
 });
 

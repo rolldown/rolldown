@@ -31,6 +31,6 @@ export { read };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __toESM as n, __commonJSMin as t };
+export { __commonJSMin as t, __toESM as n };
 
 ```

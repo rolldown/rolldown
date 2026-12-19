@@ -76,7 +76,7 @@ function init_radio() {
 		Radio = /* @__PURE__ */ buildComponent();
 	})))();
 }
-export { init_checkbox as i, init_radio as n, Checkbox as r, Radio as t };
+export { Radio as t, init_radio as n, Checkbox as r, init_checkbox as i };
 
 ```
 
@@ -213,7 +213,7 @@ function init_radio() {
 		Radio = /* @__PURE__ */ buildComponent();
 	})))();
 }
-export { init_checkbox as i, init_radio as n, Checkbox as r, Radio as t };
+export { Radio as t, init_radio as n, Checkbox as r, init_checkbox as i };
 
 ```
 

@@ -30,8 +30,8 @@ __share("self_accept-RFHWBDnX", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		n: () => value,
-		t: () => init_self_accept
+		t: () => init_self_accept,
+		n: () => value
 	});
 }));
 var share_self_accept = __share_require("self_accept-RFHWBDnX");
@@ -88,8 +88,8 @@ __share("self_accept-RFHWBDnX", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		n: () => value,
-		t: () => init_self_accept
+		t: () => init_self_accept,
+		n: () => value
 	});
 }));
 __share("accept_dep-z052dtnB", ((exports) => {
@@ -127,8 +127,8 @@ __share("accept_dep-z052dtnB", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		n: () => init_accept_dep,
-		t: () => current
+		t: () => current,
+		n: () => init_accept_dep
 	});
 }));
 var share_self_accept = __share_require("self_accept-RFHWBDnX");
@@ -205,8 +205,8 @@ __share("accept_dep-z052dtnB", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		n: () => init_accept_dep,
-		t: () => current
+		t: () => current,
+		n: () => init_accept_dep
 	});
 }));
 var share_accept_dep = __share_require("accept_dep-z052dtnB");
@@ -240,7 +240,7 @@ init_c();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as a, __share_export as i, __exportAll as n, __share as r, __esmMin as t };
+export { __esmMin as t, __exportAll as n, __share as r, __share_export as i, __share_require as a };
 
 ```
 

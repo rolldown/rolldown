@@ -23,7 +23,7 @@ var init_main = __esmMin((() => {
 	console.log((init_main(), __requireESM(main_exports)));
 }));
 init_main();
-exports.default = main_default;
 exports.foo = foo;
+exports.default = main_default;
 
 ```

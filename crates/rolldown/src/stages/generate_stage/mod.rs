@@ -725,7 +725,6 @@ impl<'a> GenerateStage<'a> {
           order_wrap_state: order_state,
           chunk_graph,
           plugin_driver: self.plugin_driver,
-          render_export_items_index_vec: &IndexVec::default(),
           chunk_idx,
           resolved_paths: self.resolved_paths.as_ref(),
           inline_state: &self.inline_state,

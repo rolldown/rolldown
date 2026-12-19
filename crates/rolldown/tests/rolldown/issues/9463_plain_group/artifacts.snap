@@ -53,7 +53,7 @@ function init_b() {
 		});
 	})))();
 }
-export { init_a as n, init_b as t };
+export { init_b as t, init_a as n };
 
 ```
 
@@ -111,6 +111,6 @@ function init_b() {
 		});
 	})))();
 }
-export { init_a as n, init_b as t };
+export { init_b as t, init_a as n };
 
 ```

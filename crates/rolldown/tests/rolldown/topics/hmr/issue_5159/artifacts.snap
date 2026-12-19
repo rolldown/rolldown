@@ -116,6 +116,6 @@ function trim(s) {
 function unused() {
 	return "unused";
 }
-export { unused as n, trim as t };
+export { trim as t, unused as n };
 
 ```

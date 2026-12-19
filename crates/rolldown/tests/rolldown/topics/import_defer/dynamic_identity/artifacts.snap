@@ -25,7 +25,7 @@ function init_dep() {
 		value = "dep";
 	}), () => [init_log]))(arguments[0]);
 }
-export { init_log as a, value as i, dep_exports as n, log as o, init_dep as r, dep_deferred as t };
+export { dep_deferred as t, dep_exports as n, init_dep as r, value as i, init_log as a, log as o };
 
 ```
 

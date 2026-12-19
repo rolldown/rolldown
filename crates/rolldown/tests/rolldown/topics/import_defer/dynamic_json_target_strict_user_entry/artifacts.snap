@@ -34,7 +34,7 @@ function init_data() {
 		};
 	})))();
 }
-export { data_exports as a, data_deferred as i, b as n, init_data as o, data_default as r, a as t };
+export { a as t, b as n, data_default as r, data_deferred as i, data_exports as a, init_data as o };
 
 ```
 
@@ -70,7 +70,7 @@ export { run };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __exportAll as r, __deferNs as t };
+export { __deferNs as t, __esmMin as n, __exportAll as r };
 
 ```
 

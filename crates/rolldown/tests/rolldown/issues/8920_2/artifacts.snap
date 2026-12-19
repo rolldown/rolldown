@@ -27,7 +27,7 @@ globalThis.__acyclic_output_fuzz_2 = 2;
 import("./node1.js").then((n) => n.node1_exports);
 var node_2 = {};
 node_2.value = 2;
-export { __exportAll, node2_exports, node_2 };
+export { node2_exports, node_2, __exportAll };
 
 ```
 

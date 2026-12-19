@@ -74,7 +74,7 @@ function init_css() {
 		init_fns();
 	})))();
 }
-export { init_color as n, setOpacity as r, init_css as t };
+export { init_css as t, init_color as n, setOpacity as r };
 
 ```
 

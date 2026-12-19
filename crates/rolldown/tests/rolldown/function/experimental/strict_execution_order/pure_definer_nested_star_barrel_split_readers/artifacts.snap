@@ -42,7 +42,7 @@ var outer_barrel_exports = /* @__PURE__ */ __exportAll({
 	vDef: () => vDef,
 	vSib: () => vSib
 });
-export { vDef as n, outer_barrel_exports as t };
+export { outer_barrel_exports as t, vDef as n };
 
 ```
 
@@ -127,7 +127,7 @@ function init_outer_barrel() {
 		init_inner_barrel();
 	})))();
 }
-export { vDef as i, outer_barrel_exports as n, init_definer as r, init_outer_barrel as t };
+export { init_outer_barrel as t, outer_barrel_exports as n, init_definer as r, vDef as i };
 
 ```
 
@@ -135,6 +135,6 @@ export { vDef as i, outer_barrel_exports as n, init_definer as r, init_outer_bar
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```

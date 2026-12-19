@@ -8,16 +8,17 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // internal.js
 const internal = "internal";
-export { internal as t };
+const other = "other";
+export { internal as t, other as n };
 
 ```
 
 ## main.js
 
 ```js
-import { t as internal } from "./internal.js";
+import { n as other, t as internal } from "./internal.js";
 // main.js
-const main = internal;
+const main = [internal, other];
 export { main };
 
 ```
@@ -25,9 +26,31 @@ export { main };
 ## main2.js
 
 ```js
-import { t as internal } from "./internal.js";
+import { n as other, t as internal } from "./internal.js";
 // main2.js
-const main2 = internal;
+const main2 = [internal, other];
 export { main2 };
 
+```
+
+# Variant: mangled: [minify: true]
+
+## Assets
+
+### internal.js
+
+```js
+const e=`internal`,t=`other`;export{e as t,t as n};
+```
+
+### main.js
+
+```js
+import{n as e,t}from"./internal.js";const n=[t,e];export{n as main};
+```
+
+### main2.js
+
+```js
+import{n as e,t}from"./internal.js";const n=[t,e];export{n as main2};
 ```

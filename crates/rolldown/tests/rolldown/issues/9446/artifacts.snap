@@ -19,7 +19,7 @@ function entry() {
 	return "server-entry-default " + String(sym);
 }
 const routes = { "/": () => import("./route.js") };
-export { routes as n, client_only_exports as r, entry as t };
+export { entry as t, routes as n, client_only_exports as r };
 
 ```
 

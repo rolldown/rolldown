@@ -1,0 +1,22 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.cjs
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// HIDDEN [\0rolldown/runtime.js]
+// main.js
+var import_dep = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.loaded = false;
+	Object.defineProperty(exports, "api", { get() {
+		exports.loaded = true;
+		return 42;
+	} });
+})))();
+exports.api = import_dep.api;
+exports.loaded = import_dep.loaded;
+
+```

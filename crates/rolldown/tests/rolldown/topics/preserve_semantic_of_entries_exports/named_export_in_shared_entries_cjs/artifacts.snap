@@ -10,8 +10,8 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // main.js
 const foo = "foo";
 var main_default = "main";
-exports.default = main_default;
 exports.foo = foo;
+exports.default = main_default;
 
 ```
 
@@ -20,7 +20,7 @@ exports.foo = foo;
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_entry = require("./entry.js");
-exports.default = require_entry.default;
 exports.foo = require_entry.foo;
+exports.default = require_entry.default;
 
 ```

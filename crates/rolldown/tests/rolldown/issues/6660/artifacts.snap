@@ -47,6 +47,6 @@ __esmMin((() => {
 		console.log(fromIni);
 	};
 })))();
-export { __requireESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r, __requireESM as i };
 
 ```

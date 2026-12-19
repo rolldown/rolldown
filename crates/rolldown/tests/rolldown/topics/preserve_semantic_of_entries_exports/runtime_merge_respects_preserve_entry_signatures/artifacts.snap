@@ -63,9 +63,9 @@ node_assert = __toESM(node_assert);
 node_assert.default.strictEqual("lib runtime helper", "lib runtime helper");
 const foo = "foo_value";
 const bar = 42;
-exports.__toESM = __toESM;
 exports.bar = bar;
 exports.foo = foo;
+exports.__toESM = __toESM;
 
 ```
 

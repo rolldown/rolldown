@@ -1,6 +1,5 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
-assertion_line: 777
 ---
 # warnings
 
@@ -76,7 +75,7 @@ function init_shared() {
 		LOCAL = "local";
 	})))();
 }
-export { init_shared as n, LOCAL as t };
+export { LOCAL as t, init_shared as n };
 
 ```
 
@@ -91,7 +90,7 @@ function init_value() {
 		SNAPSHOT = globalThis.__seed ?? 0;
 	})))();
 }
-export { init_value as n, SNAPSHOT as t };
+export { SNAPSHOT as t, init_value as n };
 
 ```
 
@@ -159,7 +158,7 @@ function init_shared() {
 		LOCAL = "local";
 	})))();
 }
-export { init_shared as n, LOCAL as t };
+export { LOCAL as t, init_shared as n };
 
 ```
 
@@ -174,6 +173,6 @@ function init_value() {
 		SNAPSHOT = globalThis.__seed ?? 0;
 	})))();
 }
-export { init_value as n, SNAPSHOT as t };
+export { SNAPSHOT as t, init_value as n };
 
 ```

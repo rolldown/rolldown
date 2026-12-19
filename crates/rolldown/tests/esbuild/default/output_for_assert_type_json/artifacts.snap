@@ -142,7 +142,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 var foo_default$1 = {};
 // foo.copy with { type: "json" }
 var foo_default = {};
-export { foo_default$1 as n, foo_default as t };
+export { foo_default as t, foo_default$1 as n };
 
 ```
 

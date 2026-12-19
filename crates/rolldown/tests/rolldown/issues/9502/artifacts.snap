@@ -7,7 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r };
 
 ```
 
@@ -21,7 +21,7 @@ var extend;
 var init_shared = __esmMin((() => {
 	extend = Object.assign;
 }));
-export { init_shared as n, shared_exports as r, extend as t };
+export { extend as t, init_shared as n, shared_exports as r };
 
 ```
 

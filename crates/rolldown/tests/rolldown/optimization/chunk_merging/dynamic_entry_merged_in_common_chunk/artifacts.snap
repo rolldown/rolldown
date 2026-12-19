@@ -14,7 +14,7 @@ const other = "other";
 var require_imp = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.imp = 1;
 }));
-export { imp_other_exports as n, require_imp as t };
+export { require_imp as t, imp_other_exports as n };
 
 ```
 
@@ -33,7 +33,7 @@ const load = async () => {
 	});
 };
 load();
-export { __exportAll as n, __commonJSMin as t };
+export { __commonJSMin as t, __exportAll as n };
 
 ```
 
@@ -52,16 +52,16 @@ const other = "other";
 var require_imp = /* @__PURE__ */ require_main.__commonJSMin(((exports) => {
 	exports.imp = 1;
 }));
-Object.defineProperty(exports, "imp_other_exports", {
-	enumerable: true,
-	get: function() {
-		return imp_other_exports;
-	}
-});
 Object.defineProperty(exports, "require_imp", {
 	enumerable: true,
 	get: function() {
 		return require_imp;
+	}
+});
+Object.defineProperty(exports, "imp_other_exports", {
+	enumerable: true,
+	get: function() {
+		return imp_other_exports;
 	}
 });
 

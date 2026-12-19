@@ -70,7 +70,7 @@ const loadEager = () => [
 	(init_eager_named(), __requireESM(eager_named_exports))
 ];
 const loadConsumer = () => import("./consumer.js");
-export { init_eager_ns as a, loadLazy2 as c, namedValue as i, wasm as l, loadEager as n, init_eager_static as o, init_eager_named as r, loadLazy as s, loadConsumer as t, extNs as u };
+export { loadConsumer as t, loadEager as n, init_eager_named as r, namedValue as i, init_eager_ns as a, init_eager_static as o, loadLazy as s, loadLazy2 as c, wasm as l, extNs as u };
 
 ```
 
@@ -173,7 +173,7 @@ function init_main() {
 		loadConsumer = () => import("./consumer.js");
 	})))();
 }
-export { namedValue as a, init_barrel as c, loadLazy2 as d, wasm as f, init_eager_named as i, init_loaders as l, init_unwrapped_ns as m, loadConsumer as n, init_eager_ns as o, extNs as p, loadEager as r, init_eager_static as s, init_main as t, loadLazy as u };
+export { init_main as t, loadConsumer as n, loadEager as r, init_eager_named as i, namedValue as a, init_eager_ns as o, init_eager_static as s, init_barrel as c, init_loaders as l, loadLazy as u, loadLazy2 as d, wasm as f, extNs as p, init_unwrapped_ns as m };
 
 ```
 
@@ -181,7 +181,7 @@ export { namedValue as a, init_barrel as c, loadLazy2 as d, wasm as f, init_eage
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __requireESM as r, __esmMin as t };
+export { __esmMin as t, __exportAll as n, __requireESM as r };
 
 ```
 
@@ -274,7 +274,7 @@ function init_main() {
 		loadConsumer = () => import("./consumer.js");
 	})))();
 }
-export { namedValue as a, init_loaders as c, wasm as d, extNs as f, init_eager_named as i, loadLazy as l, loadConsumer as n, init_eager_ns as o, loadEager as r, init_eager_static as s, init_main as t, loadLazy2 as u };
+export { init_main as t, loadConsumer as n, loadEager as r, init_eager_named as i, namedValue as a, init_eager_ns as o, init_eager_static as s, init_loaders as c, loadLazy as l, loadLazy2 as u, wasm as d, extNs as f };
 
 ```
 
@@ -282,6 +282,6 @@ export { namedValue as a, init_loaders as c, wasm as d, extNs as f, init_eager_n
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __requireESM as r, __esmMin as t };
+export { __esmMin as t, __exportAll as n, __requireESM as r };
 
 ```

@@ -67,7 +67,7 @@ function init_constants() {
 		y = /* @__PURE__ */ mark();
 	})))();
 }
-export { y as n, init_constants as t };
+export { init_constants as t, y as n };
 
 ```
 
@@ -146,7 +146,7 @@ function init_constants() {
 		y = /* @__PURE__ */ mark();
 	})))();
 }
-export { y as n, init_constants as t };
+export { init_constants as t, y as n };
 
 ```
 

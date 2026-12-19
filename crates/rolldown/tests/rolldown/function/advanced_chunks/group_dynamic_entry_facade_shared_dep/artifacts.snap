@@ -13,7 +13,7 @@ const header = "header";
 // layout.js
 var layout_exports = /* @__PURE__ */ __exportAll({ default: () => layout_default });
 var layout_default = () => header;
-export { header as n, layout_exports as t };
+export { layout_exports as t, header as n };
 
 ```
 
@@ -46,6 +46,6 @@ export { page_default as default };
 
 # Output Stats
 
-- layout-group.js, is_entry false, is_dynamic_entry false, exports ["n", "t"]
+- layout-group.js, is_entry false, is_dynamic_entry false, exports ["t", "n"]
 - main.js, is_entry true, is_dynamic_entry false, exports []
 - page.js, is_entry false, is_dynamic_entry true, exports ["default"]

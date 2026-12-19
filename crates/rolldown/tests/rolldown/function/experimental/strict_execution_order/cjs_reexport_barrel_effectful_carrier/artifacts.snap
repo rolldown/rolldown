@@ -1,6 +1,5 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
-assertion_line: 777
 ---
 # warnings
 
@@ -88,7 +87,7 @@ function init_barrel_cjs_1() {
 		require_effect_after();
 	})))();
 }
-export { init_barrel_cjs_1 as n, init_barrel_cjs_0 as t };
+export { init_barrel_cjs_0 as t, init_barrel_cjs_1 as n };
 
 ```
 
@@ -96,7 +95,7 @@ export { init_barrel_cjs_1 as n, init_barrel_cjs_0 as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __toESM as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __toESM as r };
 
 ```
 
@@ -215,7 +214,7 @@ function init_barrel_cjs_1() {
 		require_effect_after();
 	})))();
 }
-export { init_barrel_cjs_1 as n, init_barrel_cjs_0 as t };
+export { init_barrel_cjs_0 as t, init_barrel_cjs_1 as n };
 
 ```
 
@@ -223,7 +222,7 @@ export { init_barrel_cjs_1 as n, init_barrel_cjs_0 as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __toESM as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __toESM as r };
 
 ```
 

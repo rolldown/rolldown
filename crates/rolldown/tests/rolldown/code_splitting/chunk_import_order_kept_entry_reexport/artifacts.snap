@@ -51,6 +51,6 @@ const value = typeof rolldownReproValue === "object" ? "ready" : "unset";
 function dummy() {
 	return "dummy";
 }
-export { value as n, dummy as t };
+export { dummy as t, value as n };
 
 ```

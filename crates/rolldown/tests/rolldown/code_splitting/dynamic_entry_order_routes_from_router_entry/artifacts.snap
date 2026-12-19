@@ -61,7 +61,7 @@ function getStartContext() {
 	return "ctx";
 }
 const server_exports = /* @__PURE__ */ __exportAll({ default: () => loadRoutes });
-export { server_exports as n, getRouter as r, getStartContext as t };
+export { getStartContext as t, server_exports as n, getRouter as r };
 
 ```
 

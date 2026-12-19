@@ -26,7 +26,7 @@ function init_m1() {
 		console.log("m1");
 	})))();
 }
-export { init_m2 as n, init_m1 as t };
+export { init_m1 as t, init_m2 as n };
 
 ```
 
@@ -56,7 +56,7 @@ function init_main() {
 		console.log("m0");
 	})))();
 }
-export { require_c3 as n, init_main as t };
+export { init_main as t, require_c3 as n };
 
 ```
 
@@ -64,7 +64,7 @@ export { require_c3 as n, init_main as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n };
 
 ```
 
@@ -95,7 +95,7 @@ function init_m1() {
 		console.log("m1");
 	})))();
 }
-export { init_m2 as n, init_m1 as t };
+export { init_m1 as t, init_m2 as n };
 
 ```
 
@@ -125,7 +125,7 @@ function init_main() {
 		console.log("m0");
 	})))();
 }
-export { require_c3 as n, init_main as t };
+export { init_main as t, require_c3 as n };
 
 ```
 
@@ -133,6 +133,6 @@ export { require_c3 as n, init_main as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n };
 
 ```

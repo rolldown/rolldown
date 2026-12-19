@@ -22,7 +22,7 @@ function init_b() {
 		b = state.value;
 	}), () => [init_state]))(arguments[0]);
 }
-export { __esmDefer as a, state as i, init_b as n, __esmMin as o, init_state as r, __esmState as s, b as t };
+export { b as t, init_b as n, init_state as r, state as i, __esmDefer as a, __esmMin as o, __esmState as s };
 
 ```
 

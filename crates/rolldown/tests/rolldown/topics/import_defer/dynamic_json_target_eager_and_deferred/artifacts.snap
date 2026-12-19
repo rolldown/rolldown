@@ -29,7 +29,7 @@ var first_default = {
 	a,
 	b
 };
-export { a, b, first_default as default, first_exports as n, first_deferred as t };
+export { a, b, first_default as default, first_deferred as t, first_exports as n };
 
 ```
 
@@ -80,7 +80,7 @@ export { run };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __deferNs as t };
+export { __deferNs as t, __exportAll as n };
 
 ```
 
@@ -96,7 +96,7 @@ var second_exports = /* @__PURE__ */ __exportAll({
 var second_deferred = /* @__PURE__ */ __deferNs(() => second_exports, second_exports);
 var c = [2];
 var second_default = { c };
-export { c, second_default as default, second_exports as n, second_deferred as t };
+export { c, second_default as default, second_deferred as t, second_exports as n };
 
 ```
 
@@ -301,7 +301,7 @@ function init_first() {
 	})))();
 }
 init_first();
-export { a, b, first_default as default, first_exports as n, init_first as r, first_deferred as t };
+export { a, b, first_default as default, first_deferred as t, first_exports as n, init_first as r };
 
 ```
 
@@ -363,7 +363,7 @@ export { run };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __exportAll as r, __deferNs as t };
+export { __deferNs as t, __esmMin as n, __exportAll as r };
 
 ```
 
@@ -385,6 +385,6 @@ function init_second() {
 	})))();
 }
 init_second();
-export { c, second_default as default, second_deferred as n, second_exports as r, init_second as t };
+export { c, second_default as default, init_second as t, second_deferred as n, second_exports as r };
 
 ```

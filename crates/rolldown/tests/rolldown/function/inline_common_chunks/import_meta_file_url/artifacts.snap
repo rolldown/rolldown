@@ -19,7 +19,7 @@ plain
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as i, __share as n, __share_export as r, __esmMin as t };
+export { __esmMin as t, __share as n, __share_export as r, __share_require as i };
 
 ```
 
@@ -37,9 +37,9 @@ __share("shared-ZmCA4nrZ", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
+		t: () => hooked,
 		n: () => init_shared,
-		r: () => plain,
-		t: () => hooked
+		r: () => plain
 	});
 }));
 var share_shared = __share_require("shared-ZmCA4nrZ");
@@ -68,9 +68,9 @@ __share("shared-ZmCA4nrZ", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
+		t: () => hooked,
 		n: () => init_shared,
-		r: () => plain,
-		t: () => hooked
+		r: () => plain
 	});
 }));
 var share_shared = __share_require("shared-ZmCA4nrZ");

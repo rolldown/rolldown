@@ -21,9 +21,9 @@ __share("shared-ZmCA4nrZ", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
+		t: () => bump,
 		n: () => count,
-		r: () => init_shared,
-		t: () => bump
+		r: () => init_shared
 	});
 }));
 var share_shared = __share_require("shared-ZmCA4nrZ");
@@ -57,9 +57,9 @@ __share("shared-ZmCA4nrZ", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
+		t: () => bump,
 		n: () => count,
-		r: () => init_shared,
-		t: () => bump
+		r: () => init_shared
 	});
 }));
 var share_shared = __share_require("shared-ZmCA4nrZ");
@@ -79,7 +79,7 @@ init_b();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as i, __share as n, __share_export as r, __esmMin as t };
+export { __esmMin as t, __share as n, __share_export as r, __share_require as i };
 
 ```
 

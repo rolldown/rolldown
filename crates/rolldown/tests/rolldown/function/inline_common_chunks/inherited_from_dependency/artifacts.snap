@@ -41,7 +41,7 @@ init_b();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as i, __share as n, __share_export as r, __esmMin as t };
+export { __esmMin as t, __share as n, __share_export as r, __share_require as i };
 
 ```
 
@@ -63,9 +63,9 @@ __share("s-v3kGiqU-", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
+		t: () => bump,
 		n: () => init_s,
-		r: () => n,
-		t: () => bump
+		r: () => n
 	});
 }));
 var share_s = __share_require("s-v3kGiqU-");
@@ -79,6 +79,6 @@ function init_v() {
 		globalThis.events.push("V body");
 	})))();
 }
-export { viaV as n, init_v as t };
+export { init_v as t, viaV as n };
 
 ```

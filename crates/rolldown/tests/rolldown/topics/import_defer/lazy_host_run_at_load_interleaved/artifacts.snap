@@ -48,6 +48,6 @@ function init_a2() {
 init_a2();
 // w2.js
 globalThis.log.push("w2");
-export { init_a1 as n, init_a2 as t };
+export { init_a2 as t, init_a1 as n };
 
 ```

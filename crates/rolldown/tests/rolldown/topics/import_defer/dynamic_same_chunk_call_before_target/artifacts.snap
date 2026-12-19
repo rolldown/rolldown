@@ -37,7 +37,7 @@ const p = (async () => d_deferred)();
 init_log();
 // e.js
 const read = () => (__esmDefer(init_d), 1);
-export { log as a, init_log as i, d_deferred as n, p as o, init_d as r, read as t };
+export { read as t, d_deferred as n, init_d as r, init_log as i, log as a, p as o };
 
 ```
 

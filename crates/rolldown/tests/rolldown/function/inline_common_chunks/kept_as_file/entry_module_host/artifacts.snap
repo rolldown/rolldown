@@ -45,7 +45,7 @@ function init_e() {
 		globalThis.events.push("E body");
 	})))();
 }
-export { init_shared as n, s as r, init_e as t };
+export { init_e as t, init_shared as n, s as r };
 
 ```
 

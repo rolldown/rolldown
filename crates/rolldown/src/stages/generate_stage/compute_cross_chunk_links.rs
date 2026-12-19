@@ -41,7 +41,7 @@ type IndexChunkDependedSymbols = IndexVec<ChunkIdx, FxIndexSet<SymbolRef>>;
 type IndexChunkImportsFromExternalModules =
   IndexVec<ChunkIdx, FxHashMap<ModuleIdx, Vec<(ModuleIdx, NamedImport)>>>;
 type IndexChunkAllImportsFromExternalModules = IndexVec<ChunkIdx, FxIndexSet<ModuleIdx>>;
-type IndexChunkExportedSymbols = IndexVec<ChunkIdx, FxHashMap<SymbolRef, Vec<CompactStr>>>;
+type IndexChunkExportedSymbols = IndexVec<ChunkIdx, FxIndexMap<SymbolRef, Vec<CompactStr>>>;
 type IndexCrossChunkImports = IndexVec<ChunkIdx, FxHashSet<ChunkIdx>>;
 type IndexCrossChunkDynamicImports = IndexVec<ChunkIdx, FxIndexSet<ChunkIdx>>;
 type IndexChunkDynamicImportsFromExternalModules = IndexVec<ChunkIdx, FxIndexSet<ModuleIdx>>;
@@ -1368,7 +1368,7 @@ impl GenerateStage<'_> {
     let mut index_chunk_depended_symbols: IndexChunkDependedSymbols =
       index_vec![FxIndexSet::<SymbolRef>::default(); chunk_graph.chunk_table.len()];
     let mut index_chunk_exported_symbols: IndexChunkExportedSymbols =
-      index_vec![FxHashMap::<SymbolRef, Vec<CompactStr>>::default(); chunk_graph.chunk_table.len()];
+      index_vec![FxIndexMap::default(); chunk_graph.chunk_table.len()];
     let mut index_chunk_direct_imports_from_external_modules: IndexChunkImportsFromExternalModules = index_vec![FxHashMap::<ModuleIdx, Vec<(ModuleIdx, NamedImport)>>::default(); chunk_graph.chunk_table.len()];
     // Used for cjs,umd,iife only
     let mut index_chunk_indirect_imports_from_external_modules: IndexChunkAllImportsFromExternalModules =
@@ -3064,19 +3064,16 @@ impl GenerateStage<'_> {
         resolver.reserve(name.clone());
       }
 
-      let internal_exports =
-        exports.iter_mut().filter(|(_, names)| names.is_empty()).collect::<Vec<_>>();
       if minify_internal_exports && self.options.experimental.uses_stable_export_names() {
-        self.assign_stable_export_names(internal_exports, &mut resolver);
+        self.assign_stable_export_names(&mut exports, &mut resolver);
       } else {
         // Reference: https://github.com/rollup/rollup/blob/f76339428586620ff3e4c32fce48f923e7be7b05/src/utils/exportNames.ts#L5
         let mut minified_index = 0;
-        for (symbol_ref, names) in
-          internal_exports.into_iter().sorted_unstable_by_key(|(symbol_ref, _)| {
-            // Canonical naming order — see `deconflict_order_key`.
-            deconflict_order_key(**symbol_ref, module_table, symbol_db)
-          })
-        {
+        exports.sort_by_cached_key(|symbol_ref, names| {
+          (!minify_internal_exports || names.is_empty())
+            .then(|| deconflict_order_key(*symbol_ref, module_table, symbol_db))
+        });
+        for (symbol_ref, names) in exports.iter_mut().filter(|(_, names)| names.is_empty()) {
           names.push(if minify_internal_exports {
             loop {
               minified_index += 1;
@@ -3099,14 +3096,15 @@ impl GenerateStage<'_> {
   /// does not rename the others. See internal-docs/chunk-hash/implementation.md ("Stable Export Names").
   fn assign_stable_export_names(
     &self,
-    internal_exports: Vec<(&SymbolRef, &mut Vec<CompactStr>)>,
+    exports: &mut FxIndexMap<SymbolRef, Vec<CompactStr>>,
     resolver: &mut ConflictResolver,
   ) {
     let module_table = &self.link_output.module_table;
     let symbol_db = &self.link_output.symbol_db;
 
     let mut public_names: FxHashMap<SymbolRef, &str> = FxHashMap::default();
-    for owner in internal_exports.iter().map(|(symbol_ref, _)| symbol_ref.owner).unique() {
+    let internal_exports = exports.iter().filter(|(_, names)| names.is_empty());
+    for owner in internal_exports.map(|(symbol_ref, _)| symbol_ref.owner).unique() {
       let Some(module) = module_table[owner].as_normal() else { continue };
       for (name, export) in &module.named_exports {
         let symbol_ref = symbol_db.canonical_ref_for(export.referenced);
@@ -3117,19 +3115,15 @@ impl GenerateStage<'_> {
       }
     }
 
-    let sorted_exports = internal_exports
-      .into_iter()
-      .map(|(symbol_ref, names)| {
-        let module_id = module_table[symbol_ref.owner].stable_id();
-        // Wrappers and namespace objects are not exports of their module.
-        let name =
-          public_names.get(symbol_ref).copied().unwrap_or_else(|| symbol_ref.name(symbol_db));
-        (module_id.without_install_path(), name, module_id.as_str(), symbol_ref.symbol, names)
-      })
-      .sorted_unstable_by_key(|&(path, name, module_id, symbol, _)| {
-        (path, name, module_id, symbol)
-      });
-    for (path, name, _, _, names) in sorted_exports {
+    let key = |symbol_ref: &SymbolRef| {
+      let module_id = module_table[symbol_ref.owner].stable_id();
+      let name =
+        public_names.get(symbol_ref).copied().unwrap_or_else(|| symbol_ref.name(symbol_db));
+      (module_id.without_install_path(), name, module_id.as_str(), symbol_ref.symbol)
+    };
+    exports.sort_by_cached_key(|symbol_ref, names| names.is_empty().then(|| key(symbol_ref)));
+    for (symbol_ref, names) in exports.iter_mut().filter(|(_, names)| names.is_empty()) {
+      let (path, name, _, _) = key(symbol_ref);
       let export_name = stable_export_name(path, name, |candidate| !resolver.contains(candidate));
       resolver.reserve(export_name.clone());
       names.push(export_name);

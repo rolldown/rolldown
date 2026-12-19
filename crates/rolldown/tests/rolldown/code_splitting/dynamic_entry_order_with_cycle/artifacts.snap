@@ -47,7 +47,7 @@ const serverExports = toNamespace({
 	name: "server",
 	loadRoutes
 });
-export { serverExports as n, getRouter as r, getContext as t };
+export { getContext as t, serverExports as n, getRouter as r };
 
 ```
 

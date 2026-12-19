@@ -71,7 +71,7 @@ function init_entry_a() {
 		value = await Promise.resolve("a");
 	})))();
 }
-export { value as n, init_entry_a as t };
+export { init_entry_a as t, value as n };
 
 ```
 

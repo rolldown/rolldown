@@ -17,7 +17,7 @@ const required = (__esmMin((() => {
 	required$1 = "required-value";
 }))(), __requireESM(required_exports));
 const lazy = import("./lazy.js");
-export { required as n, shared as r, lazy as t };
+export { lazy as t, required as n, shared as r };
 
 ```
 

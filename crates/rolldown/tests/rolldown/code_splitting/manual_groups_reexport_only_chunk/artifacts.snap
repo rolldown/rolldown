@@ -11,7 +11,7 @@ const C = "ccccc";
 // a.js
 const A = "aaaaa";
 console.log(C);
-export { C as n, A as t };
+export { A as t, C as n };
 
 ```
 

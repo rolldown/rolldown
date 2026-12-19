@@ -39,7 +39,7 @@ function init_main() {
 		import("./dyn.js");
 	})))();
 }
-export { setup as n, init_main as t };
+export { init_main as t, setup as n };
 
 ```
 
@@ -109,7 +109,7 @@ function init_main() {
 		import("./dyn.js");
 	})))();
 }
-export { setup as i, init_intermediate as n, init_setup as r, init_main as t };
+export { init_main as t, init_intermediate as n, init_setup as r, setup as i };
 
 ```
 

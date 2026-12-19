@@ -30,6 +30,6 @@ globalThis.observed = true;
 var target_exports = /* @__PURE__ */ __exportAll({ value: () => 1 });
 // target2.js
 var target2_exports = /* @__PURE__ */ __exportAll({ value2: () => 2 });
-export { target_exports as n, target2_exports as t };
+export { target2_exports as t, target_exports as n };
 
 ```

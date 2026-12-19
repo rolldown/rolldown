@@ -36,6 +36,6 @@ function used() {
 function deadA() {
 	return import("./a.js");
 }
-export { used as n, deadA as t };
+export { deadA as t, used as n };
 
 ```

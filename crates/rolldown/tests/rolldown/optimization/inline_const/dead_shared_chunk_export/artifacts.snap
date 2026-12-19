@@ -220,6 +220,6 @@ function dead() {
 function shared() {
 	return "shared";
 }
-export { dead as n, shared as t };
+export { shared as t, dead as n };
 
 ```

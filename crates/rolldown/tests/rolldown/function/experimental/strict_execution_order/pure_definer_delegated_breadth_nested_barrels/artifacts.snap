@@ -47,7 +47,7 @@ var outer_exports = /* @__PURE__ */ __exportAll({
 	vDef: () => vDef,
 	wDef: () => wDef
 });
-export { vDef as n, outer_exports as t };
+export { outer_exports as t, vDef as n };
 
 ```
 
@@ -136,7 +136,7 @@ function init_outer() {
 		init_mid();
 	})))();
 }
-export { vDef as i, outer_exports as n, init_definer1 as r, init_outer as t };
+export { init_outer as t, outer_exports as n, init_definer1 as r, vDef as i };
 
 ```
 
@@ -144,6 +144,6 @@ export { vDef as i, outer_exports as n, init_definer1 as r, init_outer as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```

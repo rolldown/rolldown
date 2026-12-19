@@ -54,6 +54,6 @@ let value = 0;
 function set() {
 	value = 1;
 }
-export { set, value };
+export { value, set };
 
 ```

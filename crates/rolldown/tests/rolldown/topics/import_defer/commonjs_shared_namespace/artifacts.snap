@@ -63,7 +63,7 @@ const results = {
 };
 const after = [...import_log.default];
 const loadOther = () => import("./other.js");
-export { x_deferred$2 as a, results as i, before as n, x_deferred$2 as o, loadOther as r, getB as s, after as t };
+export { after as t, before as n, loadOther as r, results as i, x_deferred$2 as a, x_deferred$2 as o, getB as s };
 
 ```
 
@@ -174,7 +174,7 @@ function init_main() {
 		loadOther = () => import("./other.js");
 	})))();
 }
-export { results as a, x_deferred$3 as c, loadOther as i, getB as l, before as n, init_c as o, init_main as r, x_deferred$2 as s, after as t, init_b as u };
+export { after as t, before as n, init_main as r, loadOther as i, results as a, init_c as o, x_deferred$2 as s, x_deferred$3 as c, getB as l, init_b as u };
 
 ```
 
@@ -201,7 +201,7 @@ export { getOne, getTwo };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as a, __deferCJS as i, __commonJSMin as n, __esmSync as o, __commonJSShared as r, __toESM as s, __cjsNamespace as t };
+export { __cjsNamespace as t, __commonJSMin as n, __commonJSShared as r, __deferCJS as i, __esmMin as a, __esmSync as o, __toESM as s };
 
 ```
 
@@ -216,21 +216,21 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_main = require("./main2.js");
 exports.after = require_main.after;
 exports.before = require_main.before;
-exports.getB = require_main.getB;
 exports.loadOther = require_main.loadOther;
+exports.results = require_main.results;
 Object.defineProperty(exports, "one", {
 	enumerable: true,
 	get: function() {
 		return require_main.x_deferred;
 	}
 });
-exports.results = require_main.results;
 Object.defineProperty(exports, "two", {
 	enumerable: true,
 	get: function() {
 		return require_main.x_deferred;
 	}
 });
+exports.getB = require_main.getB;
 
 ```
 
@@ -299,12 +299,6 @@ Object.defineProperty(exports, "before", {
 		return before;
 	}
 });
-Object.defineProperty(exports, "getB", {
-	enumerable: true,
-	get: function() {
-		return getB;
-	}
-});
 Object.defineProperty(exports, "loadOther", {
 	enumerable: true,
 	get: function() {
@@ -327,6 +321,12 @@ Object.defineProperty(exports, "x_deferred$1", {
 	enumerable: true,
 	get: function() {
 		return x_deferred$2;
+	}
+});
+Object.defineProperty(exports, "getB", {
+	enumerable: true,
+	get: function() {
+		return getB;
 	}
 });
 

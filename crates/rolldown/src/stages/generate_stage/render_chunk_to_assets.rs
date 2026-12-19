@@ -2,18 +2,13 @@ use std::{ops::Deref, sync::Arc};
 
 use futures::future::try_join_all;
 use oxc_index::{IndexVec, index_vec};
-use oxc_str::CompactStr;
 use rolldown_common::{
   Asset, ChunkIdx, ConcatenateWrappedModuleKind, EmittedChunkInfo, InstantiationKind,
-  ModuleRenderOutput, Output, OutputAsset, OutputChunk, SharedFileEmitter, SymbolRef,
-  UsedSymbolRefs,
+  ModuleRenderOutput, Output, OutputAsset, OutputChunk, SharedFileEmitter, UsedSymbolRefs,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
 use rolldown_error::{BuildResult, Diagnostics};
-use rolldown_utils::{
-  indexmap::FxIndexMap,
-  rayon::{IntoParallelIterator, ParallelIterator},
-};
+use rolldown_utils::rayon::{IntoParallelIterator, ParallelIterator};
 use rustc_hash::FxHashMap;
 
 use crate::{
@@ -24,7 +19,7 @@ use crate::{
   types::generator::GenerateContext,
   utils::{
     augment_chunk_hash::augment_chunk_hash,
-    chunk::{finalize_chunks::finalize_assets, render_chunk_exports::get_export_items},
+    chunk::finalize_chunks::finalize_assets,
     render_chunks::render_chunks,
     render_ecma_module::{RenderEcmaModuleOutput, render_ecma_module, render_grouped_ecma_module},
   },
@@ -195,18 +190,6 @@ impl GenerateStage<'_> {
     let mut index_instantiated_chunks: IndexInstantiatedChunks =
       IndexVec::with_capacity(chunk_graph.chunk_table.len());
     let rendered_modules_by_chunk = self.prepare_chunk_modules(chunk_graph, printed_modules);
-    let render_export_items_index_vec = &chunk_graph
-      .chunk_table
-      .chunks
-      .iter()
-      .map(|item| {
-        let mut map: FxIndexMap<SymbolRef, Vec<CompactStr>> = FxIndexMap::default();
-        get_export_items(item).into_iter().for_each(|(k, v)| {
-          map.entry(v).or_default().push(k);
-        });
-        map
-      })
-      .collect();
 
     let chunks = rendered_modules_by_chunk
       .into_iter()
@@ -229,7 +212,6 @@ impl GenerateStage<'_> {
           hoisted_keep_names: &self.hoisted_keep_names,
           chunk_graph,
           plugin_driver: self.plugin_driver,
-          render_export_items_index_vec,
           resolved_paths: self.resolved_paths.as_ref(),
           inline_state: &self.inline_state,
           carried_renders: inline_renders.remove(&chunk_idx).unwrap_or_default(),

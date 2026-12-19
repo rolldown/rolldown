@@ -465,6 +465,42 @@ fn deferred_closures(
   Ok(visited)
 }
 
+/// An ordinary synchronous sibling can run in an initializer instead of
+/// at chunk load. Check its full static graph before wrapping it. An
+/// external would still load at the top of the chunk, and an async consumer
+/// of the earlier await can need its own native evaluation boundary.
+/// See internal-docs/import-defer/implementation.md#top-level-await.
+fn can_wrap_eager_sibling(
+  target: ModuleIdx,
+  modules: &IndexModules,
+  visited: &mut FxHashSet<ModuleIdx>,
+) -> bool {
+  let mut stack = vec![target];
+  while let Some(idx) = stack.pop() {
+    if !visited.insert(idx) {
+      continue;
+    }
+    let Some(module) = modules[idx].as_normal() else { return false };
+    if !matches!(
+      module.module_type,
+      ModuleType::Js | ModuleType::Jsx | ModuleType::Ts | ModuleType::Tsx
+    ) || module.meta.has_lazy_export()
+    {
+      return false;
+    }
+    for rec in &module.import_records {
+      if rec.kind.is_static() {
+        let Some(dep) = rec.resolved_module else { return false };
+        if !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
+          return false;
+        }
+        stack.push(dep);
+      }
+    }
+  }
+  true
+}
+
 /// Finds import lists where deferred preparation or an async wrapper changes when a sibling
 /// starts. Uses the early top-level await flag of `mark_tla_before_tree_shaking`.
 ///
@@ -537,6 +573,7 @@ fn unsupported_async_import_order(
   }
   let mut import_cycles = None;
   let mut shared = None;
+  let mut checked_siblings = FxHashSet::default();
   normal_modules().find_map(|module| {
     let wrapped = closures.has_bit(module.idx);
     if !eager.has_bit(module.idx) {
@@ -560,18 +597,21 @@ fn unsupported_async_import_order(
         consecutive_deferred &= rec.is_defer_phase()
           && modules[target].as_normal().is_some_and(|m| m.exports_kind != ExportsKind::CommonJs);
       }
-      if !wrapped
-        && after_async_deferred_import
-        && !rec.is_defer_phase()
-        && !closures.has_bit(target)
-        && (multiple_chunks || modules[target].is_normal())
-      {
-        return Some(UnsupportedReason::ImportAfterAsyncDeferredImport(module.idx));
-      }
       // A later eager import can itself belong to a deferred closure (#12365).
-      // Its init stays in this body and can release an earlier pending await.
-      if after_async_deferred_import && !rec.is_defer_phase() && closures.has_bit(target) {
-        needs_concurrent_start = true;
+      // Otherwise make a bundled synchronous sibling callable too. In both
+      // cases it can release the pending await from this importer's body.
+      if after_async_deferred_import && !rec.is_defer_phase() {
+        if !wrapped
+          && !closures.has_bit(target)
+          && (multiple_chunks || modules[target].is_normal())
+          && (is_async
+            || options.is_dev_mode_enabled()
+            || !options.format.is_esm()
+            || !can_wrap_eager_sibling(target, modules, &mut checked_siblings))
+        {
+          return Some(UnsupportedReason::ImportAfterAsyncDeferredImport(module.idx));
+        }
+        needs_concurrent_start |= modules[target].is_normal();
       }
       // Native module loading starts siblings before waiting for their async evaluations.
       // A deferred preparation in the importer body cannot start while an earlier import

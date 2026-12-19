@@ -346,6 +346,55 @@ impl GenerateStage<'_> {
     }
   }
 
+  /// A shared host can run a wrapped dependency at load to serve another
+  /// importer. That would put it ahead of the preparation that must start
+  /// first, possibly releasing a promise before it exists. Separate the
+  /// eager members while the runtime still has its own chunk. The wrapped
+  /// members form a closed set under static dependencies.
+  /// See internal-docs/import-defer/implementation.md#top-level-await.
+  pub(super) fn isolate_concurrent_importers(&self, graph: &mut ChunkGraph) {
+    let link = &self.link_output;
+    if !self.options.experimental.is_import_defer_enabled()
+      || self.options.is_strict_execution_order_enabled()
+    {
+      return;
+    }
+    let mut hosts = vec![];
+    for (host, chunk) in graph.chunk_table.iter_enumerated() {
+      if matches!(chunk.kind, ChunkKind::Common)
+        && chunk.modules.iter().any(|&idx| link.metas[idx].wrapped_by_import_defer)
+        && chunk.modules.iter().any(|&idx| {
+          link.metas[idx].wrap_kind().is_none()
+            && link.module_table[idx].as_normal().is_some_and(|module| {
+              module.import_defer_scan.as_ref().is_some_and(|scan| scan.concurrent_dependencies)
+            })
+        })
+      {
+        hosts.push(host);
+      }
+    }
+    for host in hosts {
+      let chunk = &graph.chunk_table[host];
+      let mut eager = chunk
+        .modules
+        .iter()
+        .copied()
+        .filter(|&idx| link.metas[idx].wrap_kind().is_none())
+        .collect::<Vec<_>>();
+      eager.sort_unstable_by_key(|&idx| link.module_table[idx].exec_order());
+      // Different entries of a manual group may need different subsets.
+      // Automatic chunks already group by reachability.
+      let placement = if chunk.chunk_reason_type.group_index().is_some()
+        && chunk.bits.index_of_one().nth(1).is_some()
+      {
+        HostPlacement::Separate
+      } else {
+        HostPlacement::Together
+      };
+      self.move_host_modules(graph, host, &eager, placement);
+    }
+  }
+
   /// Only the first module of the body of a chunk can take part in `plan_lazy_host_inits`: an init
   /// before the body also runs before each earlier module of the body. In `import './x.js'; import
   /// './a.js'; import './y.js'`, native ESM runs `x`, `a`, `y`. When `x` is in the chunk of the

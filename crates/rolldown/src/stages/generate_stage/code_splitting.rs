@@ -1669,6 +1669,9 @@ impl GenerateStage<'_> {
     if let Some(dependencies) = isolated {
       self.isolate_deferred_group_dependencies(chunk_graph, &dependencies);
     }
+    if has_tla_or_tla_dependency {
+      self.isolate_concurrent_importers(chunk_graph);
+    }
     self.split_async_fallback_chunks(chunk_graph);
     for consumers in facade_runtime_consumers.iter().map(Some).chain([None]) {
       self.try_merge_runtime_chunk(

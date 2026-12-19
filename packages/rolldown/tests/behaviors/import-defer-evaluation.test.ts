@@ -540,7 +540,7 @@ test.each([
       ? { codeSplitting: { groups: [{ name: 'deps', test: /missing/ }] } }
       : {},
     ['main', 'other'],
-    interleaved ? 'comes after a deferred import' : true,
+    true,
   );
   expect(run()).toEqual([
     'a start',
@@ -737,21 +737,45 @@ test('a synchronous CommonJS sibling can export a thenable without adding a wait
   expect(run('other')).toEqual(['other object']);
 });
 
-test.each([false, true])(
-  'a synchronous sibling releases the only top-level await, separate wait chunk %s',
-  async (separateWait) => {
+test.each([
+  {},
+  { codeSplitting: false },
+  { codeSplitting: false, strictExecutionOrder: true },
+  { preserveModules: true },
+  { codeSplitting: { groups: [{ name: 'wait', test: /[\\/]a\.mjs$/ }] } },
+])('a synchronous sibling releases the only top-level await, %j', async (output) => {
+  const run = await bundle(
+    {
+      'main.mjs':
+        "import defer * as a from './a.mjs'; import './release.mjs'; console.log('main', typeof a);",
+      'a.mjs': waitsForRelease,
+      'release.mjs': "console.log('release', typeof arguments); globalThis.release();",
+    },
+    output,
+  );
+  expect(run()).toEqual(['a start', 'release undefined', 'a end', 'main object']);
+});
+
+test.each([/holder\.mjs$/, /main\.mjs$/, /\.mjs$/])(
+  'a shared group cannot run the release before preparing its importer, %s',
+  async (pattern) => {
     const run = await bundle(
       {
-        'main.mjs':
-          "import defer * as a from './a.mjs'; import './release.mjs'; console.log('main', typeof a);",
-        'a.mjs': waitsForRelease,
-        'release.mjs': "console.log('release'); globalThis.release();",
+        'main.mjs': "import './holder.mjs'; console.log('main');",
+        'holder.mjs':
+          "import defer * as ns from './wait.mjs'; import './release.mjs'; console.log('holder', typeof ns);",
+        'other.mjs': "import './release.mjs'; console.log('other');",
+        'wait.mjs': waitsForRelease,
+        'release.mjs': "console.log('release'); globalThis.release?.();",
       },
-      separateWait ? { codeSplitting: { groups: [{ name: 'wait', test: /[\\/]a\.mjs$/ }] } } : {},
-      ['main'],
-      'comes after a deferred import',
+      { codeSplitting: { groups: [{ name: 'shared', test: pattern }] } },
+      ['main', 'other'],
     );
-    expect(run()).toEqual(['a start', 'release', 'a end', 'main object']);
+    expect(run()).toEqual(['a start', 'release', 'a end', 'holder object', 'main']);
+    expect(run('other')).toEqual(['release', 'other']);
+    const shared = run.chunks.find((chunk) => chunk.name === 'shared')!;
+    expect(shared.moduleIds.some((id) => id.endsWith('release.mjs'))).toBe(true);
+    expect(shared.moduleIds.some((id) => id.endsWith('holder.mjs'))).toBe(false);
   },
 );
 
@@ -767,7 +791,6 @@ test('a synchronous release reached through a re-export can start in another ent
     },
     { codeSplitting: { groups: [{ name: 'deps', test: /[\\/](wait|release)\.mjs$/ }] } },
     ['main', 'other'],
-    'comes after a deferred import',
   );
   expect(run()).toEqual(['a start', 'release', 'a end', 'object']);
   expect(run('other')).toEqual(['release', 'other']);

@@ -2,7 +2,7 @@
 source: crates/rolldown/tests/integration/test262.rs
 expression: snapshot
 ---
-Summary: 243 passed, 9 failed, 252 total
+Summary: 244 passed, 8 failed, 252 total
 
 ---
 
@@ -132,13 +132,9 @@ Async test failed: Test262Error: $DONE was not called
 ---
 
 # language/import/import-defer/evaluation-top-level-await/flattening-order/main.js
-Result: FAIL
-Reason: `experimental.importDefer` does not keep the deferred evaluation yet when an import comes after a deferred import of a module that has a top-level `await` or imports one, so Rolldown lowers `import defer` to a normal import
+Result: PASS
 Expected: success
-Actual:
-Runtime error: Failed to import test module: Test262Error {
-  message: 'Actual [1, 2.1.1 start, 2.2.1, 2.2 start, 3, 5, 2.1.1 end, 2.2 end, 2.1, 2, 4.1 start, 4.1 end, 4] and expected [1, 2.1.1 start, 2.2.1, 2.2 start, 3, 5, 2.1.1 end, 2.2 end, 4.1 start, 4.1 end] should have the same contents. '
-}
+Actual: Async test completed successfully
 ---
 
 # language/import/import-defer/evaluation-top-level-await/import-defer-async-module/main.js

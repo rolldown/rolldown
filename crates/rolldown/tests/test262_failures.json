@@ -224,9 +224,6 @@
   "language/import/import-defer/evaluation-top-level-await/async-cycle-dependency-of-deferred-module/main.js": {
     "reason": "Rolldown does not support preserving TLA semantics perfectly"
   },
-  "language/import/import-defer/evaluation-top-level-await/flattening-order/main.js": {
-    "reason": "`experimental.importDefer` does not keep the deferred evaluation yet when an import comes after a deferred import of a module that has a top-level `await` or imports one, so Rolldown lowers `import defer` to a normal import"
-  },
   "language/import/import-defer/evaluation-triggers/ignore-private-name-access.js": {
     "reason": "Node.js 24.12.0 does not support `nonextensible-applies-to-private`, so it adds a private field to a non-extensible object with no TypeError"
   }

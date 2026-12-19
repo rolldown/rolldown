@@ -16,13 +16,12 @@ const LOG_JS = 'export const log = [];\n';
 const X_JS = "import { log } from './log.js';\nlog.push('x');\nexport const value = 1;\n";
 const MAIN_JS = "import defer * as ns from './x.js';\nexport const read = () => ns.value;\n";
 // The closure of `x.js` has a module with top-level await. An import after the deferred import
-// makes the build fall back.
+// can start synchronously if its dependencies can be wrapped.
 const AFTER_ASYNC_DEFER = {
   'x.js': "import './t.js';\n" + X_JS,
   't.js': 'await 0;\n',
   'y.js': "import { log } from './log.js';\nlog.push('y');\n",
 };
-const AFTER_ASYNC_DEFER_LOGS = { on: ['y', 'x'], off: ['x', 'y'] };
 const AFTER_ASYNC_DEFER_REASON =
   'an import in `main.js` comes after a deferred import of a module that has a top-level `await` or imports one';
 const EXTERNAL_MAIN_JS = "import defer * as ns from 'ext';\nexport const read = () => ns.value;\n";
@@ -40,7 +39,6 @@ interface Case {
   output?: OutputOptions;
   // A text of the warning when the build falls back. `undefined` when the build keeps the deferral.
   reason?: string;
-  expectedLogs?: { on: string[]; off: string[] };
 }
 
 const cases: Case[] = [
@@ -114,13 +112,15 @@ const cases: Case[] = [
     reason: 'a static import cycle can access the deferred namespace in `main.js`',
   },
   {
-    name: 'an import after a deferred import of a module with top-level await',
+    name: 'a later sibling that statically imports an external cannot run in the importer',
     files: {
-      'main.js': MAIN_JS + "import './y.js';\nexport { log } from './log.js';\n",
+      'main.js': MAIN_JS + "import './y.js';",
       ...AFTER_ASYNC_DEFER,
+      'y.js': "import 'ext';" + AFTER_ASYNC_DEFER['y.js'],
     },
+    inputOptions: { external: ['ext'] },
+    output: { preserveModules: true },
     reason: AFTER_ASYNC_DEFER_REASON,
-    expectedLogs: AFTER_ASYNC_DEFER_LOGS,
   },
   {
     // With more than one chunk, the file of `main.js` imports `ext` before its body prepares the
@@ -197,16 +197,6 @@ const cases: Case[] = [
     inputOptions: { external: ['ext'] },
     output: { format: 'cjs' },
     reason: EXTERNAL_STAR_REASON,
-  },
-  {
-    name: 'a read statement',
-    files: {
-      'main.js':
-        "import defer * as ns from './x.js';\nimport './y.js';\nns.value;\nexport { log } from './log.js';\n",
-      ...AFTER_ASYNC_DEFER,
-    },
-    reason: AFTER_ASYNC_DEFER_REASON,
-    expectedLogs: AFTER_ASYNC_DEFER_LOGS,
   },
 ];
 
@@ -590,16 +580,34 @@ describe('import defer fallback', () => {
     const on = await build(root, c, true);
     expect(off.error).toBeUndefined();
     expect(on.error).toBeUndefined();
-    if (c.expectedLogs) {
-      expect(run(root, on.output, [])).toStrictEqual({ before: c.expectedLogs.on, steps: [] });
-      expect(run(root, off.output, [])).toStrictEqual({ before: c.expectedLogs.off, steps: [] });
-    } else {
-      expect(on.output).toStrictEqual(off.output);
-    }
+    expect(on.output).toStrictEqual(off.output);
     expect(positions(on.warnings)).toStrictEqual(positions(off.warnings));
     const deferWarnings = on.warnings.filter((log) => log.code === 'UNSUPPORTED_FEATURE');
     expect(deferWarnings.some((log) => log.message.includes(c.reason!))).toBe(true);
   });
+
+  test.each([false, true])(
+    'a synchronous sibling starts while the deferred target waits, read %s',
+    async (read) => {
+      const c: Case = {
+        name: 'synchronous sibling',
+        files: {
+          'main.js':
+            MAIN_JS + `import './y.js'; export { log } from './log.js'; ${read ? 'ns.value;' : ''}`,
+          ...AFTER_ASYNC_DEFER,
+        },
+      };
+      const root = writeFiles(c.files);
+      const off = await build(root, c, false);
+      const on = await build(root, c, true);
+      expect(on.warnings).toStrictEqual([]);
+      expect(run(root, on.output, ['read'])).toStrictEqual({
+        before: read ? ['y', 'x'] : ['y'],
+        steps: [[1, ['y', 'x']]],
+      });
+      expect(run(root, off.output, [])).toStrictEqual({ before: ['x', 'y'], steps: [] });
+    },
+  );
 
   test('a write with the option off and in a fallback', async () => {
     const c: Case = {
@@ -607,6 +615,7 @@ describe('import defer fallback', () => {
       files: {
         'main.js': "import defer * as ns from './x.js';\nimport './y.js';\nns.value = 2;\n",
         ...AFTER_ASYNC_DEFER,
+        'y.js': "import './t.js';" + AFTER_ASYNC_DEFER['y.js'],
       },
     };
     const root = writeFiles(c.files);

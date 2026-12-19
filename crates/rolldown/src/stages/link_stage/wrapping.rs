@@ -349,8 +349,27 @@ impl LinkStage<'_> {
     let runtime_idx = self.runtime.id();
     let mut stack = vec![];
     let mut esm_targets = vec![];
+    let mut eager_siblings = vec![];
     let mut dynamic_targets = vec![];
     for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
+      // The scan approved the synchronous dependencies of later eager
+      // requests. Keep their initializers in the importer's request list so
+      // they can start between a deferred preparation and its wait.
+      // See internal-docs/import-defer/implementation.md#top-level-await.
+      if module.import_defer_scan.as_ref().is_some_and(|scan| scan.concurrent_dependencies) {
+        let mut after_preparation = false;
+        for rec in &module.import_records {
+          let Some(target) = rec.resolved_module else { continue };
+          if rec.kind != ImportKind::Import {
+            continue;
+          }
+          if rec.is_defer_phase() {
+            after_preparation |= self.metas[target].is_tla_or_contains_tla_dependency;
+          } else if after_preparation {
+            eager_siblings.push(target);
+          }
+        }
+      }
       for (local_ref, named_import) in &module.named_imports {
         let rec = &module.import_records[named_import.record_idx];
         if !rec.is_defer_phase() || !matches!(named_import.imported, Specifier::Star) {
@@ -414,6 +433,9 @@ impl LinkStage<'_> {
     } else {
       self.track_import_defer_modules(&visited, &esm_targets)
     };
+    // They are eager, so they need neither deferred namespaces nor
+    // additional nodes in the deferred readiness graph.
+    self.wrap_defer_dependencies(eager_siblings, &mut visited, true);
     (esm_targets, visited, dominated_modules)
   }
 

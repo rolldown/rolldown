@@ -1,51 +1,42 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
 ---
-# warnings
-
-## UNSUPPORTED_FEATURE
-
-```text
-[UNSUPPORTED_FEATURE] `import defer` is currently lowered to a normal import, because an import in `b.js` comes after a deferred import of a module that has a top-level `await` or imports one. This changes execution timing because side effects run immediately instead of when the deferred import is first used. `experimental.importDefer` does not keep the deferred evaluation in this build yet.
-   ╭─[ b.js:1:1 ]
-   │
- 1 │ import defer * as wait from './wait.js';
-   │ ────────────────────┬───────────────────  
-   │                     ╰───────────────────── The deferred phase is removed here.
-───╯
-
-```
-
-## UNSUPPORTED_FEATURE
-
-```text
-[UNSUPPORTED_FEATURE] `import defer` is currently lowered to a normal import, because an import in `b.js` comes after a deferred import of a module that has a top-level `await` or imports one. This changes execution timing because side effects run immediately instead of when the deferred import is first used. `experimental.importDefer` does not keep the deferred evaluation in this build yet.
-   ╭─[ main.js:2:1 ]
-   │
- 2 │ import defer * as ns from './a.js';
-   │ ─────────────────┬─────────────────  
-   │                  ╰─────────────────── The deferred phase is removed here.
-───╯
-
-```
-
 # Assets
+
+## _virtual/_rolldown/runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmEnd, __esmFail, __esmGather, __esmMin, __esmStart, __esmState, __esmSync };
+
+```
 
 ## a.js
 
 ```js
-// a.js
-globalThis.__initLog.push("a");
+import { __esmSync } from "./_virtual/_rolldown/runtime.js";
+function init_a() {
+	return (init_a = __esmSync((() => {
+		globalThis.__initLog.push("a");
+	})))();
+}
+export { init_a };
 
 ```
 
 ## b.js
 
 ```js
-import "./wait.js";
-import "./a.js";
-import "./y.js";
+import { __esmGather, __esmStart } from "./_virtual/_rolldown/runtime.js";
+import { init_a } from "./a.js";
+import { init_y } from "./y.js";
+import { init_wait } from "./wait.js";
 // b.js
+__esmStart([
+	() => __esmGather(init_wait) || __esmGather(),
+	() => void init_a(),
+	() => void init_y()
+]) || await __esmStart();
 globalThis.__initLog.push("b");
 
 ```
@@ -54,9 +45,9 @@ globalThis.__initLog.push("b");
 
 ```js
 import "./b.js";
-import "./a.js";
+import { init_a } from "./a.js";
 // main.js
-const read = () => "a";
+const read = () => (init_a(true), "a");
 export { read };
 
 ```
@@ -64,16 +55,33 @@ export { read };
 ## wait.js
 
 ```js
+import { __esmEnd, __esmFail, __esmState } from "./_virtual/_rolldown/runtime.js";
 // wait.js
-globalThis.__initLog.push("wait");
-await Promise.resolve();
+function init_wait() {
+	return (init_wait = __esmState((async () => {
+		try {
+			globalThis.__initLog.push("wait");
+			await Promise.resolve();
+		} catch (e) {
+			throw __esmFail(init_wait, e);
+		}
+		__esmEnd(init_wait);
+	}), () => [], 3))(arguments[0]);
+}
+export { init_wait };
 
 ```
 
 ## y.js
 
 ```js
+import { __esmMin } from "./_virtual/_rolldown/runtime.js";
 // y.js
-globalThis.__yRan = true;
+function init_y() {
+	return (init_y = __esmMin((() => {
+		globalThis.__yRan = true;
+	})))();
+}
+export { init_y };
 
 ```

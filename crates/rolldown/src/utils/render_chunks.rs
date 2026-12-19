@@ -13,7 +13,8 @@ use rolldown_sourcemap::{SourceMap, collapse_sourcemaps};
 use rolldown_utils::indexmap::FxIndexMap;
 
 use crate::{
-  stages::generate_stage::minify_chunks::ChunkMinifier, type_alias::IndexInstantiatedChunks,
+  stages::generate_stage::minify_chunks::{ChunkMinifier, ParsedChunk},
+  type_alias::IndexInstantiatedChunks,
 };
 
 #[tracing::instrument(level = "debug", skip_all)]
@@ -23,6 +24,7 @@ use crate::{
 /// return, so it overlaps the hooks of the other chunks, which run one at a time on the main
 /// thread when they are JavaScript hooks. The results are taken only after every chunk's hooks
 /// have returned, so an error from a hook is reported before an error from minification.
+/// When chunks share property names, only parsing starts early. The rest waits for every chunk.
 pub async fn render_chunks(
   plugin_driver: &SharedPluginDriver,
   assets: &mut IndexInstantiatedChunks,
@@ -108,14 +110,30 @@ pub async fn render_chunks(
   // Taken in chunk order, so warnings keep their order.
   rendered.sort_unstable_by_key(|(index, ..)| *index);
   let mut warnings = vec![];
+  let mut parsed = vec![];
   for (index, chunk_warnings, minified) in rendered {
     if let Some(minified) = minified {
-      let (code, map) = minified.await?;
-      let asset = &mut assets[InsChunkIdx::from(index)];
+      let index = InsChunkIdx::from(index);
+      match minified.await? {
+        MinifyJobOutput::Minified(code, map) => {
+          let asset = &mut assets[index];
+          asset.content = code.into();
+          asset.map = map;
+        }
+        MinifyJobOutput::Parsed(chunk) => parsed.push((index, chunk)),
+      }
+    }
+    warnings.extend(chunk_warnings);
+  }
+  if let Some(minifier) = minifier
+    && !parsed.is_empty()
+  {
+    let minifier = Arc::clone(minifier);
+    for (index, code, map) in spawn_on_rayon(move || minifier.minify_parsed(parsed)).await {
+      let asset = &mut assets[index];
       asset.content = code.into();
       asset.map = map;
     }
-    warnings.extend(chunk_warnings);
   }
   Ok(warnings)
 }
@@ -169,15 +187,25 @@ struct MinifyJob {
   keep_imports: bool,
 }
 
+enum MinifyJobOutput {
+  Minified(String, Option<SourceMap>),
+  Parsed(ParsedChunk),
+}
+
 impl MinifyJob {
-  fn run(self, minifier: &ChunkMinifier) -> BuildResult<(String, Option<SourceMap>)> {
+  fn run(self, minifier: &ChunkMinifier) -> BuildResult<MinifyJobOutput> {
     let Self { code, map, sourcemaps, filename, keep_imports } = self;
     let map = match chain_render_chunk_sourcemaps(map.as_ref(), &sourcemaps) {
       Some(chained) => Some(chained),
       None => map,
     };
     drop(sourcemaps);
-    minifier.minify(code, map, &filename, keep_imports)
+    if minifier.shares_property_names() {
+      let ast = minifier.parse(code, &filename)?;
+      return Ok(MinifyJobOutput::Parsed(ParsedChunk { ast, map, filename, keep_imports }));
+    }
+    let (code, map) = minifier.minify(code, map, &filename, keep_imports)?;
+    Ok(MinifyJobOutput::Minified(code, map))
   }
 }
 

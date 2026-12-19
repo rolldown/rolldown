@@ -1429,12 +1429,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     }
   }
 
-  /// `import_x || (import_x = __toESM(require_x()))`: the namespace of the CommonJS module that
-  /// `import defer * as ns` targets. The first evaluation assigns `import_x`, so that all
-  /// accesses of the record read one namespace object. For an external module in CommonJS
-  /// output: `import_ext || (import_ext = __toESMCached("ext", require("ext")))`.
-  /// Shared bundled records cache a reader in the binding. Only that reader can decide
-  /// whether the current exports are complete enough to cache.
+  /// For bundled CommonJS the binding holds a reader, shared by target and interop
+  /// mode. A static access calls it. An escape passes the reader to `__deferCJS`.
+  /// An external instead uses `import_ext || (import_ext = __toESMCached(...))`.
   pub(crate) fn cjs_deferred_namespace_binding(
     &self,
     rec_idx: ImportRecordIdx,
@@ -1442,18 +1439,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let rec = &self.ctx.module.import_records[rec_idx];
     let target = rec.resolved_module?;
     let namespace_name = self.canonical_name_for(rec.namespace_ref);
-    // The record is an `import defer * as ns`, and a namespace import always needs interop. The
-    // linker keeps `__toESM` by the same rule. `cjs_import_init_expr` keeps the interop mode of
-    // the importer. See internal-docs/import-defer/implementation.md.
-    let shared = self.ctx.linking_infos[target].shared_deferred_cjs_target;
+    // The interop mode belongs to the importer. See internal-docs/import-defer/implementation.md.
     let init_expr = match &self.ctx.modules[target] {
-      Module::Normal(module) if shared => self.cjs_namespace_helper_call(
+      Module::Normal(module) => self.cjs_namespace_helper_call(
         "__cjsNamespace",
         self.bundled_cjs_cache_key(module.exec_order),
         Expression::new_arrow_returning(self.cjs_import_init_expr(target, false), self),
         self.ctx.module.should_consider_node_esm_spec_for_static_import(),
       ),
-      Module::Normal(_) => self.cjs_import_init_expr(target, true),
       Module::External(external) => self.external_require_expr(external, true),
     };
     let assignment = Expression::new_assignment_expression(
@@ -1475,7 +1468,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         Expression::new_parenthesized_expression(SPAN, assignment, self),
         self,
       ),
-      shared,
+      self.ctx.modules[target].is_normal(),
     ))
   }
 
@@ -1631,7 +1624,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   /// CommonJS module: `var import_x;`. The first deferred access assigns it
   /// (`wrap_deferred_access`). When tree shaking keeps the deferred namespace object of the
   /// record (an escape of `ns` reads it), the declaration also has the object:
-  /// `var import_x, x_deferred = __deferNs(() => import_x || (import_x = __toESM(require_x())));`.
+  /// `var import_x, x_deferred = __deferCJS(import_x || (import_x = __cjsNamespace(...)))`.
   /// An external module in CommonJS output gets its object from `deferred_ns_cached_call`.
   /// A symbol in `merged_deferred_cjs_namespace_refs` is not declared here: the first record of
   /// its group declares the binding, under the name of the canonical symbol.
@@ -1652,35 +1645,22 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     {
       return decl;
     }
-    let Some((init_body, shared)) = self.cjs_deferred_namespace_binding(rec_idx) else {
+    let Some((init_body, _)) = self.cjs_deferred_namespace_binding(rec_idx) else {
       return decl;
     };
     let target = rec.resolved_module?;
-    let deferred_ns = if shared {
-      Expression::new_call_with_arg(
+    let deferred_ns = match &self.ctx.modules[target] {
+      Module::Normal(_) => Expression::new_call_with_arg(
         self.finalized_expr_for_runtime_symbol("__deferCJS"),
         init_body,
         true,
         self,
-      )
-    } else if let Module::External(external) = &self.ctx.modules[target] {
-      self.deferred_ns_cached_call(
+      ),
+      Module::External(external) => self.deferred_ns_cached_call(
         self.external_cjs_cache_key(&external.get_file_name(self.ctx.resolved_paths)),
         init_body,
         self.ctx.module.should_consider_node_esm_spec_for_static_import(),
-      )
-    } else {
-      let mut call = CallExpression::new(
-        SPAN,
-        self.finalized_expr_for_runtime_symbol("__deferNs"),
-        None,
-        [],
-        false,
-        self,
-      );
-      call.pure = true;
-      call.arguments.push(Expression::new_arrow_returning(init_body, self).into());
-      Expression::CallExpression(call.into_in(self.allocator()))
+      ),
     };
     let deferred_decl =
       Statement::new_var_decl(self.canonical_name_for(deferred.symbol_ref), deferred_ns, self);

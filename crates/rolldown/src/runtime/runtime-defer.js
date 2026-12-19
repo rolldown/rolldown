@@ -325,10 +325,24 @@ export var __esmSync = (body, result, error, done) => (deferred) => {
 // namespace built after the factory returns is safe to keep. See internal-docs/import-defer/implementation.md.
 var __cjsRecords = /* @__PURE__ */ Object.create(null);
 var __cjsRecord = (key) => __cjsRecords[key] || (__cjsRecords[key] = Object.create(null));
-export var __commonJSShared = (cb, key) => __commonJSMin((exports, mod) => {
-  (typeof cb === 'function' ? cb : cb[__getOwnPropNames(cb)[0]])(exports, mod, exports);
-  __cjsRecord(key).ready = true;
-});
+// A factory can throw after exposing partial exports to a recursive load. Keep the
+// exact failure (including undefined) for all later imports of this deferred target.
+export var __commonJSShared = (cb, key, mod, failure) => () => {
+  if (failure) throw failure[0];
+  if (!mod) {
+    var exports = (mod = { exports: {} }).exports;
+    try {
+      (typeof cb === 'function' ? cb : cb[__getOwnPropNames(cb)[0]])(exports, mod, exports);
+      __cjsRecord(key).ready = true;
+    } catch (e) {
+      failure = [e];
+      throw e;
+    } finally {
+      cb = void 0;
+    }
+  }
+  return mod.exports;
+};
 export var __cjsNamespace = (key, load, isNodeMode) => {
   var record = __cjsRecord(key), mode = isNodeMode ? 1 : 0, ns;
   if (record[mode]) return record[mode];

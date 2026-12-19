@@ -4,6 +4,8 @@
 
 After the first call in either helper, `mod` is set and `cb` is never accessed again. Without an explicit `cb = null`, the factory is permanently retained in the closure — a memory leak in long-lived processes (e.g. SSR servers loading bundles via `vm.createContext`).
 
+A direct deferred CommonJS target uses `__commonJSShared`. It releases `cb` on both success and failure, exposes partial exports during recursive evaluation, and rethrows the original failure on later calls. See [CommonJS targets](../import-defer/implementation.md#commonjs-targets).
+
 Reference: https://github.com/rolldown/rolldown/issues/9063
 
 ## `__requireESM`: shared wrappers for bundled ESM requires

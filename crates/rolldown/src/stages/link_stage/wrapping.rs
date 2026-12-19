@@ -350,7 +350,6 @@ impl LinkStage<'_> {
     let mut stack = vec![];
     let mut esm_targets = vec![];
     let mut dynamic_targets = vec![];
-    let mut cjs_targets = FxHashSet::default();
     for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
       for (local_ref, named_import) in &module.named_imports {
         let rec = &module.import_records[named_import.record_idx];
@@ -373,9 +372,8 @@ impl LinkStage<'_> {
         }
         stack.push(target);
         if matches!(target_module.exports_kind, ExportsKind::CommonJs) {
-          if !cjs_targets.insert(target) {
-            self.metas[target].shared_deferred_cjs_target = true;
-          }
+          // Even a single record can be read again before its factory returns.
+          self.metas[target].deferred_cjs_target = true;
           self.metas[module.idx]
             .deferred_cjs_namespace_imports
             .insert(*local_ref, named_import.record_idx);
@@ -697,14 +695,10 @@ impl LinkStage<'_> {
   /// is a CommonJS module. The importer owns the object, because the interop mode of `__toESM`
   /// comes from the importer. The finalizer declares it with `import_x`, when tree shaking keeps
   /// the facade statement:
-  /// `var import_x, x_deferred = __deferNs(() => import_x || (import_x = __toESM(require_x())))`.
-  /// Only an escape (`f(ns)`, `export { ns }`) reads the object. An access through the local
-  /// binding reads `import_x` directly. An external module in CommonJS output gets its object
-  /// from `__deferNsCached`, with `require("ext")` in place of `require_x()`: one object for each
-  /// external module and interop mode, in all chunks. Repeated imports of a bundled CommonJS
-  /// module share one reader and deferred object per interop mode.
+  /// `var import_x, x_deferred = __deferCJS(import_x || (import_x = __cjsNamespace(...)))`.
+  /// Only an escape (`f(ns)`, `export { ns }`) needs the proxy. Static accesses use the
+  /// reader. External modules in CommonJS output use `__deferNsCached` instead.
   fn create_deferred_cjs_namespaces(&mut self) {
-    let defer_ns_ref = self.runtime.resolve_symbol("__deferNs");
     let defer_ns_cached_ref = self.runtime.resolve_symbol("__deferNsCached");
     let defer_cjs_ref = self.runtime.resolve_symbol("__deferCJS");
     for importer_idx in self.metas.indices() {
@@ -725,12 +719,7 @@ impl LinkStage<'_> {
         let name = match &self.module_table.modules[target] {
           Module::Normal(target_module) => {
             let Some(wrapper_ref) = self.metas[target].wrapper_ref else { continue };
-            let helper = if self.metas[target].shared_deferred_cjs_target {
-              defer_cjs_ref
-            } else {
-              defer_ns_ref
-            };
-            referenced_symbols.extend([helper.into(), wrapper_ref.into()]);
+            referenced_symbols.extend([defer_cjs_ref.into(), wrapper_ref.into()]);
             target_module.repr_name.as_str()
           }
           // The import statement declares `import_ext` and references `__toESMCached`.
@@ -752,18 +741,10 @@ impl LinkStage<'_> {
           force_tree_shaking: true,
         };
         let stmt_info_idx = self.stmt_infos[importer_idx].add_stmt_info(stmt_info);
-        // The object calls `__toESM(require_x())` at its first key access, so this statement
-        // keeps `__toESM`. The record is an `import defer * as ns` (see
-        // `wrap_import_defer_closures`), and a namespace import always needs interop. The import
-        // statement does not keep `__toESM` for a deferred record.
-        // See internal-docs/import-defer/implementation.md.
+        // Only a live access or escape keeps interop. See internal-docs/import-defer/implementation.md.
         if matches!(self.module_table.modules[target], Module::Normal(_)) {
-          let helper = if self.metas[target].shared_deferred_cjs_target {
-            RuntimeHelper::CjsNamespace
-          } else {
-            RuntimeHelper::ToEsm
-          };
-          self.depended_runtime_helper[importer_idx].push(helper, stmt_info_idx);
+          self.depended_runtime_helper[importer_idx]
+            .push(RuntimeHelper::CjsNamespace, stmt_info_idx);
         }
         self.metas[importer_idx]
           .deferred_cjs_namespaces

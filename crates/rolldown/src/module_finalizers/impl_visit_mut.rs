@@ -464,7 +464,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
           commonjs_ref_expr,
           stmts_inside_closure,
           &self.cjs_wrapper_params(),
-          self.ctx.linking_info.shared_deferred_cjs_target.then_some(self.ctx.module.exec_order),
+          self.ctx.linking_info.deferred_cjs_target.then_some(self.ctx.module.exec_order),
           self.ctx.options.profiler_names,
           &self.ctx.module.stable_id,
           self.ctx.linking_info.is_tla_or_contains_tla_dependency,
@@ -1620,13 +1620,9 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// `import_source.read`) that would turn a chunk or CommonJS exports object into a call receiver.
   /// - ESM `x`: `(init_x(), obj).method` / `(init_x(), require_x.obj).method` when source member
   ///   accesses survive, or `(init_x(), <access>)` when resolution consumed the whole source chain.
-  /// - CommonJS `x`: `(import_x || (import_x = __toESM(require_x()))).foo`. The import statement
-  ///   declares `import_x` with no value. The first access assigns it, so that all accesses read
-  ///   one namespace object. When the chain starts at `import_x`, the evaluation replaces that root;
-  ///   when an inlined constant replaced `import_x`, the evaluation wraps the chain root as
-  ///   `(<evaluate>, <root>).foo`. An access with no chain (`'foo' in ns`, a bare inlined export)
-  ///   uses `(import_x || (import_x = __toESM(require_x())), <access>)`. For a shared bundled
-  ///   module `import_x` holds the reader, so an `in` check needs its return value as the RHS.
+  /// - For bundled CommonJS, the binding holds a namespace reader. Call it even
+  ///   when the access was inlined. An `in` check uses the result as its RHS.
+  ///   For an external the binding holds the interop namespace itself.
   fn wrap_deferred_access(
     &self,
     expr: &mut ast::Expression<'ast>,
@@ -1634,8 +1630,10 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   ) {
     let (evaluate, cjs_namespace_name) = match prepared.access {
       DeferredAccess::Cjs(rec_idx) => {
-        let Some((binding, shared)) = self.cjs_deferred_namespace_binding(rec_idx) else { return };
-        let evaluate = if shared {
+        let Some((binding, is_reader)) = self.cjs_deferred_namespace_binding(rec_idx) else {
+          return;
+        };
+        let evaluate = if is_reader {
           let read = Expression::new_call_expression(SPAN, binding, None, [], false, self);
           if let ast::Expression::BinaryExpression(binary) = expr
             && binary.operator == ast::BinaryOperator::In

@@ -8,9 +8,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 // c.cjs
-var require_c = /* @__PURE__ */ __commonJSMin(((exports) => {
+var require_c = /* @__PURE__ */ __commonJSShared(((exports) => {
 	exports.value = 1;
-}));
+}), 1);
 // m.js
 var observed;
 // p.js
@@ -21,7 +21,7 @@ function read() {
 }
 function init_d() {
 	return (init_d = __esmSync((() => {
-		c_deferred = /* @__PURE__ */ __deferNs(() => import_c || (import_c = /* @__PURE__ */ __toESM(require_c())));
+		c_deferred = /* @__PURE__ */ __deferCJS(import_c || (import_c = /* @__PURE__ */ __cjsNamespace(1, () => require_c())));
 		// m.js
 		observed = typeof c_deferred;
 	})))();

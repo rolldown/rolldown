@@ -68,12 +68,8 @@ impl LinkStage<'_> {
         let mut references_esm_dep_done = false;
         let deferred_access_targets = &self.metas[importer_idx].deferred_access_targets;
         stmt_infos.infos.iter_mut_enumerated().for_each(|(stmt_info_idx, stmt_info)| {
-          // A deferred access (`ns.foo`) calls the wrapper of the deferred module first. The
-          // first access to a bundled CommonJS module assigns `import_x = __toESM(require_x())`,
-          // so the statement of the access keeps `__toESM`. The record is an
-          // `import defer * as ns`, and a namespace import always needs interop, so no search of
-          // the named imports is necessary. The import statement does not keep `__toESM`, so a
-          // namespace that nothing reads adds no helper.
+          // A bundled CommonJS access needs the namespace reader. Keep its
+          // dependency on the access so an unused import adds no interop helper.
           // See internal-docs/import-defer/implementation.md.
           if !deferred_access_targets.is_empty() {
             let mut interop_helpers = RuntimeHelper::empty();
@@ -91,11 +87,7 @@ impl LinkStage<'_> {
                 DeferredAccess::Cjs(rec_idx) => {
                   let target = importer.import_records[rec_idx].resolved_module?;
                   if matches!(self.module_table[target], Module::Normal(_)) {
-                    interop_helpers |= if self.metas[target].shared_deferred_cjs_target {
-                      RuntimeHelper::CjsNamespace
-                    } else {
-                      RuntimeHelper::ToEsm
-                    };
+                    interop_helpers |= RuntimeHelper::CjsNamespace;
                   }
                   Some(target)
                 }

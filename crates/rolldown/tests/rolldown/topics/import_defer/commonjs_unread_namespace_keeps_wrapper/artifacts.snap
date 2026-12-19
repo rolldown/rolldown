@@ -8,20 +8,20 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 // x.cjs
-var require_x = /* @__PURE__ */ __commonJSMin(((exports) => {
+var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 	function snapshot() {
 		return "x";
 	}
 	globalThis.__events.push(snapshot());
-}));
+}), 1);
 
 // y.cjs
-var require_y = /* @__PURE__ */ __commonJSMin(((exports) => {
+var require_y = /* @__PURE__ */ __commonJSShared(((exports) => {
 	function snapshot() {
 		return "y";
 	}
 	globalThis.__events.push(snapshot());
-}));
+}), 2);
 
 // main.js
 var import_x;

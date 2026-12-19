@@ -108,6 +108,49 @@ test('an eager reader in a cycle binds to a preserved CommonJS facade', async ()
 });
 
 test.each([
+  { format: 'esm' },
+  { format: 'cjs', preserveModules: true, generatedCode: { profilerNames: true } },
+  { format: 'esm', strictExecutionOrder: true, minify: true },
+] satisfies OutputOptions[])(
+  'a failed CommonJS factory never publishes partial exports, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'main.mjs': `import defer * as ns from './target.cjs';
+      const proxy = ns;
+      globalThis.failure = globalThis.falsy ? undefined : {};
+      globalThis.inspect = () => console.log('partial', ns.default.value, proxy.default.value);
+      for (const read of [() => ns.default, () => proxy.value, () => 'value' in ns, () => Object.keys(proxy)]) {
+        try { console.log('unexpected', read()); }
+        catch (error) { console.log('cached', error === globalThis.failure); }
+      }`,
+        'target.cjs': `console.log('factory');
+      exports.value = 1;
+      globalThis.inspect();
+      throw globalThis.failure;`,
+      },
+      output,
+    );
+    const expected = ['factory', 'partial 1 1', ...Array(4).fill('cached true')];
+    expect(run()).toEqual(expected);
+    expect(run('main', ['--import', 'data:text/javascript,globalThis.falsy=true'])).toEqual(
+      expected,
+    );
+  },
+);
+
+test('a single deferred CommonJS reader sees replaced exports after a recursive read', async () => {
+  const run = await bundle({
+    'main.mjs': `import defer * as ns from './target.cjs';
+      const proxy = ns;
+      globalThis.inspect = () => console.log('partial', ns.default.early, Object.keys(proxy).join(','));
+      console.log('done', ns.default.value, Object.keys(proxy).join(','));`,
+    'target.cjs': 'exports.early = 1; globalThis.inspect(); module.exports = { value: 2 };',
+  });
+  expect(run()).toEqual(['partial 1 default,early', 'done 2 default,value']);
+});
+
+test.each([
   { format: 'esm', strictExecutionOrder: true },
   { format: 'cjs', preserveModules: true, generatedCode: { profilerNames: true } },
 ] satisfies OutputOptions[])('reentrant reads of shared CommonJS exports, %j', async (output) => {

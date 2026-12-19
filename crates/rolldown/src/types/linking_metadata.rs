@@ -166,8 +166,8 @@ pub struct LinkingMetadata {
   /// reads `x_exports`, and also `init_x` when `strictExecutionOrder` gives the module an
   /// execution-order wrapper (`rewrite_dynamic_import_of_defer_target`).
   pub dynamic_defer_target: bool,
-  /// Multiple deferred records need the same bundled CommonJS namespace across wrappers/chunks.
-  pub shared_deferred_cjs_target: bool,
+  /// A direct deferred target needs a shared record for reentry, failure and namespace identity.
+  pub deferred_cjs_target: bool,
   /// Set on each external module that a module of a deferred closure loads lazily in CommonJS
   /// output, with an included import that needs `__toESMCached` (`lazy_external_import_stmt`).
   /// Each chunk then renders its own binding of the external with `__toESMCached` too, so that
@@ -264,7 +264,7 @@ impl LinkingMetadata {
   }
 
   pub fn commonjs_wrapper_helper(&self, profiler_names: bool) -> &'static str {
-    if self.shared_deferred_cjs_target {
+    if self.deferred_cjs_target {
       "__commonJSShared"
     } else if profiler_names {
       "__commonJS"

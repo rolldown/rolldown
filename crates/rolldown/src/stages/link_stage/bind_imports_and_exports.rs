@@ -1521,8 +1521,13 @@ impl LinkStage<'_> {
                     };
 
                     // `import_x.default.foo` can be read as `import_x.foo`, but `import_x` only has
-                    // getters, so a write has to go through `import_x.default`.
+                    // getters, so a write has to go through `import_x.default`. So does a call of
+                    // `foo`, which gets the object it is read from as `this`.
                     let is_written = member_expr_ref.write_target.is_some();
+                    let is_called = |export_idx: usize| {
+                      member_expr_ref.is_callee
+                        && export_idx + 1 == member_expr_ref.prop_and_span_list.len()
+                    };
 
                     // A default-import alias starts the remaining member chain at the imported value.
                     if default_is_module_exports
@@ -1551,10 +1556,12 @@ impl LinkStage<'_> {
                           // because __copyProps copies them onto the __toESM target, so
                           // import_ns.foo = module.exports.foo.
                         } else {
-                          if !is_written {
+                          let keeps_default = is_written || is_called(cursor + 1);
+                          if !keeps_default {
                             cursor += 1;
                           }
-                          target_commonjs_exported_symbol = Some((property.symbol_ref, is_written));
+                          target_commonjs_exported_symbol =
+                            Some((property.symbol_ref, keeps_default));
                           depended_refs.push(property.symbol_ref);
 
                           if member_expr_ref.is_write {
@@ -1577,7 +1584,7 @@ impl LinkStage<'_> {
                       }
                     } else {
                       target_commonjs_exported_symbol =
-                        Some((m.symbol_ref, is_default || is_written));
+                        Some((m.symbol_ref, is_default || is_written || is_called(cursor)));
                     }
                     depended_refs.push(m.symbol_ref);
                     // If this member expression is a write (e.g. `cjs.c = 'abcd'`), the

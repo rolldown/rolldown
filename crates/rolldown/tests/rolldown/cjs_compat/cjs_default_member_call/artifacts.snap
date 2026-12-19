@@ -1,0 +1,31 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+// HIDDEN [\0rolldown/runtime.js]
+// barrel.js
+var import_lib = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.self = function() {
+		return this;
+	};
+	exports.nested = { self() {
+		return this;
+	} };
+	exports.default = "own";
+})))());
+// main.js
+assert.equal(import_lib.default.self(), import_lib.default);
+assert.equal(import_lib.default.self(), import_lib.default);
+assert.equal(import_lib.default.self?.(), import_lib.default);
+assert.equal(import_lib.default?.self(), import_lib.default);
+assert.equal(import_lib.default.self``, import_lib.default);
+assert.equal(import_lib.default.self(), import_lib.default);
+assert.equal(import_lib.default.self(), import_lib.default);
+assert.equal(import_lib.nested.self(), import_lib.nested);
+
+```

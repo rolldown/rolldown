@@ -275,7 +275,7 @@ jobs:
       - parallel:
           - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
             with:
-              version: '1.11.0'
+              version: '1.11.1'
               cache: true
 
           - name: Download Native Rolldown Build
@@ -323,7 +323,7 @@ jobs:
       # fail with "event.json is being used by another process".
       - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
-          version: '1.11.0'
+          version: '1.11.1'
           cache: true
 
       - name: Download Native Rolldown Build
@@ -382,7 +382,7 @@ jobs:
         id: vp-setup
         background: true
         with:
-          version: '1.11.0'
+          version: '1.11.1'
           cache: true
 
       - parallel:
@@ -448,7 +448,7 @@ jobs:
 
           - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
             with:
-              version: '1.11.0'
+              version: '1.11.1'
               cache: true
 
       - name: Lint Filename

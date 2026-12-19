@@ -445,6 +445,58 @@ test.each([false, true])(
 );
 
 test.each([
+  'if (false) await 0;',
+  'if (false) for await (const x of []) {}',
+  'if (false) { await using x = null; }',
+  'if (false) { class C { [await 0]() {} } }',
+])('a removed top-level await still starts the deferred dependency, %s', async (source) => {
+  const run = await bundle(
+    {
+      'main.mjs': "import defer * as ns from './bridge.mjs'; console.log('main', typeof ns);",
+      'bridge.mjs': "export * from './target.mjs'; console.log('lazy');",
+      'target.mjs': `console.log('prepared'); ${source}`,
+    },
+    { minify: true },
+  );
+  expect(run()).toEqual(['prepared', 'main object']);
+});
+
+test.each([false, true])(
+  'a throw before an unreachable await rejects preparation, dynamic %s',
+  async (dynamic) => {
+    const run = await bundle(
+      {
+        'main.mjs': dynamic
+          ? "const ns = await import.defer('./target.mjs'); console.log('unreachable', typeof ns);"
+          : "import defer * as ns from './target.mjs'; console.log('unreachable', typeof ns);",
+        'target.mjs': "console.log('start'); throw undefined; await 0;",
+      },
+      { preserveModules: true },
+    );
+    expect(
+      run('main', [
+        '--input-type=module',
+        '-e',
+        "await import('./out/main.mjs').catch(e => console.log('caught', e));",
+      ]),
+    ).toEqual(['start', 'caught undefined']);
+  },
+);
+
+test('nested awaits and text do not make a deferred module asynchronous', async () => {
+  const run = await bundle({
+    'main.mjs': "import defer * as ns from './target.mjs'; console.log('main', typeof ns);",
+    'target.mjs': `
+      console.log('await');
+      export async function f() { await 0; }
+      export const g = async () => await f();
+      export class C { async h() { await 0; } }
+    `,
+  });
+  expect(run()).toEqual(['main object']);
+});
+
+test.each([
   { source: "import './bad.mjs'; await 0;", stdout: 'bad\n' },
   { source: "if (globalThis.Promise) throw new Error('boom'); await 0;", stdout: 'b\n' },
   { source: "await 0; throw new Error('boom');", stdout: 'b\n' },
@@ -693,6 +745,7 @@ test.each([
 
 test.each([
   { source: "import './bad.mjs'; await 0;", stdout: 'pending\nbad\n' },
+  { source: "throw new Error('boom'); await 0;", stdout: 'pending\nlast\n' },
   {
     source: "if (globalThis.Promise) throw new Error('boom'); await 0;",
     stdout: 'pending\nlast\n',

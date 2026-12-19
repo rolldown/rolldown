@@ -38,6 +38,9 @@ pub struct ImportDeferScan {
   pub preload_hosts: bool,
   /// Start later dependency initializers before waiting for an async request.
   pub concurrent_dependencies: bool,
+  /// DCE removed the last top-level await. A deferred wrapper still
+  /// starts during preparation and rejects asynchronously.
+  pub erased_tla: Option<Span>,
 }
 
 /// The data of the `assign_to_import` error of a write to a deferred namespace.

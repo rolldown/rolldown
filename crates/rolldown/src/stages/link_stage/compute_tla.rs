@@ -56,7 +56,9 @@ impl LinkStage<'_> {
   }
 
   #[tracing::instrument(level = "debug", skip_all)]
-  /// `is_included` tells whether a statement survived tree shaking: only included `await`s count.
+  /// A live deferred wrapper needs the syntactic flag even if an unreachable
+  /// `await` disappeared. Other modules count only included `await`s.
+  /// See internal-docs/import-defer/implementation.md#top-level-await.
   pub(super) fn compute_tla(&mut self, is_included: impl Fn(ModuleIdx, StmtInfoIdx) -> bool) {
     if self.tla_module_count == 0 {
       return;
@@ -67,10 +69,13 @@ impl LinkStage<'_> {
     let mut queue: VecDeque<_> = modules
       .clone()
       .filter(|module| {
+        let meta = &self.metas[module.idx];
         module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait)
-          && self.stmt_infos[module.idx].iter_enumerated().any(|(idx, stmt)| {
-            stmt.meta.contains(StmtInfoMeta::TopLevelAwait) && is_included(module.idx, idx)
-          })
+          && ((meta.wrapped_by_import_defer
+            && meta.wrapper_stmt_info.is_some_and(|idx| is_included(module.idx, idx)))
+            || self.stmt_infos[module.idx].iter_enumerated().any(|(idx, stmt)| {
+              stmt.meta.contains(StmtInfoMeta::TopLevelAwait) && is_included(module.idx, idx)
+            }))
       })
       .map(|module| module.idx)
       .collect();

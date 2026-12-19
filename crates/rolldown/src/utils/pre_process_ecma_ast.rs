@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use arcstr::ArcStr;
-use oxc::ast::ast::CommentContent;
 use oxc::ast::ast::Program;
+use oxc::ast::ast::{self, CommentContent};
 use oxc::ast::ast::{
   BindingPattern, Declaration, ExportDefaultDeclarationKind, Expression, Function, Statement,
   VariableDeclarator,
@@ -11,6 +11,7 @@ use oxc::ast_visit::{VisitJs, VisitJsMut, walk_js, walk_js_mut};
 use oxc::diagnostics::{LabeledSpan, Severity as OxcSeverity};
 use oxc::minifier::{CompressOptions, Compressor, TreeShakeOptions};
 use oxc::semantic::{ScopeFlags, Scoping, Stats, SymbolId};
+use oxc::span::Span;
 use oxc::syntax::symbol::SymbolFlags;
 use oxc::transformer::Transformer;
 use oxc::transformer_plugins::{
@@ -53,6 +54,43 @@ fn import_defer_removal_warning(
       span,
       "`import.defer()` with a `/* @vite-ignore */` comment is lowered to `import()`. The module evaluates when it loads, not at the first access to its namespace.",
     ),
+  }
+}
+
+/// Match the three syntactic forms in `AstScanner::handle_top_level_await`.
+/// Skip nested function bodies, but visit computed class keys and heritage.
+#[derive(Default)]
+struct TopLevelAwait(Option<Span>);
+
+impl<'ast> VisitJs<'ast> for TopLevelAwait {
+  fn visit_function(&mut self, _: &Function<'ast>, _: ScopeFlags) {}
+  fn visit_arrow_function_expression(&mut self, _: &ast::ArrowFunctionExpression<'ast>) {}
+  fn visit_static_block(&mut self, _: &ast::StaticBlock<'ast>) {}
+
+  fn visit_statement(&mut self, stmt: &Statement<'ast>) {
+    if self.0.is_none() {
+      walk_js::walk_statement(self, stmt);
+    }
+  }
+
+  fn visit_await_expression(&mut self, expr: &ast::AwaitExpression<'ast>) {
+    self.0.get_or_insert(expr.span);
+  }
+
+  fn visit_for_of_statement(&mut self, stmt: &ast::ForOfStatement<'ast>) {
+    if stmt.r#await {
+      self.0.get_or_insert(stmt.span);
+    } else {
+      walk_js::walk_for_of_statement(self, stmt);
+    }
+  }
+
+  fn visit_variable_declaration(&mut self, decl: &ast::VariableDeclaration<'ast>) {
+    if decl.kind == ast::VariableDeclarationKind::AwaitUsing {
+      self.0.get_or_insert(decl.span);
+    } else {
+      walk_js::walk_variable_declaration(self, decl);
+    }
   }
 }
 
@@ -274,20 +312,11 @@ impl PreProcessEcmaAst {
 
     // Step 5: Run DCE.
     // Avoid DCE for lazy export.
-    if bundle_options.treeshake.is_some() && !has_lazy_export {
-      // SAFETY: Compressor uses the program's arena for replacement nodes.
-      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
-        let scoping = self.recreate_scoping(&mut scoping, program);
-        let mut treeshake = TreeShakeOptions::from(&bundle_options.treeshake);
-        treeshake.invalid_import_side_effects = true;
-        let options = CompressOptions {
-          target: bundle_options.transform_options.target.clone(),
-          treeshake,
-          ..CompressOptions::dce()
-        };
-        Compressor::new(allocator).dead_code_elimination_with_scoping(program, scoping, options);
-      });
-    }
+    let tla_before_dce = if bundle_options.treeshake.is_some() && !has_lazy_export {
+      self.eliminate_dead_code(&mut ast, &mut scoping, bundle_options)
+    } else {
+      None
+    };
 
     // Step 6: Modify AST for Rolldown.
     // SAFETY: PreProcessor builds new nodes in the program's arena.
@@ -328,6 +357,7 @@ impl PreProcessEcmaAst {
       .collect();
 
     Ok(ParseToEcmaAstResult {
+      tla_before_dce,
       ast,
       scoping,
       facade_symbol_reserve,
@@ -336,6 +366,37 @@ impl PreProcessEcmaAst {
       preserve_jsx,
       enum_member_value_map,
     })
+  }
+
+  fn eliminate_dead_code(
+    &mut self,
+    ast: &mut EcmaAst,
+    scoping: &mut Option<Scoping>,
+    bundle_options: &NormalizedBundlerOptions,
+  ) -> Option<Span> {
+    let mut before_dce = TopLevelAwait::default();
+    // Even an unreachable await makes evaluation asynchronous. Keep its
+    // location for deferred preparation, without retaining the dead code.
+    // See internal-docs/import-defer/implementation.md#top-level-await.
+    if bundle_options.experimental.is_import_defer_enabled()
+      && bundle_options.format.is_esm()
+      && ast.source().contains("await")
+    {
+      before_dce.visit_program(ast.program());
+    }
+    // SAFETY: Compressor uses the program's arena for replacement nodes.
+    unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
+      let scoping = self.recreate_scoping(scoping, program);
+      let mut treeshake = TreeShakeOptions::from(&bundle_options.treeshake);
+      treeshake.invalid_import_side_effects = true;
+      let options = CompressOptions {
+        target: bundle_options.transform_options.target.clone(),
+        treeshake,
+        ..CompressOptions::dce()
+      };
+      Compressor::new(allocator).dead_code_elimination_with_scoping(program, scoping, options);
+    });
+    before_dce.0
   }
 
   /// oxc treats every call of a `@__NO_SIDE_EFFECTS__` binding as pure. Direct `eval` can replace

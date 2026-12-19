@@ -3,7 +3,7 @@ use std::{borrow::Cow, path::Path};
 use json_escape_simd::escape;
 use oxc::{
   semantic::{Scoping, SymbolId},
-  span::SourceType as OxcSourceType,
+  span::{SourceType as OxcSourceType, Span},
 };
 use oxc_str::CompactStr;
 use rolldown_common::{
@@ -39,6 +39,7 @@ fn pure_esm_js_oxc_source_type(module_def_format: ModuleDefFormat) -> OxcSourceT
 }
 
 pub struct ParseToEcmaAstResult {
+  pub tla_before_dce: Option<Span>,
   pub ast: EcmaAst,
   pub scoping: Scoping,
   /// The extra symbol capacity that the final semantic build requested for facade symbols. See

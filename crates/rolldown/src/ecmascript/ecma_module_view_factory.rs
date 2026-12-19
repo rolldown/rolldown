@@ -36,6 +36,7 @@ pub async fn create_ecma_view(
   let json_source_len =
     matches!(ctx.module_type, ModuleType::Json).then(|| source.as_bytes().len());
   let ParseToEcmaAstResult {
+    tla_before_dce,
     mut ast,
     scoping,
     facade_symbol_reserve,
@@ -104,9 +105,14 @@ pub async fn create_ecma_view(
     deferred_write_constants,
     cjs_reexport_require_node_ids: _,
     cjs_reexport_import_record_ids,
-    import_defer_scan,
+    mut import_defer_scan,
     deferred_computed_member_writes,
   } = scan_result;
+  if tla_keyword_span.is_none()
+    && let Some(span) = tla_before_dce
+  {
+    import_defer_scan.get_or_insert_default().erased_tla = Some(span);
+  }
   // If a export symbol in commonjs defined in multiple time, we just bailout treeshake it.
   for (k, v) in commonjs_exports {
     if v.len() == 1 {

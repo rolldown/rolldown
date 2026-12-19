@@ -7,8 +7,9 @@ use oxc::diagnostics::LabeledSpan;
 use oxc_index::IndexVec;
 use rolldown_common::{
   EcmaModuleAstUsage, ExportsKind, ExternalModule, ImportKind, ImportRecordMeta, IndexModules,
-  MatchGroupName, MatchGroupTest, Module, ModuleIdx, ModuleType, NormalizedBundlerOptions,
-  OutputFormat, ResolvedImportRecord, StmtEvalFlags, side_effects::DeterminedSideEffects,
+  MatchGroupName, MatchGroupTest, Module, ModuleIdx, ModuleType, NormalModule,
+  NormalizedBundlerOptions, OutputFormat, ResolvedImportRecord, StmtEvalFlags,
+  side_effects::DeterminedSideEffects,
 };
 use rolldown_error::{BuildDiagnostic, EventKind};
 use rolldown_utils::{IndexBitSet, node_builtin::is_node_like_builtin};
@@ -131,15 +132,35 @@ fn unsupported_reason(
     return Some(UnsupportedReason::PreservedImporterCycle(module));
   }
   let mut concurrent = vec![];
-  if let Some(reason) = unsupported_async_import_order(output, options, &closures, &mut concurrent)
+  let mut eager_siblings = FxHashSet::default();
+  if let Some(reason) =
+    unsupported_async_import_order(output, options, &closures, &mut concurrent, &mut eager_siblings)
   {
     return Some(reason);
+  }
+  // Only wrappers in a build that keeps deferral use the syntactic
+  // flag. The eager scan and its incremental cache stay unchanged.
+  // See internal-docs/import-defer/implementation.md#top-level-await.
+  for idx in closures.index_of_one().chain(eager_siblings) {
+    let module = output.module_table.modules[idx].as_normal_mut().unwrap();
+    if let Some(span) =
+      module.ecma_view.import_defer_scan.as_mut().and_then(|scan| scan.erased_tla.take())
+    {
+      module.ecma_view.ast_usage.insert(EcmaModuleAstUsage::TopLevelAwait);
+      output.tla_module_count += 1;
+      output.tla_keyword_span_map.insert(idx, span);
+    }
   }
   for idx in concurrent {
     let module = output.module_table.modules[idx].as_normal_mut().unwrap();
     module.ecma_view.import_defer_scan.get_or_insert_default().concurrent_dependencies = true;
   }
   None
+}
+
+fn has_syntactic_tla(module: &NormalModule) -> bool {
+  module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait)
+    || module.import_defer_scan.as_ref().is_some_and(|scan| scan.erased_tla.is_some())
 }
 
 /// A group can create a cycle even in an acyclic source graph:
@@ -210,7 +231,7 @@ fn can_isolate_group_dependencies(
       module.module_type,
       ModuleType::Js | ModuleType::Jsx | ModuleType::Ts | ModuleType::Tsx
     ) || module.exports_kind.is_commonjs()
-      || module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait)
+      || has_syntactic_tla(module)
     {
       return false;
     }
@@ -302,7 +323,7 @@ fn preserved_importer_cycle(
         )
         || !matches!(module.exports_kind, ExportsKind::Esm)
         || module.meta.has_lazy_export()
-        || module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait)
+        || has_syntactic_tla(module)
       {
         return Some(idx);
       }
@@ -519,12 +540,13 @@ fn unsupported_async_import_order(
   options: &NormalizedBundlerOptions,
   closures: &IndexBitSet<ModuleIdx>,
   concurrent: &mut Vec<ModuleIdx>,
+  checked_siblings: &mut FxHashSet<ModuleIdx>,
 ) -> Option<UnsupportedReason> {
   let modules = &output.module_table.modules;
   let normal_modules = || modules.iter().filter_map(Module::as_normal);
   let multiple_chunks = can_have_more_chunks(output, options);
   let mut queue = normal_modules()
-    .filter(|module| module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait))
+    .filter(|module| has_syntactic_tla(module))
     .map(|module| module.idx)
     .collect::<Vec<_>>();
   if queue.is_empty() {
@@ -575,7 +597,6 @@ fn unsupported_async_import_order(
     }
   }
   let mut import_cycles = None;
-  let mut checked_siblings = FxHashSet::default();
   normal_modules().find_map(|module| {
     let wrapped = closures.has_bit(module.idx);
     if !eager.has_bit(module.idx) {
@@ -674,7 +695,7 @@ fn unsupported_async_import_order(
           }
           if !options.format.is_esm()
             || options.is_dev_mode_enabled()
-            || !can_wrap_eager_sibling(target, modules, &mut checked_siblings, &reaches_tla)
+            || !can_wrap_eager_sibling(target, modules, checked_siblings, &reaches_tla)
           {
             return Some(if deferred {
               UnsupportedReason::ImportAfterAsyncDeferredImport(module.idx)
@@ -724,9 +745,7 @@ impl EarlierRequests {
       if idx == importer || self.evaluated.contains(&idx) {
         continue;
       }
-      let own_tla = modules[idx]
-        .as_normal()
-        .is_some_and(|module| module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait));
+      let own_tla = modules[idx].as_normal().is_some_and(has_syntactic_tla);
       let prepare_only = deferred && !own_tla;
       if prepare_only {
         if !reaches_tla.has_bit(idx) || !self.prepared.insert(idx) {

@@ -385,6 +385,7 @@ function bindingifyLoadResult(
 
   return {
     code: ret.code,
+    description: ret.description ?? undefined,
     map: bindingifySourcemap(map),
     moduleType: ret.moduleType,
     moduleSideEffects: ret.moduleSideEffects ?? undefined,

@@ -98,6 +98,10 @@ function $RefreshSig$() {{ return RefreshRuntime.createSignatureFunctionForTrans
 }
 
 impl Plugin for ViteReactRefreshWrapperPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Adds React Fast Refresh registration and hot update handling to component modules.",
+  );
+
   fn name(&self) -> std::borrow::Cow<'static, str> {
     Cow::Borrowed("builtin:vite-react-refresh-wrapper")
   }

@@ -10,6 +10,10 @@ function callHook(callback) {
 }
 
 export class BindingCallableBuiltinPlugin {
+  static getMeta() {
+    return {};
+  }
+
   constructor(binding) {
     const callback = binding.options.onWarn;
     nativeRoots.push(callback);

@@ -106,6 +106,10 @@ impl InjectPlugin {
 }
 
 impl Plugin for InjectPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Adds imports for configured global variables used in a module.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:inject")
   }

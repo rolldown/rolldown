@@ -26,6 +26,9 @@ pub enum ViteJsonPluginStringify {
 }
 
 impl Plugin for ViteJsonPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> =
+    rolldown_plugin::PluginMeta::builtin("Converts JSON imports into ES modules.");
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:vite-json")
   }

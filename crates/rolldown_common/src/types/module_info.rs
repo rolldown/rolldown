@@ -9,6 +9,7 @@ use crate::{ExportsKind, ModuleId, side_effects::DeterminedSideEffects};
 #[derive(Debug, Clone)]
 pub struct ModuleInfo {
   pub code: Option<ArcStr>,
+  pub description: Option<ArcStr>,
   pub id: ModuleId,
   pub is_entry: bool,
   pub importers: ModuleIdList,
@@ -66,6 +67,7 @@ impl ModuleInfo {
   ) -> Self {
     Self {
       code: None,
+      description: None,
       id,
       is_entry,
       importers: ModuleIdList::default(),

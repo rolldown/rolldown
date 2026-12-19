@@ -90,6 +90,10 @@ impl SourcePhaseWasmPlugin {
 }
 
 impl Plugin for SourcePhaseWasmPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Loads bundled WebAssembly files for source phase imports.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:source-phase-wasm")
   }
@@ -192,6 +196,9 @@ impl Plugin for SourcePhaseWasmPlugin {
 
     Ok(Some(HookLoadOutput {
       code: code.into(),
+      description: Some(arcstr::literal!(
+        "Exports the WebAssembly.Module for a source phase import."
+      )),
       module_type: Some(ModuleType::Js),
       // A source phase import does not evaluate the module. When nothing reads the source,
       // tree shaking removes the generated module.

@@ -8,6 +8,10 @@ use rolldown_plugin::{
 pub struct HmrPlugin;
 
 impl Plugin for HmrPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Adds the hot module replacement runtime to development builds.",
+  );
+
   fn name(&self) -> std::borrow::Cow<'static, str> {
     "builtin:hmr".into()
   }

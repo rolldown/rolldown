@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 
-use arcstr::ArcStr;
 use rolldown_common::{OutputFormat, side_effects::HookSideEffects};
 use rolldown_plugin::{
   HookLoadArgs, HookLoadOutput, HookLoadReturn, HookResolveIdArgs, HookResolveIdOutput,
@@ -16,6 +15,9 @@ pub struct ViteModulePreloadPolyfillPlugin {
 }
 
 impl Plugin for ViteModulePreloadPolyfillPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> =
+    rolldown_plugin::PluginMeta::builtin("Provides a modulepreload polyfill for browsers.");
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:vite-module-preload-polyfill")
   }
@@ -34,13 +36,13 @@ impl Plugin for ViteModulePreloadPolyfillPlugin {
   async fn load(&self, ctx: SharedLoadPluginContext, args: &HookLoadArgs<'_>) -> HookLoadReturn {
     Ok((args.id == RESOLVED_MODULE_PRELOAD_POLYFILL_ID).then(|| {
       if self.is_server || !matches!(ctx.options().format, OutputFormat::Esm) {
-        HookLoadOutput { code: ArcStr::new(), ..Default::default() }
-      } else {
-        HookLoadOutput {
-          code: arcstr::literal!(include_str!("module-preload-polyfill.js")),
-          side_effects: Some(HookSideEffects::True),
-          ..Default::default()
-        }
+        return HookLoadOutput::default();
+      }
+      HookLoadOutput {
+        code: arcstr::literal!(include_str!("module-preload-polyfill.js")),
+        side_effects: Some(HookSideEffects::True),
+        description: Some(arcstr::literal!("Polyfills <link rel=\"modulepreload\"> in browsers.")),
+        ..Default::default()
       }
     }))
   }

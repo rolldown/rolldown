@@ -176,6 +176,10 @@ impl ReplacePlugin {
 }
 
 impl Plugin for ReplacePlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Replaces configured strings in source modules and output chunks.",
+  );
+
   fn name(&self) -> std::borrow::Cow<'static, str> {
     Cow::Borrowed("builtin:replace")
   }

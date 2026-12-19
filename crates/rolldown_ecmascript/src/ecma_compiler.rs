@@ -23,7 +23,7 @@ use crate::ecma_ast::{
 // chunk for small inputs and leave room for Oxc's footer in a 16 KiB allocation.
 // The arena grows normally if the AST needs more space.
 fn allocator_for_source(source: &str) -> Allocator {
-  Allocator::with_capacity(source.len().saturating_mul(8).clamp(128, 16 * 1024 - 128))
+  crate::ast_arena::ast_allocator(source.len().saturating_mul(8).clamp(128, 16 * 1024 - 128))
 }
 
 pub struct EcmaCompiler;

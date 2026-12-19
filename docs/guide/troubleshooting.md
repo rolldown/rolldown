@@ -58,9 +58,11 @@ Prefer running the build on the builder's native architecture when possible. A s
 
 #### Memory after a build
 
-When Rolldown is idle, it gives the memory it no longer uses back to the operating system. This happens 0.5 seconds after the last build ends or the last output is collected, and never starts while a build runs. The next build takes that memory back from the operating system, which costs some CPU time.
+When Rolldown is idle, it gives the memory it no longer uses back to the operating system. This happens 0.5 seconds after the last build ends or the last output is collected. The next build takes that memory back from the operating system, which costs some CPU time.
 
-`ROLLDOWN_MEMORY_RECLAIM_DELAY` changes this. A number sets the idle time in milliseconds, 500 by default. `off` turns the cleanup off.
+After a build drops its module ASTs, Rolldown checks how much AST memory the entire process has freed since the previous check or idle cleanup. If the total is at least 1 GiB, Rolldown tries to return unused memory to the operating system immediately. Concurrent builds share this counter.
+
+`ROLLDOWN_MEMORY_RECLAIM_DELAY` changes this. A number sets the idle time in milliseconds, 500 by default. `off` turns off both kinds of cleanup.
 
 ```sh
 ROLLDOWN_MEMORY_RECLAIM_DELAY=off npm run build

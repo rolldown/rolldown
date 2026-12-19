@@ -1,0 +1,9 @@
+{
+  "_comment": "A dynamic import back into the entry's static cycle needs the namespace, but the cycle and its dependencies are already eager.",
+  "config": {
+    "codeSplitting": false,
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

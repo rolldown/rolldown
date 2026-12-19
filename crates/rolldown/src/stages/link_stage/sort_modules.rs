@@ -5,7 +5,8 @@ use petgraph::{
   graph::{DiGraph, NodeIndex},
 };
 use rolldown_common::{
-  EcmaModuleAstUsage, EntryPointKind, Module, ModuleIdx, ResolvedImportRecord,
+  EcmaModuleAstUsage, EntryPointKind, ExportsKind, ImportKind, Module, ModuleIdx,
+  ResolvedImportRecord, side_effects::DeterminedSideEffects,
 };
 use rolldown_error::{BuildDiagnostic, EventKindSwitcher};
 use rolldown_utils::{IndexBitSet, node_builtin::is_node_like_builtin, rustc_hash::FxHashSetExt};
@@ -20,6 +21,75 @@ enum Status {
 }
 
 impl LinkStage<'_> {
+  /// Inline imports of modules evaluated before any user code can start an `import()` need
+  /// only their namespace. See internal-docs/linking/module-execution-order/implementation.md.
+  pub(super) fn eager_inline_import_targets(&self) -> IndexBitSet<ModuleIdx> {
+    if !self.options.code_splitting.is_disabled()
+      || self.options.is_strict_execution_order_enabled()
+      || self.options.preserve_modules
+      || self.options.experimental.is_import_defer_enabled()
+      || self.tla_module_count != 0
+      || !self.entries.values().flatten().any(|entry| entry.kind.is_dynamic_import())
+    {
+      return IndexBitSet::default();
+    }
+    let mut entries = self.entries.values().flatten().filter(|entry| entry.kind.is_user_defined());
+    let Some(entry) = entries.next() else { return IndexBitSet::default() };
+    if entries.next().is_some() {
+      return IndexBitSet::default();
+    }
+    let mut eager = IndexBitSet::new(self.module_table.len());
+    let mut seen = IndexBitSet::new(self.module_table.len());
+    let mut pending = vec![Status::ToBeExecuted(entry.idx)];
+    let mut can_start_import = false;
+    'walk: while let Some(status) = pending.pop() {
+      match status {
+        Status::ToBeExecuted(idx) => {
+          if !seen.set_bit(idx) {
+            // A back edge can expose a hoisted function from a module still on the stack.
+            can_start_import = true;
+            continue;
+          }
+          let Some(module) = self.module_table[idx].as_normal() else { break };
+          // A sideEffects:false path can disappear even if its dynamic import survives.
+          if module.exports_kind == ExportsKind::CommonJs
+            || matches!(module.side_effects, DeterminedSideEffects::UserDefined(false))
+          {
+            break;
+          }
+          pending.push(Status::WaitForExit(idx));
+          for record in module.import_records.iter().rev() {
+            match record.kind {
+              ImportKind::Require => break 'walk,
+              ImportKind::DynamicImport => can_start_import = true,
+              ImportKind::Import if !record.is_source_phase() && !record.is_defer_phase() => {
+                if let Some(dep) = record.resolved_module {
+                  pending.push(Status::ToBeExecuted(dep));
+                }
+              }
+              _ => {}
+            }
+          }
+        }
+        Status::WaitForExit(idx) => {
+          let module = self.module_table[idx].as_normal().unwrap();
+          // Earlier code could start an import before a later initializer throws. Its promise
+          // must then observe the cached error even if evaluation of the entry aborted.
+          if module.side_effects.has_side_effects() {
+            if can_start_import {
+              break;
+            }
+          } else if module.exports_kind == ExportsKind::Esm
+            && !module.dynamic_importers_idx.is_empty()
+          {
+            eager.set_bit(idx);
+          }
+        }
+      }
+    }
+    eager
+  }
+
   /// Some notes about the module execution order:
   /// - We assume user-defined entries are always executed orderly.
   /// - Non-user-defined entries (dynamic-import and emitted entries) are canonicalized in `LinkStage::new` by sorting on `(entry.kind, module.id().as_str())` to ensure deterministic output, and walked in the order `entry_walk_order` returns.
@@ -36,7 +106,7 @@ impl LinkStage<'_> {
   /// The execution order is `a -> b -> c`.
   /// - We only ensure execution order is relative correct, which means imported/required modules are executed before the module that imports/require them.
   #[tracing::instrument(level = "debug", skip_all)]
-  pub(super) fn sort_modules(&mut self) {
+  pub(super) fn sort_modules(&mut self, eager: &IndexBitSet<ModuleIdx>) {
     // The runtime module should always be the first module to be executed
     let mut execution_stack = self
       .entry_walk_order()
@@ -92,8 +162,11 @@ impl LinkStage<'_> {
 
             let records = self.module_table[id].import_records();
             let is_executed = |rec: &&ResolvedImportRecord| {
+              // A dynamic edge must not move an eager target ahead of its static position.
               rec.kind.is_static()
-                || (self.options.code_splitting.is_disabled() && rec.kind.is_dynamic())
+                || (self.options.code_splitting.is_disabled()
+                  && rec.kind.is_dynamic()
+                  && !rec.resolved_module.is_some_and(|idx| eager.has_bit(idx)))
             };
             // Preserve request order for placement. The eager import walk separately determines
             // where to call the wrapper of a deferred target.

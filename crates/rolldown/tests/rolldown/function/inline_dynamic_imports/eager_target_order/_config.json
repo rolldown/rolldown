@@ -1,0 +1,4 @@
+{
+  "_comment": "An earlier dynamic edge to a later static dependency must not move its effects forward. Unrelated lazy modules still run on demand.",
+  "config": { "codeSplitting": false }
+}

@@ -3398,12 +3398,11 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               ))
             }
             WrapKind::None => {
-              // The nature of `import()` is to load the module dynamically/lazily, so imported modules would
-              // must be wrapped, so we could make sure the module is executed lazily.
-              if cfg!(debug_assertions) {
-                unreachable!()
-              }
-              None
+              // The synchronous entry already evaluates this module through a static import.
+              // Keep a fresh promise per call and the same namespace object for every call.
+              let (namespace, _) =
+                self.finalized_expr_for_symbol_ref(importee.namespace_object_ref, false, false);
+              Some(Expression::new_promise_resolve_then(namespace, self))
             }
           };
           return new_expr;

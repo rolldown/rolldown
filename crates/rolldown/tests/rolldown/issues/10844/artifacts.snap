@@ -1,0 +1,33 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// b.js
+function label(value) {
+	return `[${value}]`;
+}
+async function lazy() {
+	const ns = await Promise.resolve().then(() => a_exports);
+	return ns.read === read && ns;
+}
+// messages.js
+const messages = { hello: () => "hello" };
+// a.js
+var a_exports = /* @__PURE__ */ __exportAll({
+	load: () => load,
+	read: () => read
+});
+function read() {
+	return label(messages.hello());
+}
+function load() {
+	return lazy();
+}
+export { load, read };
+
+```

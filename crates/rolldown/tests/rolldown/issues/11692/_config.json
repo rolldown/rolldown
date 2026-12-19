@@ -1,0 +1,10 @@
+{
+  "_comment": "A tree-shaken dynamic importer must not force lazy initialization of the statically imported component and its dependencies.",
+  "config": {
+    "format": "iife",
+    "codeSplitting": false,
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

@@ -334,12 +334,13 @@ impl<'a> LinkStage<'a> {
 
   #[tracing::instrument(level = "debug", skip_all)]
   pub fn link(mut self) -> (LinkStageOutput, IndexEcmaAst, UsedSymbolRefsBuilder) {
-    self.sort_modules();
+    let eager = self.eager_inline_import_targets();
+    self.sort_modules(&eager);
     if self.options.experimental.is_import_defer_enabled() {
       self.mark_tla_before_tree_shaking();
     }
     self.compute_commonjs_hoisting_candidates();
-    self.determine_module_exports_kind();
+    self.determine_module_exports_kind(&eager);
     self.determine_safely_merge_cjs_ns();
     let (deferred_esm_targets, dominated_modules) = self.wrap_modules();
     self.hoist_commonjs_modules();

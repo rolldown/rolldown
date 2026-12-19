@@ -203,7 +203,7 @@ impl LinkStage<'_> {
       if matches!(ecma_module.exports_kind, ExportsKind::Esm | ExportsKind::None) {
         let meta = &mut self.metas[ecma_module.idx];
         let dynamically_read = (prune_inline_exports
-          && matches!(meta.wrap_kind(), WrapKind::Esm)
+          && !ecma_module.dynamic_importers_idx.is_empty()
           && !meta.is_canonical_exports_empty()
           && !uncertain_inline_importees.contains(&idx))
         .then(|| {

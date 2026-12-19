@@ -416,7 +416,6 @@ impl LinkStage<'_> {
                     }
                     if self.options.code_splitting.is_disabled() {
                       match importee_linking_info.wrap_kind() {
-                        WrapKind::None => {}
                         WrapKind::Cjs => {
                           //  `__toESM(require_foo())`
                           stmt_info
@@ -424,11 +423,11 @@ impl LinkStage<'_> {
                             .push(importee_linking_info.wrapper_ref.unwrap().into());
                           depended_runtime_helper_map.push(RuntimeHelper::ToEsm, stmt_info_idx);
                         }
-                        WrapKind::Esm => {
-                          // `(init_foo(), foo_exports)`
-                          stmt_info
-                            .referenced_symbols
-                            .push(importee_linking_info.wrapper_ref.unwrap().into());
+                        WrapKind::Esm | WrapKind::None => {
+                          // An already eager ESM target only needs `foo_exports`.
+                          if let Some(wrapper_ref) = importee_linking_info.wrapper_ref {
+                            stmt_info.referenced_symbols.push(wrapper_ref.into());
+                          }
                           let namespace = importee_linking_info
                             .inlined_dynamic_namespace
                             .as_ref()

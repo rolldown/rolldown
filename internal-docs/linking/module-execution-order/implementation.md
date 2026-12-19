@@ -20,7 +20,7 @@ The order is defined by a small set of rules, in precedence order:
    import 'a';
    ```
    the execution order is `a → b → c`.
-5. **Dynamic imports are skipped by default.** They participate in sorting only when `code_splitting` is disabled (inline dynamic imports mode); otherwise they become separate chunk roots and their subgraphs are walked from their own entry status.
+5. **Dynamic imports are skipped by default.** With code splitting, they become separate chunk roots. With inline dynamic imports, sorting follows them unless the static walk already guarantees early evaluation of the target.
 6. **Order is relative, not global.** `sort_modules` only guarantees that dependencies precede their dependents along traversed edges. It does not claim a canonical topological order across unrelated subtrees — the order is a function of the DFS traversal rooted at entries.
 
 The link-time constant lookup in `refine_stmt_side_effects.rs` therefore rejects imported constants within the same static-import strongly connected component, even if the exporter has a lower `exec_order`. With multiple entries or preserved modules, loading a different entry can reverse the order within the cycle and expose a `const` TDZ failure. These components are computed lazily once and shared with the analyzer reruns in cross-module optimization. An exporter outside the importer's component can still supply a constant when it precedes the importer.
@@ -34,6 +34,12 @@ The caller can start before a static import finishes if it is in a cycle. This a
 With `preserveModules` and ESM output, a CommonJS chunk exports the result of its wrapper call as its default. When a cycle can call back into a Node-style importer, the linker can bind the default import of a CommonJS dependency outside that cycle directly to its chunk's default export. A hoisted function can then read `module.exports` before the importer's body runs. Strict execution order uses its own initialization wrappers (fixture `issues/12220`).
 
 The linker checks binding reads in the entire statement, including arguments, before it relaxes the statement's side-effect flags. It also checks whether the result can run code, for example through coercion or destructuring. It keeps `while` and `do ... while` statements unless it can prove the test is false. The finalizer does not add a pure annotation for these calls, since the minifier does not have the linker's proof.
+
+## Inline dynamic imports
+
+For a single synchronous entry with code splitting disabled, `eager_inline_import_targets` first walks ordinary static imports in evaluation order. It marks effect-free ESM targets that finish before any top-level code can schedule an `import()`. Static cycles use the same post-order rule as the main walk. An inline `import()` of a marked target cannot start its evaluation. Following that edge during sorting could move the target ahead of its static dependencies or change how the walk enters a cycle.
+
+An unrelated setup script can run first. Once the walk encounters a dynamic edge or a possible cycle, it stops at the next effect. A cycle can expose a hoisted function before the walk reaches all its dependencies. Earlier code can schedule an `import()` before a later dependency throws. In that case the initializer must cache the failure so the pending promise also rejects. A `require()`, CommonJS module, external or `sideEffects: false` path also ends the proof. A declared side-effect-free path can disappear while the dynamic import survives. Strict execution order, preserved modules, top-level await and `import defer` keep their usual wrapping decisions. A separate `require()` or a wrapped importer can still force a wrapper.
 
 ## Algorithm
 
@@ -72,7 +78,9 @@ On `ToBeExecuted(id)`:
 - Otherwise, `id` is inserted into `executed_ids`, a `WaitForExit(id)` sentinel is pushed, and the module's import records are filtered and pushed in reverse:
   ```rust
   rec.kind.is_static()
-    || (self.options.code_splitting.is_disabled() && rec.kind.is_dynamic())
+    || (self.options.code_splitting.is_disabled()
+      && rec.kind.is_dynamic()
+      && !rec.resolved_module.is_some_and(|idx| eager.has_bit(idx)))
   ```
   `.rev()` preserves the source-order of imports after the stack reverses them.
 

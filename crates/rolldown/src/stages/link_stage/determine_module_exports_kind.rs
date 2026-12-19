@@ -2,6 +2,7 @@ use rolldown_common::{
   EcmaModuleAstUsage, ExportsKind, ImportKind, ImportRecordIdx, ImportRecordMeta, Module,
   ModuleIdx, OutputFormat, ThisExprReplaceKind, WrapKind,
 };
+use rolldown_utils::IndexBitSet;
 
 use crate::utils::external_import_interop::import_record_needs_interop;
 
@@ -9,7 +10,7 @@ use super::LinkStage;
 
 impl LinkStage<'_> {
   #[tracing::instrument(level = "debug", skip_all)]
-  pub(super) fn determine_module_exports_kind(&mut self) {
+  pub(super) fn determine_module_exports_kind(&mut self, eager: &IndexBitSet<ModuleIdx>) {
     // Iterate by index so that we can release the iterator borrow on `module_table`
     // before mutating an importee's `exports_kind` via `as_normal_mut`. Reads and
     // writes interleave in the same order as the original closure walk, preserving
@@ -39,6 +40,11 @@ impl LinkStage<'_> {
       .filter_map(|rec| rec.resolved_module.map(|idx| (idx, rec.kind == ImportKind::Require)))
       .collect();
     for (module_idx, is_require) in required {
+      // A static path from the entry already evaluates this target. A real require() or a
+      // lazy importer may still wrap it. See internal-docs/linking/determine-module-exports-kind/implementation.md.
+      if !is_require && eager.has_bit(module_idx) {
+        continue;
+      }
       if let Some(module) = self.module_table[module_idx].as_normal() {
         let wrap_kind = match module.exports_kind {
           ExportsKind::Esm => WrapKind::Esm,

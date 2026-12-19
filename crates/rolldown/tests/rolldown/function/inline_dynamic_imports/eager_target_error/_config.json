@@ -1,0 +1,4 @@
+{
+  "_comment": "An import started before the static initializer fails must reject with the same error, including when a dependency throws.",
+  "config": { "codeSplitting": false }
+}

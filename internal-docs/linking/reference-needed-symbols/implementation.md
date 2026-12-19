@@ -140,7 +140,7 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
   //   → const f = Promise.resolve().then(() => __toESM(require_foo()));
   ```
 
-- **`DynamicImport`, code-splitting off, ESM importee** — push `wrapper_ref` and importee namespace ref.
+- **`DynamicImport`, code-splitting off, ESM importee** — push the namespace reference and the initializer if present. An [eager ESM target](../module-execution-order/implementation.md#inline-dynamic-imports) uses `Promise.resolve().then(() => foo_exports)`. Each call gets a fresh promise and the same namespace. Both paths can use a namespace limited to the exports read by the dynamic importers.
 
   ```js
   // index.js: const f = await import('./foo');

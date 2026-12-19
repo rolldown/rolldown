@@ -1,0 +1,32 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// last.js
+var last_exports = /* @__PURE__ */ __exportAll({ value: () => value });
+var value;
+var init_last = __esmMin((() => {
+	globalThis.events.push("last");
+	value = {};
+}));
+// first.js
+globalThis.events.push("first");
+const pending = Promise.resolve().then(() => (init_last(), last_exports));
+// middle.js
+globalThis.events.push("middle");
+// lazy.js
+var lazy_exports = /* @__PURE__ */ __exportAll({ value: () => 42 });
+var init_lazy = __esmMin((() => {
+	globalThis.events.push("lazy");
+}));
+// main.js
+init_last();
+const load = () => Promise.resolve().then(() => (init_lazy(), lazy_exports));
+export { load, pending, value };
+
+```

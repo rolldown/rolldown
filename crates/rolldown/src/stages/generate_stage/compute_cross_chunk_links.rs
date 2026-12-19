@@ -54,6 +54,8 @@ type IndexImportsFromOtherChunks =
 pub(super) struct ChunkImportRanks {
   chunks: FxHashMap<ChunkIdx, u32>,
   pub(super) externals: FxHashMap<ModuleIdx, u32>,
+  /// Only for an external reached in both phases, in first-request order.
+  deferred_externals: Vec<(ModuleIdx, u32)>,
   /// The earliest kept barrel that loads each unranked declaring chunk.
   barrel_by_owner: FxHashMap<ChunkIdx, ChunkIdx>,
 }
@@ -276,8 +278,12 @@ impl GenerateStage<'_> {
           + chunk.imports_from_other_chunks.len()
           + index_chunk_direct_imports_from_external_modules[chunk_idx].len()
           + chunk.entry_level_external_module_idx.len();
-        (import_count > 1)
-          .then(|| self.chunk_import_ranks(chunk_graph, chunk_idx, &index_cross_chunk_imports))
+        // A single external can have two different phase requests.
+        (import_count > 1
+          || (self.options.experimental.is_import_defer_enabled()
+            && self.options.format.is_esm()
+            && !index_chunk_direct_imports_from_external_modules[chunk_idx].is_empty()))
+        .then(|| self.chunk_import_ranks(chunk_graph, chunk_idx, &index_cross_chunk_imports))
       })
       .collect::<Vec<_>>();
     let index_importee_ranks = index_import_ranks
@@ -556,6 +562,7 @@ impl GenerateStage<'_> {
     let runtime_idx = self.link_output.runtime.id();
     let mut ranks = FxHashMap::default();
     let mut external_ranks = FxHashMap::default();
+    let mut deferred_externals = FxIndexMap::default();
     let mut next_rank = 0u32;
     let mut take_rank = || {
       let rank = next_rank;
@@ -577,19 +584,26 @@ impl GenerateStage<'_> {
           // so externals imported by the host run before those of re-exported sub-chunks.
           ranks.entry(host).or_insert_with(&mut take_rank);
           visited.insert(module);
-          self.push_kept_static_importees(module, &mut importees);
+          self.push_ranked_importees(module, &mut importees);
           if let Some(normal) = module_table[module].as_normal() {
             for rec in &normal.import_records {
               if rec.meta.contains(ImportRecordMeta::IsExportStar)
                 && let Some(target) = rec.resolved_module
               {
-                importees.push(target);
+                importees.push((target, false));
               }
             }
           }
           importees.drain(..).rev().collect::<Vec<_>>()
         } else {
-          chunk.modules.iter().rev().copied().chain(std::iter::once(module)).collect::<Vec<_>>()
+          chunk
+            .modules
+            .iter()
+            .rev()
+            .copied()
+            .chain(std::iter::once(module))
+            .map(|idx| (idx, false))
+            .collect::<Vec<_>>()
         }
       }
       ChunkKind::Common => {
@@ -603,11 +617,17 @@ impl GenerateStage<'_> {
         else {
           return ChunkImportRanks::default();
         };
-        vec![lead_module]
+        vec![(lead_module, false)]
       }
     };
     let mut walked = 0;
-    while let Some(module_idx) = stack.pop() {
+    while let Some((module_idx, deferred_external)) = stack.pop() {
+      // Module requests with different phases load the same module, but the deferred
+      // request starts its async dependencies at its own position (#12294).
+      if deferred_external {
+        deferred_externals.entry(module_idx).or_insert_with(&mut take_rank);
+        continue;
+      }
       if !visited.insert(module_idx) {
         continue;
       }
@@ -620,7 +640,7 @@ impl GenerateStage<'_> {
           // The runtime only imports helper externals such as `node:module`, which keep their
           // `exec_order` position.
           if module_idx != runtime_idx {
-            self.push_kept_static_importees(module_idx, &mut importees);
+            self.push_ranked_importees(module_idx, &mut importees);
             stack.extend(importees.drain(..).rev());
           }
         }
@@ -638,6 +658,18 @@ impl GenerateStage<'_> {
         return ChunkImportRanks::default();
       }
     }
+    // A deferred-only external uses the ordinary slot and renderer. A mixed
+    // external needs one additional slot, even across intervening chunks.
+    let deferred_externals = deferred_externals
+      .into_iter()
+      .filter(|&(idx, rank)| {
+        if let std::collections::hash_map::Entry::Vacant(entry) = external_ranks.entry(idx) {
+          entry.insert(rank);
+          return false;
+        }
+        true
+      })
+      .collect();
     // Only an unranked direct import can be a shortcut around a kept barrel (#12162).
     let barrel_by_owner = if !self.options.is_strict_execution_order_enabled()
       && ranks.len() + external_ranks.len() > 1
@@ -648,7 +680,12 @@ impl GenerateStage<'_> {
     } else {
       FxHashMap::default()
     };
-    ChunkImportRanks { chunks: ranks, externals: external_ranks, barrel_by_owner }
+    ChunkImportRanks {
+      chunks: ranks,
+      externals: external_ranks,
+      deferred_externals,
+      barrel_by_owner,
+    }
   }
 
   /// The earliest barrel for each direct import that the source order walk missed.
@@ -1018,6 +1055,24 @@ impl GenerateStage<'_> {
     module_idx: ModuleIdx,
     importees: &mut Vec<ModuleIdx>,
   ) -> usize {
+    self.push_static_requests(module_idx, importees, false, |idx, _| idx)
+  }
+
+  fn push_ranked_importees(&self, module_idx: ModuleIdx, importees: &mut Vec<(ModuleIdx, bool)>) {
+    let native_defer =
+      self.options.format.is_esm() && self.options.experimental.is_import_defer_enabled();
+    self.push_static_requests(module_idx, importees, native_defer, |idx, deferred| {
+      (idx, native_defer && deferred && self.link_output.module_table[idx].is_external())
+    });
+  }
+
+  fn push_static_requests<T>(
+    &self,
+    module_idx: ModuleIdx,
+    importees: &mut Vec<T>,
+    rank_native_defer: bool,
+    request: impl Fn(ModuleIdx, bool) -> T,
+  ) -> usize {
     let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
       return 0;
     };
@@ -1025,16 +1080,23 @@ impl GenerateStage<'_> {
     let mut eager_len = 0;
     let mut is_kept = self.kept_importee(module_idx);
     let mut binding_owners = None;
-    // Rank eager edges first. Loading a shared chunk for a deferred binding can run unrelated
-    // eager modules in that chunk. See internal-docs/import-defer/implementation.md.
+    // Loading a shared chunk for a deferred binding can run unrelated eager code.
+    // Native ESM external requests stay in place to start transitive top-level awaits.
+    // See internal-docs/import-defer/implementation.md.
     let import_defer = self.options.experimental.is_import_defer_enabled();
-    let deferred = import_defer.then(|| {
-      module.import_records.iter_enumerated().filter(|(_, record)| record.is_defer_phase())
-    });
+    let is_late = |record: &ResolvedImportRecord| {
+      record.is_defer_phase()
+        && !(rank_native_defer
+          && record
+            .resolved_module
+            .is_some_and(|idx| self.link_output.module_table[idx].is_external()))
+    };
+    let deferred = import_defer
+      .then(|| module.import_records.iter_enumerated().filter(|(_, record)| is_late(record)));
     let records = module
       .import_records
       .iter_enumerated()
-      .filter(move |(_, record)| !import_defer || !record.is_defer_phase())
+      .filter(move |(_, record)| !import_defer || !is_late(record))
       .chain(deferred.into_iter().flatten());
     for (record_idx, record) in records {
       if !record.kind.is_static() {
@@ -1044,8 +1106,8 @@ impl GenerateStage<'_> {
         continue;
       };
       if is_kept(importee) {
-        importees.push(importee);
-        if !import_defer || !record.is_defer_phase() {
+        importees.push(request(importee, record.is_defer_phase()));
+        if !import_defer || !is_late(record) {
           eager_len = importees.len() - start_len;
         }
         continue;
@@ -1084,9 +1146,10 @@ impl GenerateStage<'_> {
           .iter()
           .take_while(|&&(idx, _)| idx == record_idx)
           .map(|&(_, owner)| owner)
-          .filter(|&owner| is_kept(owner)),
+          .filter(|&owner| is_kept(owner))
+          .map(|owner| request(owner, false)),
       );
-      if !import_defer || !record.is_defer_phase() {
+      if !import_defer || !is_late(record) {
         eager_len = importees.len() - start_len;
       }
     }
@@ -3743,6 +3806,7 @@ impl GenerateStage<'_> {
               later_star_externals.extend(dep_externals);
             }
           }
+          StaticImport::DeferredExternal(_) => {}
           StaticImport::External(ext_idx) => {
             if direct_star_added.contains(&ext_idx) {
               later_star_externals.insert(ext_idx);
@@ -4066,6 +4130,7 @@ pub(super) fn interleave_static_imports(
 ) -> Vec<StaticImport> {
   let chunk_key = |chunk_idx| ranks.and_then(|ranks| ranks.chunks.get(&chunk_idx).copied());
   let external_key = |module_idx| ranks.and_then(|ranks| ranks.externals.get(&module_idx).copied());
+  let mut deferred = ranks.into_iter().flat_map(|r| &r.deferred_externals).peekable();
   let mut static_imports = Vec::with_capacity(chunk_imports.len() + external_imports.len());
   let (mut chunk_imports, mut external_imports) = (
     chunk_imports.iter().copied().unique().peekable(),
@@ -4077,6 +4142,14 @@ pub(super) fn interleave_static_imports(
     let next_chunk = chunk_imports.peek().map(|&chunk_idx| chunk_key(chunk_idx).or(last_chunk_key));
     let next_external =
       external_imports.peek().map(|&module_idx| external_key(module_idx).or(last_external_key));
+    if let Some(&&(id, rank)) = deferred.peek()
+      && next_chunk.is_none_or(|key| key > Some(rank))
+      && next_external.is_none_or(|key| key > Some(rank))
+    {
+      static_imports.push(StaticImport::DeferredExternal(id));
+      deferred.next();
+      continue;
+    }
     let take_chunk = match (next_chunk, next_external) {
       (None, None) => break,
       (Some(_), None) => true,

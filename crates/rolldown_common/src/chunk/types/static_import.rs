@@ -5,4 +5,7 @@ use crate::{ChunkIdx, ModuleIdx};
 pub enum StaticImport {
   Chunk(ChunkIdx),
   External(ModuleIdx),
+  /// A second, separately ordered request when an ESM chunk imports the same
+  /// external module in both the deferred and evaluation phases.
+  DeferredExternal(ModuleIdx),
 }

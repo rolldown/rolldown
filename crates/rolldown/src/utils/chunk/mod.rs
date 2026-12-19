@@ -73,10 +73,12 @@ pub fn generate_rendered_chunk(
           .as_deref()
           .expect("should have preliminary_filename")
           .clone(),
-        StaticImport::External(module_idx) => link_output.module_table[module_idx]
-          .as_external()
-          .expect("a static import that is not a chunk should be an external module")
-          .get_file_name(*resolved_paths),
+        StaticImport::External(module_idx) | StaticImport::DeferredExternal(module_idx) => {
+          link_output.module_table[module_idx]
+            .as_external()
+            .expect("a static import that is not a chunk should be an external module")
+            .get_file_name(*resolved_paths)
+        }
       })
       .collect(),
     dynamic_imports: chunk

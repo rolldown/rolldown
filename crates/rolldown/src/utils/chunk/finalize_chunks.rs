@@ -238,12 +238,14 @@ pub async fn finalize_assets(
               .iter()
               .map(|importee_asset_idx| index_ins_chunk_to_filename[*importee_asset_idx].clone()),
           ),
-          StaticImport::External(module_idx) => Either::Right(std::iter::once(
-            link_output.module_table[module_idx]
-              .as_external()
-              .expect("a static import that is not a chunk should be an external module")
-              .get_file_name(resolved_paths),
-          )),
+          StaticImport::External(module_idx) | StaticImport::DeferredExternal(module_idx) => {
+            Either::Right(std::iter::once(
+              link_output.module_table[module_idx]
+                .as_external()
+                .expect("a static import that is not a chunk should be an external module")
+                .get_file_name(resolved_paths),
+            ))
+          }
         })
         .collect();
 

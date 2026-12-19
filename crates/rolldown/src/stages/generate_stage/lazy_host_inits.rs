@@ -1490,7 +1490,7 @@ impl LazyHostInitPlanner<'_> {
       }
       for &import in &chunk.static_imports {
         match import {
-          StaticImport::External(_) => {
+          StaticImport::External(_) | StaticImport::DeferredExternal(_) => {
             runs_code_seeds.insert(chunk_idx);
             // In ESM, an external module can suspend at top-level `await` or be imported in the
             // defer phase, so chunks reaching an external are never marked synchronously completed.
@@ -1553,7 +1553,7 @@ impl LazyHostInitPlanner<'_> {
 
     for (index, &import) in static_imports.iter().enumerate() {
       match import {
-        StaticImport::External(_) => {
+        StaticImport::External(_) | StaticImport::DeferredExternal(_) => {
           // Externals are never marked as already evaluated because an earlier chunk may import
           // an external only in the defer phase.
           last_new_code_pos = Some(index);
@@ -1582,7 +1582,9 @@ impl LazyHostInitPlanner<'_> {
               }
               for &next_import in &self.chunk_graph.chunk_table[node].static_imports {
                 match next_import {
-                  StaticImport::External(_) => runs_new_code = true,
+                  StaticImport::External(_) | StaticImport::DeferredExternal(_) => {
+                    runs_new_code = true;
+                  }
                   StaticImport::Chunk(next) => {
                     if sync_loaded.insert(next) {
                       stack.push(next);

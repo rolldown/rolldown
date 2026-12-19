@@ -449,12 +449,21 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
     .map(|(importee_id, named_imports)| (*importee_id, named_imports))
     .collect::<FxHashMap<_, _>>();
   let mut rendered_external_import_namespace_modules = FxHashSet::default();
+  let mut mixed = FxHashSet::default();
+  if ctx.options.experimental.is_import_defer_enabled() {
+    for import in &ctx.chunk.static_imports {
+      if let StaticImport::DeferredExternal(idx) = import {
+        mixed.insert(*idx);
+      }
+    }
+  }
   // The chunk imports and the external imports in the order of `static_imports`. An entry-level
   // `export *` from an external module is written after the imports.
   for static_import in &ctx.chunk.static_imports {
     let exporter_id = match *static_import {
       StaticImport::Chunk(exporter_id) => exporter_id,
-      StaticImport::External(importee_id) => {
+      StaticImport::External(importee_id) | StaticImport::DeferredExternal(importee_id) => {
+        let deferred_slot = matches!(static_import, StaticImport::DeferredExternal(_));
         let named_imports = direct_external_imports.get(&importee_id);
         let factory = require_import.filter(|&(module, _)| module == importee_id);
         let hoisted_star =
@@ -467,14 +476,20 @@ fn render_esm_chunk_imports(ctx: &GenerateContext<'_>) -> Option<String> {
           .expect("Should be external module here");
         if let Some(named_imports) = named_imports {
           let mut has_importee_imported = false;
+          let separate_phases = mixed.contains(&importee_id);
           s += &render_named_imports(
             ctx,
             importee,
-            named_imports.iter(),
+            named_imports.iter().filter(|(importer, named)| {
+              !separate_phases || is_defer_phase_import(ctx, *importer, named) == deferred_slot
+            }),
             &mut has_importee_imported,
             &mut rendered_external_import_namespace_modules,
-            has_evaluation_phase_import(ctx, importee_id, named_imports),
+            !deferred_slot && has_evaluation_phase_import(ctx, importee_id, named_imports),
           );
+        }
+        if deferred_slot {
+          continue;
         }
         if let Some((_, name)) = factory {
           s += &create_import_declaration(

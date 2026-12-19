@@ -134,6 +134,7 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
     .iter()
     .filter_map(|static_import| match *static_import {
       StaticImport::Chunk(exporter_id) => Some(Either::Left(exporter_id)),
+      StaticImport::DeferredExternal(_) => unreachable!("only ESM keeps native deferred imports"),
       StaticImport::External(importee_idx) => direct_external_imports
         .get(&importee_idx)
         .map(|named_imports| Either::Right((importee_idx, Some(*named_imports), false)))

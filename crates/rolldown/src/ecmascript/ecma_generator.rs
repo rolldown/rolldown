@@ -198,7 +198,7 @@ impl<'a> EcmaGenerator<'a> {
     emitted.extend(chunk.node_require_import().map(|(id, _)| id));
     let mut static_imports = chunk.static_imports.clone();
     static_imports.retain(|import| match import {
-      StaticImport::External(id) => emitted.swap_remove(id),
+      StaticImport::External(id) | StaticImport::DeferredExternal(id) => emitted.swap_remove(id),
       StaticImport::Chunk(_) => true,
     });
     emitted.sort_unstable_by_key(|&id| ctx.link_output.module_table[id].exec_order());

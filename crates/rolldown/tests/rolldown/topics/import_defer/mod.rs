@@ -1384,6 +1384,65 @@ async fn lazy_host_init_external_tla() {
 }
 
 #[tokio::test]
+async fn deferred_external_request_order() {
+  // #12294: the external may reach a top-level await. Keep both phases in their
+  // own source positions even though they load the same module.
+  for strict in [false, true] {
+    for minify in [false, true] {
+      for (first, last) in [
+        ("import defer * as ns from 'ext';", "import 'ext';"),
+        ("import 'ext';", "import defer * as ns from 'ext';"),
+        ("import defer * as ns from 'ext';", ""),
+      ] {
+        let main = format!("{first} import 'middle'; {last} export const read = () => ns.x;");
+        let bundle = TempBundle::build(
+          "defer-external-order",
+          &[("main.js", &main)],
+          &["main"],
+          BundlerOptions {
+            external: Some(IsExternal::from(vec!["ext".to_string(), "middle".to_string()])),
+            strict_execution_order: Some(strict),
+            minify: Some(RawMinifyOptions::Bool(minify)),
+            ..Default::default()
+          },
+        )
+        .await;
+        let code = &bundle.assets["main.js"];
+        let middle = code.find("\"middle\"").unwrap();
+        let deferred = code.find("import defer").unwrap();
+        assert_eq!(deferred < middle, first.starts_with("import defer"), "{code}");
+        let positions: Vec<_> = code.match_indices("\"ext\"").map(|(i, _)| i).collect();
+        assert_eq!(positions.len(), if last.is_empty() { 1 } else { 2 }, "{code}");
+        assert!(positions[0] < middle, "{code}");
+        if !last.is_empty() {
+          assert!(middle < positions[1], "{code}");
+        }
+      }
+    }
+    let split = TempBundle::build(
+      "defer-external-local-sibling",
+      &[
+        (
+          "main.js",
+          "import defer * as ns from 'ext'; import './later.js'; export const read = () => ns.x;",
+        ),
+        ("later.js", "console.log('later');"),
+      ],
+      &["main"],
+      BundlerOptions {
+        external: Some(IsExternal::from(vec!["ext".to_string()])),
+        strict_execution_order: Some(strict),
+        preserve_modules: Some(true),
+        ..Default::default()
+      },
+    )
+    .await;
+    let code = &split.assets["main.js"];
+    assert!(code.find("import defer").unwrap() < code.find("later.js").unwrap(), "{code}");
+  }
+}
+
+#[tokio::test]
 async fn unused_external_import_defer_esm() {
   // Default (`dce-only`) and `minify: true`: unused `import defer` of a side-effectful external
   // stays in `esm` output so its top-level `await` still runs, with no bare `import "ext"`.

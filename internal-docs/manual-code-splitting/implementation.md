@@ -12,6 +12,10 @@ All dynamic group-name callbacks in one manual splitting pass share a `ChunkingC
 
 The binding supplies a private `internalInvalidateModuleInfoCache` callback on the manual splitting options. `apply_manual_code_splitting` invokes it after `split` returns, including errors. If both splitting and invalidation fail, the splitting error takes precedence. The callback drops the cache and disables caching on retained contexts; `moduleSideEffects` still reads and writes the value in Rust. The next splitting pass creates a fresh context. The plugin-context API and graph construction do not use this cache.
 
+### Non-recursive groups with deferred imports
+
+In `entry → group → dependency`, automatic assignment can put the dependency in the entry. Loading the group then re-enters the entry before its initializer is available. For supported non-recursive groups, split off the ungrouped lazy dependencies after automatic assignment and before placing the runtime. This keeps the name and membership of the requested group. See [the scan conditions](../import-defer/implementation.md#whole-build-fallback).
+
 ### `entriesAware`
 
 When `entriesAware: true`, a group's modules are further split by **which entry points can reach them**. This produces per-entry-set chunks instead of one monolithic group chunk.

@@ -52,7 +52,7 @@ const value = (init_dep(), 1);
 
 The build keeps the deferral when all of these conditions are true:
 
-1. No code splitting group sets `includeDependenciesRecursively: false` (`has_non_recursive_dependency_capture`). Such a group can make two chunks import each other. In such a cycle, a chunk can run before the other chunk exports its init functions: `require_x.init_x is not a function` in `cjs` output. When the runtime is in the cycle, a chunk can also run before the runtime helpers exist: `__esmMin is not a function`. The build without `import defer` calls no init function or helper there.
+1. A group with `includeDependenciesRecursively: false` cannot introduce a cycle through an ungrouped dependency. `can_isolate_group_dependencies` checks all possible regex matches. No matches and leaves need no special placement. For a group containing a synchronous deferred ESM subtree, every path leaving the group must stay outside all groups. Direct edges within a single fixed group are safe when filters and splitting cannot separate those modules. After the actual assignment, `deferred_group_dependencies` follows load edges and `isolate_deferred_group_dependencies` separates these descendants from potential importers before placing the runtime. See [manual code splitting](../manual-code-splitting/implementation.md).
 2. The output format does not evaluate an external module of a deferred closure (a target and its dependencies) before the first access (`deferred_closures`). A deferred import of an external module counts too. The rules for each format are in "External modules".
 3. A module outside the closures has no import of a module outside the closures after a deferred import of a module that reaches a top-level `await` (see "Top-level await"). An import of an external module counts only when the build can make more than one chunk (`can_have_more_chunks`): code splitting is on, and the build has `preserveModules`, chunk groups, an `import()`, or more than one entry record (each user-defined or emitted `EntryPoint`, also when one module has several). In a build with one chunk, the chunk imports each external module at its top, so the external module also runs first without the deferral.
 
@@ -542,7 +542,7 @@ The fixtures in `crates/rolldown/tests/rolldown/topics/import_defer/` with the p
 - `group_exported_wrapper`: a chunk exports the wrapper of a module that the other chunk does not call. The module keeps its wrapper. The config sets `format`, so that the extended variant runs with `minifyInternalExports: false`. That branch of `deconflict_exported_names` stores the keys without `canonical_ref_for`.
 - `group_run_at_load_anchor`: the anchor of a module that its chunk runs at load is not in a group.
 
-A build with a code splitting group that sets `includeDependenciesRecursively: false` falls back (see "Whole-build fallback"), so no fixture has a chunk cycle with a group.
+The Node tests cover non-recursive groups with and without outgoing dependencies, and the fallback for a return edge or a callback (see "Whole-build fallback").
 
 ## Known gaps
 

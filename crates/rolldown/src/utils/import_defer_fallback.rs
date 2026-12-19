@@ -5,8 +5,8 @@ use oxc::diagnostics::LabeledSpan;
 use oxc_index::IndexVec;
 use rolldown_common::{
   EcmaModuleAstUsage, ExportsKind, ExternalModule, ImportKind, ImportRecordMeta, IndexModules,
-  Module, ModuleIdx, ModuleType, NormalizedBundlerOptions, OutputFormat, ResolvedImportRecord,
-  StmtEvalFlags, side_effects::DeterminedSideEffects,
+  MatchGroupName, MatchGroupTest, Module, ModuleIdx, ModuleType, NormalizedBundlerOptions,
+  OutputFormat, ResolvedImportRecord, StmtEvalFlags, side_effects::DeterminedSideEffects,
 };
 use rolldown_error::{BuildDiagnostic, EventKind};
 use rolldown_utils::{IndexBitSet, node_builtin::is_node_like_builtin};
@@ -114,22 +114,107 @@ fn unsupported_reason(
   output: &mut NormalizedScanStageOutput,
   options: &NormalizedBundlerOptions,
 ) -> Option<UnsupportedReason> {
-  // In a cycle of chunk imports, a chunk can run before another chunk of the cycle exports its
-  // init functions (`require_x.init_x is not a function` in `cjs` output) or, when the runtime is
-  // in the cycle, before the runtime helpers exist (`__esmMin is not a function`).
-  if options.manual_code_splitting.as_ref().is_some_and(has_non_recursive_dependency_capture) {
-    return Some(UnsupportedReason::NonRecursiveGroups);
-  }
   let closures = match deferred_closures(output, options) {
     Ok(closures) => closures,
     Err(external) => return Some(UnsupportedReason::ExternalModule(external, options.format)),
   };
+  if options.manual_code_splitting.as_ref().is_some_and(has_non_recursive_dependency_capture)
+    && !can_isolate_group_dependencies(output, options, &closures)
+  {
+    return Some(UnsupportedReason::NonRecursiveGroups);
+  }
   if options.preserve_modules
     && let Some(module) = preserved_importer_cycle(output, options, &closures)
   {
     return Some(UnsupportedReason::PreservedImporterCycle(module));
   }
   unsupported_async_import_order(output, options, &closures)
+}
+
+/// A group can create a cycle even in an acyclic source graph:
+/// entry -> group -> dependency placed in the entry. We can split off the
+/// dependency if it only declares lazy wrappers and cannot reach any group.
+/// See internal-docs/import-defer/implementation.md#whole-build-fallback.
+fn can_isolate_group_dependencies(
+  output: &NormalizedScanStageOutput,
+  options: &NormalizedBundlerOptions,
+  closures: &IndexBitSet<ModuleIdx>,
+) -> bool {
+  let Some(config) = &options.manual_code_splitting else { return true };
+  let modules = &output.module_table.modules;
+  let mut matches = FxHashSet::default();
+  let mut recursive = false;
+  let groups = config.groups.as_deref().unwrap_or_default();
+  for group in groups {
+    if config.captures_dependencies(group) {
+      recursive = true;
+      continue;
+    }
+    // Over-approximate the final membership. Size, name and tag filters
+    // can only shrink it. Don't run grouping callbacks during the scan.
+    let Some(MatchGroupTest::Regex(test)) = &group.test else { return false };
+    for module in modules.iter().filter_map(Module::as_normal) {
+      if module.idx != output.runtime.id() && test.matches(module.id.as_str()) {
+        matches.insert(module.idx);
+      }
+    }
+  }
+
+  let mut stack = Vec::new();
+  for &idx in &matches {
+    let module = modules[idx].as_normal().unwrap();
+    if module
+      .import_records
+      .iter()
+      .any(|rec| rec.resolved_module.is_some_and(|dep| modules[dep].is_normal()))
+    {
+      // A recursive group could take a descendant and an importer together.
+      if recursive || !closures.has_bit(idx) || options.is_dev_mode_enabled() {
+        return false;
+      }
+      stack.push(idx);
+    }
+  }
+  // With no internal dependencies the group already captures everything
+  // recursion would have added. The runtime is assigned before any group.
+  if stack.is_empty() {
+    return true;
+  }
+  // Direct edges inside a single fixed group remain inside the chunk.
+  // A minSize can still drop the whole group, which is safe too.
+  let one_chunk = matches!(groups, [group] if matches!(group.name, MatchGroupName::Static(_))
+    && !group.entries_aware.unwrap_or(false)
+    && group.tags.is_none()
+    && group.max_size.or(config.max_size).is_none()
+    && group.min_share_count.or(config.min_share_count).is_none()
+    && group.min_module_size.or(config.min_module_size).is_none()
+    && group.max_module_size.or(config.max_module_size).is_none());
+  let mut visited = FxHashSet::default();
+  while let Some(idx) = stack.pop() {
+    if !visited.insert(idx) {
+      continue;
+    }
+    let Some(module) = modules[idx].as_normal() else { return false };
+    if !matches!(
+      module.module_type,
+      ModuleType::Js | ModuleType::Jsx | ModuleType::Ts | ModuleType::Tsx
+    ) || module.exports_kind.is_commonjs()
+      || module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait)
+    {
+      return false;
+    }
+    for rec in &module.import_records {
+      let Some(dep) = rec.resolved_module else { return false };
+      if rec.kind != ImportKind::Import
+        || rec.is_defer_phase()
+        || (matches.contains(&dep) && !(one_chunk && matches.contains(&idx)))
+      {
+        return false;
+      }
+      stack.push(dep);
+    }
+  }
+  !output.entry_points.iter().any(|entry| visited.contains(&entry.idx))
 }
 
 /// A sibling in an eager cycle can call an exported function or read a re-exported namespace

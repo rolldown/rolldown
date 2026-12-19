@@ -38,7 +38,8 @@ use rolldown_utils::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
-  GenerateStage, chunk_ext::ChunkCreationReason, manual_code_splitting::ManualGroupPlan,
+  GenerateStage, chunk_ext::ChunkCreationReason, lazy_host_inits::HostPlacement,
+  manual_code_splitting::ManualGroupPlan,
 };
 
 #[derive(Clone, Debug)]
@@ -1535,6 +1536,8 @@ impl GenerateStage<'_> {
     ))
     .await?;
 
+    let isolated = self.deferred_group_dependencies(&module_is_assigned);
+
     // If it is allow to allow that entry chunks have the different exports as the underlying entry module.
     // This is used to generate less chunks when possible.
     // TODO: maybe we could bailout peer chunk?
@@ -1663,6 +1666,9 @@ impl GenerateStage<'_> {
     }
 
     // Check the final placement of user modules while the runtime still has its own chunk.
+    if let Some(dependencies) = isolated {
+      self.isolate_deferred_group_dependencies(chunk_graph, &dependencies);
+    }
     self.split_async_fallback_chunks(chunk_graph);
     for consumers in facade_runtime_consumers.iter().map(Some).chain([None]) {
       self.try_merge_runtime_chunk(
@@ -1674,6 +1680,62 @@ impl GenerateStage<'_> {
     }
 
     Ok(())
+  }
+
+  /// The scan proved that the descendants of non-recursive groups cannot
+  /// reach any group. Follow the actual assignment only after the size and
+  /// priority filters, including edges through removed barrels.
+  /// See internal-docs/import-defer/implementation.md#whole-build-fallback.
+  fn deferred_group_dependencies(
+    &self,
+    assigned: &IndexBitSet<ModuleIdx>,
+  ) -> Option<FxHashSet<ModuleIdx>> {
+    let config = self.options.manual_code_splitting.as_ref()?;
+    let groups = config.groups.as_ref()?;
+    if !self.options.experimental.is_import_defer_enabled()
+      || groups.is_empty()
+      || groups.iter().any(|group| config.captures_dependencies(group))
+    {
+      return None;
+    }
+    let link = &self.link_output;
+    let mut stack =
+      assigned.index_of_one().filter(|&idx| link.metas[idx].wrapped_by_import_defer).collect_vec();
+    let mut dependencies = FxHashSet::default();
+    while let Some(idx) = stack.pop() {
+      for &dep in &link.metas[idx].load_dependencies {
+        if !assigned.has_bit(dep)
+          && link.metas[dep].wrapped_by_import_defer
+          && dependencies.insert(dep)
+        {
+          stack.push(dep);
+        }
+      }
+    }
+    (!dependencies.is_empty()).then_some(dependencies)
+  }
+
+  fn isolate_deferred_group_dependencies(
+    &self,
+    chunk_graph: &mut ChunkGraph,
+    dependencies: &FxHashSet<ModuleIdx>,
+  ) {
+    // Keep each group intact. Only split automatic chunks mixing its
+    // dependencies with potential importers.
+    let mut chunks =
+      dependencies.iter().filter_map(|&idx| chunk_graph.module_to_chunk[idx]).collect_vec();
+    chunks.sort_unstable();
+    chunks.dedup();
+    for chunk_idx in chunks {
+      let chunk = &chunk_graph.chunk_table[chunk_idx];
+      let moved =
+        chunk.modules.iter().copied().filter(|idx| dependencies.contains(idx)).collect_vec();
+      if !moved.is_empty()
+        && (moved.len() < chunk.modules.len() || chunk.entry_module_idx().is_some())
+      {
+        self.move_host_modules(chunk_graph, chunk_idx, &moved, HostPlacement::Together);
+      }
+    }
   }
 
   pub(super) fn extract_standalone_runtime_chunk(

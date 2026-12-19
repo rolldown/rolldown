@@ -267,11 +267,6 @@ impl GroupPlanner<'_> {
         let entries_aware = match_group.entries_aware.unwrap_or(false);
         let module_group_id = ModuleGroupId { match_group_index, name: group_name.clone() };
 
-        let include_dependencies_recursively = match_group
-          .include_dependencies_recursively
-          .or(self.chunking_options.include_dependencies_recursively)
-          .unwrap_or(true);
-
         let group: &mut ModuleGroup = if entries_aware {
           let idx = match entries_aware_idx_by_id.entry(module_group_id) {
             std::collections::hash_map::Entry::Occupied(occupied) => *occupied.get(),
@@ -313,7 +308,7 @@ impl GroupPlanner<'_> {
           &self.link_output.metas,
           &self.link_output.module_table,
           self.module_to_assigned,
-          include_dependencies_recursively,
+          self.chunking_options.captures_dependencies(match_group),
         );
       }
     }

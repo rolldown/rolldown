@@ -3,12 +3,15 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { rolldown } from 'rolldown';
-import type { OutputChunk, OutputOptions } from 'rolldown';
+import type { InputOptions, OutputChunk, OutputOptions } from 'rolldown';
 import { expect, onTestFinished, test } from 'vitest';
 
 async function bundle(
   files: Record<string, string>,
-  output: OutputOptions = {},
+  {
+    preserveEntrySignatures,
+    ...output
+  }: OutputOptions & Pick<InputOptions, 'preserveEntrySignatures'> = {},
   entries = ['main'],
   fallback: boolean | string = false,
   expectedChunks?: number,
@@ -27,6 +30,7 @@ async function bundle(
     cwd,
     input: Object.fromEntries(entries.map((name) => [name, `./${name}.mjs`])),
     ...(external ? { external } : {}),
+    preserveEntrySignatures,
     experimental: { importDefer: true },
     onLog(level, log) {
       if (level === 'warn') warnings.push(log.message);
@@ -755,6 +759,63 @@ test('a cyclic reader sees the deferred namespace before its importer evaluates'
   });
   expect(run()).toEqual(['reader object', 'main']);
 });
+
+test.each([
+  { format: 'esm', strictExecutionOrder: false },
+  { format: 'cjs', strictExecutionOrder: true },
+  { format: 'cjs', strictExecutionOrder: false },
+  { format: 'esm', strictExecutionOrder: true },
+] as const)(
+  'a non-recursive group keeps its dependencies out of the importer, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'main.mjs':
+          "import defer * as ns from './target.mjs'; console.log('main'); console.log(ns.x);",
+        'target.mjs':
+          "import { y } from './dep.mjs'; console.log('target'); export const x = y + 1;",
+        'dep.mjs': "export { y } from './leaf.mjs';",
+        'leaf.mjs': "console.log('leaf'); export const y = 1;",
+      },
+      {
+        ...output,
+        preserveEntrySignatures: 'allow-extension',
+        codeSplitting: {
+          groups: [
+            { name: 'vendor', test: /[\\/]target\.mjs$/, includeDependenciesRecursively: false },
+          ],
+        },
+      },
+    );
+    expect(run()).toEqual(['main', 'leaf', 'target', '2']);
+    const vendor = run.chunks.find((chunk) => chunk.name === 'vendor')!;
+    expect(vendor.moduleIds.some((id) => id.endsWith('target.mjs'))).toBe(true);
+    expect(vendor.moduleIds.some((id) => id.endsWith('leaf.mjs'))).toBe(false);
+    expect(vendor.imports).not.toContain(run.chunks.find((chunk) => chunk.isEntry)!.fileName);
+  },
+);
+
+test.each([/absent\.mjs$/, /leaf\.mjs$/, /(target|leaf)\.mjs$/])(
+  'non-recursive groups that already capture their dependencies, %s',
+  async (pattern) => {
+    const run = await bundle(
+      {
+        'main.mjs':
+          "import defer * as ns from './target.mjs'; console.log('main'); console.log(ns.x);",
+        'target.mjs': "import './leaf.mjs'; console.log('target'); export const x = 1;",
+        'leaf.mjs': "console.log('leaf');",
+      },
+      {
+        preserveEntrySignatures: 'allow-extension',
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [{ name: 'vendor', test: pattern }],
+        },
+      },
+    );
+    expect(run()).toEqual(['main', 'leaf', 'target', '1']);
+  },
+);
 
 test.each(['group size', 'global size', 'entries-aware merge'])(
   'chunk cycle from %s',

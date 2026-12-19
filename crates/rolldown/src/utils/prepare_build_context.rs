@@ -33,12 +33,9 @@ pub struct PrepareBuildContext {
 
 pub fn has_non_recursive_dependency_capture(options: &ManualCodeSplittingOptions) -> bool {
   match &options.groups {
-    Some(groups) if !groups.is_empty() => groups.iter().any(|group| {
-      !group
-        .include_dependencies_recursively
-        .or(options.include_dependencies_recursively)
-        .unwrap_or(true)
-    }),
+    Some(groups) if !groups.is_empty() => {
+      groups.iter().any(|group| !options.captures_dependencies(group))
+    }
     // Without groups, the global option alone decides, defaulting to `true`.
     _ => !options.include_dependencies_recursively.unwrap_or(true),
   }

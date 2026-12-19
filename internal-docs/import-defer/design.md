@@ -19,7 +19,7 @@ A build with a shape that deferral does not support lowers each deferred import 
 - The scanner keeps the eager results and saves the deferred results apart. Thus a fallback gives the scan results of the option-off build exactly. A second analysis at link time cannot give the same results, because the scan reads a partial `constant_export_map` that the link stage does not have.
 - The conditions are conservative. For example, an import of an external module after a deferred import of a module with top-level `await` counts in each build that can make more than one chunk, also when the build makes only one chunk.
 - In a preserved cycle, a reader can call an exported function during the importer's dependency walk, even when the deferred request is later in source order. Preload the declaration-only ESM hosts before visiting any reader. Checking the location of the first syntactic read would miss indirect calls through hoisted functions. Keep strict order wrappers on the fallback path because an entry facade can start the reader before loading the importer.
-- A build falls back when a code splitting group sets `includeDependenciesRecursively: false`. Such a group can make two chunks import each other. In such a cycle, a chunk can call an init function or a runtime helper of the other chunk before that chunk runs, and the build throws a `TypeError`. The build without `import defer` has no such calls.
+- A group with `includeDependenciesRecursively: false` can make two chunks import each other even with acyclic source modules. A call into the group can then see an uninitialized runtime helper or wrapper. Keep the group intact and separate its ungrouped dependencies from their importers when the scan can prove they only declare lazy wrappers and cannot import the group. Decline ambiguous groups before linking. Replaying grouping callbacks to test a speculative layout could mutate plugin state or produce different groups.
 
 ### Rejected alternatives
 
@@ -244,7 +244,7 @@ The bench has one chunk, so no chunk runs a deferred module at load (see the dec
 
 ## Unresolved questions
 
-- When can we lift the restrictions on `includeDependenciesRecursively: false`?
+- Can the splitter handle arbitrary non-recursive groups with callback filters or dependencies between groups?
 - Can the check of `esm` output skip an external module that an eager importer outside the closures, in the same chunk, also imports? The check runs before the chunks exist.
 - Can `esm` output keep `import.defer()` for a call that the build does not process: a call with a `/* @vite-ignore */` comment, or with a specifier that is not static? The runtime then defers the module, but it must support `import.defer()`.
 - Can the preparation run at the position of the deferred import in a module with no wrapper? It must run before the code of the first later import, at the top level of the chunk, as `ensure_lazy_module_initialization_order` moves an init call (`Chunk::insert_map`). Then the order rule can go away.

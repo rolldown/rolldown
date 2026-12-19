@@ -87,6 +87,12 @@ pub struct MatchGroup {
   pub include_dependencies_recursively: Option<bool>,
 }
 
+impl ManualCodeSplittingOptions {
+  pub fn captures_dependencies(&self, group: &MatchGroup) -> bool {
+    group.include_dependencies_recursively.or(self.include_dependencies_recursively).unwrap_or(true)
+  }
+}
+
 /// Classifies a whole batch of module ids in one call.
 ///
 /// The returned `Vec` must match `module_ids` by index. The caller rejects any other length.

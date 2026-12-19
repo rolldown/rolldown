@@ -52,12 +52,28 @@ const cases: Case[] = [
     reason: 'a deferred import evaluates the external module `ext`',
   },
   {
-    name: 'a code splitting group with includeDependenciesRecursively: false',
-    files: { 'main.js': MAIN_JS },
+    name: 'a non-recursive group can reach itself through an ungrouped dependency',
+    files: {
+      'main.js': MAIN_JS,
+      'x.js': "import './child.js'; export const value = 1;",
+      'child.js': "import './x.js'; console.log('child');",
+    },
     inputOptions: { preserveEntrySignatures: 'allow-extension' },
     output: {
       codeSplitting: {
         groups: [{ name: 'x', test: /[\\/]x\.js$/, includeDependenciesRecursively: false }],
+      },
+    },
+    reason: 'a code splitting group sets `includeDependenciesRecursively: false`',
+  },
+  {
+    name: 'a callback can put the importer and a dependency in a non-recursive group',
+    files: { 'main.js': MAIN_JS },
+    inputOptions: { preserveEntrySignatures: 'allow-extension' },
+    output: {
+      codeSplitting: {
+        includeDependenciesRecursively: false,
+        groups: [{ name: 'mixed', test: (id) => !id.endsWith('x.js') }],
       },
     },
     reason: 'a code splitting group sets `includeDependenciesRecursively: false`',

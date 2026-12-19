@@ -352,20 +352,19 @@ impl LinkStage<'_> {
     let mut eager_siblings = vec![];
     let mut dynamic_targets = vec![];
     for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
-      // The scan approved the synchronous dependencies of later eager
-      // requests. Keep their initializers in the importer's request list so
-      // they can start between a deferred preparation and its wait.
+      // The scan approved this whole suffix. Include the first suspending
+      // request even if it is eager so a following preparation can start
+      // before the importer waits.
       // See internal-docs/import-defer/implementation.md#top-level-await.
       if module.import_defer_scan.as_ref().is_some_and(|scan| scan.concurrent_dependencies) {
-        let mut after_preparation = false;
+        let mut pending = false;
         for rec in &module.import_records {
           let Some(target) = rec.resolved_module else { continue };
           if rec.kind != ImportKind::Import {
             continue;
           }
-          if rec.is_defer_phase() {
-            after_preparation |= self.metas[target].is_tla_or_contains_tla_dependency;
-          } else if after_preparation {
+          pending |= self.metas[target].is_tla_or_contains_tla_dependency;
+          if pending && !rec.is_defer_phase() {
             eager_siblings.push(target);
           }
         }
@@ -433,8 +432,6 @@ impl LinkStage<'_> {
     } else {
       self.track_import_defer_modules(&visited, &esm_targets)
     };
-    // They are eager, so they need neither deferred namespaces nor
-    // additional nodes in the deferred readiness graph.
     self.wrap_defer_dependencies(eager_siblings, &mut visited, true);
     (esm_targets, visited, dominated_modules)
   }
@@ -463,6 +460,12 @@ impl LinkStage<'_> {
       // module-level arrow wrapper if a hoisted function would capture their free
       // `arguments` or change the enclosing function seen by direct eval.
       if eager_siblings && meta.wrap_kind() == WrapKind::Esm {
+        // Only the root can have an await. It needs a record so a
+        // synchronous dependency failure aborts the sibling walk. No
+        // deferred read can reach this additional wrapper.
+        if meta.is_tla_or_contains_tla_dependency {
+          meta.import_defer_tracked_deps = Some(Vec::new());
+        }
         let scope = self.symbols.local_db(module_idx).scoping();
         meta.needs_lexical_esm_wrapper = module.meta.has_eval()
           || scope.root_unresolved_references().get("arguments").is_some_and(|references| {

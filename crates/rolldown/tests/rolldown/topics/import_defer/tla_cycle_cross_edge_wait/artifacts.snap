@@ -39,9 +39,11 @@ var v$3;
 function init_c() {
 	return (init_c = __esmState((async () => {
 		try {
-			init_log(init_c);
-			__esmDepDone(init_r(init_c), init_r, init_c) || await init_r(init_c);
-			__esmDepDone(init_t(init_c), init_t, init_c) || await init_t(init_c);
+			__esmStart([
+				() => void init_log(init_c),
+				() => __esmDepDone(init_r(init_c), init_r, init_c) || init_r(init_c),
+				() => __esmDepDone(init_t(init_c), init_t, init_c) || init_t(init_c)
+			], init_c) || await __esmStart();
 			log.push("c start r=" + v + " t=" + v$4);
 			v$3 = "set";
 			log.push("c end");
@@ -92,9 +94,11 @@ var v;
 function init_r() {
 	return (init_r = __esmState((async () => {
 		try {
-			init_log(init_r);
-			__esmDepDone(init_p(init_r), init_p, init_r) || await init_p(init_r);
-			__esmDepDone(init_x(init_r), init_x, init_r) || await init_x(init_r);
+			__esmStart([
+				() => void init_log(init_r),
+				() => __esmDepDone(init_p(init_r), init_p, init_r) || init_p(init_r),
+				() => __esmDepDone(init_x(init_r), init_x, init_r) || init_x(init_r)
+			], init_r) || await __esmStart();
 			log.push("r start p=" + v$2 + " x=" + v$1);
 			v = "set";
 			log.push("r end");

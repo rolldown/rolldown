@@ -7,7 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmEnd, __esmFail, __esmGather, __esmMin, __esmStart, __esmState, __esmSync };
+export { __esmEnd, __esmFail, __esmMin, __esmStart, __esmState, __esmSync };
 
 ```
 
@@ -27,13 +27,13 @@ export { init_a };
 ## b.js
 
 ```js
-import { __esmGather, __esmStart } from "./_virtual/_rolldown/runtime.js";
+import { __esmStart } from "./_virtual/_rolldown/runtime.js";
 import { init_a } from "./a.js";
 import { init_y } from "./y.js";
 import { init_wait } from "./wait.js";
 // b.js
 __esmStart([
-	() => __esmGather(init_wait) || __esmGather(),
+	() => [init_wait],
 	() => void init_a(),
 	() => void init_y()
 ]) || await __esmStart();

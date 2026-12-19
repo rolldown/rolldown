@@ -627,7 +627,11 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         }
       }
     }
-    let init = if roots.len() <= 1 {
+    let concurrent = self.starts_async_siblings();
+    if concurrent && roots.is_empty() {
+      roots.insert(first);
+    }
+    let init = if !concurrent && roots.len() <= 1 {
       self.finalized_expr_for_symbol_ref(first, false, false).0
     } else {
       let elements = roots
@@ -635,11 +639,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         .map(|symbol| self.finalized_expr_for_symbol_ref(symbol, false, false).0.into());
       Expression::new_array_expression(SPAN, allocator::Vec::from_iter_in(elements, self), self)
     };
-    Some(Statement::new_expression_statement(
-      SPAN,
-      self.esm_gather_expr(init, DeferredRequest::Static),
-      self,
-    ))
+    // `__esmStart` takes a callback returning the roots, so it can
+    // observe their promises directly alongside the eager requests.
+    let expr = if concurrent { init } else { self.esm_gather_expr(init, DeferredRequest::Static) };
+    Some(Statement::new_expression_statement(SPAN, expr, self))
   }
 
   /// Start all the generated static initializers before waiting for any of them.
@@ -647,7 +650,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   /// barrels and moved initializers agree with ordinary import lowering.
   /// See internal-docs/import-defer/implementation.md#top-level-await.
   fn start_async_siblings(&self, body: &mut allocator::Vec<'ast, Statement<'ast>>) {
-    if body.len() < 2 {
+    if body.is_empty() {
       return;
     }
     let mut requests = allocator::Vec::new_in(self);
@@ -655,6 +658,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       // Only generated waits contribute a promise. In particular a CommonJS
       // factory result can be a thenable and must never be awaited here.
       let start = match expr {
+        // The only generated arrays in the prefix are deferred roots.
+        Expression::ArrayExpression(_) => expr,
         Expression::AwaitExpression(wait) => wait.unbox().argument,
         Expression::LogicalExpression(mut guard)
           if matches!(guard.right, Expression::AwaitExpression(_)) =>
@@ -706,7 +711,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     request: DeferredRequest,
   ) -> Expression<'ast> {
     let (helper, caller_expr) = match request {
-      DeferredRequest::Siblings => ("__esmStart", None),
+      DeferredRequest::Siblings => ("__esmStart", self.tracked_caller_expr()),
       DeferredRequest::Static => ("__esmGather", self.tracked_caller_expr()),
       DeferredRequest::Dynamic => ("__esmGatherDynamic", None),
     };

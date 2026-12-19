@@ -7,7 +7,9 @@ use rolldown_common::{
   UsedSymbolRefs, WrapKind,
 };
 use rolldown_error::{BuildDiagnostic, EventKind};
-use rolldown_utils::{concat_string, dashmap::FxDashMap, make_unique_name::make_unique_name};
+use rolldown_utils::{
+  IndexBitSet, concat_string, dashmap::FxDashMap, make_unique_name::make_unique_name,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -359,16 +361,42 @@ impl GenerateStage<'_> {
     {
       return;
     }
+    // A group can also contain a synchronous sibling of an async
+    // request and an eager user from a different entry. Follow only the
+    // live wrapped dependencies so unrelated groups keep their layout.
+    let mut protected = IndexBitSet::new(link.metas.len());
+    let mut stack = vec![];
+    for (idx, meta) in link.metas.iter_enumerated() {
+      if meta.is_included
+        && meta.is_tla_or_contains_tla_dependency
+        && (meta.wrapped_by_import_defer
+          || link.module_table[idx].as_normal().is_some_and(|module| {
+            module.import_defer_scan.as_ref().is_some_and(|scan| scan.concurrent_dependencies)
+          }))
+      {
+        stack.push(idx);
+      }
+    }
+    if stack.is_empty() {
+      return;
+    }
+    while let Some(idx) = stack.pop() {
+      if protected.set_bit(idx) {
+        stack.extend(
+          link.metas[idx]
+            .load_dependencies
+            .iter()
+            .copied()
+            .filter(|&dep| link.metas[dep].wrapped_by_import_defer),
+        );
+      }
+    }
     let mut hosts = vec![];
     for (host, chunk) in graph.chunk_table.iter_enumerated() {
       if matches!(chunk.kind, ChunkKind::Common)
+        && chunk.modules.iter().any(|&idx| protected.has_bit(idx))
         && chunk.modules.iter().any(|&idx| link.metas[idx].wrapped_by_import_defer)
-        && chunk.modules.iter().any(|&idx| {
-          link.metas[idx].wrap_kind().is_none()
-            && link.module_table[idx].as_normal().is_some_and(|module| {
-              module.import_defer_scan.as_ref().is_some_and(|scan| scan.concurrent_dependencies)
-            })
-        })
+        && chunk.modules.iter().any(|&idx| link.metas[idx].wrap_kind().is_none())
       {
         hosts.push(host);
       }

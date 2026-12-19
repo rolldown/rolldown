@@ -42,24 +42,26 @@ bitflags! {
     const EsmDepDone = 1 << 34;
     const EsmSettled = 1 << 35;
     const EsmPrepare = 1 << 36;
-    const EsmEvaluateDependency = 1 << 37;
-    const EsmGather = 1 << 38;
-    const EsmEvaluateRoot = 1 << 39;
-    const EsmGatherDynamic = 1 << 40;
-    const EsmDefer = 1 << 41;
-    const DeferNs = 1 << 42;
-    const ToEsmCache = 1 << 43;
-    const ToEsmCached = 1 << 44;
-    const DeferNsCache = 1 << 45;
-    const DeferNsCached = 1 << 46;
-    const EsmSync = 1 << 47;
-    const CjsRecords = 1 << 48;
-    const CjsRecord = 1 << 49;
-    const CommonJsShared = 1 << 50;
-    const CjsNamespace = 1 << 51;
-    const DeferCjs = 1 << 52;
-    const EsmRunRequests = 1 << 53;
-    const EsmStart = 1 << 54;
+    const EsmCollect = 1 << 37;
+    const EsmEvaluateDependency = 1 << 38;
+    const EsmGather = 1 << 39;
+    const EsmEvaluateRoot = 1 << 40;
+    const EsmGatherDynamic = 1 << 41;
+    const EsmDefer = 1 << 42;
+    const DeferNs = 1 << 43;
+    const ToEsmCache = 1 << 44;
+    const ToEsmCached = 1 << 45;
+    const DeferNsCache = 1 << 46;
+    const DeferNsCached = 1 << 47;
+    const EsmSync = 1 << 48;
+    const CjsRecords = 1 << 49;
+    const CjsRecord = 1 << 50;
+    const CommonJsShared = 1 << 51;
+    const CjsNamespace = 1 << 52;
+    const DeferCjs = 1 << 53;
+    const EsmRunRequests = 1 << 54;
+    const EsmStartRequest = 1 << 55;
+    const EsmStart = 1 << 56;
   }
 }
 
@@ -90,7 +92,7 @@ impl DependedRuntimeHelperMap {
   }
 }
 
-pub const RUNTIME_HELPER_NAMES: [&str; 55] = [
+pub const RUNTIME_HELPER_NAMES: [&str; 57] = [
   "__create",
   "__defProp",
   "__name",
@@ -128,6 +130,7 @@ pub const RUNTIME_HELPER_NAMES: [&str; 55] = [
   "__esmDepDone",
   "__esmSettled",
   "__esmPrepare",
+  "__esmCollect",
   "__esmEvaluateDependency",
   "__esmGather",
   "__esmEvaluateRoot",
@@ -145,11 +148,12 @@ pub const RUNTIME_HELPER_NAMES: [&str; 55] = [
   "__cjsNamespace",
   "__deferCJS",
   "__esmRunRequests",
+  "__esmStartRequest",
   "__esmStart",
 ];
 
 /// The helpers that the runtime module has only when `experimental.importDefer` is on.
-pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 28] = [
+pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 30] = [
   "__esmStack",
   "__esmState",
   "__esmEnd",
@@ -160,6 +164,7 @@ pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 28] = [
   "__esmDepDone",
   "__esmSettled",
   "__esmPrepare",
+  "__esmCollect",
   "__esmEvaluateDependency",
   "__esmGather",
   "__esmEvaluateRoot",
@@ -177,5 +182,6 @@ pub const RUNTIME_IMPORT_DEFER_HELPER_NAMES: [&str; 28] = [
   "__cjsNamespace",
   "__deferCJS",
   "__esmRunRequests",
+  "__esmStartRequest",
   "__esmStart",
 ];

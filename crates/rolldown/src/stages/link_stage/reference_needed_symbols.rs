@@ -339,22 +339,24 @@ impl LinkStage<'_> {
                         if importee_linking_info.import_defer_tracked_deps.is_some()
                           && importee_linking_info.is_tla_or_contains_tla_dependency
                         {
+                          if concurrent && self.metas[importer_idx].wrapper_stmt_info.is_none() {
+                            stmt_info
+                              .referenced_symbols
+                              .push(self.runtime.resolve_symbol("__esmStart").into());
+                            if check_startup {
+                              stmt_info
+                                .referenced_symbols
+                                .push(self.runtime.resolve_symbol("__esmDepDone").into());
+                            }
+                          }
                           if rec.is_defer_phase() {
                             // The preparation, `__esmGather(init_foo, init_bar) || await
                             // __esmGather()`, must stay also when `foo` has no side effects.
                             stmt_info.eval_flags = true.into();
-                            stmt_info
-                              .referenced_symbols
-                              .push(self.runtime.resolve_symbol("__esmGather").into());
-                            if concurrent {
+                            if !concurrent {
                               stmt_info
                                 .referenced_symbols
-                                .push(self.runtime.resolve_symbol("__esmStart").into());
-                              if check_startup {
-                                stmt_info
-                                  .referenced_symbols
-                                  .push(self.runtime.resolve_symbol("__esmDepDone").into());
-                              }
+                                .push(self.runtime.resolve_symbol("__esmGather").into());
                             }
                           } else if self.metas[importer_idx].import_defer_tracked_deps.is_some() {
                             // `__esmDepDone(init_foo(init_bar), init_foo, init_bar) || await ...`.
@@ -498,12 +500,19 @@ impl LinkStage<'_> {
           stmt_infos.declare_symbol_for_stmt(idx, TaggedSymbolRef::normal(symbol_ref));
         });
         // Tree shaking keeps the wrapper statement of a module together with the module.
-        if references_esm_dep_done
-          && let Some(wrapper_stmt_idx) = self.metas[importer_idx].wrapper_stmt_info
-        {
-          stmt_infos[wrapper_stmt_idx]
-            .referenced_symbols
-            .push(self.runtime.resolve_symbol("__esmDepDone").into());
+        if let Some(wrapper_stmt_idx) = self.metas[importer_idx].wrapper_stmt_info {
+          if references_esm_dep_done || check_startup {
+            stmt_infos[wrapper_stmt_idx]
+              .referenced_symbols
+              .push(self.runtime.resolve_symbol("__esmDepDone").into());
+          }
+          if concurrent {
+            // A deferred closure can contain a parent with only eager
+            // imports. It needs the scheduler even without a gather.
+            stmt_infos[wrapper_stmt_idx]
+              .referenced_symbols
+              .push(self.runtime.resolve_symbol("__esmStart").into());
+          }
         }
         (importer_idx, DeferUpdateInfo { record_meta_pairs })
       })

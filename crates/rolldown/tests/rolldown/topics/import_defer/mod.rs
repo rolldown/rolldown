@@ -456,7 +456,9 @@ async fn lazy_host_init_tla_promise_gate() {
     BundlerOptions { preserve_modules: Some(true), ..Default::default() },
   )
   .await;
-  assert_eq!(bundle.init_files(), vec!["_virtual/a.init.js"]);
+  // Eager requests to the same wrappers share the sibling walk.
+  assert_eq!(bundle.init_files(), [] as [&str; 0]);
+  assert!(bundle.assets["eager.js"].contains("__esmStart("));
   assert_eq!(
     bundle.run_node(
       "eager.js",

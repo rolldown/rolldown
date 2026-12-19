@@ -3,13 +3,22 @@ source: crates/rolldown_testing/src/integration_test.rs
 ---
 # Assets
 
+## a.init.js
+
+```js
+import { t as init_a } from "./vendor.js";
+await init_a();
+
+```
+
 ## main.js
 
 ```js
 import { i as __esmGather, t as __esmDefer } from "./rolldown-runtime.js";
 import { t as init_a } from "./vendor.js";
+import "./a.init.js";
+import "./w.js";
 // b.js
-await init_a();
 globalThis.log.push("b");
 // main.js
 __esmGather(init_a) || await __esmGather();
@@ -42,9 +51,14 @@ function init_a() {
 		__esmEnd(init_a);
 	}), () => [], 3))(arguments[0]);
 }
-await init_a();
+export { init_a as t };
+
+```
+
+## w.js
+
+```js
 // w.js
 globalThis.log.push("w");
-export { init_a as t };
 
 ```

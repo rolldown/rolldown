@@ -465,15 +465,17 @@ fn deferred_closures(
   Ok(visited)
 }
 
-/// An ordinary synchronous sibling can run in an initializer instead of
+/// An ordinary sibling can run in an initializer instead of
 /// at chunk load. Check its full static graph before wrapping it. An
 /// external would still load at the top of the chunk, and an async consumer
-/// of the earlier await can need its own native evaluation boundary.
+/// of the earlier await can need its own native evaluation boundary. An
+/// independent root with its own await and synchronous children is safe.
 /// See internal-docs/import-defer/implementation.md#top-level-await.
 fn can_wrap_eager_sibling(
   target: ModuleIdx,
   modules: &IndexModules,
   visited: &mut FxHashSet<ModuleIdx>,
+  reaches_tla: &IndexBitSet<ModuleIdx>,
 ) -> bool {
   let mut stack = vec![target];
   while let Some(idx) = stack.pop() {
@@ -491,7 +493,8 @@ fn can_wrap_eager_sibling(
     for rec in &module.import_records {
       if rec.kind.is_static() {
         let Some(dep) = rec.resolved_module else { return false };
-        if !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
+        if reaches_tla.has_bit(dep) || !matches!(rec.kind, ImportKind::Import | ImportKind::Require)
+        {
           return false;
         }
         stack.push(dep);
@@ -572,18 +575,27 @@ fn unsupported_async_import_order(
     }
   }
   let mut import_cycles = None;
-  let mut shared = None;
   let mut checked_siblings = FxHashSet::default();
   normal_modules().find_map(|module| {
     let wrapped = closures.has_bit(module.idx);
     if !eager.has_bit(module.idx) {
       return None;
     }
+    // A preserved entry can also reach the same hosts through only
+    // eager requests. If all remaining initializers are in its body,
+    // start them there before waiting for the first one.
+    let body_inits = wrapped
+      || (options.preserve_modules
+        && module
+          .import_records
+          .iter()
+          .filter(|rec| rec.kind == ImportKind::Import)
+          .filter_map(|rec| rec.resolved_module)
+          .skip_while(|&idx| !reaches_tla.has_bit(idx))
+          .all(|idx| closures.has_bit(idx)));
     let mut needs_concurrent_start = false;
     let mut after_async_import = false;
     let mut consecutive_deferred = true;
-    let mut batch_can_split =
-      options.preserve_modules || options.has_manual_code_splitting_groups();
     let mut after_async_deferred_import = false;
     let mut evaluation = None;
     let mut checked = 0;
@@ -597,18 +609,9 @@ fn unsupported_async_import_order(
         consecutive_deferred &= rec.is_defer_phase()
           && modules[target].as_normal().is_some_and(|m| m.exports_kind != ExportsKind::CommonJs);
       }
-      // A later eager import can itself belong to a deferred closure (#12365).
-      // Otherwise make a bundled synchronous sibling callable too. In both
-      // cases it can release the pending await from this importer's body.
+      // A later eager sibling can release the pending await (#12365).
       if after_async_deferred_import && !rec.is_defer_phase() {
-        if !wrapped
-          && !closures.has_bit(target)
-          && (multiple_chunks || modules[target].is_normal())
-          && (is_async
-            || options.is_dev_mode_enabled()
-            || !options.format.is_esm()
-            || !can_wrap_eager_sibling(target, modules, &mut checked_siblings))
-        {
+        if !wrapped && multiple_chunks && modules[target].is_external() {
           return Some(UnsupportedReason::ImportAfterAsyncDeferredImport(module.idx));
         }
         needs_concurrent_start |= modules[target].is_normal();
@@ -619,75 +622,72 @@ fn unsupported_async_import_order(
       let later_init = if rec.is_defer_phase() {
         is_async
       } else {
-        wrapped && modules[target].side_effects().has_side_effects()
+        body_inits && modules[target].side_effects().has_side_effects()
       };
-      if multiple_chunks && after_async_import && later_init {
+      // A consecutive run of deferred ESM requests uses one gather,
+      // including roots in separate hosts.
+      if after_async_import && later_init && !consecutive_deferred {
         // Only expand the requests once we encounter a possible serial wait.
         let earlier_requests = evaluation.get_or_insert_with(EarlierRequests::default);
-        let known_tlas = earlier_requests.tla.len();
         for request in &module.import_records.as_raw_slice()[checked..index] {
           earlier_requests.visit(request, modules, module.idx, &reaches_tla);
         }
         let earlier_tlas = earlier_requests.tla.len();
         earlier_requests.visit(rec, modules, module.idx, &reaches_tla);
         checked = index + 1;
-        // Consecutive deferred ESM requests in a private entry chunk share one gather.
-        // Eager fallback here would concatenate their async bodies and wait in sequence.
-        if consecutive_deferred && !batch_can_split {
-          let shared = shared.get_or_insert_with(|| modules_shared_by_entries(output));
-          batch_can_split =
-            earlier_requests.tla[known_tlas..].iter().any(|&idx| shared.has_bit(idx));
-        }
-        if (!consecutive_deferred || batch_can_split)
-          && earlier_requests.needs_concurrent_start(
-            earlier_tlas,
-            modules,
-            &importers,
-            &reaches_tla,
-            &mut import_cycles,
-          )
-        {
-          return Some(UnsupportedReason::SerialAsyncImports(module.idx));
+        if earlier_requests.needs_concurrent_start(
+          earlier_tlas,
+          modules,
+          &importers,
+          &reaches_tla,
+          &mut import_cycles,
+        ) {
+          if !options.format.is_esm() || options.is_dev_mode_enabled() {
+            return Some(UnsupportedReason::SerialAsyncImports(module.idx));
+          }
+          needs_concurrent_start = true;
         }
       }
       after_async_import |= is_async;
       after_async_deferred_import |= rec.is_defer_phase() && is_async;
     }
     if needs_concurrent_start {
+      // If the first async request is eager, include it too. Leaving even
+      // one request in this suffix at chunk load can start it out of order
+      // or suspend the loader before a later request releases the wait.
+      if !wrapped {
+        let mut pending = false;
+        let mut deferred = false;
+        for rec in &module.import_records {
+          let Some(target) = rec.resolved_module else { continue };
+          if rec.kind != ImportKind::Import || target == output.runtime.id() {
+            continue;
+          }
+          pending |= reaches_tla.has_bit(target);
+          deferred |= rec.is_defer_phase() && reaches_tla.has_bit(target);
+          if !pending
+            || rec.is_defer_phase()
+            || closures.has_bit(target)
+            || (!multiple_chunks && modules[target].is_external())
+          {
+            continue;
+          }
+          if !options.format.is_esm()
+            || options.is_dev_mode_enabled()
+            || !can_wrap_eager_sibling(target, modules, &mut checked_siblings, &reaches_tla)
+          {
+            return Some(if deferred {
+              UnsupportedReason::ImportAfterAsyncDeferredImport(module.idx)
+            } else {
+              UnsupportedReason::SerialAsyncImports(module.idx)
+            });
+          }
+        }
+      }
       concurrent.push(module.idx);
     }
     None
   })
-}
-
-/// With default chunking, an internal module reachable from only one entry belongs to
-/// that entry. Include dynamic entry roots and require edges. Each module's dependencies
-/// are visited at most twice, once for its first owner and once when it becomes shared.
-fn modules_shared_by_entries(output: &NormalizedScanStageOutput) -> IndexBitSet<ModuleIdx> {
-  let modules = &output.module_table.modules;
-  let mut first_entry = IndexVec::from_vec(vec![None; modules.len()]);
-  let mut shared = IndexBitSet::new(modules.len());
-  let mut stack = Vec::new();
-  for entry in &output.entry_points {
-    stack.push(entry.idx);
-    while let Some(idx) = stack.pop() {
-      if let Some(first) = first_entry[idx] {
-        if first == entry.idx || !shared.set_bit(idx) {
-          continue;
-        }
-      } else {
-        first_entry[idx] = Some(entry.idx);
-      }
-      stack.extend(
-        modules[idx]
-          .import_records()
-          .iter()
-          .filter(|rec| rec.kind.is_static())
-          .filter_map(|rec| rec.resolved_module),
-      );
-    }
-  }
-  shared
 }
 
 /// An eager request evaluates its target. A deferred request only prepares it until it

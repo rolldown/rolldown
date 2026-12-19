@@ -996,11 +996,12 @@ pub trait StatementFactoryExt<'ast> {
       };
       esm_call_expr.arguments.push(Argument::from(Expression::new_arrow_returning(deps, builder)));
     }
-    debug_assert!(
-      !has_state || matches!(decl_kind, EsmWrapperDeclKind::HoistedFunction),
-      "the `__esmState` wrapper is a hoisted function"
-    );
+    // An eager async sibling can use a state record for startup errors
+    // and still need a lexical arrow for top-level `arguments` or `eval`.
+    // Only records reachable from deferred reads must be hoisted.
+    // See internal-docs/import-defer/implementation.md#top-level-await.
     if matches!(decl_kind, EsmWrapperDeclKind::Var) {
+      debug_assert!(!has_state || matches!(body_kind, EsmWrapperBodyKind::Async));
       return Statement::new_var_decl(
         binding_name,
         Expression::CallExpression(esm_call_expr.into_in(builder.allocator())),

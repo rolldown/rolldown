@@ -121,10 +121,13 @@ var __esmSettled = async (p) => { try { await p; } catch {} };
 // same slot. The caller takes it immediately, or skips the await entirely for an empty gather.
 var __esmPrepare = (d, importer, evaluate) => {
   if (!d) return (d = __esmStack.w), (__esmStack.w = 0), d;
+  var started = [], g = __esmCollect(d, importer, started);
+  return __esmRunRequests(g, evaluate, importer, started);
+};
+var __esmCollect = (d, importer, started) => {
   var from = importer && importer(__esmState),
     seen = new Set(),
     g = [],
-    started = [],
     walk = (m) => {
       if (seen.has(m)) return;
       seen.add(m);
@@ -140,7 +143,7 @@ var __esmPrepare = (d, importer, evaluate) => {
     for (var i = 0; i < d.length; i++) d[i] = d[i](__esmState);
     for (i = 0; i < d.length; i++) walk(d[i]);
   }
-  return __esmRunRequests(g, evaluate, importer, started);
+  return g;
 };
 // InnerModuleEvaluation visits all static requests in one walk. Propagate an abrupt
 // completion immediately, after observing the rejection of the generated async wrapper.
@@ -335,7 +338,7 @@ export var __deferCJS = (read) =>
 // Start requests in source order. A synchronous throw stops the walk. Attach
 // observers as we go so a later throw cannot strand an earlier rejection.
 // A completed synchronous request returns void or true and adds no wait.
-var __esmRunRequests = (g, evaluate, importer, started) => {
+var __esmRunRequests = (g, evaluate, importer, started, mixed) => {
   var pending = 0, failure, finish, p;
   var observe = async (p) => {
     try {
@@ -345,17 +348,16 @@ var __esmRunRequests = (g, evaluate, importer, started) => {
     }
     if ((--pending === 0 || failure) && finish) finish();
   };
-  for (var sibling of g) {
-    var result = evaluate(sibling, importer);
+  var add = (result) => {
     if (result && result !== true) {
       pending++;
       p = result;
-      if (g.length !== 1) observe(p);
+      if (mixed || g.length !== 1) observe(p);
     }
-  }
-  if (!pending && !(started && started.length)) return true;
-  // Forward a single wait from a nested gather without adding another job.
-  if (pending === 1 && !started) return (__esmStack.w = p), false;
+  };
+  for (var sibling of g) add(evaluate(sibling, importer, add, started));
+  if (!pending && !started.length) return true;
+  if (pending === 1 && !started.length) return (__esmStack.w = p), false;
   __esmStack.w = (async () => {
     if (pending === 1) await p;
     else if (pending) {
@@ -367,12 +369,20 @@ var __esmRunRequests = (g, evaluate, importer, started) => {
         },
       };
     }
-    if (started) for (var m of started) await __esmSettled(m.f());
+    for (var m of started) await __esmSettled(m.f());
   })();
   return false;
 };
-// A mixed list can start another gather. It consumes its wait immediately,
-// before the next sibling starts and before the outer list publishes a wait.
-export var __esmStart = (requests) => requests
-  ? __esmRunRequests(requests, (start) => start())
+// The callback reads the current init bindings at its turn. An earlier
+// sibling may already have replaced a hoisted wrapper. A deferred request
+// returns its roots, an eager one returns only a generated wait or a sync
+// completion. Observe each promise in the same walk. A separate promise
+// around a gather would let a later rejection win the race.
+var __esmStartRequest = (start, importer, add, started) => {
+  var result = start();
+  if (!Array.isArray(result)) return result;
+  for (var m of __esmCollect(result, importer, started)) add(__esmEvaluateDependency(m, importer));
+};
+export var __esmStart = (requests, importer) => requests
+  ? __esmRunRequests(requests, __esmStartRequest, importer, [], true)
   : __esmPrepare();

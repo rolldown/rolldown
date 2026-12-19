@@ -523,7 +523,7 @@ test.each([
   'shared request with an async parent',
   'unmatched group',
   'eager request between deferred imports',
-])('an eager fallback starts async siblings in source order with a %s', async (shape) => {
+])('async siblings start in source order (%s)', async (shape) => {
   const interleaved = shape === 'eager request between deferred imports';
   const shared = shape.startsWith('shared request');
   const run = await bundle(
@@ -540,7 +540,6 @@ test.each([
       ? { codeSplitting: { groups: [{ name: 'deps', test: /missing/ }] } }
       : {},
     ['main', 'other'],
-    true,
   );
   expect(run()).toEqual([
     'a start',
@@ -1041,13 +1040,117 @@ test.each([
     files,
     output,
     layout === 'multi' ? ['main', 'use-a', 'use-b'] : ['main'],
-    true,
   );
   expect(run()).toEqual(
     parent
       ? ['a start', 'release', 'a end', 'parent', 'main 1']
       : ['a start', 'b start', 'a end', 'b end', 'main object'],
   );
+});
+
+test.each([false, true])(
+  'a preserved async entry can start concurrently or load directly, strict %s',
+  async (strictExecutionOrder) => {
+    const run = await bundle(
+      {
+        'main.mjs':
+          "import defer * as a from './a.mjs'; import './b.mjs'; console.log('main', a.x);",
+        'a.mjs': `
+          console.log('start');
+          if (!globalThis.direct) await new Promise(r => globalThis.release = r);
+          console.log('end');
+          export const x = 1;
+        `,
+        'b.mjs': "console.log('release'); globalThis.release(); await 0;",
+      },
+      { preserveModules: true, strictExecutionOrder },
+      ['main', 'a', 'b'],
+    );
+    const evaluate = (source: string) => run('main', ['--input-type=module', '-e', source]);
+    expect(evaluate("await import('./out/main.mjs'); await import('./out/a.mjs');")).toEqual([
+      'start',
+      'release',
+      'end',
+      'main 1',
+    ]);
+    expect(
+      evaluate("globalThis.direct = true; console.log((await import('./out/a.mjs')).x);"),
+    ).toEqual(['start', 'end', '1']);
+  },
+);
+
+test.each([{}, { minify: true }, { codeSplitting: false }, { preserveModules: true }])(
+  'an eager async request retains its lexical scope while a later gather releases it, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'main.mjs':
+          "import './a.mjs'; import defer * as ns from './lazy.mjs'; console.log('main', typeof ns);",
+        'a.mjs':
+          "console.log('a', typeof arguments); await new Promise(r => globalThis.release = r); console.log('done');",
+        'lazy.mjs': "import './release.mjs'; console.log('lazy');",
+        'release.mjs': "console.log('release'); globalThis.release(); await 0;",
+      },
+      output,
+    );
+    expect(run()).toEqual(['a undefined', 'release', 'done', 'main object']);
+  },
+);
+
+test.each([
+  { first: '', last: '', winner: 'a' },
+  { first: 'await 0;', last: 'await 0;', winner: 'a' },
+  { first: 'await 0;', last: '', winner: 'b' },
+])('a gather and eager sibling report the first rejection, %j', async ({ first, last, winner }) => {
+  const run = await bundle({
+    'main.mjs':
+      "import defer * as ns from './group.mjs'; import './b.mjs'; console.log('unreachable');",
+    'group.mjs': "import './a.mjs'; import './blocked.mjs'; console.log('unreachable');",
+    'a.mjs': `console.log('a'); ${first} if (globalThis) throw 'a'; await 0;`,
+    'blocked.mjs': "console.log('blocked'); await new Promise(() => {});",
+    'b.mjs': `console.log('b'); ${last} if (globalThis) throw 'b'; await 0;`,
+  });
+  expect(
+    run('main', [
+      '--unhandled-rejections=strict',
+      '--input-type=module',
+      '-e',
+      "await import('./out/main.mjs').catch(e => console.log('caught', e))",
+    ]),
+  ).toEqual(['a', 'blocked', 'b', `caught ${winner}`]);
+});
+
+test('an eager user sharing a group with a scheduled sibling stays in its own entry', async () => {
+  const run = await bundle(
+    {
+      'main.mjs': "import defer * as p from './parent.mjs'; console.log('main', typeof p);",
+      'parent.mjs': "import './a.mjs'; import './release.mjs'; await 0; console.log('parent');",
+      'a.mjs': waitsForRelease,
+      'release.mjs': "console.log('release'); globalThis.release();",
+      'other.mjs': "console.log('other');",
+    },
+    { codeSplitting: { groups: [{ name: 'shared', test: /[\\/](release|other)\.mjs$/ }] } },
+    ['main', 'other'],
+  );
+  expect(run()).toEqual(['a start', 'release', 'a end', 'parent', 'main object']);
+  expect(run('other')).toEqual(['other']);
+});
+
+test('an earlier external dependency can still require native async scheduling', async () => {
+  const run = await bundle(
+    {
+      'main.mjs':
+        "import './a.mjs'; import defer * as b from './b.mjs'; console.log('main', typeof b);",
+      'a.mjs': `import 'node:path'; ${waitsForRelease}`,
+      'b.mjs': "console.log('release'); globalThis.release(); await 0;",
+    },
+    { preserveModules: true },
+    ['main'],
+    'would wait for them in sequence',
+    undefined,
+    ['node:path'],
+  );
+  expect(run()).toEqual(['a start', 'release', 'a end', 'main object']);
 });
 
 test.each([true, false])(
@@ -1101,8 +1204,6 @@ test('a sync dependency reached only during preparation still needs to start', a
       'release.mjs': "console.log('release'); globalThis.release();",
     },
     { preserveModules: true },
-    ['main'],
-    true,
   );
   expect(run()).toEqual(['a start', 'release', 'a end', 'parent', 'main object']);
 });
@@ -1122,12 +1223,10 @@ test.each([false, true])(
         'release.mjs': "console.log('release'); globalThis.release();",
       },
       { preserveModules: true },
-      ['main'],
-      release,
     );
     expect(run()).toEqual(
       release
-        ? ['a start', 'release', 'a end', 'relay', 'nested', 'parent', 'outer', 'main object']
+        ? ['a start', 'release', 'a end', 'nested', 'parent', 'main object']
         : ['async', 'nested', 'parent', 'main object'],
     );
   },
@@ -1145,8 +1244,6 @@ test('a sibling that waits for just one of two async dependencies can release th
       'release.mjs': "import './ready.mjs'; console.log('release'); globalThis.release();",
     },
     { preserveModules: true },
-    ['main'],
-    true,
   );
   expect(run()).toEqual(['a start', 'ready', 'release', 'a end', 'parent', 'main object']);
 });

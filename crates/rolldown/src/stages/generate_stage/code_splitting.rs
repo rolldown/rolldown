@@ -176,14 +176,14 @@ impl GenerateStage<'_> {
         // on a facade so even a bare deferred edge loads only the implementation.
         // See internal-docs/import-defer/implementation.md#lazy-hosts.
         let meta = &self.link_output.metas[module.idx];
-        // A module with its own top-level await always starts during preparation.
-        // Keep it in place so the loader can start its eager siblings concurrently.
+        // A module with its own await also needs the facade. Loading it
+        // here could block the importer before a later request releases it.
         // Every preserved CommonJS file in ESM output exports the result of
         // require_x(). Keep this eager default on the facade, too.
         let public = matched_entry.is_some_and(|entry| entry.kind.is_user_defined());
         if meta.wrapped_by_import_defer
           && match meta.wrap_kind() {
-            WrapKind::Esm => public && !meta.has_own_tla,
+            WrapKind::Esm => public,
             WrapKind::Cjs => self.options.format.is_esm() || public,
             WrapKind::None => false,
           }

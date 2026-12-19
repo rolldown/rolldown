@@ -1,0 +1,11 @@
+{
+  "_comment": "Regression test for https://github.com/rolldown/rolldown/issues/12187 - Do not run bare external import before an earlier polyfill module in the same shared chunk.",
+  "config": {
+    "input": [
+      { "name": "e1", "import": "./e1.js" },
+      { "name": "e2", "import": "./e2.js" }
+    ],
+    "external": ["ext"]
+  },
+  "configVariants": [{ "format": "cjs" }]
+}

@@ -1,0 +1,132 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e.js
+
+```js
+import "./o2.js";
+export * from "ext0";
+
+```
+
+## f.js
+
+```js
+import "./o2.js";
+export * from "ext0";
+
+```
+
+## o2.js
+
+```js
+import "ext0";
+// o2.js
+globalThis.order.push("o2");
+
+```
+
+# Variant: [format: Cjs]
+
+## Assets
+
+### e.js
+
+```js
+require("./o2.js");
+var ext0 = require("ext0");
+Object.keys(ext0).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext0[k];
+		}
+	});
+});
+
+```
+
+### f.js
+
+```js
+require("./o2.js");
+var ext0 = require("ext0");
+Object.keys(ext0).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext0[k];
+		}
+	});
+});
+
+```
+
+### o2.js
+
+```js
+require("ext0");
+// o2.js
+globalThis.order.push("o2");
+
+```
+
+# Variant: [strict_execution_order: true]
+
+## Assets
+
+### e.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { t as init_o2 } from "./o2.js";
+export * from "ext0";
+// e.js
+function init_e() {
+	return (init_e = __esmMin((() => {
+		init_o2();
+	})))();
+}
+init_e();
+
+```
+
+### f.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { t as init_o2 } from "./o2.js";
+export * from "ext0";
+// f.js
+function init_f() {
+	return (init_f = __esmMin((() => {
+		init_o2();
+	})))();
+}
+init_f();
+
+```
+
+### o2.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// o2.js
+function init_o2() {
+	return (init_o2 = __esmMin((() => {
+		globalThis.order.push("o2");
+	})))();
+}
+export { init_o2 as t };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as n, __reExport as r, __esmMin as t };
+
+```

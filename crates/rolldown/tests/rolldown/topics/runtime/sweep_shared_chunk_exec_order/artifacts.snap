@@ -33,6 +33,7 @@ export { c };
 ## re.js
 
 ```js
+import "external";
 // re.js
 console.log("re side effect");
 

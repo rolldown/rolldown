@@ -129,7 +129,7 @@ impl GenerateStage<'_> {
       // statement renders only when `finalized_module_namespace_ref_usage` retained the
       // namespace and it is not served natively by the chunk; mirror
       // `generate_declaration_of_module_namespace_object`.
-      if meta.namespace_included && !meta.native_chunk_namespace {
+      if meta.namespace_included && !meta.native_chunk_namespace && !meta.inline_empty_namespace {
         if !meta.is_canonical_exports_empty() || self.options.generated_code.symbols {
           // `__exportAll` (over-approximate: the finalizer may still render `var ns = {}` if
           // every export got trimmed from the object literal, but keeping the runtime for

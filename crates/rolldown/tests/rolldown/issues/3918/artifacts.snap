@@ -1,0 +1,44 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// hello.js
+var hello_exports = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({ __proto__: null }, Symbol.toStringTag, { value: "Module" }));
+// other.js
+var other_exports = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({ __proto__: null }, Symbol.toStringTag, { value: "Module" }));
+// main.js
+async function same() {
+	return await Promise.resolve().then(() => hello_exports) === await Promise.resolve().then(() => hello_exports);
+}
+const result = same();
+const load = () => Promise.resolve().then(() => hello_exports);
+const loadOther = () => Promise.resolve().then(() => other_exports);
+export { load, loadOther, result };
+
+```
+
+# Variant: [on_demand_wrapping: true] [strict_execution_order: true]
+
+## Assets
+
+### main.js
+
+```js
+// hello.js
+var hello_exports = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({ __proto__: null }, Symbol.toStringTag, { value: "Module" }));
+// other.js
+var other_exports = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({ __proto__: null }, Symbol.toStringTag, { value: "Module" }));
+// main.js
+async function same() {
+	return await Promise.resolve().then(() => hello_exports) === await Promise.resolve().then(() => hello_exports);
+}
+const result = same();
+const load = () => Promise.resolve().then(() => hello_exports);
+const loadOther = () => Promise.resolve().then(() => other_exports);
+export { load, loadOther, result };
+
+```

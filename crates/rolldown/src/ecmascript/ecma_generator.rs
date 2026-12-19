@@ -129,7 +129,24 @@ impl<'a> EcmaGenerator<'a> {
     let mut sourcemap_broken_warnings = Vec::new();
     let mut rendered_modules: FxHashMap<ModuleId, RenderedModule> =
       FxHashMap::with_capacity_and_hasher(ctx.chunk.modules.len(), rustc_hash::FxBuildHasher);
-    let rendered_module_sources: RenderedModuleSources = ctx
+    // A top-level await or throw in the importer can prevent a later namespace initializer
+    // from running. Hoist these independent declarations in the output only. Deconfliction
+    // needs the original execution order. See internal-docs/code-splitting/implementation.md.
+    let hoist_empty_namespaces = |chunk_idx, sources: &mut RenderedModuleSources| {
+      let metas = &ctx.link_output.metas;
+      if ctx
+        .chunk_graph
+        .common_chunk_exported_facade_chunk_namespace
+        .get(&chunk_idx)
+        .is_some_and(|entries| entries.iter().any(|&idx| metas[idx].inline_empty_namespace))
+      {
+        let runtime = ctx.link_output.runtime.id();
+        sources.sort_by_key(|source| {
+          source.module_idx != runtime && !metas[source.module_idx].inline_empty_namespace
+        });
+      }
+    };
+    let mut rendered_module_sources: RenderedModuleSources = ctx
       .chunk
       .modules
       .iter()
@@ -147,13 +164,14 @@ impl<'a> EcmaGenerator<'a> {
         Some(RenderedModuleSource::new(idx, render.sources, render.group_split))
       })
       .collect();
+    hoist_empty_namespaces(ctx.chunk_idx, &mut rendered_module_sources);
     // The inline common chunk records this file carries were finalized and printed for it; their
     // modules are part of this file like its own.
     let carried_renders = std::mem::take(&mut ctx.carried_renders);
     let carried_sources: Vec<(ChunkIdx, RenderedModuleSources)> = carried_renders
       .into_iter()
       .map(|carried| {
-        let sources = ctx.chunk_graph.chunk_table[carried.record]
+        let mut sources = ctx.chunk_graph.chunk_table[carried.record]
           .modules
           .iter()
           .zip(carried.modules)
@@ -171,6 +189,7 @@ impl<'a> EcmaGenerator<'a> {
             RenderedModuleSource::new(module.idx, render.sources, render.group_split)
           })
           .collect();
+        hoist_empty_namespaces(carried.record, &mut sources);
         (carried.record, sources)
       })
       .collect();

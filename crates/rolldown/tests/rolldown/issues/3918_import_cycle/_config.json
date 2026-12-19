@@ -1,0 +1,17 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "sibling", "import": "./sibling.js" }
+    ],
+    "preserveEntrySignatures": "allow-extension",
+    "codeSplitting": {
+      "includeDependenciesRecursively": false,
+      "groups": [
+        { "name": "group-a", "test": "main\\.js$" },
+        { "name": "group-b", "test": "sibling\\.js$" }
+      ]
+    }
+  },
+  "snapshot": false
+}

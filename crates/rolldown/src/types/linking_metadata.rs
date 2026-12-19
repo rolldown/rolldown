@@ -241,6 +241,9 @@ pub struct LinkingMetadata {
   /// from `module_namespace_included_reason` together with the module's `exports_kind` and
   /// `has_dynamic_exports`; only meaningful for passes that run after it.
   pub namespace_included: bool,
+  /// An empty dynamic entry folded into its importer builds its namespace without a runtime
+  /// dependency. See internal-docs/code-splitting/implementation.md.
+  pub inline_empty_namespace: bool,
   /// When `true` (only under `preserveModules` with ESM or CJS output), this module's preserved chunk
   /// exports its exact static namespace interface, so other chunks import it natively via
   /// `import * as ns from './module.js'` or `require('./module.cjs')` and this module neither emits

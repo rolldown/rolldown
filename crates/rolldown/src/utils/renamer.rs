@@ -394,6 +394,9 @@ pub fn fixed_names_in_module_body(
 ) -> Vec<&'static str> {
   let stmt_infos = &link_output.stmt_infos[module.idx];
   let mut names = vec![];
+  if link_output.metas[module.idx].inline_empty_namespace {
+    names.push("Symbol");
+  }
   // A lowered `import()`: `Promise.resolve().then(...)`, and `Object.freeze(...)` for a dead one.
   // Under CommonJS output even an `import(expr)` without an import record is lowered.
   if module.import_records.iter().any(|rec| rec.kind.is_dynamic())

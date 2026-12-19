@@ -26,6 +26,7 @@ Paths are relative to `crates/rolldown/src/`.
 1. Reserve the fixed names:
    - `Renamer::new` reserves the fixed names that the format prints: `require`, `module`, `exports`, `__filename`, `__dirname` and `Symbol` for CJS, and `exports` and `Symbol` for IIFE/UMD. It also reserves `Object`, `Promise`, the JS keywords and the global objects.
    - `reserve_fixed_names` reserves each unresolved reference of the modules of the chunk (for example `console` and `window`). It also reserves the fixed names that the bodies of these modules print, and the fixed parameters of their CJS closures (`cjs_wrapper_fixed_params`).
+   - A folded empty dynamic entry reserves `Symbol` for its [namespace tag](../runtime-helpers/implementation.md). The original module has no source reference to that global.
 2. IIFE/UMD/CJS: external module namespaces (factory parameters, `require()` bindings). Authored.
 3. Entry chunks: the symbols that the entry exports (`referenced_symbols_by_entry_point_chunk`). Authored.
 4. The included top-level declarations of each module, entry module first (descending execution order). HMR references and the `this` binding of a CJS-wrapped module (`cjs_this_ref`) are synthesized. All other bindings go through `root_binding_kind`. In a CJS-wrapped module, this step gives names only to two kinds of binding:

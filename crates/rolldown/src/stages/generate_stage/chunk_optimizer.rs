@@ -12,7 +12,7 @@ use rolldown_common::{
   Chunk, ChunkDebugInfo, ChunkIdx, ChunkKind, ChunkMeta, ChunkReasonType, ExportsKind,
   FacadeChunkEliminationReason, ImportKind, Module, ModuleIdx, ModuleTable, NormalModule,
   PostChunkOptimizationOperation, PreserveEntrySignatures, RuntimeHelper, Specifier, StaticImport,
-  SymbolRef, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind, is_lazy_proxy,
+  StmtInfos, SymbolRef, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind, is_lazy_proxy,
   side_effects::DeterminedSideEffects,
 };
 use rolldown_utils::{BitSet, IndexBitSet, indexmap::FxIndexMap};
@@ -1055,19 +1055,75 @@ impl GenerateStage<'_> {
     imported_bindings[chunk_idx].iter().all(|symbol_ref| exports.contains(symbol_ref))
   }
 
-  /// Finds empty dynamic entry chunks that should be merged with their target common chunks.
+  /// A dynamic entry can still own its module even when tree shaking left nothing to execute.
+  /// Its namespace has identity, so move it only when every live import can share one local
+  /// binding. See internal-docs/code-splitting/implementation.md#facade-elimination-optimize_facade_entry_chunks.
+  fn empty_dynamic_entry_host(
+    &self,
+    module_idx: ModuleIdx,
+    chunk_graph: &ChunkGraph,
+    self_contained: &mut FxHashMap<ChunkIdx, bool>,
+  ) -> Option<ChunkIdx> {
+    let module = self.link_output.module_table[module_idx].as_normal()?;
+    let meta = &self.link_output.metas[module_idx];
+    if self.options.treeshake.is_none()
+      || self.options.is_dev_mode_enabled()
+      || !meta.is_canonical_exports_empty()
+      || meta.has_dynamic_exports
+      || !meta.wrap_kind().is_none()
+      || meta.is_tla_or_contains_tla_dependency
+      || module.exports_kind.is_commonjs()
+      || module.side_effects.has_side_effects()
+      || !module.import_records.is_empty()
+      || !meta.load_dependencies.is_empty()
+      || !meta.stmt_info_included.is_empty()
+    {
+      return None;
+    }
+
+    let [entry] = self.link_output.entries.get(&module_idx)?.as_slice() else { return None };
+    let mut host = None;
+    for &(importer, stmt, _, record) in &entry.related_stmt_infos {
+      if !self.is_included_dynamic_import_record(importer, stmt, record, module_idx) {
+        continue;
+      }
+      let rec = &self.link_output.module_table[importer].import_records()[record];
+      let chunk = chunk_graph.module_to_chunk[importer]?;
+      if rec.is_source_phase() || rec.is_defer_phase() || host.is_some_and(|idx| idx != chunk) {
+        return None;
+      }
+      host = Some(chunk);
+    }
+    // In a cross-chunk cycle, a dependency can call a hoisted function and await its
+    // import() before the host starts evaluating. Check each candidate host only once.
+    let host = host?;
+    self_contained
+      .entry(host)
+      .or_insert_with(|| {
+        chunk_graph.chunk_table[host].modules.iter().all(|&idx| {
+          self.link_output.metas[idx]
+            .load_dependencies
+            .iter()
+            .all(|&dep| chunk_graph.module_to_chunk[dep] == Some(host))
+        })
+      })
+      .then_some(host)
+  }
+
+  /// Finds empty dynamic entry chunks that should be merged with their target chunks.
   /// Returns a tuple of (facade_eliminations, common_chunk_merges, emitted_chunk_groups).
   fn find_facade_chunk_merge_ops(
     &mut self,
     chunk_graph: &ChunkGraph,
-    temp_chunk_opt_graph: &ChunkOptimizationGraph,
+    temp_chunk_opt_graph: Option<&ChunkOptimizationGraph>,
   ) -> (Vec<FacadeChunkElimination>, Vec<CommonChunkMerge>, FxHashMap<ChunkIdx, Vec<ChunkIdx>>) {
     let mut facade_eliminations = vec![];
     let mut common_chunk_merges = vec![];
     let mut emitted_chunk_groups: FxHashMap<ChunkIdx, Vec<ChunkIdx>> = FxHashMap::default();
     let temp_runtime_chunk_idx = chunk_graph.module_to_chunk[self.link_output.runtime.id()]
-      .and_then(|idx| temp_chunk_opt_graph.to_temp_idx(idx));
+      .and_then(|idx| temp_chunk_opt_graph?.to_temp_idx(idx));
     let mut imported_bindings = None;
+    let mut self_contained = FxHashMap::default();
     let module_table = &self.link_output.module_table;
     let layout_sensitive = StmtInfoMeta::ImportMeta
       | StmtInfoMeta::NonStaticDynamicImport
@@ -1076,6 +1132,22 @@ impl GenerateStage<'_> {
       let ChunkKind::EntryPoint { meta, module } = chunk.kind else {
         continue;
       };
+      if !chunk.modules.is_empty() {
+        if chunk.modules == [module]
+          && is_pure_dynamic_entry_chunk(chunk)
+          && let Some(to_chunk_idx) =
+            self.empty_dynamic_entry_host(module, chunk_graph, &mut self_contained)
+        {
+          facade_eliminations.push(FacadeChunkElimination {
+            reason: FacadeChunkEliminationReason::EmptyDynamicEntryMergedIntoImporter,
+            from_chunk_idx,
+            to_chunk_idx,
+            entry_module_idx: module,
+          });
+        }
+        continue;
+      }
+      let Some(temp_chunk_opt_graph) = temp_chunk_opt_graph else { continue };
       let is_emitted_entry_chunk = if meta.contains(ChunkMeta::EmittedChunk) {
         if matches!(chunk.preserve_entry_signature, Some(PreserveEntrySignatures::AllowExtension))
           && chunk.file_name.is_none()
@@ -1090,10 +1162,6 @@ impl GenerateStage<'_> {
       } else {
         false
       };
-      if !chunk.modules.is_empty() {
-        continue;
-      }
-
       let Some(target_chunk_idx) = chunk_graph.module_to_chunk[module] else {
         continue;
       };
@@ -1307,21 +1375,17 @@ impl GenerateStage<'_> {
     }
   }
 
-  /// This optimization handles the case where a facade entry chunk (dynamic, emitted, or user-defined)
-  /// has no modules of its own because all of its modules were moved to another chunk
-  /// (e.g., a common chunk, manual code splitting group, or user-defined entry chunk).
-  /// Instead of keeping an empty facade chunk, we rewrite references to point directly to the target chunk
-  /// and ensure proper symbol inclusion.
+  /// Redirect empty entry facades to the chunk that holds their module. Without a temporary
+  /// optimization graph, only a dynamic entry with no code or dependencies can be folded.
   pub(super) fn optimize_facade_entry_chunks(
     &mut self,
     chunk_graph: &mut ChunkGraph,
     index_splitting_info: &IndexSplittingInfo,
     input_base: &ArcStr,
     module_is_assigned: &mut IndexBitSet<ModuleIdx>,
-    temp_chunk_opt_graph: &ChunkOptimizationGraph,
+    temp_chunk_opt_graph: Option<&ChunkOptimizationGraph>,
     used_symbol_refs_builder: &mut UsedSymbolRefsBuilder,
   ) -> Option<FxHashSet<ChunkIdx>> {
-    // Find empty dynamic entry chunks that should be merged with their target common chunks
     let (mut facade_eliminations, common_chunk_merges, emitted_chunk_groups) =
       self.find_facade_chunk_merge_ops(chunk_graph, temp_chunk_opt_graph);
 
@@ -1343,6 +1407,17 @@ impl GenerateStage<'_> {
 
     for elimination in &facade_eliminations {
       if direct_same_chunk_source_modules.contains_key(&elimination.entry_module_idx) {
+        continue;
+      }
+      if matches!(
+        elimination.reason,
+        FacadeChunkEliminationReason::EmptyDynamicEntryMergedIntoImporter
+      ) {
+        // A shared helper chunk would turn the removed lazy request into an eager one. Drop
+        // the namespace's only reference (__exportAll) before replaying inclusion.
+        let idx = elimination.entry_module_idx;
+        self.link_output.metas[idx].inline_empty_namespace = true;
+        self.link_output.stmt_infos[idx][StmtInfos::NAMESPACE_STMT_IDX].referenced_symbols.clear();
         continue;
       }
       self.narrow_namespace_stmt_to_used_symbols(
@@ -1367,11 +1442,20 @@ impl GenerateStage<'_> {
         let wrap_kind = context.metas[*entry_module_idx].wrap_kind();
 
         chunk_graph.entry_module_to_entry_chunk.insert(*entry_module_idx, *to_chunk_idx);
-        let from_chunk = &chunk_graph.chunk_table[*from_chunk_idx];
+        let from_chunk = &mut chunk_graph.chunk_table[*from_chunk_idx];
         let ChunkKind::EntryPoint { meta: chunk_meta, .. } = from_chunk.kind else {
           // We don't have any optimization to merge common chunks into other chunks.
           continue;
         };
+        if context.metas[*entry_module_idx].inline_empty_namespace {
+          debug_assert_eq!(from_chunk.modules, [*entry_module_idx]);
+          from_chunk.modules.clear();
+          chunk_graph.add_module_to_chunk(
+            *entry_module_idx,
+            *to_chunk_idx,
+            context.metas[*entry_module_idx].depended_runtime_helper,
+          );
+        }
 
         chunk_graph.post_chunk_optimization_operations.insert(
           *from_chunk_idx,

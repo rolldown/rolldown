@@ -136,7 +136,10 @@ impl GenerateStage<'_> {
     let mut roots = Vec::new();
 
     for &root in self.link_output.entries.keys() {
-      if !self.link_output.metas[root].is_included {
+      // An inlined empty import reads a local namespace. Treating it as a separate request
+      // for the host chunk would spuriously defer the importer's own side effects (#3918).
+      let meta = &self.link_output.metas[root];
+      if !meta.is_included || meta.inline_empty_namespace {
         continue;
       }
       let Some(&root_chunk) = chunk_graph.entry_module_to_entry_chunk.get(&root) else {

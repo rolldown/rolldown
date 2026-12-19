@@ -1611,13 +1611,18 @@ impl GenerateStage<'_> {
       );
     }
 
-    let facade_runtime_consumers = if allow_merge_common_chunks {
+    // An empty dynamic entry adds no evaluation dependency, even with top-level await.
+    // Async fallback splitting can still move the importers into separate chunks below.
+    let facade_runtime_consumers = if allow_merge_common_chunks
+      || (self.options.experimental.is_merge_common_chunks_enabled()
+        && self.link_output.async_fallback_importers.is_empty())
+    {
       self.optimize_facade_entry_chunks(
         chunk_graph,
         index_splitting_info,
         input_base,
         &mut module_is_assigned,
-        &temp_chunk_graph,
+        allow_merge_common_chunks.then_some(&temp_chunk_graph),
         used_symbol_refs_builder,
       )
     } else {

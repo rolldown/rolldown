@@ -1,0 +1,5 @@
+{
+  "config": { "format": "cjs" },
+  "configVariants": [{ "format": "esm" }],
+  "snapshot": false
+}

@@ -3188,6 +3188,41 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         self.frozen_null_prototype_object_expr()
       };
     }
+    if self.ctx.linking_info.inline_empty_namespace {
+      debug_assert!(arg_obj_expr.properties.is_empty() && !open);
+      // A native namespace's Symbol.toStringTag is non-enumerable. Defining it in the object
+      // literal would make it observable via object spread. See internal-docs/runtime-helpers/implementation.md.
+      let descriptor = Expression::new_object_expression(
+        SPAN,
+        [ObjectPropertyKind::new_object_property(
+          SPAN,
+          ast::PropertyKey::new_static_identifier(SPAN, "value", self),
+          Expression::new_string_literal(SPAN, "Module", None, self),
+          false,
+          self,
+        )],
+        self,
+      );
+      let tagged = Expression::new_call_expression_with_pure(
+        SPAN,
+        Expression::new_member_access_expr("Object", "defineProperty", self),
+        None,
+        [
+          self.null_prototype_object_expr().into(),
+          Expression::new_member_access_expr("Symbol", "toStringTag", self).into(),
+          descriptor.into(),
+        ],
+        false,
+        true,
+        self,
+      );
+      return Expression::new_call_with_arg(
+        Expression::new_member_access_expr("Object", "freeze", self),
+        tagged,
+        true,
+        self,
+      );
+    }
     // The call is `__exportAll({ prop_name: () => returned, ... }, flags)`. With the flag `1`, the
     // object has no `Symbol.toStringTag`. With the flag `2`, the object stays open. When `flags`
     // is `0`, the call has no second argument.

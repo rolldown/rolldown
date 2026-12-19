@@ -120,7 +120,7 @@ impl GenerateStage<'_> {
 }
 
 /// Include the symbols an absorbed dynamic entry needs so its chunk can simulate the removed
-/// facade. Returns whether the namespace object was included — the caller then owes the
+/// facade. Returns whether the namespace needs `__exportAll` — the caller then owes the
 /// chunk-level `__exportAll` bookkeeping (`depended_runtime_helper`) and must make
 /// [`GenerateStage::replay_link_stage_inclusion`]'s closure return `true`.
 pub(super) fn include_simulated_facade_namespace(
@@ -144,7 +144,7 @@ pub(super) fn include_simulated_facade_namespace(
     include_symbol(context, namespace_object_ref, SymbolIncludeReason::SimulatedFacadeChunk);
     context.module_namespace_included_reason[entry_module_idx]
       .insert(ModuleNamespaceIncludedReason::SimulateFacadeChunk);
-    true
+    !context.metas[entry_module_idx].inline_empty_namespace
   } else {
     false
   }

@@ -489,7 +489,10 @@ impl<'a> GenerateStage<'a> {
             let init_module =
               host_by_init_chunk.get(&idx).and_then(|init_chunk| init_chunk.modules.last());
             if let Some(module_id) = init_module.or_else(|| {
-              named_after.modules.iter().rev().find(|each| **each != self.link_output.runtime.id())
+              named_after.modules.iter().rev().find(|&&idx| {
+                idx != self.link_output.runtime.id()
+                  && !self.link_output.metas[idx].inline_empty_namespace
+              })
             }) {
               let module = &modules[*module_id];
               let name = module.id().representative_name();

@@ -1,0 +1,13 @@
+{
+  "config": {},
+  "configVariants": [
+    {
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    },
+    {
+      "strictExecutionOrder": true,
+      "onDemandWrapping": true
+    }
+  ]
+}

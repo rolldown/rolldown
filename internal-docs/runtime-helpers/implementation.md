@@ -32,6 +32,8 @@ No build runs the overlay writer. So the unit tests in `module_finalizers/mod.rs
 
 An empty namespace with `generatedCode.symbols: false` does not call `__exportAll`, because the link stage does not always include the helper in this case. Its value is `Object.freeze({ __proto__: null })`. When the object is open, its value is `Object.setPrototypeOf({}, null)`.
 
+When [code splitting](../code-splitting/implementation.md#facade-elimination-optimize_facade_entry_chunks) folds an empty dynamic entry into its importer, `inline_empty_namespace` lets the finalizer build the frozen object directly even with symbols enabled. `Object.defineProperty` gives it a non-enumerable `Symbol.toStringTag` before freezing. A computed key in the object literal would leak the tag through object spread. The namespace statement drops its reference to `__exportAll` before inclusion so unrelated entries can each fold a private empty import without loading a shared runtime chunk.
+
 `__exportAll` creates the object with `Object.setPrototypeOf({}, null)`, not with `{ __proto__: null }` or `__create(null)`. V8 keeps the properties of an object from `{ __proto__: null }` or `Object.create(null)` in a hash table (dictionary mode). So code that reads an export from such a namespace object runs slowly. V8 does not put an object from `Object.setPrototypeOf({}, null)` in dictionary mode, also after `__reExport` adds getters. The frozen empty object still uses `{ __proto__: null }`, because it has no properties.
 
 In Node 26, a loop of 5e7 iterations that reads two exports took about 700 ms with `{ __proto__: null }`. The same loop took about 50 ms with `Object.setPrototypeOf({}, null)` or with an ordinary object. JavaScriptCore gives the same speed for all three forms.

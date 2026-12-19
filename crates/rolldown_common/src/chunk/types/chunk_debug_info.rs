@@ -12,6 +12,8 @@ pub enum FacadeChunkEliminationReason {
   DynamicEntryMergedIntoUserDefinedEntry,
   /// Dynamic entry chunk merged into common chunk.
   DynamicEntryMergedIntoCommonChunk,
+  /// A dynamic entry with no retained code merged into its sole importing chunk.
+  EmptyDynamicEntryMergedIntoImporter,
 }
 
 impl fmt::Display for FacadeChunkEliminationReason {
@@ -28,6 +30,9 @@ impl fmt::Display for FacadeChunkEliminationReason {
       }
       FacadeChunkEliminationReason::DynamicEntryMergedIntoCommonChunk => {
         write!(f, "Dynamic entry chunk merged into common chunk")
+      }
+      FacadeChunkEliminationReason::EmptyDynamicEntryMergedIntoImporter => {
+        write!(f, "Empty dynamic entry merged into its importing chunk")
       }
     }
   }

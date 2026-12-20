@@ -3,11 +3,12 @@ use oxc::ast::builder::AstBuilder;
 use oxc::{
   allocator::{CloneIn as _, TakeIn as _},
   ast::ast::{
-    Argument, ArrowFunctionBody, BindingPattern, BindingProperty, Expression, FormalParameterKind,
-    FormalParameters, FunctionBody, IdentifierName, ObjectPattern, PropertyKey, Statement,
-    StaticMemberExpression, VariableDeclarationKind, VariableDeclarator,
+    Argument, ArrowFunctionBody, ArrowFunctionExpression, BindingPattern, BindingProperty,
+    Expression, FormalParameter, FormalParameterKind, FormalParameters, Function, FunctionBody,
+    IdentifierName, ObjectPattern, PropertyKey, Statement, StaticMemberExpression,
+    VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
   },
-  ast_visit::walk_js_mut::walk_arguments,
+  ast_visit::{Visit, walk_js_mut::walk_arguments},
   semantic::ScopeFlags,
   span::SPAN,
 };
@@ -98,8 +99,8 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
   /// transform `import('foo').then(({foo})=>{})`
   /// to `__vitePreload(async () => { let foo; return {foo} = await import('foo'); },...).then(({foo})=>{})`
   ///
-  /// transform `import('foo').then((m) => m.prop)`
-  /// to `__vitePreload(() => import('foo').then((m) => m.prop), ...)`
+  /// transform `import('foo').then((m) => m.prop, onRejected)`
+  /// to `__vitePreload(() => import('foo').then((m) => () => m.prop), ...).then((f) => f(), onRejected)`
   pub fn rewrite_call_expr(&mut self, expr: &mut Expression<'a>) -> bool {
     // import(...).then(...)
     let Expression::CallExpression(call_expr) = expr else {
@@ -140,12 +141,137 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
       return true;
     }
 
-    // For non-destructuring: wrap the entire import().then() expression
+    // The callbacks must run outside `__vitePreload`: it reports a rejected factory as a preload
+    // error, and a failed CSS preload rejects before the factory runs, so `onRejected` must be
+    // outside to see it. The factory keeps `(m) => () => body`, so tree shaking still sees what `m`
+    // reads, and the outer `.then((f) => f(), onRejected)` runs the body.
+    if !call_expr.arguments.first().is_some_and(Self::is_deferrable_callback) {
+      return false;
+    }
     walk_arguments(self, &mut call_expr.arguments);
-    let import_then_expr = expr.take_in(self);
-    *expr = self
-      .vite_preload_call(Argument::from(Expression::new_arrow_returning(import_then_expr, self)));
+    let mut callback = std::mem::replace(&mut call_expr.arguments[0], self.thunk_runner());
+    self.defer_callback_body(&mut callback);
+    let Expression::StaticMemberExpression(callee) = &mut call_expr.callee else {
+      unreachable!();
+    };
+    let import_then = Expression::new_call_expression(
+      SPAN,
+      Expression::new_static_member_expression(
+        SPAN,
+        callee.object.take_in(self),
+        IdentifierName::new(SPAN, "then", self),
+        false,
+        self,
+      ),
+      None,
+      [callback],
+      false,
+      self,
+    );
+    callee.object =
+      self.vite_preload_call(Argument::from(Expression::new_arrow_returning(import_then, self)));
     true
+  }
+
+  /// `.then()` passes one argument, the namespace, which is never `undefined`. So the parameters
+  /// bind without running code when each is a plain name and only the first has a default. The
+  /// body must not redeclare a parameter: moved into the thunk, it would start as `undefined`.
+  fn is_deferrable_callback(arg: &Argument<'a>) -> bool {
+    let (params, body) = match arg {
+      Argument::ArrowFunctionExpression(func) => match &func.body {
+        ArrowFunctionBody::FunctionBody(body) => (&func.params, Some(&**body)),
+        _ => (&func.params, None),
+      },
+      Argument::FunctionExpression(func) if !func.generator => (&func.params, func.body.as_deref()),
+      _ => return false,
+    };
+    let mut names = Vec::with_capacity(params.items.len() + 1);
+    for (index, param) in params.items.iter().enumerate() {
+      let BindingPattern::BindingIdentifier(id) = &param.pattern else { return false };
+      if index > 0 && param.initializer.is_some() {
+        return false;
+      }
+      names.push(id.name.as_str());
+    }
+    if let Some(rest) = &params.rest {
+      let BindingPattern::BindingIdentifier(id) = &rest.rest.argument else { return false };
+      names.push(id.name.as_str());
+    }
+    body.is_none_or(|body| {
+      let mut finder = RedeclarationFinder { names: &names, found: false };
+      finder.visit_function_body(body);
+      !finder.found
+    })
+  }
+
+  /// `(m) => body` to `(m) => () => body`, and `function (m) { body }` to
+  /// `function (m) { return () => { body } }`. `async` moves to the inner arrow.
+  fn defer_callback_body(&self, callback: &mut Argument<'a>) {
+    match callback {
+      Argument::ArrowFunctionExpression(func) => {
+        let thunk = self.new_thunk(std::mem::take(&mut func.r#async), func.body.take_in(self));
+        func.body = ArrowFunctionBody::from(thunk);
+      }
+      Argument::FunctionExpression(func) => {
+        let is_async = std::mem::take(&mut func.r#async);
+        let body = func.body.as_mut().expect("a function expression has a body");
+        // Directives stay on the outer function, so it keeps its strictness.
+        let inner = FunctionBody::boxed(SPAN, [], body.statements.take_in(self), self);
+        let thunk = self.new_thunk(is_async, ArrowFunctionBody::FunctionBody(inner));
+        body.statements.push(Statement::new_return_statement(SPAN, Some(thunk), self));
+      }
+      _ => unreachable!(),
+    }
+  }
+
+  /// `() => body`
+  fn new_thunk(&self, is_async: bool, body: ArrowFunctionBody<'a>) -> Expression<'a> {
+    Expression::new_arrow_function_expression(
+      SPAN,
+      is_async,
+      None,
+      FormalParameters::boxed(SPAN, FormalParameterKind::ArrowFormalParameters, [], None, self),
+      None,
+      body,
+      self,
+    )
+  }
+
+  /// `(f) => f()`
+  fn thunk_runner(&self) -> Argument<'a> {
+    Argument::new_arrow_function_expression(
+      SPAN,
+      false,
+      None,
+      FormalParameters::boxed(
+        SPAN,
+        FormalParameterKind::ArrowFormalParameters,
+        [FormalParameter::new(
+          SPAN,
+          [],
+          BindingPattern::new_binding_identifier(SPAN, "f", self),
+          None,
+          None,
+          false,
+          None,
+          false,
+          false,
+          self,
+        )],
+        None,
+        self,
+      ),
+      None,
+      ArrowFunctionBody::from(Expression::new_call_expression(
+        SPAN,
+        Expression::new_identifier(SPAN, "f", self),
+        None,
+        [],
+        false,
+        self,
+      )),
+      self,
+    )
   }
 
   /// transform `import('foo')`
@@ -242,4 +368,32 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
       self,
     )
   }
+}
+
+/// Finds a `var` or function declaration in the visited function body that binds one of `names`.
+struct RedeclarationFinder<'n> {
+  names: &'n [&'n str],
+  found: bool,
+}
+
+impl<'a> Visit<'a> for RedeclarationFinder<'_> {
+  fn visit_variable_declaration(&mut self, decl: &VariableDeclaration<'a>) {
+    if decl.kind.is_var() {
+      self.found |= decl.declarations.iter().any(|declarator| {
+        declarator
+          .id
+          .get_binding_identifiers()
+          .iter()
+          .any(|id| self.names.contains(&id.name.as_str()))
+      });
+    }
+  }
+
+  // A nested function has its own scope, but a function declaration binds its name in this one.
+  fn visit_function(&mut self, func: &Function<'a>, _flags: ScopeFlags) {
+    self.found |= func.is_declaration()
+      && func.id.as_ref().is_some_and(|id| self.names.contains(&id.name.as_str()));
+  }
+
+  fn visit_arrow_function_expression(&mut self, _arrow: &ArrowFunctionExpression<'a>) {}
 }

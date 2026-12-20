@@ -88,9 +88,9 @@ impl ResolvedId {
     }
   }
 
-  /// Created a pretty string representation of the path. The path
+  /// Created a pretty string representation of the path for diagnostics. The path
   /// 1. doesn't guarantee to be unique
-  /// 2. relative to the cwd, so it could show stable path across different machines
+  /// 2. relative to the cwd
   /// 3. has its line terminators escaped, so it can go in a `//` comment
   pub fn debug_id(&self, cwd: impl AsRef<Path>) -> String {
     self.format_debug_id(|path| stabilize_id(path, cwd.as_ref()))

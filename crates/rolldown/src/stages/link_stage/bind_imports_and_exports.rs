@@ -1020,11 +1020,12 @@ impl LinkStage<'_> {
   }
 
   /// Strict-execution-order only: record the star re-export paths behind every non-ambiguous
-  /// export of a statically namespace-imported module (`import * as ns`), keyed by the importee's
-  /// namespace object. Dynamic imports are deliberately NOT scanned here: `import()` consumption
-  /// flows through the entry export interface, and `create_exports_for_ecma_modules` already
-  /// records those paths per referenced entry export (keyed by the export's symbol, gated by the
-  /// entry-chunk arm of `collect_frozen_reexport_usage`).
+  /// export of a statically namespace-imported (`import * as ns`) or used-`require()` module,
+  /// keyed by the importee's namespace object. Dynamic imports are deliberately NOT scanned here:
+  /// `import()` consumption flows through the entry export interface, and
+  /// `create_exports_for_ecma_modules` already records those paths per referenced entry export
+  /// (keyed by the export's symbol, gated by the entry-chunk arm of `collect_frozen_reexport_usage`),
+  /// including when code splitting is disabled.
   ///
   /// A namespace object consumed as a whole retains EVERY export — including bindings reached
   /// through `export *` chains that no named import or statically resolved member read records.
@@ -1042,6 +1043,14 @@ impl LinkStage<'_> {
       for named_import in module.named_imports.values() {
         if matches!(named_import.imported, Specifier::Star)
           && let Some(importee_idx) = module.import_records[named_import.record_idx].resolved_module
+        {
+          namespace_consumed.insert(importee_idx);
+        }
+      }
+      for rec in &module.import_records {
+        if rec.kind == ImportKind::Require
+          && !rec.meta.contains(ImportRecordMeta::IsRequireUnused)
+          && let Some(importee_idx) = rec.resolved_module
         {
           namespace_consumed.insert(importee_idx);
         }
@@ -1737,8 +1746,9 @@ impl LinkStage<'_> {
           // See internal-docs/code-splitting/implementation.md.
           let mut path = vec![];
           let mut visited = FxHashSet::default();
+          let mut namespace_target = None;
           for (module_idx, export_name) in steps {
-            collect_star_reexport_path(
+            namespace_target = collect_star_reexport_path(
               *module_idx,
               export_name,
               &self.module_table.modules,
@@ -1752,6 +1762,7 @@ impl LinkStage<'_> {
               reader: (module.idx(), *stmt_info_idx),
               resolved: *resolved,
               path,
+              namespace_target,
             });
           }
         }
@@ -2664,11 +2675,12 @@ pub(super) fn record_star_reexport_path(
 ) {
   let mut records = vec![];
   let mut visited = FxHashSet::default();
-  collect_star_reexport_path(module_idx, export_name, modules, metas, &mut records, &mut visited);
+  let namespace_target =
+    collect_star_reexport_path(module_idx, export_name, modules, metas, &mut records, &mut visited);
   if records.is_empty() {
     return;
   }
-  let path = StarReexportPath { records };
+  let path = StarReexportPath { records, namespace_target };
   let paths = records_by_imported_symbol.entry(imported_as_ref).or_default();
   if !paths.contains(&path) {
     paths.push(path);
@@ -2682,35 +2694,27 @@ fn collect_star_reexport_path(
   metas: &LinkingMetadataVec,
   path: &mut Vec<(ModuleIdx, ImportRecordIdx)>,
   visited: &mut FxHashSet<(ModuleIdx, CompactStr)>,
-) {
+) -> Option<ModuleIdx> {
   if !visited.insert((module_idx, export_name.clone())) {
-    return;
+    return None;
   }
-  let Some(module) = modules[module_idx].as_normal() else {
-    return;
-  };
+  let module = modules[module_idx].as_normal()?;
   let (record_idx, next_export_name) = if let Some(record_idx) =
     metas[module_idx].star_export_record_by_name.get(export_name).copied()
   {
     (record_idx, export_name.clone())
   } else {
-    let Some(named_export) = module.named_exports.get(export_name) else {
-      return;
-    };
-    let Some(named_import) = module.named_imports.get(&named_export.referenced) else {
-      return;
-    };
+    let named_export = module.named_exports.get(export_name)?;
+    let named_import = module.named_imports.get(&named_export.referenced)?;
     let Specifier::Literal(next_export_name) = &named_import.imported else {
       path.push((module_idx, named_import.record_idx));
-      return;
+      return module.import_records[named_import.record_idx].resolved_module;
     };
     (named_import.record_idx, next_export_name.clone())
   };
   path.push((module_idx, record_idx));
-  let Some(importee_idx) = module.import_records[record_idx].resolved_module else {
-    return;
-  };
-  collect_star_reexport_path(importee_idx, &next_export_name, modules, metas, path, visited);
+  let importee_idx = module.import_records[record_idx].resolved_module?;
+  collect_star_reexport_path(importee_idx, &next_export_name, modules, metas, path, visited)
 }
 
 /// Returns the `ASSIGN_TO_IMPORT` error when the prop at `cursor` is the target of a namespace

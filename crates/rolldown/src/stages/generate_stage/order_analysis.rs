@@ -745,7 +745,11 @@ impl GenerateStage<'_> {
         }
       }
     }
-    let reexport_usage = super::order_wrapping::collect_frozen_reexport_usage(&input, &probe_state);
+    let reexport_usage = super::order_wrapping::collect_frozen_reexport_usage(
+      &input,
+      &self.link_output.symbol_db,
+      &probe_state,
+    );
     probe_state.set_nested_reexport_records(reexport_usage.nested_records().clone());
     probe_state.set_consumed_reexport_facades(reexport_usage.consumed_facades().clone());
     super::order_wrapping::populate_order_import_overlays(
@@ -754,6 +758,10 @@ impl GenerateStage<'_> {
       &mut probe_state,
       reverse_static_imports,
     );
+    let (root_paths, unused_require_only_namespaces) =
+      reexport_usage.into_consumed_reexport_state();
+    probe_state.set_consumed_reexport_paths(root_paths);
+    probe_state.set_unused_require_only_namespaces(unused_require_only_namespaces);
     probe_state
   }
 

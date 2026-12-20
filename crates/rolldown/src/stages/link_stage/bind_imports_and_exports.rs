@@ -1124,6 +1124,9 @@ impl LinkStage<'_> {
       FxHashSet::default()
     };
     let strict_execution_order = self.options.is_strict_execution_order_enabled();
+    // Same modes as the React rule for named imports in `update_cjs_module_meta`.
+    let allows_react_member_calls =
+      !self.options.preserve_modules && !self.options.is_dev_mode_enabled();
     let resolved_meta_data = self
       .module_table
       .modules
@@ -1522,11 +1525,20 @@ impl LinkStage<'_> {
 
                     // `import_x.default.foo` can be read as `import_x.foo`, but `import_x` only has
                     // getters, so a write has to go through `import_x.default`. So does a call of
-                    // `foo`, which gets the object it is read from as `this`.
+                    // `foo`, which gets the object it is read from as `this`, unless `foo` is an
+                    // audited React export. See
+                    // internal-docs/linking/commonjs-import-calls/implementation.md.
                     let is_written = member_expr_ref.write_target.is_some();
-                    let is_called = |export_idx: usize| {
+                    let call_needs_receiver = |export_idx: usize| {
                       member_expr_ref.is_callee
                         && export_idx + 1 == member_expr_ref.prop_and_span_list.len()
+                        && !(allows_react_member_calls
+                          && self.module_table[cjs_idx].as_normal().is_some_and(|cjs_module| {
+                            is_audited_react_cjs_export(
+                              cjs_module,
+                              &member_expr_ref.prop_and_span_list[export_idx].name,
+                            ) == Some(true)
+                          }))
                     };
 
                     // A default-import alias starts the remaining member chain at the imported value.
@@ -1558,7 +1570,7 @@ impl LinkStage<'_> {
                         } else {
                           // If the access keeps `.default`, `default` stays in the remaining
                           // properties and the export follows it.
-                          let keeps_default = is_written || is_called(cursor + 1);
+                          let keeps_default = is_written || call_needs_receiver(cursor + 1);
                           if !keeps_default {
                             cursor += 1;
                           }
@@ -1585,8 +1597,11 @@ impl LinkStage<'_> {
                         written_cjs_exports.push(property.symbol_ref);
                       }
                     } else {
-                      target_commonjs_exported_symbol =
-                        Some((m.symbol_ref, is_default || is_written || is_called(cursor), 0));
+                      target_commonjs_exported_symbol = Some((
+                        m.symbol_ref,
+                        is_default || is_written || call_needs_receiver(cursor),
+                        0,
+                      ));
                     }
                     depended_refs.push(m.symbol_ref);
                     // If this member expression is a write (e.g. `cjs.c = 'abcd'`), the

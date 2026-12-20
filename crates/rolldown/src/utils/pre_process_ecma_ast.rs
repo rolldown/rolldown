@@ -1,16 +1,19 @@
 use std::path::Path;
 
 use arcstr::ArcStr;
+use oxc::allocator::Allocator;
 use oxc::ast::ast::CommentContent;
 use oxc::ast::ast::Program;
 use oxc::ast::ast::{
-  BindingPattern, Declaration, ExportDefaultDeclarationKind, Expression, Function, Statement,
-  VariableDeclarator,
+  BindingPattern, Declaration, ExportDefaultDeclarationKind, ExportSpecifier, Expression, Function,
+  ImportOrExportKind, ModuleExportName, Statement, VariableDeclarator,
 };
+use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::{VisitJs, VisitJsMut, walk_js, walk_js_mut};
 use oxc::diagnostics::{LabeledSpan, Severity as OxcSeverity};
-use oxc::minifier::{CompressOptions, CompressOptionsUnused, Compressor, TreeShakeOptions};
-use oxc::semantic::{ScopeFlags, Scoping, Stats, SymbolId};
+use oxc::minifier::{CompressOptions, Compressor, TreeShakeOptions};
+use oxc::semantic::{NodeId, Reference, ReferenceFlags, ScopeFlags, Scoping, Stats, SymbolId};
+use oxc::span::SPAN;
 use oxc::syntax::symbol::SymbolFlags;
 use oxc::transformer::Transformer;
 use oxc::transformer_plugins::{
@@ -24,7 +27,7 @@ use rolldown_ecmascript_utils::contains_script_closing_tag;
 use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, EventKind, Severity};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::ast_scanner::{facade_symbol_reserve, has_local_tdz_read};
+use crate::ast_scanner::{facade_symbol_reserve, local_tdz_readers};
 use crate::types::oxc_parse_type::OxcParseType;
 
 use super::parse_to_ecma_ast::ParseToEcmaAstResult;
@@ -278,8 +281,7 @@ impl PreProcessEcmaAst {
       // SAFETY: Compressor uses the program's arena for replacement nodes.
       unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
         let scoping = self.recreate_scoping(&mut scoping, program);
-        let options = dce_options(bundle_options, program, &scoping);
-        Compressor::new(allocator).dead_code_elimination_with_scoping(program, scoping, options);
+        run_module_dce(allocator, program, scoping, bundle_options);
       });
     }
 
@@ -381,22 +383,62 @@ impl PreProcessEcmaAst {
   }
 }
 
-fn dce_options(
+fn run_module_dce<'ast>(
+  allocator: &'ast Allocator,
+  program: &mut Program<'ast>,
+  mut scoping: Scoping,
   options: &NormalizedBundlerOptions,
-  program: &Program<'_>,
-  scoping: &Scoping,
-) -> CompressOptions {
+) {
   let mut treeshake = TreeShakeOptions::from(&options.treeshake);
   treeshake.invalid_import_side_effects = true;
-  let mut compress = CompressOptions {
+  let compress = CompressOptions {
     target: options.transform_options.target.clone(),
     treeshake,
     ..CompressOptions::dce()
   };
-  if has_local_tdz_read(program, scoping) {
-    compress.unused = CompressOptionsUnused::Keep;
+
+  // Oxc keeps exports during module DCE. Keeping all unused declarations would also
+  // expose imports in dead functions to resolution. See internal-docs/inline-const/design.md.
+  let readers = local_tdz_readers(program, &scoping);
+  let protect_readers = !readers.is_empty();
+  if protect_readers {
+    let builder = AstBuilder::new(allocator);
+    let specifiers = oxc::allocator::Vec::from_iter_in(
+      readers.into_iter().map(|id| {
+        let symbol = id.symbol_id();
+        let reference = scoping.create_reference(Reference::new_with_symbol_id(
+          NodeId::DUMMY,
+          symbol,
+          scoping.root_scope_id(),
+          ReferenceFlags::read(),
+        ));
+        scoping.add_resolved_reference(symbol, reference);
+        ExportSpecifier::new(
+          SPAN,
+          ModuleExportName::new_identifier_reference_with_reference_id(
+            SPAN, id.name, reference, &builder,
+          ),
+          ModuleExportName::new_identifier_name(SPAN, id.name, &builder),
+          ImportOrExportKind::Value,
+          &builder,
+        )
+      }),
+      &builder,
+    );
+    program.body.push(Statement::new_export_named_declaration(
+      SPAN,
+      specifiers,
+      ImportOrExportKind::Value,
+      &builder,
+    ));
   }
-  compress
+  Compressor::new(allocator).dead_code_elimination_with_scoping(program, scoping, compress);
+  if protect_readers {
+    assert!(
+      matches!(program.body.pop(), Some(Statement::ExportNamedDeclaration(export)) if export.span == SPAN),
+      "module DCE must preserve the trailing export of TDZ readers"
+    );
+  }
 }
 
 fn function_declaration_stmt_start(stmt: &Statement<'_>) -> Option<u32> {

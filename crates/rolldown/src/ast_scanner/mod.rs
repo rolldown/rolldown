@@ -14,7 +14,7 @@ mod top_level_import_read;
 
 pub use facade_reserve::facade_symbol_reserve;
 pub use stmt_info_source::StmtInfoSource;
-pub use top_level_import_read::has_local_tdz_read;
+pub use top_level_import_read::local_tdz_readers;
 
 use arcstr::ArcStr;
 use const_eval::{ConstEvalCtx, eval_can_assign, try_extract_const_literal};

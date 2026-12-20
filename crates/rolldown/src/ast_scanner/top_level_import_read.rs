@@ -7,14 +7,27 @@ use oxc::ast::ast::{
 use oxc::ast_visit::{VisitJs, walk_js};
 use oxc::semantic::{ScopeFlags, Scoping, SymbolId};
 
-/// Module DCE already retains exported declarations. Protect local reads before scanning too.
+/// Local bindings that module DCE must retain for their potentially throwing reads.
 /// See internal-docs/inline-const/design.md.
-pub fn has_local_tdz_read(program: &Program, scoping: &Scoping) -> bool {
-  program.body.iter().any(|stmt| {
-    matches!(stmt, Statement::VariableDeclaration(decl) if decl.declarations.len() > 1)
-      && StmtInfoSource::iter(stmt)
-        .any(|source| !TopLevelReads::detect(scoping, source, false).tdz.is_empty())
-  })
+pub fn local_tdz_readers<'s, 'ast>(
+  program: &'s Program<'ast>,
+  scoping: &Scoping,
+) -> Vec<&'s BindingIdentifier<'ast>> {
+  let mut readers = Vec::new();
+  for stmt in &program.body {
+    let Statement::VariableDeclaration(decl) = stmt else { continue };
+    if decl.declarations.len() < 2 || !decl.kind.is_lexical() {
+      continue;
+    }
+    for source in StmtInfoSource::iter(stmt) {
+      if let StmtInfoSource::Declarator { declarator, .. } = source
+        && !TopLevelReads::detect(scoping, source, false).tdz.is_empty()
+      {
+        readers.extend(declarator.id.get_binding_identifiers());
+      }
+    }
+  }
+  readers
 }
 
 /// Finds binding reads that may run during module evaluation.
@@ -187,7 +200,7 @@ impl<'ast> VisitJs<'ast> for TopLevelReads<'_> {
 
 #[cfg(test)]
 mod test {
-  use super::{StmtInfoSource, TopLevelReads, has_local_tdz_read};
+  use super::{StmtInfoSource, TopLevelReads, local_tdz_readers};
   use oxc::span::SourceType;
   use rolldown_ecmascript::{EcmaAst, EcmaCompiler};
 
@@ -213,7 +226,7 @@ mod test {
       let mut ast = EcmaCompiler::parse("<Noop>", code, SourceType::mjs()).unwrap();
       let program = ast.program();
       let scoping = EcmaAst::make_semantic(program).into_scoping();
-      has_local_tdz_read(program, &scoping)
+      !local_tdz_readers(program, &scoping).is_empty()
     };
     assert!(!has_tdz("const [a, b = a] = [7], c = b;"));
     assert!(!has_tdz("const {a, [a]: [b = a] = []} = obj, c = b;"));

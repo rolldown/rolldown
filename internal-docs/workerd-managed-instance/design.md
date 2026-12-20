@@ -99,5 +99,5 @@ calls on it with `withInstance()`.
 - A memory cap for the default instance, and a default instance for web pages.
 - How the platform counts the memory of an isolate with a large grown Wasm
   memory, beyond the local workerd measurements.
-- Whether to publish the package before the napi-rs and Tokio changes it
-  depends on are released.
+- Whether to publish the package before the napi-rs change it depends on is
+  released.

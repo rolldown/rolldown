@@ -1556,12 +1556,14 @@ impl LinkStage<'_> {
                           // because __copyProps copies them onto the __toESM target, so
                           // import_ns.foo = module.exports.foo.
                         } else {
+                          // If the access keeps `.default`, `default` stays in the remaining
+                          // properties and the export follows it.
                           let keeps_default = is_written || is_called(cursor + 1);
                           if !keeps_default {
                             cursor += 1;
                           }
                           target_commonjs_exported_symbol =
-                            Some((property.symbol_ref, keeps_default));
+                            Some((property.symbol_ref, keeps_default, usize::from(keeps_default)));
                           depended_refs.push(property.symbol_ref);
 
                           if member_expr_ref.is_write {
@@ -1584,7 +1586,7 @@ impl LinkStage<'_> {
                       }
                     } else {
                       target_commonjs_exported_symbol =
-                        Some((m.symbol_ref, is_default || is_written || is_called(cursor)));
+                        Some((m.symbol_ref, is_default || is_written || is_called(cursor), 0));
                     }
                     depended_refs.push(m.symbol_ref);
                     // If this member expression is a write (e.g. `cjs.c = 'abcd'`), the

@@ -1182,7 +1182,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     };
     if !props.is_empty()
       || target_commonjs_exported_symbol_meta
-        .is_some_and(|(symbol_ref, _)| self.ctx.constant_value_map.contains_key(&symbol_ref))
+        .is_some_and(|(symbol_ref, _, _)| self.ctx.constant_value_map.contains_key(&symbol_ref))
     {
       return None;
     }
@@ -1197,7 +1197,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let (expr, _) = self.finalized_expr_for_symbol_ref(
       *object_ref,
       true,
-      target_commonjs_exported_symbol_meta.is_some_and(|(_symbol, keeps_default)| !keeps_default),
+      target_commonjs_exported_symbol_meta
+        .is_some_and(|(_symbol, keeps_default, _)| !keeps_default),
     );
     Some(expr)
   }
@@ -2854,28 +2855,28 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         ..
       }) => object_ref
         .map(|object_ref| {
-          let mut is_inlined_commonjs_export = false;
-          let object_ref_expr = if let Some(export_meta) = target_commonjs_exported_symbol_meta
-            .and_then(|target_commonjs_exported_symbol_meta| {
-              self.ctx.constant_value_map.get(&target_commonjs_exported_symbol_meta.0)
-            }) {
-            is_inlined_commonjs_export = true;
+          let mut inlined_props = 0;
+          let object_ref_expr = if let Some((export_ref, _, export_prop_idx)) =
+            *target_commonjs_exported_symbol_meta
+            && let Some(export_meta) = self.ctx.constant_value_map.get(&export_ref)
+          {
+            // The props include the exported name, after `default` if the access keeps it
+            // (`ns.default.foo`). The constant replaces the object and the props up to the
+            // export. A constant is never a function, so a call does not need its receiver.
+            inlined_props = export_prop_idx + 1;
             export_meta.value.to_expression(self.ast_builder.builder())
           } else {
             let (object_ref_expr, _) = self.finalized_expr_for_symbol_ref(
               object_ref,
               false,
               target_commonjs_exported_symbol_meta
-                .is_some_and(|(_symbol, keeps_default)| !keeps_default),
+                .is_some_and(|(_symbol, keeps_default, _)| !keeps_default),
             );
             object_ref_expr
           };
           Expression::new_member_expr_or_ident_ref(
             object_ref_expr,
-            // For commonjs member_expr resolving, the resolved ref is always namespace_alias,
-            // so the props actually include the exported name, when inline member_expr access of commonjs exported
-            // symbol, we should skip the first prop
-            &props[usize::from(is_inlined_commonjs_export)..],
+            &props[inlined_props..],
             span,
             self,
           )

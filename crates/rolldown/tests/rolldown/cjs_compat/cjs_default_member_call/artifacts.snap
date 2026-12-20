@@ -18,7 +18,10 @@ var import_lib = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((export
 	} };
 	exports.default = "own";
 })))());
-// main.js
+(/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = 0;
+	exports.f = null;
+})))();
 assert.equal(import_lib.default.self(), import_lib.default);
 assert.equal(import_lib.default.self(), import_lib.default);
 assert.equal(import_lib.default.self?.(), import_lib.default);
@@ -27,5 +30,7 @@ assert.equal(import_lib.default.self``, import_lib.default);
 assert.equal(import_lib.default.self(), import_lib.default);
 assert.equal(import_lib.default.self(), import_lib.default);
 assert.equal(import_lib.nested.self(), import_lib.nested);
+assert.equal(void 0, void 0);
+assert.equal(void 0, void 0);
 
 ```

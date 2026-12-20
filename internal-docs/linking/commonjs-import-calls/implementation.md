@@ -27,3 +27,7 @@ Using an explicit `(package, entry path, export name)` allowlist rather than a d
 - Unaudited subpaths such as `react-dom/test-utils` (`mockComponent` returns `this`) and legacy internal files such as React DOM 15's `react-dom/lib/SyntheticEvent.js` (`augmentClass` reads `this`) stay on the general rules.
 
 Externalized React retains the call guard in CJS and IIFE output. Imports through ESM `export *` barrels or third-party CommonJS forwarders use the general rule, as do virtual modules or modules whose resolve result has no package manifest. The rule trusts the resolved package manifest and package-relative entry path, so a module whose manifest and entry path match one of these packages is treated as React.
+
+## Calls through a default import
+
+Rolldown reads a statically known export of a CommonJS default import from its interop copy, so `lib.foo` becomes `import_lib.foo`. A call such as `lib.foo()` or `ns.default.foo()` keeps `.default` instead, so `foo` gets the default value as its receiver, as in esbuild's output. This adds eight bytes to each such call. An export inlined as a constant replaces the whole access (`lib.foo?.()` becomes `null?.()`), because a constant is never a function. See [#12436](https://github.com/rolldown/rolldown/issues/12436) and the [fixture](../../../crates/rolldown/tests/rolldown/cjs_compat/cjs_default_member_call/).

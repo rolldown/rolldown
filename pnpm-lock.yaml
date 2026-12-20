@@ -1246,8 +1246,8 @@ importers:
         specifier: workspace:*
         version: link:../workerd
       miniflare:
-        specifier: 5.20261208.1
-        version: 5.20261208.1(@types/node@24.10.3)
+        specifier: 5.20261210.1
+        version: 5.20261210.1(@types/node@24.10.3)
       playwright:
         specifier: ^1.66.0
         version: 1.66.0

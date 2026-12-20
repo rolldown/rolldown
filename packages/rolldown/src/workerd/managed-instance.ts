@@ -98,7 +98,7 @@ export function runOperation<T>(
     // `run` returns.
     fail = reject;
     state.operations.add(fail);
-    const settleError = (error: unknown) => reject(state.broken ?? releaseFrames(error));
+    const settleError = (error: unknown) => reject(releaseFrames(error));
     const throwIfEnded = () => {
       if (!state.operations.has(fail)) throw state.broken ?? new Error(DISPOSING);
     };

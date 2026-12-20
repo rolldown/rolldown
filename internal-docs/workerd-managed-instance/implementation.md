@@ -25,7 +25,7 @@ owns an Emscripten module, an emnapi context and a linear memory.
 ## Package build
 
 - `pnpm --filter rolldown build-workerd-pkg:release` builds the native binding
-  (`build.ts` runs on Rolldown itself), then
+  (`packages/rolldown/build.ts` runs on Rolldown itself), then
   `build-binding --target wasm32-unknown-emscripten`, then `build.ts` with
   `TARGET=workerd`. It needs emsdk, the `rust-src` component and the CLI of
   napi-rs/napi-rs#3781; `.github/workflows/reusable-emscripten.yml` has the
@@ -57,22 +57,26 @@ owns an Emscripten module, an emnapi context and a linear memory.
   when a patch needs a newer version of it, and then to its newest release. The
   lock is kept per hash of `Cargo.lock` and the patches, so a later build reuses
   it, and `build-binding.ts` fails when Cargo lists a patch as unused. The
-  resolve of std (`-Zbuild-std`) also gets the patches and warns that they are
-  not used there.
-- `bundleWorkerdEntry()` in `build.ts` bundles `src/workerd/index.ts` into one
-  `workerd.mjs` with the loader, the glue and `@emnapi/runtime` inlined, and
-  writes `workerd.d.mts`; the `.wasm` and `src/workerd/wasm.d.ts` (as
-  `workerd-wasm.d.ts`) are copied next to it. The package has no runtime dependencies.
+  resolve of std (`-Zbuild-std`) also gets the patches (and warns that they are
+  not used there), and it reads this lock instead of rust-src's
+  `library/Cargo.lock`: std's dependencies that `Cargo.lock` also has (`libc`,
+  `memchr`) take its versions, and the others (`gimli`, `object`) resolve to
+  their newest release.
+- `bundleWorkerdEntry()` in `packages/rolldown/build.ts` bundles
+  `src/workerd/index.ts` into one `workerd.mjs` with the loader, the glue and
+  `@emnapi/runtime` inlined, and writes `workerd.d.mts`; the `.wasm` and
+  `src/workerd/wasm.d.ts` (as `workerd-wasm.d.ts`) are copied next to it. The
+  package has no runtime dependencies.
 - The Wasm export is `@rolldown/workerd/rolldown.wasm`: Wrangler matches its
   `CompiledWasm` rule (`**/*.wasm`) against the import specifier, so a subpath
   that does not end with `.wasm` would need a rule in every project.
 - The pipeline imports `src/binding.cjs` at module evaluation, so the bundle
-  aliases it to `src/workerd/binding-proxy.ts`: one `lazyExport` per
-  `export const X = __napiExports.X` line of the generated
-  `rolldown-binding.emscripten.mjs`, each forwarding to the instance entered by
-  the running operation. `src/binding-magic-string.ts` (which patches a binding
-  prototype at evaluation) is aliased to `src/workerd/magic-string-stub.ts`, so
-  hooks get no `meta.magicString` and fall back as on Rollup.
+  aliases it to `src/workerd/binding-proxy.ts`: one `lazyExport` per binding
+  export of the generated `rolldown-binding.emscripten.mjs`, each forwarding to
+  the instance entered by the running operation. `src/binding-magic-string.ts`
+  (which patches a binding prototype at evaluation) is aliased to
+  `src/workerd/magic-string-stub.ts`, so hooks get no `meta.magicString` and
+  fall back as on Rollup.
 
 ## Runtime behavior the binding needs
 

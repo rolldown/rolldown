@@ -346,7 +346,7 @@ async function bundleWorkerdEntry() {
 function readEmscriptenWebExports(): string[] {
   const loader = nodePath.join(emscriptenWebDir, 'rolldown-binding.emscripten.mjs');
   const names = [
-    ...fs.readFileSync(loader, 'utf8').matchAll(/^export const (\w+) = __napiExports\.\1$/gm),
+    ...fs.readFileSync(loader, 'utf8').matchAll(/^const __napiExport\d+ = __napiExports\.(\w+)$/gm),
   ].map((match) => match[1]);
   if (names.length === 0) throw new Error(`${loader} exports no binding names`);
   return names;

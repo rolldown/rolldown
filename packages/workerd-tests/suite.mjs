@@ -124,6 +124,20 @@ test('dispose() fails a build that never ends', async (t) => {
   assert.equal(disposed.disposed, true);
 });
 
+test('dispose() stops the wasm work of a running build', async (t) => {
+  const call = startWorker(t);
+  const result = ok(await call('dispose-mid-build'));
+  assert.match(result.failed, /disposal has started/);
+  assert.equal(result.loadsAfter, result.loadsAtDispose);
+});
+
+test('a build on another instance rejects while one is active', async (t) => {
+  const call = startWorker(t);
+  const result = ok(await call('two-instances', buildOptions));
+  assert.match(result.blocked, /currently active/);
+  assert.deepEqual(result.output, nativeOutput);
+});
+
 test(
   'builds that outlive their instance do not touch the next one',
   { timeout: 10_000 },
@@ -139,6 +153,7 @@ test(
 
 test('a memory cap breaks the instance cleanly, and a new instance works', async (t) => {
   const call = startWorker(t);
+  assert.match((await call('reset', { maximumMemoryPages: 1 })).error, /below the \d+ pages/);
   ok(await call('reset', { maximumMemoryPages: 160 }));
   const failed = await call('build', { input: '/big.js', cwd: '/' });
   assert.equal(failed.ok, false);

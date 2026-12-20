@@ -92,6 +92,72 @@ async function run(op, options) {
       await instance.dispose();
       return { stuck: await stuck, disposed: instance.disposed };
     }
+    case 'dispose-mid-build': {
+      // dispose() from its own turn while the build still has modules to load.
+      const modules = {};
+      for (let i = 0; i < 400; i++) modules[`/m${i}.js`] = `export const v${i} = ${i};`;
+      modules['/entry.js'] = Object.keys(modules)
+        .map((id) => `import '${id}';`)
+        .join('\n');
+      let loads = 0;
+      let loadsAtDispose;
+      let startDispose;
+      const disposing = new Promise((resolve) => (startDispose = resolve));
+      const counter = {
+        name: 'counter',
+        load() {
+          if (++loads === 200) {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => {
+              channel.port1.close();
+              loadsAtDispose = loads;
+              startDispose(instance.dispose());
+            };
+            channel.port2.postMessage(null);
+          }
+          return null;
+        },
+      };
+      const failed = await build({
+        instance,
+        input: '/entry.js',
+        cwd: '/',
+        plugins: [counter, virtualFiles(modules)],
+      }).then(
+        () => 'built',
+        (error) => error.message,
+      );
+      await disposing;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { failed, loadsAtDispose, loadsAfter: loads };
+    }
+    case 'two-instances': {
+      // A build on another instance rejects while a build here waits in a hook.
+      let release;
+      const released = new Promise((resolve) => (release = resolve));
+      let reached;
+      const waiting = new Promise((resolve) => (reached = resolve));
+      const held = build({
+        instance,
+        input: '/src/util.js',
+        cwd: '/',
+        plugins: [...plugins, { name: 'holds', buildStart: () => (reached(), released) }],
+      });
+      await waiting;
+      const other = await createInstance(wasmModule);
+      try {
+        const blocked = await build({ instance: other, plugins, ...options }).then(
+          () => 'built',
+          (error) => error.message,
+        );
+        release();
+        await held;
+        const { output } = await build({ instance: other, plugins, ...options });
+        return { blocked, output: plainOutput(output) };
+      } finally {
+        await other.dispose();
+      }
+    }
     case 'outlive-instance': {
       // Builds of a disposed instance resume while a build on the next instance is running: one
       // waited in its `options` hook, two in `generate()`.

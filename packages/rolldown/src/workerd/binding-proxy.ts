@@ -1,6 +1,7 @@
 // The workerd bundle aliases `src/binding.cjs` to this module (`aliasWorkerdPipelineModules` in
-// `build.ts`), so the pipeline calls the binding of the instance that the running operation
-// entered. Evaluating this module has no side effects: each export looks the instance up per use.
+// `packages/rolldown/build.ts`), so the pipeline calls the binding of the instance that the
+// running operation entered. Evaluating this module has no side effects: each export looks the
+// instance up per use.
 //
 // The binding exports are not listed here: while bundling, `aliasWorkerdPipelineModules` appends
 // one `export const X = lazyExport('X')` per export of

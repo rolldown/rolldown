@@ -106,6 +106,7 @@ fn init() {
     let rt = builder
       .max_blocking_threads(max_blocking_threads)
       .worker_threads(runtime::worker_threads())
+      .thread_stack_size(rolldown_utils::rayon::thread_stack_size())
       .thread_name("rolldown-worker")
       .on_thread_stop(crate::memory_reclaim::collect_exiting_thread)
       .enable_all()

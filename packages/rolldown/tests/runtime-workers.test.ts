@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { isWasiTest, testsDir } from 'rolldown-tests/utils';
 import { describe, expect, test } from 'vitest';
@@ -62,4 +62,26 @@ describe.skipIf(process.platform !== 'linux' || isWasiTest)('native runtime work
     // Explicit overrides remain authoritative even when the process has only one CPU.
     expect(countWorkers({ ROLLDOWN_WORKER_THREADS: '3' }, allowed![1])).toBe(3);
   });
+});
+
+// Parsing runs on Tokio workers and minifying on the Rayon pool. Nested arrays are not folded away,
+// so both see the full depth.
+test.skipIf(isWasiTest)('native threads do not overflow on deeply nested code', () => {
+  const script = `
+    import { rolldown } from 'rolldown';
+    const code = 'export default (x) => ' + '['.repeat(1250) + 'x' + ']'.repeat(1250);
+    const build = await rolldown({
+      input: 'entry',
+      plugins: [{ name: 'deep', resolveId: (id) => id, load: () => code }],
+    });
+    await build.generate({ minify: true });
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
+    cwd: testsDir(),
+    encoding: 'utf8',
+    timeout: 10_000,
+    env: { ...process.env, RUST_MIN_STACK: undefined },
+  });
+  expect(child.signal).toBeNull();
+  expect(child.status, child.stderr).toBe(0);
 });

@@ -124,6 +124,21 @@ pub use rayon::slice::{ParallelSlice, ParallelSliceMut};
 #[cfg(not(target_family = "wasm"))]
 pub use rayon::{current_num_threads, join};
 
+/// Parsing and other AST passes recurse once per nesting level, so the 2 MiB default overflows
+/// on deeply nested code and kills the process.
+#[cfg(not(target_family = "wasm"))]
+pub fn thread_stack_size() -> usize {
+  // Setting a stack size overrides std's `RUST_MIN_STACK` handling, so honor it explicitly.
+  std::env::var("RUST_MIN_STACK").ok().and_then(|value| value.parse().ok()).unwrap_or(8 << 20)
+}
+
+/// Builds the global pool with [`thread_stack_size`]. Does nothing if the pool is already built.
+/// Builds call this instead of startup, so a process that never bundles starts no Rayon threads.
+#[cfg(not(target_family = "wasm"))]
+pub fn try_init_global_pool() {
+  let _ = rayon::ThreadPoolBuilder::new().stack_size(thread_stack_size()).build_global();
+}
+
 fn _usages() {
   let mut demo = vec![1, 2, 3, 4, 5];
   demo.iter().par_bridge().for_each(|_| {});

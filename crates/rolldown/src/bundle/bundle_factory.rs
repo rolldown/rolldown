@@ -73,6 +73,8 @@ impl BundleFactory {
 
     let maybe_guard =
       if opts.disable_tracing_setup { None } else { rolldown_tracing::try_init_tracing() };
+    #[cfg(not(target_family = "wasm"))]
+    rolldown_utils::rayon::try_init_global_pool();
 
     let PrepareBuildContext {
       fs,

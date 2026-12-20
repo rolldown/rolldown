@@ -1,8 +1,8 @@
 use super::StmtInfoSource;
 use oxc::ast::ast::{
-  ArrowFunctionExpression, CallExpression, ExportDeclaration, ExportFromDeclaration,
-  ExportNamedDeclaration, Expression, Function, IdentifierReference, Program, PropertyDefinition,
-  Statement,
+  ArrowFunctionExpression, AssignmentPattern, BindingIdentifier, CallExpression, ExportDeclaration,
+  ExportFromDeclaration, ExportNamedDeclaration, Expression, Function, IdentifierReference,
+  Program, PropertyDefinition, Statement, VariableDeclarator,
 };
 use oxc::ast_visit::{VisitJs, walk_js};
 use oxc::semantic::{ScopeFlags, Scoping, SymbolId};
@@ -100,6 +100,29 @@ impl<'a> TopLevelReads<'a> {
 }
 
 impl<'ast> VisitJs<'ast> for TopLevelReads<'_> {
+  // Evaluate the initializer before binding the pattern, and each default before its target.
+  // In `[a, b = a]`, only `a` is initialized when the default runs.
+  // See internal-docs/inline-const/design.md.
+  fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'ast>) {
+    if let Some(init) = &it.init {
+      self.visit_expression(init);
+    }
+    self.visit_binding_pattern(&it.id);
+  }
+
+  fn visit_assignment_pattern(&mut self, it: &AssignmentPattern<'ast>) {
+    self.visit_expression(&it.right);
+    self.visit_binding_pattern(&it.left);
+  }
+
+  fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'ast>) {
+    if self.uninitialized.contains(&it.span.start)
+      && self.scopes.symbol_scope_id(it.symbol_id()) == self.scopes.root_scope_id()
+    {
+      self.uninitialized.start = it.span.end;
+    }
+  }
+
   fn visit_identifier_reference(&mut self, it: &IdentifierReference<'ast>) {
     let Some(id) = it.reference_id.get().and_then(|id| self.scopes.get_reference(id).symbol_id())
     else {
@@ -164,7 +187,7 @@ impl<'ast> VisitJs<'ast> for TopLevelReads<'_> {
 
 #[cfg(test)]
 mod test {
-  use super::{StmtInfoSource, TopLevelReads};
+  use super::{StmtInfoSource, TopLevelReads, has_local_tdz_read};
   use oxc::span::SourceType;
   use rolldown_ecmascript::{EcmaAst, EcmaCompiler};
 
@@ -182,6 +205,23 @@ mod test {
         TopLevelReads::detect(&scoping, StmtInfoSource::Statement(stmt), true).reads_import
       })
       .collect()
+  }
+
+  #[test]
+  fn destructuring_initialization_order() {
+    let has_tdz = |code: &str| {
+      let mut ast = EcmaCompiler::parse("<Noop>", code, SourceType::mjs()).unwrap();
+      let program = ast.program();
+      let scoping = EcmaAst::make_semantic(program).into_scoping();
+      has_local_tdz_read(program, &scoping)
+    };
+    assert!(!has_tdz("const [a, b = a] = [7], c = b;"));
+    assert!(!has_tdz("const {a, [a]: [b = a] = []} = obj, c = b;"));
+    assert!(has_tdz("const [a = a] = [], c = 0;"));
+    assert!(has_tdz("const [a = b, b] = [], c = 0;"));
+    assert!(has_tdz("const [[a] = [a]] = [], c = 0;"));
+    assert!(has_tdz("const [a] = [a], c = 0;"));
+    assert!(has_tdz("const [a, b = c] = [7], c = 0;"));
   }
 
   #[test]

@@ -7,7 +7,7 @@ use oxc::{
 };
 use oxc_allocator::AllocatorPool;
 use rolldown_common::{InstantiatedChunk, MinifyOptions, NormalizedBundlerOptions, Output};
-use rolldown_ecmascript::EcmaCompiler;
+use rolldown_ecmascript::{EcmaCompiler, MinifyMode};
 use rolldown_error::{BuildDiagnostic, BuildResult, Diagnostics, InvalidOptionType};
 use rolldown_sourcemap::{SourceMap, collapse_two_sourcemaps_owned};
 use rolldown_utils::rayon::current_num_threads;
@@ -101,11 +101,14 @@ impl ChunkMinifier {
     let has_map = map.is_some();
     let allocator_guard = self.allocator_pool.get();
     let mut minify_options = self.minify_options.clone();
-    // Both DCE and call folding can erase a throwing lexical read. Keep name mangling
-    // and whitespace minification. See internal-docs/inline-const/design.md.
-    if preserve_tdz {
-      minify_options.compress = None;
-    } else if keep_imports && let Some(compress) = &mut minify_options.compress {
+    let mode = if preserve_tdz {
+      MinifyMode::PreserveTdz
+    } else if self.compress {
+      MinifyMode::Compress
+    } else {
+      MinifyMode::Dce
+    };
+    if keep_imports && let Some(compress) = &mut minify_options.compress {
       // oxc reads this flag only to keep the bindings of an import declaration.
       compress.treeshake.invalid_import_side_effects = true;
     }
@@ -117,7 +120,7 @@ impl ChunkMinifier {
         self.source_type,
         has_map,
         filename,
-        self.compress,
+        mode,
         minify_options,
         self.codegen_options.clone(),
       )?;

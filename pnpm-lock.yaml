@@ -11026,7 +11026,7 @@ snapshots:
 
   '@types/fs-extra@9.0.13':
     dependencies:
-      '@types/node': 24.10.3
+      '@types/node': 26.6.12
 
   '@types/glob@9.0.0':
     dependencies:
@@ -11069,7 +11069,7 @@ snapshots:
 
   '@types/node-fetch@2.6.13':
     dependencies:
-      '@types/node': 18.19.130
+      '@types/node': 26.6.12
       form-data: 4.0.7
 
   '@types/node@18.19.130':
@@ -11089,7 +11089,7 @@ snapshots:
   '@types/rimraf@3.0.2':
     dependencies:
       '@types/glob': 9.0.0
-      '@types/node': 24.10.3
+      '@types/node': 26.6.12
 
   '@types/semver@7.8.0': {}
 
@@ -11840,7 +11840,7 @@ snapshots:
       '@cloudflare/build-output-utils': 1.0.3
       '@cloudflare/config': 1.2.0
       '@cloudflare/runtime-types': 1.0.5(@types/node@24.10.3)
-      miniflare: 5.20261210.1(@types/node@24.10.3)
+      miniflare: 5.20261216.0(@types/node@24.10.3)
     transitivePeerDependencies:
       - '@types/node'
       - bufferutil

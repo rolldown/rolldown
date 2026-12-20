@@ -41,9 +41,13 @@
         "src/{wasi,webcontainer}-*.*",
         "src/api/experimental.ts",
         "src/workerd/index.ts", // the @rolldown/workerd entry, bundled by build.ts
-        // build.ts aliases src/binding.cjs and src/binding-magic-string.ts to these in that bundle
+        // build.ts imports it first in the entries of the `workerd` condition
+        "src/workerd/start-default-instance.ts",
+        // build.ts aliases src/binding.cjs, src/binding-magic-string.ts and src/utils/notify.ts
+        // to these in that bundle
         "src/workerd/binding-proxy.ts",
         "src/workerd/magic-string-stub.ts",
+        "src/workerd/notify-stub.ts",
         // imported as ./emscripten-loader.js, which TypeScript reads from its .d.ts
         "src/workerd/emscripten-loader.js",
       ],
@@ -52,6 +56,8 @@
         // Linked, never imported: @napi-rs/cli links emnapi's C archives into the wasm build.
         "emnapi",
         "pathe",
+        // The workerd bundle imports its own package's Wasm export, which build.ts keeps external.
+        "@rolldown/workerd",
       ],
     },
     "packages/browser": {
@@ -75,9 +81,8 @@
     },
     "packages/workerd-tests": {
       "entry": ["worker.js"],
-      // worker.js runs inside workerd; suite.mjs serves these modules through Miniflare, and
-      // web.mjs serves ./workerd.mjs to web-build.js.
-      "ignoreUnresolved": ["./config.js", "./files.js", "./workerd.mjs"],
+      // worker.js runs inside workerd, where suite.mjs serves ./files.js through Miniflare.
+      "ignoreUnresolved": ["./files.js"],
     },
     "packages/perf-kit": {
       // `lib/*.mjs` are toolkit modules: each exports its own primitives (VLQ decode,

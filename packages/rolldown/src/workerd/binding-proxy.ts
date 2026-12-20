@@ -1,15 +1,20 @@
 // The workerd bundle aliases `src/binding.cjs` to this module (`aliasWorkerdPipelineModules` in
 // `packages/rolldown/build.ts`), so the pipeline calls the binding of the instance that the
-// running operation entered. Evaluating this module has no side effects: each export looks the
-// instance up per use.
+// running `withInstance()` entered, or else of the default instance. Evaluating this module has
+// no side effects: each export looks the instance up per use.
 //
 // The binding exports are not listed here: while bundling, `aliasWorkerdPipelineModules` appends
 // one `export const X = lazyExport('X')` per export of
-// `src/emscripten-web/rolldown-binding.emscripten.mjs`.
+// `src/emscripten-web/rolldown-binding.emscripten.mjs` that this module does not define itself.
 
 type BindingExports = Record<string, unknown>;
 
+export const NO_DEFAULT_INSTANCE: string =
+  'There is no default workerd Rolldown instance outside workerd; ' +
+  'create an instance and run the call inside withInstance()';
+
 let activeExports: BindingExports | undefined;
+let defaultExports: BindingExports | Error = new Error(NO_DEFAULT_INSTANCE);
 
 /** Route the pipeline's binding calls to `exports` until `exitBinding()`. */
 export function enterBinding(exports: BindingExports): void {
@@ -26,16 +31,25 @@ export function exitBinding(): void {
   activeExports = undefined;
 }
 
-function binding(name: string): any {
-  const value = activeExports?.[name];
-  if (value === undefined) {
-    throw new Error(
-      `Rolldown workerd binding '${name}' was used outside an active build; ` +
-        `call build() with a live workerd Rolldown instance`,
-    );
-  }
-  return value;
+/** What calls outside `withInstance()` use: the default instance's exports, or why there are none. */
+export function setDefaultBinding(exports: BindingExports | Error): void {
+  defaultExports = exports;
 }
+
+function binding(name: string): any {
+  const exports = activeExports ?? defaultExports;
+  if (exports instanceof Error) throw exports;
+  return exports[name];
+}
+
+// `rolldown/experimental` reads these for `memfs`, which only the WASI browser binding has.
+export const __fs: undefined = undefined;
+export const __volume: undefined = undefined;
+
+// An instance keeps its async runtime until it is disposed: a build of an ended instance still
+// reaches `close()`, and its release would stop the runtime of the instance in use by then.
+export function startAsyncRuntime(): void {}
+export function shutdownAsyncRuntime(): void {}
 
 /**
  * A stand-in for binding export `name` that forwards every use to the active instance. One shape

@@ -1,24 +1,34 @@
 // Smoke test for `@rolldown/workerd` in Chrome: in a web page and in a Web Worker, both without
 // cross-origin isolation, so with no shared memory. Output equal to native Rolldown.
 //
-// Runs against `packages/workerd/dist`, like suite.mjs.
+// Runs against `packages/workerd/dist`, like suite.mjs, with the files of its default condition.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 
 import { chromium } from 'playwright';
 
-import { buildOptions, entry, files, here, nativeOutput, wasm } from './fixtures.mjs';
+import { buildOptions, distDir, files, here, nativeOutput } from './fixtures.mjs';
 
 const routes = {
   '/': ['text/html', '<!doctype html><title>@rolldown/workerd</title>'],
-  '/workerd.mjs': ['text/javascript', readFileSync(entry)],
-  '/rolldown.wasm': ['application/wasm', readFileSync(wasm)],
   '/virtual-files.js': ['text/javascript', readFileSync(path.join(here, 'virtual-files.js'))],
   '/web-build.js': ['text/javascript', readFileSync(path.join(here, 'web-build.js'))],
 };
+for (const file of readdirSync(distDir, { recursive: true })) {
+  const type = file.endsWith('.mjs')
+    ? 'text/javascript'
+    : file.endsWith('.wasm')
+      ? 'application/wasm'
+      : undefined;
+  if (type)
+    routes[`/dist/${file.split(path.sep).join('/')}`] = [
+      type,
+      readFileSync(path.join(distDir, file)),
+    ];
+}
 
 let server;
 let browser;

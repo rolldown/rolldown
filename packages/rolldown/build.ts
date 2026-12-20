@@ -24,7 +24,7 @@ const buildMeta = (function makeBuildMeta() {
 
   type TargetRolldownPkgWasi = 'rolldown-pkg-wasi';
 
-  // Refer to `@rolldown/workerd` package: only the managed-instance entry on the
+  // Refer to `@rolldown/workerd` package: the entries of `rolldown` on the
   // single-thread Emscripten binding linked for web pages and workers.
   type TargetWorkerdPkg = 'workerd-pkg';
 
@@ -69,6 +69,21 @@ const bindingFileWasi = nodePath.resolve('src/rolldown-binding.wasi.cjs');
 const bindingFileWasiBrowser = nodePath.resolve('src/rolldown-binding.wasi-browser.js');
 // The Emscripten binding for web pages and workers (`build-binding --target wasm32-unknown-emscripten`).
 const emscriptenWebDir = nodePath.resolve('src/emscripten-web');
+// The entries of `@rolldown/workerd`: those of `rolldown` that work without Node.js.
+const workerdEntries: Record<string, string> = {
+  index: 'src/workerd/index.ts',
+  'experimental-index': 'src/experimental-index.ts',
+  'parse-ast-index': 'src/parse-ast-index.ts',
+  'utils-index': 'src/utils-index.ts',
+  'filter-index': 'src/filter-index.ts',
+  'plugins-index': 'src/plugins-index.ts',
+  'get-log-filter': 'src/get-log-filter.ts',
+};
+const workerdConditionPrefix = '\0workerd-condition:';
+// The entries that call the binding. Each has a `workerd` condition variant,
+// `workerd/[name].mjs`, that starts the default instance first.
+const workerdConditionEntries = ['index', 'experimental-index', 'parse-ast-index', 'utils-index'];
+
 const threadedWasiLoaderArtifactDir = nodePath.resolve('artifacts/threaded-wasi-loaders');
 const threadedWasiFiles = {
   binding: nodePath.resolve('src/rolldown-binding.wasi.cjs'),
@@ -126,7 +141,7 @@ if (buildMeta.target === 'browser-pkg') {
   fs.mkdirSync(buildMeta.buildOutputDir, { recursive: true });
 
   if (buildMeta.target === 'workerd-pkg') {
-    await bundleWorkerdEntry();
+    await bundleWorkerdEntries();
     fs.copyFileSync(
       nodePath.join(emscriptenWebDir, 'rolldown-binding.wasm32-emscripten.wasm'),
       nodePath.join(buildMeta.buildOutputDir, 'rolldown-binding.wasm32-emscripten.wasm'),
@@ -197,6 +212,7 @@ function withShared({
       target: 'node22',
       define: {
         'import.meta.browserBuild': String(isBrowserBuild),
+        'import.meta.workerdBuild': 'false',
         __RUNTIME_STRING__: JSON.stringify(readDefaultDevRuntimeSource()),
       },
     },
@@ -306,24 +322,40 @@ function resolveWasiBinding(isBrowserBuild?: boolean): Plugin {
   };
 }
 
-// One self-contained file: `@rolldown/workerd` has no runtime dependencies, so
-// the deferred loader, the Emscripten glue and `@emnapi/runtime` are inlined.
+// `@rolldown/workerd` has no runtime dependencies, so the deferred loader, the
+// Emscripten glue and `@emnapi/runtime` are inlined. The entries share chunks,
+// so they share one binding proxy and one default instance.
 // See internal-docs/workerd-managed-instance/implementation.md.
-async function bundleWorkerdEntry() {
-  const input = nodePath.resolve('src/workerd/index.ts');
+async function bundleWorkerdEntries() {
+  const input = Object.fromEntries(
+    Object.entries(workerdEntries).map(([name, file]) => [name, nodePath.resolve(file)]),
+  );
+  const output = {
+    dir: buildMeta.buildOutputDir,
+    format: 'esm',
+    entryFileNames: '[name].mjs',
+    chunkFileNames: 'shared/[name]-[hash].mjs',
+  } as const;
   await build({
-    input,
-    platform: 'browser',
-    output: {
-      file: nodePath.join(buildMeta.buildOutputDir, 'workerd.mjs'),
-      format: 'esm',
-      codeSplitting: false,
+    input: {
+      ...input,
+      ...Object.fromEntries(
+        workerdConditionEntries.map((name) => [`workerd/${name}`, workerdConditionPrefix + name]),
+      ),
     },
-    plugins: [aliasWorkerdPipelineModules(), removeBuiltModules()],
+    platform: 'browser',
+    external: ['@rolldown/workerd/rolldown.wasm'],
+    output,
+    plugins: [workerdConditionEntryModules(), aliasWorkerdPipelineModules(), removeBuiltModules()],
+    // `signal-exit` reads `process` when it is evaluated, and workerd has none.
+    treeshake: {
+      moduleSideEffects: [{ test: /\/signal-exit\//, sideEffects: false }],
+    },
     transform: {
       target: 'es2022',
       define: {
         'import.meta.browserBuild': 'true',
+        'import.meta.workerdBuild': 'true',
         // workerd has no `process`, and the logger init reads this flag.
         'process.env.ROLLDOWN_TEST': 'false',
         __RUNTIME_STRING__: JSON.stringify(readDefaultDevRuntimeSource()),
@@ -331,15 +363,29 @@ async function bundleWorkerdEntry() {
     },
   });
   await build({
-    input: { workerd: input },
-    output: {
-      dir: buildMeta.buildOutputDir,
-      format: 'esm',
-      entryFileNames: '[name].mjs',
-      codeSplitting: false,
-    },
+    input,
+    output,
     plugins: [dts({ dtsOnly: true }), removeIncludeTagsFromDts()],
   });
+}
+
+// `workerd/[name].mjs` imports `start-default-instance.ts` first.
+function workerdConditionEntryModules(): Plugin {
+  const start = nodePath.resolve('src/workerd/start-default-instance.ts');
+  return {
+    name: 'workerd-condition-entry-modules',
+    resolveId: {
+      filter: { id: /^\0workerd-condition:/ },
+      handler: (id) => id,
+    },
+    load: {
+      filter: { id: /^\0workerd-condition:/ },
+      handler(id) {
+        const entry = nodePath.resolve(workerdEntries[id.slice(workerdConditionPrefix.length)]);
+        return `import ${JSON.stringify(start)};\nexport * from ${JSON.stringify(entry)};\n`;
+      },
+    },
+  };
 }
 
 // The names the generated Emscripten loader exports from the binding.
@@ -352,13 +398,15 @@ function readEmscriptenWebExports(): string[] {
   return names;
 }
 
-// The bundled workerd entry must not touch a binding when it is evaluated: each
-// operation enters its instance's binding instead.
+// The workerd bundle must not touch a binding when it is evaluated: each call
+// uses the instance that `withInstance()` entered, or the default instance.
 // - `src/binding.cjs` -> `src/workerd/binding-proxy.ts`; the `transform` hook
-//   appends one `lazyExport` per binding export, marked pure so the unused ones
-//   tree-shake away
+//   appends one `lazyExport` per binding export that the proxy does not define,
+//   marked pure so the unused ones tree-shake away
 // - `src/binding-magic-string.ts` -> `src/workerd/magic-string-stub.ts` (the
 //   real module changes a binding prototype when it is evaluated)
+// - `src/utils/notify.ts` -> `src/workerd/notify-stub.ts` (its watchers import
+//   `node:fs` and `node:events`)
 // The dts-only build omits this plugin so declarations keep coming from the
 // real modules.
 function aliasWorkerdPipelineModules(): Plugin {
@@ -369,11 +417,12 @@ function aliasWorkerdPipelineModules(): Plugin {
       nodePath.resolve('src/binding-magic-string.ts'),
       nodePath.resolve('src/workerd/magic-string-stub.ts'),
     ],
+    [nodePath.resolve('src/utils/notify.ts'), nodePath.resolve('src/workerd/notify-stub.ts')],
   ]);
   return {
     name: 'alias-workerd-pipeline-modules',
     resolveId: {
-      filter: { id: /binding/ },
+      filter: { id: /binding|notify/ },
       async handler(id, importer, options) {
         const resolution = await this.resolve(id, importer, options);
         if (!resolution) return resolution;
@@ -385,9 +434,14 @@ function aliasWorkerdPipelineModules(): Plugin {
     transform: {
       filter: { id: /[\\/]workerd[\\/]binding-proxy\.ts$/ },
       handler(code) {
-        const lazyExports = readEmscriptenWebExports().map(
-          (name) => `export const ${name} = /* @__PURE__ */ lazyExport(${JSON.stringify(name)});`,
+        const defined = new Set(
+          [...code.matchAll(/^export (?:function|const) (\w+)/gm)].map((m) => m[1]),
         );
+        const lazyExports = readEmscriptenWebExports()
+          .filter((name) => !defined.has(name))
+          .map(
+            (name) => `export const ${name} = /* @__PURE__ */ lazyExport(${JSON.stringify(name)});`,
+          );
         return `${code}\n${lazyExports.join('\n')}\n`;
       },
     },

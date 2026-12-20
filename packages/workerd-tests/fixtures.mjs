@@ -8,10 +8,9 @@ import { build as nativeBuild } from 'rolldown';
 import { plainOutput, virtualFiles } from './virtual-files.js';
 
 export const here = path.dirname(fileURLToPath(import.meta.url));
-const distDir = path.resolve(here, '../workerd/dist');
-export const entry = path.join(distDir, 'workerd.mjs');
+export const distDir = path.resolve(here, '../workerd/dist');
 export const wasm = path.join(distDir, 'rolldown-binding.wasm32-emscripten.wasm');
-for (const file of [entry, wasm]) {
+for (const file of [path.join(distDir, 'index.mjs'), wasm]) {
   if (!existsSync(file)) {
     throw new Error(
       `Missing ${path.relative(process.cwd(), file)}; build it with \`just build-rolldown\` and ` +
@@ -66,3 +65,17 @@ const native = await nativeBuild({
   write: false,
 });
 export const nativeOutput = plainOutput(native.output);
+
+/** `worker.js` in one file, resolved with the conditions Wrangler uses. */
+export async function bundleWorker() {
+  const { output } = await nativeBuild({
+    input: path.join(here, 'worker.js'),
+    platform: 'browser',
+    resolve: { conditionNames: ['workerd', 'worker', 'browser', 'import', 'default'] },
+    external: ['./files.js', '@rolldown/workerd/rolldown.wasm'],
+    tsconfig: false,
+    output: { format: 'esm', codeSplitting: false },
+    write: false,
+  });
+  return output[0].code;
+}

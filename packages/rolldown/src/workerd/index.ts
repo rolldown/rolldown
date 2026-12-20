@@ -1,22 +1,10 @@
-// The `@rolldown/workerd` entry. See internal-docs/workerd-managed-instance/implementation.md.
+// The `@rolldown/workerd` entry: what `rolldown` exports, and the instance API.
+// See internal-docs/workerd-managed-instance/implementation.md.
+export * from '../index';
 export {
   createInstance,
+  withInstance,
   type WorkerdInstanceOptions,
   type WorkerdRolldownInstance,
 } from './managed-instance';
-export {
-  build,
-  minify,
-  transform,
-  type WorkerdBuildOptions,
-  type WorkerdInstanceTarget,
-  type WorkerdMinifyOptions,
-  type WorkerdTransformOptions,
-} from './build';
-export type { MinifyResult } from '../utils/minify';
-export type { TransformResult } from '../utils/transform';
-export type { InputOptions } from '../options/input-options';
-export type { OutputOptions } from '../options/output-options';
-export type { RolldownOutput, OutputChunk, OutputAsset } from '../types/rolldown-output';
-export type { BundleError } from '../utils/error';
-export type { Plugin, RolldownPlugin } from '../plugin';
+export { getDefaultInstance } from './default-instance';

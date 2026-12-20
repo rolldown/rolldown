@@ -6,9 +6,17 @@
 
 `@rolldown/workerd` runs Rolldown where WebAssembly threads are not available:
 workerd (Cloudflare Workers) and web pages without cross-origin isolation. It
-uses the single-thread `wasm32-unknown-emscripten` binding, and a caller makes
-an instance with `createInstance(wasmModule)` and passes it to `build()`,
-`transform()` and `minify()`.
+uses the single-thread `wasm32-unknown-emscripten` binding and has the entries
+and exports of `rolldown` that work without Node.js. In workerd, calls use a
+default instance that the package creates when it is imported. A caller that
+needs a memory cap creates its own instance with `createInstance()` and runs
+calls on it with `withInstance()`.
+
+## Goals
+
+- Code written for `rolldown` runs unchanged, so that Vite can later build in
+  workerd: Vite calls `rolldown()`, the Vite plugins of `rolldown/experimental`,
+  `rolldown/utils` and `rolldown/parseAst`, some of them synchronously.
 
 ## Decisions
 
@@ -26,14 +34,29 @@ an instance with `createInstance(wasmModule)` and passes it to `build()`,
   Worker needs no compatibility flags, and the same files run in a page or a Web
   Worker. There is no Node.js-linked Emscripten build: Node.js keeps the WASI
   fallback of the `rolldown` package.
-- **Explicit instances.** A Worker isolate lives across many requests, and an
-  instance whose Wasm trapped (out of memory, a panic) cannot run again. An
-  explicit handle lets the caller see `broken`, dispose it and create a new one,
-  instead of losing the isolate. A memory cap below the platform limit turns an
-  oversized build into that recoverable error. `dispose()` does not wait for
-  running builds, but fails them: a build can wait forever on a hook of a request
+- **The `rolldown` API, with no instance argument.** The package reuses the
+  JavaScript pipeline of `rolldown` and exports the same names, so a caller
+  needs no change. Each call finds its instance instead of taking one. A
+  `workerd` condition in the `rolldown` package can later point at this
+  package, so that `import 'rolldown'` in a Worker needs no alias.
+- **A default instance in workerd, created at import and replaced when it
+  ends.** Synchronous calls such as `parseAst()` cannot wait for an instance,
+  so it must exist before the importing code runs: the entries of the `workerd`
+  condition create it with a top-level `await`. An instance whose Wasm trapped
+  (out of memory, a panic) cannot run again, and a Worker isolate lives across
+  many requests, so a new instance replaces it: the calls that were running
+  reject with the trap, and the isolate keeps working. Web pages have no default
+  instance: bundlers do not agree on how a page imports a `.wasm` file.
+- **Explicit instances for control.** `createInstance()` takes a memory cap
+  below the platform limit, which turns an oversized build into a recoverable
+  error, and `withInstance()` runs calls on it. `dispose()` does not wait for
+  running calls, but fails them: a build can wait forever on a hook of a request
   that workerd cancelled, and waiting for it would lock the instance, and every
   other instance with it.
+- **Every promise of an ended instance settles.** Once a trap or `dispose()`
+  ends an instance, the promises of its binding calls reject, since the Wasm
+  work that would settle them never runs again. Calls of the default instance
+  run outside any `withInstance()`, so nothing else would end them.
 
 ## Rejected alternatives
 
@@ -41,17 +64,28 @@ an instance with `createInstance(wasmModule)` and passes it to `build()`,
   whose `setImmediate` is a timer of about 0.2 ms; a build hops through it
   thousands of times. The init also read random bytes, which workerd forbids at
   module scope.
-- **Hiding the instance behind a lazy global.** A trap would leave nothing to
-  dispose and no way to tell the caller.
+- **Only `build()`, `transform()` and `minify()`, each with an `instance`
+  option.** The first API of the package. Code written for `rolldown` would need
+  changes, and Vite uses much more of the API.
+- **A default instance created on first use.** Creating an instance is
+  asynchronous, so a synchronous call before the first asynchronous one would
+  fail. The first API rejected any hidden instance, because a trap would leave
+  nothing to dispose and no way to tell the caller. Replacing the instance, and
+  rejecting the promises of its calls, answer both.
 
 ## Trade-offs kept for now
 
 - **A forwarding proxy for the binding.** The JS pipeline imports `binding.cjs`
   as one module-level object, so the bundle routes each export through a
-  `Proxy` to the instance of the running call, and one instance can run at a
-  time. It also means a failed build's JS, which keeps running, calls whichever
-  instance is active later. Giving the pipeline its binding as a value would
-  remove all three, but touches every module that imports the binding.
+  `Proxy` to the instance that `withInstance()` entered, or else to the default
+  instance. So one instance runs at a time, and while a `withInstance()` call
+  runs, calls without it use its instance too. A failed call's JS, which keeps
+  running, also calls whichever instance is in use later. Giving the pipeline
+  its binding as a value would remove all three, but touches every module that
+  imports the binding.
+- **The default instance costs every isolate that imports the package.** Its
+  creation runs at startup, and its memory starts at 8 MiB, even if the isolate
+  never builds.
 - **The memory cap wraps `memory.grow`.** Emscripten grows the memory through
   that method, so a throw there fails an allocation like a full heap. A memory
   that the module imports, created with the cap as its `maximum`, would let
@@ -60,6 +94,9 @@ an instance with `createInstance(wasmModule)` and passes it to `build()`,
 
 ## Unresolved Questions
 
+- A file system for the Rust side (module resolution, tsconfig, `write()`),
+  which Vite needs. Emscripten's file system is linked but empty.
+- A memory cap for the default instance, and a default instance for web pages.
 - How the platform counts the memory of an isolate with a large grown Wasm
   memory, beyond the local workerd measurements.
 - Whether to publish the package before the napi-rs and Tokio changes it

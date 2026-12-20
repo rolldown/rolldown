@@ -1,45 +1,82 @@
-// The worker the suite runs in workerd. The suite serves `./config.js` (whether the instance is
-// made at module scope) and `./files.js`.
-import { build, createInstance, minify, transform } from '@rolldown/workerd';
+// The worker the suite runs in workerd, bundled like Wrangler does. The suite serves `./files.js`.
+import {
+  build,
+  createInstance,
+  getDefaultInstance,
+  rolldown,
+  withInstance,
+} from '@rolldown/workerd';
+import { parseAst } from '@rolldown/workerd/parseAst';
+import { minify, transform } from '@rolldown/workerd/utils';
 import wasmModule from '@rolldown/workerd/rolldown.wasm';
-import config from './config.js';
 import files from './files.js';
 import { plainOutput, virtualFiles } from './virtual-files.js';
 
-let instance = config.eager ? await createInstance(wasmModule) : undefined;
+// The instance of the calls that use `withInstance()`; the others use the default instance.
+let instance;
 const plugins = [virtualFiles(files)];
 
+async function buildOutput(options) {
+  const { output } = await build({ plugins, ...options, write: false });
+  return plainOutput(output);
+}
+
+function message(promise) {
+  return promise.then(
+    () => 'built',
+    (error) => error.message,
+  );
+}
+
+// A build whose `load` hook never settles, like one waiting on I/O of a cancelled request.
+function stuckBuild(reached) {
+  return build({
+    input: '/stuck.js',
+    cwd: '/',
+    write: false,
+    plugins: [
+      { name: 'stuck', resolveId: (id) => id, load: () => (reached(), new Promise(() => {})) },
+    ],
+  });
+}
+
 async function run(op, options) {
-  if (op === 'reset') {
-    await instance?.dispose().catch(() => {});
-    instance = await createInstance(wasmModule, options);
-    return;
-  }
-  instance ??= await createInstance(wasmModule);
   switch (op) {
-    case 'build': {
-      const { output } = await build({ instance, plugins, ...options });
-      return { output: plainOutput(output) };
-    }
-    case 'build-then-dispose': {
-      const { output } = await build({ instance, plugins, ...options });
+    case 'reset':
+      await instance?.dispose().catch(() => {});
+      instance = await createInstance(wasmModule, options);
+      return;
+    case 'dispose':
       await instance.dispose();
-      instance = undefined;
-      return { output: plainOutput(output) };
+      return;
+    case 'rolldown': {
+      const { output: outputOptions, ...inputOptions } = options;
+      const bundle = await rolldown({ plugins, ...inputOptions });
+      try {
+        return { output: plainOutput((await bundle.generate(outputOptions)).output) };
+      } finally {
+        await bundle.close();
+      }
     }
+    case 'build':
+      return { output: await buildOutput(options) };
+    case 'build-on-instance':
+      instance ??= await createInstance(wasmModule);
+      return withInstance(instance, async () => ({ output: await buildOutput(options) }));
     case 'build-waiting': {
       const { waitMs, ...rest } = options;
       const wait = {
         name: 'wait',
         load: () => new Promise((resolve) => setTimeout(() => resolve(null), waitMs)),
       };
-      const { output } = await build({ instance, plugins: [wait, ...plugins], ...rest });
-      return { output: plainOutput(output) };
+      return { output: await buildOutput({ ...rest, plugins: [wait, ...plugins] }) };
     }
-    case 'transform':
-      return await transform('/input.tsx', files['/src/app.tsx'], { instance, ...options });
-    case 'minify':
-      return await minify('/input.js', files['/src/util.js'], { instance, ...options });
+    case 'utils':
+      return {
+        transformed: (await transform('/input.tsx', files['/src/app.tsx'], options.transform)).code,
+        minified: (await minify('/input.js', files['/src/util.js'], options.minify)).code,
+        astType: parseAst(files['/src/util.js']).type,
+      };
     case 'plugin-helpers': {
       const seen = {};
       const plugin = {
@@ -52,7 +89,7 @@ async function run(op, options) {
           seen.renderChunkMagicString = typeof meta.magicString;
         },
       };
-      await build({ instance, input: '/src/util.js', cwd: '/', plugins: [...plugins, plugin] });
+      await buildOutput({ input: '/src/util.js', cwd: '/', plugins: [...plugins, plugin] });
       return seen;
     }
     case 'binary-asset': {
@@ -63,36 +100,47 @@ async function run(op, options) {
         },
       };
       const { output } = await build({
-        instance,
         input: '/src/util.js',
         cwd: '/',
         plugins: [...plugins, plugin],
+        write: false,
       });
       return { bytes: Array.from(output.find((item) => item.fileName === 'a.bin').source) };
     }
-    case 'dispose':
-      await instance.dispose();
-      return;
+    case 'replace-default': {
+      const first = await getDefaultInstance();
+      let reached;
+      const reaching = new Promise((resolve) => (reached = resolve));
+      const stuck = message(stuckBuild(reached));
+      await reaching;
+      const disposing = first.dispose();
+      let during;
+      try {
+        parseAst('0');
+      } catch (error) {
+        during = error.message;
+      }
+      await disposing;
+      const next = await getDefaultInstance();
+      return {
+        stuck: await stuck,
+        during,
+        firstDisposed: first.disposed,
+        replaced: next !== first && !next.disposed,
+        output: await buildOutput(options),
+      };
+    }
     case 'dispose-stuck-build': {
-      // A hook that never settles, like one waiting on I/O of a cancelled request.
-      let loading;
-      const reached = new Promise((resolve) => (loading = resolve));
-      const stuck = build({
-        instance,
-        input: '/stuck.js',
-        cwd: '/',
-        plugins: [
-          { name: 'stuck', resolveId: (id) => id, load: () => (loading(), new Promise(() => {})) },
-        ],
-      }).then(
-        () => 'built',
-        (error) => error.message,
-      );
-      await reached;
+      instance ??= await createInstance(wasmModule);
+      let reached;
+      const reaching = new Promise((resolve) => (reached = resolve));
+      const stuck = message(withInstance(instance, () => stuckBuild(reached)));
+      await reaching;
       await instance.dispose();
       return { stuck: await stuck, disposed: instance.disposed };
     }
     case 'dispose-mid-build': {
+      instance ??= await createInstance(wasmModule);
       // dispose() from its own turn while the build still has modules to load.
       const modules = {};
       for (let i = 0; i < 400; i++) modules[`/m${i}.js`] = `export const v${i} = ${i};`;
@@ -118,123 +166,62 @@ async function run(op, options) {
           return null;
         },
       };
-      const failed = await build({
-        instance,
-        input: '/entry.js',
-        cwd: '/',
-        plugins: [counter, virtualFiles(modules)],
-      }).then(
-        () => 'built',
-        (error) => error.message,
+      const failed = await message(
+        withInstance(instance, () =>
+          buildOutput({ input: '/entry.js', cwd: '/', plugins: [counter, virtualFiles(modules)] }),
+        ),
       );
       await disposing;
       await new Promise((resolve) => setTimeout(resolve, 100));
       return { failed, loadsAtDispose, loadsAfter: loads };
     }
     case 'two-instances': {
-      // A build on another instance rejects while a build here waits in a hook.
+      instance ??= await createInstance(wasmModule);
+      // A call on another instance rejects while a build here waits in a hook.
       let release;
       const released = new Promise((resolve) => (release = resolve));
       let reached;
       const waiting = new Promise((resolve) => (reached = resolve));
-      const held = build({
-        instance,
-        input: '/src/util.js',
-        cwd: '/',
-        plugins: [...plugins, { name: 'holds', buildStart: () => (reached(), released) }],
-      });
+      const held = withInstance(instance, () =>
+        buildOutput({
+          input: '/src/util.js',
+          cwd: '/',
+          plugins: [...plugins, { name: 'holds', buildStart: () => (reached(), released) }],
+        }),
+      );
       await waiting;
       const other = await createInstance(wasmModule);
       try {
-        const blocked = await build({ instance: other, plugins, ...options }).then(
-          () => 'built',
-          (error) => error.message,
-        );
+        const blocked = await message(withInstance(other, () => buildOutput(options)));
         release();
         await held;
-        const { output } = await build({ instance: other, plugins, ...options });
-        return { blocked, output: plainOutput(output) };
+        return { blocked, output: await withInstance(other, () => buildOutput(options)) };
       } finally {
         await other.dispose();
       }
     }
     case 'outlive-instance': {
-      // Builds of a disposed instance resume while a build on the next instance is running: one
-      // waited in its `options` hook, two in `generate()`.
-      let resume;
-      const resumed = new Promise((resolve) => (resume = resolve));
-      let waiting;
-      const reached = new Promise((resolve) => (waiting = resolve));
-      let staleBuildStarted;
-      const staleStarted = new Promise((resolve) => (staleBuildStarted = resolve));
-      let staleRan = false;
-      const stale = build({
-        instance,
-        input: '/src/util.js',
-        cwd: '/',
-        plugins: [
-          ...plugins,
-          { name: 'waits', options: () => (waiting(), resumed.then(() => {})) },
-          {
-            name: 'probe',
-            buildStart() {
-              staleRan = true;
-              staleBuildStarted();
-            },
-          },
-        ],
-      }).then(
-        () => 'built',
-        (error) => error.message,
-      );
-      let lateWaiting = 0;
-      let lateReached;
-      const lateBothReached = new Promise((resolve) => (lateReached = resolve));
-      const waitsInGenerate = {
-        name: 'waits-in-generate',
-        outputOptions(outputOptions) {
-          if (++lateWaiting === 2) lateReached();
-          return { ...outputOptions, plugins: [resumed.then(() => null)] };
-        },
-      };
-      const late = [0, 1].map(() =>
-        build({
-          instance,
-          input: '/src/util.js',
-          cwd: '/',
-          plugins: [...plugins, waitsInGenerate],
-        }).then(
-          () => 'built',
-          (error) => error.message,
-        ),
-      );
-      await Promise.all([reached, lateBothReached]);
-      await instance.dispose();
-      instance = await createInstance(wasmModule);
-      const next = await build({
-        instance,
-        input: '/src/util.js',
-        cwd: '/',
-        plugins: [
-          ...plugins,
-          {
-            name: 'holds',
-            async buildStart() {
-              resume();
-              await Promise.race([
-                staleStarted,
-                new Promise((resolve) => setTimeout(resolve, 200)),
-              ]);
-            },
-          },
-        ],
+      // A build on the default instance waits in a `load` hook, with its tasks on the async
+      // runtime, while builds on another instance outlive that instance and close. Two, as the
+      // waiting build holds the runtime twice: for its bundler and for its pending call.
+      let release;
+      const released = new Promise((resolve) => (release = resolve));
+      let reachedDefault;
+      const defaultWaiting = new Promise((resolve) => (reachedDefault = resolve));
+      const holds = { name: 'holds', load: () => (reachedDefault(), released.then(() => null)) };
+      const onDefault = buildOutput({ ...options, plugins: [holds, ...plugins] });
+      await defaultWaiting;
+      const other = await createInstance(wasmModule);
+      const reaching = [];
+      const stale = [0, 1].map(() => {
+        let reached;
+        reaching.push(new Promise((resolve) => (reached = resolve)));
+        return message(withInstance(other, () => stuckBuild(reached)));
       });
-      return {
-        stale: await stale,
-        late: await Promise.all(late),
-        staleRan,
-        nextBuilt: next.output.length > 0,
-      };
+      await Promise.all(reaching);
+      await other.dispose();
+      release();
+      return { stale: await Promise.all(stale), output: await onDefault };
     }
     default:
       throw new Error(`unknown op ${op}`);

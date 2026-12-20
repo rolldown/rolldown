@@ -1,14 +1,17 @@
 // Builds with `@rolldown/workerd` in a web page or a Web Worker. web.mjs serves it.
-import { build, createInstance } from './workerd.mjs';
+import { build, createInstance, withInstance } from './dist/index.mjs';
 import { plainOutput, virtualFiles } from './virtual-files.js';
 
 export async function run(files, options) {
   const instance = await createInstance(
-    await WebAssembly.compileStreaming(fetch('./rolldown.wasm')),
+    await WebAssembly.compileStreaming(fetch('./dist/rolldown-binding.wasm32-emscripten.wasm')),
   );
   try {
-    const { output } = await build({ instance, plugins: [virtualFiles(files)], ...options });
-    return { crossOriginIsolated, output: plainOutput(output) };
+    const output = await withInstance(instance, async () => {
+      const { output } = await build({ plugins: [virtualFiles(files)], ...options, write: false });
+      return plainOutput(output);
+    });
+    return { crossOriginIsolated, output };
   } finally {
     await instance.dispose();
   }

@@ -4,32 +4,56 @@ Rolldown on single-thread WebAssembly (`wasm32-unknown-emscripten`). It needs no
 
 In Node.js, use [`rolldown`](https://www.npmjs.com/package/rolldown).
 
-```js
-import { build, createInstance } from '@rolldown/workerd';
-import wasmModule from '@rolldown/workerd/rolldown.wasm';
+The package has the entries of `rolldown` that work without Node.js, with the same exports: `@rolldown/workerd`, `/experimental`, `/utils`, `/parseAst`, `/filter`, `/plugins` and `/getLogFilter`.
 
-// One instance for the whole Worker, shared by every request.
-const instance = await createInstance(wasmModule);
+## In workerd
+
+```js
+import { rolldown } from '@rolldown/workerd';
 
 export default {
   async fetch() {
-    const { output } = await build({
-      instance,
-      input: 'virtual:entry',
-      plugins: [myVirtualFilesPlugin],
-      output: { format: 'esm' },
-    });
-    return new Response(output[0].code);
+    const bundle = await rolldown({ input: 'virtual:entry', plugins: [myVirtualFilesPlugin] });
+    try {
+      const { output } = await bundle.generate({ format: 'esm' });
+      return new Response(output[0].code);
+    } finally {
+      await bundle.close();
+    }
   },
 };
 ```
 
-Wrangler loads `@rolldown/workerd/rolldown.wasm` as a compiled module with no extra configuration.
+Wrangler resolves the package with the `workerd` condition. With it, the package creates one instance when it is imported, and every call uses it. The instance has its own Wasm memory, and Wrangler loads its Wasm module, `@rolldown/workerd/rolldown.wasm`, with no extra configuration.
 
-Create the instance once and pass it to every call, at module scope or in the first request. Builds on one instance may overlap. Only one instance can run builds at a time: a build on another instance rejects while one is running. Each instance has its own Wasm memory, so do not create one per request.
+If the instance runs out of memory or crashes, the calls running on it reject, and a new instance replaces it. Calls made while the new one is created reject too, so retry them. `await getDefaultInstance()` returns the instance once it is ready. You can dispose it, for example once `memoryBytes` passes a limit you choose, and a new one replaces it too.
 
-If an instance runs out of memory or crashes, its builds reject and `instance.broken` becomes `true`. A broken instance is never used again: dispose it and create a new one. Set `createInstance(wasmModule, { maximumMemoryPages })` (64 KiB pages) below your platform's memory limit, which also counts the JavaScript heap and the compiled module, so that an oversized build fails this way instead of the whole isolate.
+## Your own instances
 
-A build whose plugin waits on a request that has ended never finishes, because workerd stops that request's work. It keeps its memory until the instance is disposed. To bound this, dispose the instance and create a new one when `instance.memoryBytes` passes a limit you choose.
+The default instance has no memory cap. To fail an oversized build before it reaches your platform's memory limit, create an instance with a cap and run the calls on it with `withInstance()`:
 
-The package exports `build`, `transform`, `minify` and `createInstance`. It has no file system, dev server or watch mode: modules come from plugins, and `tsconfig` is always `false` (pass TypeScript options through `transform`). In a web page, pass `await WebAssembly.compileStreaming(fetch(wasmUrl))` to `createInstance()`, where `wasmUrl` is the URL of `@rolldown/workerd/rolldown.wasm`.
+```js
+import { build, createInstance, withInstance } from '@rolldown/workerd';
+import wasmModule from '@rolldown/workerd/rolldown.wasm';
+
+const instance = await createInstance(wasmModule, { maximumMemoryPages: 1600 });
+
+const code = await withInstance(instance, async () => {
+  const { output } = await build({ input: 'virtual:entry', plugins: [files], write: false });
+  return output[0].code;
+});
+```
+
+`withInstance()` runs the calls of its callback on the instance until the promise that the callback returns settles. Read the results inside the callback: objects from an instance can no longer be read once it is disposed. Only one instance can be in use at a time. While a `withInstance()` call runs, a call on another instance rejects, and calls made without `withInstance()` use its instance too.
+
+If the instance crashes or reaches `maximumMemoryPages` (64 KiB pages), its calls reject and `instance.broken` becomes `true`. A broken instance is never used again: dispose it and create a new one. Set the cap below your platform's memory limit, which also counts the JavaScript heap and the compiled module. Each instance has its own Wasm memory, so do not create one per request.
+
+## In a web page
+
+Outside workerd there is no default instance. Create one from `await WebAssembly.compileStreaming(fetch(wasmUrl))`, where `wasmUrl` is the URL of `@rolldown/workerd/rolldown.wasm`, and use `withInstance()`.
+
+## Limits
+
+There is no file system, dev server or watch mode. Modules come from plugins, output stays in memory (use `generate()`, or `build()` with `write: false`), and no tsconfig file is found (pass TypeScript options through `transform`).
+
+A build whose plugin waits on a request that has ended never finishes, because workerd stops that request's work. It keeps its memory until its instance is disposed.

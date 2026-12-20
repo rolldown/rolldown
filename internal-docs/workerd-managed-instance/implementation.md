@@ -5,15 +5,20 @@
 ## Summary
 
 `@rolldown/workerd` (`packages/workerd`) runs Rolldown on the single-thread
-Emscripten binding linked for web pages and workers. Each `createInstance()`
-owns an Emscripten module, an emnapi context and a linear memory.
+Emscripten binding linked for web pages and workers. It has the entries of
+`rolldown` that work without Node.js. Each instance owns an Emscripten module,
+an emnapi context and a linear memory.
 
 ```
-  src/workerd/index.ts, build.ts           public entry: createInstance, build(), transform(), minify()
-        │  each call: runOperation(rolldown build / transformSync / minifySync)
-  src/workerd/managed-instance.ts          instance handle: operations, broken state, dispose()
-        │  each operation enters its instance's exports in
-        │  src/workerd/binding-proxy.ts          (the bundle's `binding.cjs`)
+  src/workerd/index.ts                     root entry: `rolldown`'s exports, createInstance,
+        │                                  withInstance, getDefaultInstance
+  src/workerd/start-default-instance.ts    imported first by the `workerd` condition entries
+  src/workerd/default-instance.ts          creates the default instance, replaces it when it ends
+        │  each pipeline call goes through
+  src/workerd/binding-proxy.ts             (the bundle's `binding.cjs`) to the instance that
+        │                                  withInstance() entered, or to the default instance
+  src/workerd/managed-instance.ts          instance handle: withInstance() calls, pending
+        │                                  binding promises, broken state, dispose()
   src/workerd/emscripten-loader.js         re-exports createInstance of the generated loader
   src/emscripten-web/rolldown-binding.emscripten-deferred.js
         │                                  @napi-rs/cli loader: one Emscripten module and
@@ -62,21 +67,37 @@ owns an Emscripten module, an emnapi context and a linear memory.
   `library/Cargo.lock`: std's dependencies that `Cargo.lock` also has (`libc`,
   `memchr`) take its versions, and the others (`gimli`, `object`) resolve to
   their newest release.
-- `bundleWorkerdEntry()` in `packages/rolldown/build.ts` bundles
-  `src/workerd/index.ts` into one `workerd.mjs` with the loader, the glue and
-  `@emnapi/runtime` inlined, and writes `workerd.d.mts`; the `.wasm` and
-  `src/workerd/wasm.d.ts` (as `workerd-wasm.d.ts`) are copied next to it. The
-  package has no runtime dependencies.
+- `bundleWorkerdEntries()` in `packages/rolldown/build.ts` bundles the entries
+  of `workerdEntries` (`[name].mjs`, the `default` condition) with shared chunks,
+  so they share one binding proxy and one default instance. The loader, the glue
+  and `@emnapi/runtime` are inlined, and the package has no runtime
+  dependencies. The `.wasm` and `src/workerd/wasm.d.ts` (as
+  `workerd-wasm.d.ts`) are copied next to them, and the declarations come from
+  the real modules.
+- The entries that call the binding (the root, `experimental`, `parseAst`,
+  `utils`) also have a `workerd` condition variant, `workerd/[name].mjs`: a
+  virtual module that imports `start-default-instance.ts` and re-exports the
+  entry. Only those files import the Wasm module, so the `default` condition
+  files load in a page without a bundler.
 - The Wasm export is `@rolldown/workerd/rolldown.wasm`: Wrangler matches its
   `CompiledWasm` rule (`**/*.wasm`) against the import specifier, so a subpath
   that does not end with `.wasm` would need a rule in every project.
+  `start-default-instance.ts` imports this export of its own package, which the
+  build keeps external, so the app's bundler loads it like the app's own import.
+  A relative import would not work: Rolldown renders an external path relative
+  to where the importer sits among the inputs, as Rollup does, not relative to
+  the output.
 - The pipeline imports `src/binding.cjs` at module evaluation, so the bundle
   aliases it to `src/workerd/binding-proxy.ts`: one `lazyExport` per binding
-  export of the generated `rolldown-binding.emscripten.mjs`, each forwarding to
-  the instance entered by the running operation. `src/binding-magic-string.ts`
-  (which patches a binding prototype at evaluation) is aliased to
-  `src/workerd/magic-string-stub.ts`, so hooks get no `meta.magicString` and
-  fall back as on Rollup.
+  export of the generated `rolldown-binding.emscripten.mjs` that the proxy does
+  not define itself, each forwarding to the instance of the call.
+  `src/binding-magic-string.ts` (which patches a binding prototype at
+  evaluation) is aliased to `src/workerd/magic-string-stub.ts`, so hooks get no
+  `meta.magicString` and fall back as on Rollup. `src/utils/notify.ts`, the file
+  watcher of `rolldown/utils`, imports `node:fs` and `node:events`; it is
+  aliased to `src/workerd/notify-stub.ts`, whose exports throw. `signal-exit`
+  reads `process` at module evaluation, so it is marked side-effect free, as in
+  the other builds: only `setup.ts` uses it, in code dropped from this build.
 
 ## Runtime behavior the binding needs
 
@@ -99,38 +120,62 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
   request, so the plugins of every build would stay alive (300 builds kept
   300 MiB) and builds ran about 4 times slower.
 
+## Default instance
+
+- `start-default-instance.ts` awaits `startDefaultInstance()` at the top level,
+  so the default instance exists before the code importing the package runs. A
+  failed creation is not thrown there, so the Worker still starts; calls reject
+  with the error, and `getDefaultInstance()` tries again.
+- workerd fails a module whose top-level `await` does not settle within the
+  microtasks of its evaluation ("Top-level await in module is unsettled"), so
+  creating an instance must not wait for a task, such as a `MessageChannel`
+  message or a timer. Every Worker importing the package would fail to start,
+  and so would the first test of the suite.
+- The proxy routes a call to the exports that `withInstance()` entered, else to
+  the default exports, else throws the stored error.
+- When a trap or `dispose()` ends the default instance, the proxy gets the
+  error "…a new one is being created; retry the call" at once, so no call
+  reaches the ended exports. The old instance is disposed, then a new one is
+  created and its exports are set.
+
 ## Invariants
 
 1. **One active instance per bundled copy.** The binding proxy routes the
    pipeline to one instance's exports at a time; entering another instance
    throws "Another workerd Rolldown instance is currently active".
-2. **Operations.** `runOperation` enters the binding proxy synchronously,
-   starts the call, and holds the instance until its result settles, so it
-   covers `closeBundle` and a failed build. The JS of an operation that
-   `dispose()` or a trap failed keeps running, and its binding calls go to the
-   instance active by then. The workerd `build()` adds a last `options` hook
-   that stops such a build before it creates a bundler there. Once the bundler
-   exists, the build calls the objects of its own instance, whose closed guard
-   stops them. Only module-level binding functions still reach the active
-   instance: the parser of `this.parse()` keeps no state, and `close()`, whose
-   `shutdownAsyncRuntime()` would release the active instance's runtime, is
-   skipped once the build has ended.
-3. **Dispose.** `dispose()` marks disposal as started. Operations still
-   running reject, and the guard is closed so their wasm work stops where it
-   is, as after a trap. Then it runs the loader's `dispose()`, closes the guard
-   so objects kept from a build no longer enter the wasm, and drops the loader
-   and the guard with the memory. The loader destroys the emnapi context even
-   when draining fails, so a failed disposal still disposes the instance and
-   only rejects with the error.
-4. **No use after disposal starts, and no wasm call after a trap.**
-5. **No tsconfig.** `build()` always passes `tsconfig: false`. There is no
-   file system to find or read one in, and each failed lookup in Emscripten's
-   in-memory file system throws in JS: tsconfig discovery was half of the about
-   3,500 file lookups of a 1,500-module build.
-6. **Plain results.** The workerd `build()` reads every output field into plain
-   data while the instance is entered (`toPlainOutput`), so a kept result never
-   calls into an instance that is disposed by then.
-7. **No wait after a build.** emnapi releases a threadsafe function's
+2. **Operations.** `withInstance()` enters the binding proxy synchronously, runs
+   the callback, and holds the instance until the callback's promise settles,
+   so it covers `closeBundle` and a failed build. Its promise rejects at once
+   when the instance ends. The JS of a failed operation keeps running, and its
+   module-level binding calls go to the instance in use by then: the parser of
+   `this.parse()` keeps no state, and the bundler it creates belongs to that
+   instance. The objects that the build already holds belong to its own
+   instance, whose end stops them (invariant 4).
+3. **The instance owns its async runtime.** The proxy makes
+   `startAsyncRuntime()` and `shutdownAsyncRuntime()` no-ops. A build of an
+   ended instance still reaches `close()`, and with a forwarded call its
+   release would stop the runtime of the instance in use, under that instance's
+   running builds. The runtime goes with the instance's disposal.
+4. **Binding calls of an ended instance.** `endAwareExports()` wraps every
+   exported function, and the members of the exported classes in place (each
+   instance has its own classes). Once the instance has ended, a call throws
+   why; a call during which the wasm trapped throws the trap; and a promise
+   that a call returned rejects, since the wasm work that would settle it never
+   runs again. A failed build then ends instead of staying pending.
+5. **Dispose.** `dispose()` marks disposal as started. If calls are running,
+   the guard is closed first so their wasm work stops where it is, as after a
+   trap. Operations and pending promises reject. Then it runs the loader's
+   `dispose()`, closes the guard so objects kept from a build no longer enter
+   the wasm, and drops the loader, the exports and the guard with the memory.
+   The loader destroys the emnapi context even when draining fails, so a failed
+   disposal still disposes the instance and only rejects with the error.
+6. **No use after disposal starts, and no wasm call after a trap.**
+7. **No tsconfig lookup by default.** In this bundle `tsconfig` defaults to
+   `false` (`import.meta.workerdBuild` in `bindingify-input-options.ts`).
+   There is no file system to find one in, and each failed lookup in
+   Emscripten's in-memory file system throws in JS: a 1,500-module build took
+   10-14% longer with the lookup (local workerd, 2026-12-21).
+8. **No wait after a build.** emnapi releases a threadsafe function's
    references (the plugin hooks, and through them the build's plugin context
    data) in a later turn. That turn runs on the instance's `MessageChannel`,
    which workerd does not cancel when a request returns, so the operation ends
@@ -169,11 +214,13 @@ hosted Tokio loop never woke the build again, and in workerd the request hung.
   own `grow()` that throws past the cap. Emscripten treats a throwing `grow()`
   as a full heap, so `malloc` fails and Rust aborts, as at the module's own
   maximum. A cap below the memory the module starts with fails `createInstance()`.
-- **Instance.** The listener sets `broken` to an error naming the memory in use
-  and the cap, with the trap as `cause`, rejects every running operation
-  with it and releases it, as `dispose()` does: workerd never runs the
-  `finally` of an operation whose request has ended, so waiting for it would
-  keep the binding entered. Every later call rejects with the same error.
+- **Instance.** The listener sets `broken` and ends the instance with an error
+  naming the memory in use and the cap, with the trap as `cause`. Ending
+  rejects every running operation and pending binding promise with it, and
+  releases the binding, as `dispose()` does: workerd never runs the `finally`
+  of an operation whose request has ended, so waiting for it would keep the
+  binding entered. Every later call rejects with the same error. The default
+  instance is then replaced (see "Default instance").
 
 ## Memory across builds
 

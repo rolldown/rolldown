@@ -24,13 +24,41 @@
     "THIRD-PARTY-LICENSE"
   ],
   "type": "module",
-  "main": "./dist/workerd.mjs",
-  "module": "./dist/workerd.mjs",
-  "types": "./dist/workerd.d.mts",
+  "main": "./dist/index.mjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
   "exports": {
     ".": {
-      "types": "./dist/workerd.d.mts",
-      "default": "./dist/workerd.mjs"
+      "types": "./dist/index.d.mts",
+      "workerd": "./dist/workerd/index.mjs",
+      "default": "./dist/index.mjs"
+    },
+    "./experimental": {
+      "types": "./dist/experimental-index.d.mts",
+      "workerd": "./dist/workerd/experimental-index.mjs",
+      "default": "./dist/experimental-index.mjs"
+    },
+    "./filter": {
+      "types": "./dist/filter-index.d.mts",
+      "default": "./dist/filter-index.mjs"
+    },
+    "./getLogFilter": {
+      "types": "./dist/get-log-filter.d.mts",
+      "default": "./dist/get-log-filter.mjs"
+    },
+    "./parseAst": {
+      "types": "./dist/parse-ast-index.d.mts",
+      "workerd": "./dist/workerd/parse-ast-index.mjs",
+      "default": "./dist/parse-ast-index.mjs"
+    },
+    "./plugins": {
+      "types": "./dist/plugins-index.d.mts",
+      "default": "./dist/plugins-index.mjs"
+    },
+    "./utils": {
+      "types": "./dist/utils-index.d.mts",
+      "workerd": "./dist/workerd/utils-index.mjs",
+      "default": "./dist/utils-index.mjs"
     },
     "./rolldown.wasm": {
       "types": "./dist/workerd-wasm.d.ts",

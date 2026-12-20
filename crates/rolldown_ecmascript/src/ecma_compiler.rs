@@ -165,11 +165,18 @@ impl EcmaCompiler {
       MinifyMode::Compress => Minifier::new(minify_options).minify(allocator, &mut program),
       MinifyMode::PreserveTdz => {
         // DCE and call folding can erase a throwing read. See internal-docs/inline-const/design.md.
-        if minify_options.compress.as_ref().is_some_and(|options| options.drop_console) {
-          let scoping = EcmaAst::make_semantic(&program).into_scoping();
-          DropConsole { scoping, builder: AstBuilder::new(allocator) }.visit_program(&mut program);
+        if let Some(options) = minify_options.compress.take()
+          && (options.drop_console || options.drop_debugger)
+        {
+          let console_scoping =
+            options.drop_console.then(|| EcmaAst::make_semantic(&program).into_scoping());
+          DropConsoleAndDebugger {
+            console_scoping: console_scoping.as_ref(),
+            drop_debugger: options.drop_debugger,
+            builder: AstBuilder::new(allocator),
+          }
+          .visit_program(&mut program);
         }
-        minify_options.compress = None;
         Minifier::new(minify_options).minify(allocator, &mut program)
       }
     };
@@ -190,25 +197,35 @@ impl EcmaCompiler {
   }
 }
 
-// Oxc normally handles these calls during compression. Match its global binding
-// check and keep bound methods callable when compression is unsafe.
-struct DropConsole<'a> {
-  scoping: Scoping,
+struct DropConsoleAndDebugger<'a, 's> {
+  console_scoping: Option<&'s Scoping>,
+  drop_debugger: bool,
   builder: AstBuilder<'a>,
 }
 
-impl<'a> VisitJsMut<'a> for DropConsole<'a> {
+impl<'a> VisitJsMut<'a> for DropConsoleAndDebugger<'a, '_> {
+  fn visit_statement(&mut self, stmt: &mut Statement<'a>) {
+    if self.drop_debugger
+      && let Statement::DebuggerStatement(debugger) = stmt
+    {
+      *stmt = Statement::new_empty_statement(debugger.span, &self.builder);
+      return;
+    }
+    walk_js_mut::walk_statement(self, stmt);
+  }
+
   fn visit_expression(&mut self, expr: &mut Expression<'a>) {
-    if let Expression::CallExpression(call) = expr
+    if let Some(scoping) = self.console_scoping
+      && let Expression::CallExpression(call) = expr
       && let Some(member) = call.callee.as_member_expression_mut()
     {
-      if member.object().is_global_reference_name("console".into(), &self.scoping) {
+      if member.object().is_global_reference_name("console".into(), scoping) {
         *expr = Expression::new_void_0(call.span, &self.builder);
         return;
       }
       if member.static_property_name().is_some_and(|name| name == "bind")
         && let Some(method) = member.object().as_member_expression()
-        && method.object().is_global_reference_name("console".into(), &self.scoping)
+        && method.object().is_global_reference_name("console".into(), scoping)
       {
         let span = method.span();
         let builder = &self.builder;

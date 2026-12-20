@@ -20,9 +20,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The Emscripten target needs the CLI of napi-rs/napi-rs#3781, which is not released yet.
-      # Build it at the revision that `.cargo/emscripten.toml` pins for the napi crates, fetched by
-      # its hash, which the repository keeps after the pull request's branch is gone.
+      # The Emscripten target needs the CLI of napi-rs/napi-rs#3781, which is merged but not released
+      # yet. Build it at the revision that `.cargo/emscripten.toml` pins for the napi crates.
       - name: Build the napi-rs CLI
         run: |
           rev="$(sed -n 's|^napi = { git = "https://github.com/napi-rs/napi-rs", rev = "\([0-9a-f]*\)" }$|\1|p' .cargo/emscripten.toml)"

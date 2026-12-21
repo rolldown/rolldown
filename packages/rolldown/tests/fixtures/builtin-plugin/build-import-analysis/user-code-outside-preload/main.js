@@ -6,6 +6,7 @@ export const withOnRejected = () =>
 
 export const throwing = () =>
   import('./lib.js').then(async function (m) {
+    await null;
     throw new Error(m.bar);
   });
 
@@ -15,11 +16,22 @@ export const redeclared = () =>
     return m.value;
   });
 
+export const extraDefault = () => import('./other.js').then((m, extra = fail()) => m.value);
+
+export const extraPattern = () => import('./other.js').then((m, { length }) => m.value);
+
+export const generator = () =>
+  import('./other.js').then(function* (m) {
+    yield m.value;
+  });
+
 export const nestedPattern = () =>
   import('./lib.js').then(
     ({ missing: { x } }) => x,
     () => 'fallback',
   );
+
+export const nestedDefaultKey = () => import('./lib.js').then(({ default: { title } }) => title);
 
 export const throwingDefault = async () => {
   const { missing = fail() } = await import('./lib.js');

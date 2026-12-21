@@ -226,7 +226,10 @@ impl<'a> GenerateStage<'a> {
     let used_symbol_refs = used_symbol_refs_builder.seal();
     self.compute_retained_export_symbols(&used_symbol_refs);
 
-    let ast_table = std::mem::take(&mut self.ast_table);
+    let mut ast_table = std::mem::take(&mut self.ast_table);
+    // Chunk planning and order analysis have finished with the table. Unused modules can drop
+    // now, before naming and finalization allocate more.
+    self.drop_unused_ecma_asts(&mut ast_table, &chunk_graph, &order_state);
 
     // Cross-chunk linking in two halves. `inlineChunks` decides on the derived
     // final edges and registers the registry's runtime demand; a second derivation then carries

@@ -476,7 +476,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       .filter_map(|module_idx| {
         self.module_table().modules[*module_idx].as_normal()?;
         let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
-        Some(ModuleRenderInput { idx: *module_idx, ecma_ast: ecma_ast.clone_with_another_arena() })
+        Some(ModuleRenderInput {
+          idx: *module_idx,
+          ecma_ast: ecma_ast.clone_without_semantic_ids(),
+        })
       })
       .collect::<Vec<_>>();
     let cache_renders = recheck_inputs.len() <= MAX_CACHED_RECHECK_RENDERS;
@@ -967,7 +970,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     let index_ecma_ast = self.index_ecma_ast();
     let render_input = |module_idx: ModuleIdx| {
       let ecma_ast = index_ecma_ast[module_idx].as_ref().expect("Normal module should have an AST");
-      ModuleRenderInput { idx: module_idx, ecma_ast: ecma_ast.clone_with_another_arena() }
+      ModuleRenderInput { idx: module_idx, ecma_ast: ecma_ast.clone_without_semantic_ids() }
     };
     let fresh = plans
       .iter()
@@ -1090,9 +1093,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
 
     // SAFETY: The finalizer builds replacement nodes with the program allocator.
     unsafe { ast.program_cell_mut() }.with_mut(|fields| {
-      // Re-running semantic re-stamps every NodeId. The NodeId-keyed side-table lookups
-      // below still hit only because the clone is unmutated at this point: identical tree
-      // shape re-derives exactly the scan-time ids (see internal-docs/ast-mutation/implementation.md).
+      // The working tree was copied with `clone_in`, so every NodeId starts as dummy.
+      // Re-running semantic stamps ids from tree shape alone. Lookups still hit because the
+      // clone is unmutated at this point and numbering is a pure function of that shape
+      // (see internal-docs/ast-mutation/implementation.md).
       let scoping = EcmaAst::make_semantic(fields.program).into_scoping();
 
       let mut finalizer = HmrAstFinalizer {
@@ -1183,7 +1187,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
           let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
           Some(ModuleRenderInput {
             idx: *module_idx,
-            ecma_ast: ecma_ast.clone_with_another_arena(),
+            ecma_ast: ecma_ast.clone_without_semantic_ids(),
           })
         })
         .collect::<Vec<_>>();
@@ -1224,7 +1228,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
           return None;
         }
         let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
-        Some(ModuleRenderInput { idx: *module_idx, ecma_ast: ecma_ast.clone_with_another_arena() })
+        Some(ModuleRenderInput {
+          idx: *module_idx,
+          ecma_ast: ecma_ast.clone_without_semantic_ids(),
+        })
       })
       .collect::<Vec<_>>();
     render_inputs.into_par_iter().any(|render_input| {

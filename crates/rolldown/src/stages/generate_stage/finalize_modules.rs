@@ -11,7 +11,7 @@ use tracing::debug_span;
 use crate::{
   chunk_graph::ChunkGraph,
   module_finalizers::ScopeHoistingFinalizerContext,
-  type_alias::{IndexEcmaAst, IndexModuleRenderOutput},
+  type_alias::{IndexEcmaAst, IndexModuleRenderOutput, writable_ecma_ast},
   utils::render_ecma_module::{render_normal_module, render_normal_module_group_body},
 };
 
@@ -22,6 +22,30 @@ use super::{
 };
 
 impl GenerateStage<'_> {
+  /// Drops ASTs that later generate passes will not print. Chunk planning and order analysis
+  /// have already read the table, so unused modules can leave memory before naming and finalize.
+  pub(super) fn drop_unused_ecma_asts(
+    &self,
+    ast_table: &mut IndexEcmaAst,
+    chunk_graph: &ChunkGraph,
+    order_state: &super::order_wrap_state::OrderWrapState,
+  ) {
+    let has_required_order_runtime = !order_state.required_runtime_helpers().is_empty();
+    let strict = self.options.is_strict_execution_order_enabled();
+    for (idx, slot) in ast_table.iter_mut_enumerated() {
+      let keep = self.link_output.module_table[idx].as_normal().is_some_and(|module| {
+        let is_required_order_runtime =
+          module.idx == self.link_output.runtime.id() && has_required_order_runtime;
+        (self.link_output.metas[module.idx].is_included || is_required_order_runtime)
+          && chunk_graph.module_to_chunk[idx]
+            .is_some_and(|chunk_idx| !strict || chunk_graph.chunk_is_live(chunk_idx))
+      });
+      if !keep {
+        *slot = None;
+      }
+    }
+  }
+
   /// Finalizes and prints the modules. Each AST is freed as soon as it is printed, so that the
   /// memory that finalizers allocate does not add up over all modules.
   #[tracing::instrument(level = "debug", skip_all)]
@@ -82,7 +106,7 @@ impl GenerateStage<'_> {
           })
         })
         .filter_map(|(idx, ast_slot)| {
-          let mut ast = ast_slot.take()?;
+          let mut ast = writable_ecma_ast(ast_slot.take()?);
           let module = self.link_output.module_table[idx].as_normal().unwrap();
           let ast_scope = &self.link_output.symbol_db[idx].as_ref().unwrap().ast_scopes;
           let chunk_idx = chunk_graph.module_to_chunk[idx].unwrap();
@@ -134,7 +158,7 @@ impl GenerateStage<'_> {
           }
 
           let printed = if transfer_recipients.contains_key(&idx) {
-            *ast_slot = Some(ast);
+            *ast_slot = Some(std::sync::Arc::new(ast));
             None
           } else {
             let body_start = rendered_concatenated_wrapped_module_parts.body_start;
@@ -198,7 +222,7 @@ impl GenerateStage<'_> {
 
     self.finalize_inline_copies(
       chunk_graph,
-      &ast_table,
+      &mut ast_table,
       resolved_file_urls,
       used_symbol_refs,
       order_state,
@@ -215,7 +239,7 @@ impl GenerateStage<'_> {
       .par_iter_mut_enumerated()
       .filter_map(|(idx, ast_slot)| {
         let recs = transfer_recipients.get(&idx)?;
-        let mut ast = ast_slot.take()?;
+        let mut ast = writable_ecma_ast(ast_slot.take()?);
         // A recipient has `WrapKind::None`, so it is not in a deferred group and has no group body.
         debug_assert!(matches!(
           self.link_output.metas[idx].concatenated_wrapped_module_kind,

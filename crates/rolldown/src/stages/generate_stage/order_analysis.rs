@@ -686,7 +686,7 @@ impl GenerateStage<'_> {
       probe_state.insert_order_wrapper_probe(module_idx, placeholder_wrapper_ref);
       if super::order_wrapping::order_wrapper_is_reexport_transparent(
         &self.link_output.metas[module_idx],
-        self.ast_table[module_idx].as_ref(),
+        self.ast_table[module_idx].as_deref(),
         self.options.keep_names,
       ) {
         probe_state.set_reexport_init_transparent(module_idx);

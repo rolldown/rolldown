@@ -226,7 +226,7 @@ impl LinkStage<'_> {
           return None;
         }
 
-        let program = ast.as_mut()?.program();
+        let program = ast.as_ref()?.program_ref();
         let ast_scopes = &self.symbols.local_db(module.idx).ast_scopes;
         // The scanner does not persist its `add_star_import` set, so rebuild it here.
         let namespace_object_symbol_ids: FxHashSet<SymbolId> = module

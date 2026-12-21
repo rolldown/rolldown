@@ -387,9 +387,10 @@ A module that loses its last importer stays in `module_table`. The link stage
 therefore counts the `import()` usage only of modules reachable from the
 non-dynamic entries (`create_exports_for_ecma_modules`).
 
-`make_copy` (`scan_stage.rs:65`) clones the snapshot but clones
-`symbol_ref_db` via `clone_without_scoping` (a performance optimization —
-scoping is reinstated after the build).
+`make_copy` (`scan_stage.rs`) clones the snapshot. `index_ecma_ast` shares
+each scanned AST through `Arc`; `symbol_ref_db` is cloned via
+`clone_without_scoping` (a performance optimization — scoping is reinstated
+after the build).
 
 ### `ScanStageOutput` vs `NormalizedScanStageOutput`
 

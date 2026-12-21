@@ -1689,7 +1689,7 @@ fn lower_order_state(
     output.state.insert_order_wrapper(module_idx, wrapper_ref, runtime_helper);
     if order_wrapper_is_reexport_transparent(
       &input.linking[module_idx],
-      input.asts[module_idx].as_ref(),
+      input.asts[module_idx].as_deref(),
       input.keep_names,
     ) {
       output.state.set_reexport_init_transparent(module_idx);

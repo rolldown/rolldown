@@ -70,6 +70,7 @@ impl LinkStage<'_> {
 
     for LazyModuleInfo { idx: module_idx, exports_kind, is_json } in lazy_modules {
       let Some(ecma_ast) = &mut self.ast_table[module_idx] else { unreachable!() };
+      let ecma_ast = crate::type_alias::unique_ecma_ast(ecma_ast);
       if matches!(exports_kind, ExportsKind::CommonJs) {
         replace_first_expr_stmt(ecma_ast, LazyExportWrap::CjsExport);
         continue;
@@ -101,6 +102,7 @@ impl LinkStage<'_> {
 
       // shadowing the previous mutable ref, to avoid reference mutable ref twice at the same time.
       let Some(ecma_ast) = &mut self.ast_table[module_idx] else { unreachable!() };
+      let ecma_ast = crate::type_alias::unique_ecma_ast(ecma_ast);
       replace_first_expr_stmt(ecma_ast, LazyExportWrap::EsmDefault);
 
       // Ensure exports_kind is set to Esm for all modules that generate ESM export syntax.
@@ -165,7 +167,8 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
   };
   let is_default_only_json = module.is_default_only_json_module();
 
-  let ecma_ast = link_staged.ast_table[module_idx].as_mut().unwrap();
+  let ecma_ast =
+    crate::type_alias::unique_ecma_ast(link_staged.ast_table[module_idx].as_mut().unwrap());
   // (local, (exported, legal_ident))
   let mut declaration_binding_names: FxIndexMap<CompactStr, (CompactStr, bool)> =
     FxIndexMap::default();

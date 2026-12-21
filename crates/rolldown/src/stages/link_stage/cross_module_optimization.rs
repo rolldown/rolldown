@@ -251,7 +251,7 @@ impl LinkStage<'_> {
         }
         let ast = ast.as_mut().expect("ast should be set in a normal module");
         let constant_map = FxHashMap::default();
-        ast.program_cell().with_dependent(|owner, dep| {
+        ast.program_cell_shared().with_dependent(|owner, dep| {
           let module_symbol_table = self.symbols.local_db(module_idx);
           // `0` is preserved for namespace stmt
           let toplevel_stmt_idx = Cell::new(StmtInfoIdx::from_raw_unchecked(1));

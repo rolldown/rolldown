@@ -38,7 +38,7 @@ impl LinkStage<'_> {
           return;
         }
         let Some(ast) = ast else { return };
-        ast.program_cell().with_dependent(|owner, dep| {
+        ast.program_cell_shared().with_dependent(|owner, dep| {
           let scope = self.symbols.local_db(module_idx).scoping();
           let resolved_members = &meta.resolved_member_expr_refs;
           let is_direct_import_of = |symbol: SymbolId, target_owner: ModuleIdx| {

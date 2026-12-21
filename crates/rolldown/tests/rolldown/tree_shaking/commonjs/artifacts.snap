@@ -51,7 +51,7 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 })))();
 assert.equal("basic-a", "basic-a");
 assert.equal("basic-ref-with-named-default-a", "basic-ref-with-named-default-a");
-assert.equal(import_service.getConfig().port, 3e3);
+assert.equal(import_service.default.getConfig().port, 3e3);
 assert.equal("export-star-from-cjs-a", "export-star-from-cjs-a");
 assert.equal(named_import_export_star_from_cjs_exports.a, "named-import-export-star-from-cjs-a");
 assert.equal("nested-export-star-from-cjs-a", "nested-export-star-from-cjs-a");

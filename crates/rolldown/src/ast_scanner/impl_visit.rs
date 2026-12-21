@@ -749,14 +749,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               Some(CommonJsAstType::ExportsRead) => {
                 self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
               }
-              None => match self.try_extract_parent_static_member_expr_chain(1) {
-                Some((_node_id, _span, prop)) => {
-                  self.cjs_named_exports_usage.entry(prop[0].name.clone()).or_default().read += 1;
-                }
-                _ => {
+              None => {
+                // With a member parent, this is a write to `exports.__esModule` that is not
+                // `= true`, and `__esModule` is always bailed out.
+                if self.try_extract_parent_static_member_expr_chain(1).is_none() {
                   self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
                 }
-              },
+              }
             }
           }
           "require" => {
@@ -819,6 +818,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               reference_id: ident_ref.reference_id.get(),
               is_write: false,
               write_target: None,
+              is_callee: false,
             });
           } else if let Some((node_id, span, props)) =
             // Record the whole chain for every import kind: a default or named import can resolve
@@ -863,6 +863,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 // oxc does not flag `delete ns.a?.b` (oxc-project/oxc#27419).
                 is_write: is_member_write || write_target.is_some(),
                 write_target,
+                is_callee: self.member_expr_is_called(chain_idx),
               });
             }
           } else {

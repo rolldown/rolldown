@@ -1129,15 +1129,43 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   /// computed, so a synthesized call to any other wrapper would render as a bare identifier
   /// with no backing import (`ReferenceError` at runtime).
   ///
+  /// When `inlineChunks` is active, `self.ctx.chunk` is the physical carrier file whose
+  /// `canonical_names` merges its own symbols with every carried record's symbols and imports.
+  /// Presence in `canonical_names` therefore cannot establish reachability across logical chunk
+  /// boundaries: a wrapper owned by another inline record is reachable only through a bridge
+  /// (`inline_bridge_member`), and a wrapper owned by a plain file is reachable from a carried
+  /// record only if that record itself imports it (`imports_from_other_chunks`).
+  ///
   /// Skipping the init call in that case is sound because cross-chunk registration pairs every
   /// live referenced binding with its required init companion: ordinary module bindings register
   /// their module wrapper, while a carrier namespace additionally registers its matching per-record
   /// carrier wrapper (`add_depended_symbol_with_wrapped_esm_init`). A wrapper absent here has no
   /// retained declaration or backing import, so synthesizing a call would be invalid.
+  /// See internal-docs/inline-common-chunks/implementation.md ("Consumer references").
   fn wrapper_is_reachable_in_chunk(&self, wrapper_ref: SymbolRef) -> bool {
     let canonical_ref = self.ctx.symbol_db.canonical_ref_for(wrapper_ref);
+
+    if self.ctx.inline_state.has_records()
+      && let Some(owner) = self.ctx.symbol_db.get(canonical_ref).chunk_idx
+      && owner != self.ctx.chunk_idx
+    {
+      if self.ctx.inline_state.is_record(owner) {
+        return self.inline_bridge_member(canonical_ref).is_some();
+      }
+      if self.ctx.chunk_idx != self.ctx.file_idx {
+        return self.ctx.chunk.canonical_names.contains_key(&canonical_ref)
+          && self.ctx.chunk_graph.chunk_table[self.ctx.chunk_idx]
+            .imports_from_other_chunks
+            .get(&owner)
+            .is_some_and(|items| {
+              items
+                .iter()
+                .any(|item| self.ctx.symbol_db.canonical_ref_for(item.import_ref) == canonical_ref)
+            });
+      }
+    }
+
     self.ctx.chunk.canonical_names.contains_key(&canonical_ref)
-      || self.inline_bridge_member(canonical_ref).is_some()
   }
 
   /// `Some((bridge, export_name))` when `canonical_ref` is owned by an inline common chunk record
@@ -1182,7 +1210,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     };
     if !props.is_empty()
       || target_commonjs_exported_symbol_meta
-        .is_some_and(|(symbol_ref, _)| self.ctx.constant_value_map.contains_key(&symbol_ref))
+        .is_some_and(|(symbol_ref, _, _)| self.ctx.constant_value_map.contains_key(&symbol_ref))
     {
       return None;
     }
@@ -1197,7 +1225,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let (expr, _) = self.finalized_expr_for_symbol_ref(
       *object_ref,
       true,
-      target_commonjs_exported_symbol_meta.is_some_and(|(_symbol, keeps_default)| !keeps_default),
+      target_commonjs_exported_symbol_meta
+        .is_some_and(|(_symbol, keeps_default, _)| !keeps_default),
     );
     Some(expr)
   }
@@ -1215,10 +1244,30 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     self.ctx.chunk_graph.lazy_host_inits.moved_calls.contains(&(self.ctx.idx, importee_idx))
   }
 
+  /// Whether this module keeps the init statement of `rec_idx`, and another module of the chunk
+  /// also gets the bare init call (`Chunk::copy_map`).
+  fn is_copied_import(&self, rec_idx: ImportRecordIdx) -> bool {
+    self.ctx.chunk.copy_map.get(&self.ctx.idx).is_some_and(|recs| recs.contains(&rec_idx))
+  }
+
   /// Captures the finalized `stmt` when its record is transferred, and returns whether it should
   /// be removed here. `finalize_modules` prepends it to the recipient after every finalizer ran.
+  /// A copied record keeps `stmt`, and the recipient gets only the init call.
   /// See internal-docs/ast-mutation/implementation.md ("Transferred Finalized Imports").
   fn transfer_import_stmt(&mut self, rec_idx: ImportRecordIdx, stmt: &Statement<'ast>) -> bool {
+    if self.is_copied_import(rec_idx) {
+      let fragment = match self.ctx.module.import_records[rec_idx].resolved_module {
+        // The importer keeps `var import_foo = __toESM(require_foo())`. The recipient gets
+        // `require_foo()`.
+        Some(importee) if matches!(self.ctx.linking_infos[importee].wrap_kind(), WrapKind::Cjs) => {
+          let init_call = self.cjs_import_init_expr(importee, false);
+          transferred_import_ast(&Statement::new_expression_statement(SPAN, init_call, self))
+        }
+        _ => transferred_import_ast(stmt),
+      };
+      self.transferred_import_record.push((rec_idx, fragment));
+      return false;
+    }
     if !self.is_transferred_import(rec_idx) {
       return false;
     }
@@ -1770,7 +1819,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       WrapKind::Cjs => {
         let carrier_key = OrderCjsCarrierKey { importer: self.ctx.idx, record: rec_idx };
         if self.ctx.order_wrap_state.has_order_cjs_carrier(carrier_key) {
-          debug_assert!(!self.is_transferred_import(rec_idx));
+          debug_assert!(!self.is_transferred_import(rec_idx) && !self.is_copied_import(rec_idx));
           return true;
         }
         // Check if this CJS module's namespace can be merged with other imports
@@ -2854,28 +2903,28 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         ..
       }) => object_ref
         .map(|object_ref| {
-          let mut is_inlined_commonjs_export = false;
-          let object_ref_expr = if let Some(export_meta) = target_commonjs_exported_symbol_meta
-            .and_then(|target_commonjs_exported_symbol_meta| {
-              self.ctx.constant_value_map.get(&target_commonjs_exported_symbol_meta.0)
-            }) {
-            is_inlined_commonjs_export = true;
+          let mut inlined_props = 0;
+          let object_ref_expr = if let Some((export_ref, _, export_prop_idx)) =
+            *target_commonjs_exported_symbol_meta
+            && let Some(export_meta) = self.ctx.constant_value_map.get(&export_ref)
+          {
+            // The props include the exported name, after `default` if the access keeps it
+            // (`ns.default.foo`). The constant replaces the object and the props up to the
+            // export. A constant is never a function, so a call does not need its receiver.
+            inlined_props = export_prop_idx + 1;
             export_meta.value.to_expression(self.ast_builder.builder())
           } else {
             let (object_ref_expr, _) = self.finalized_expr_for_symbol_ref(
               object_ref,
               false,
               target_commonjs_exported_symbol_meta
-                .is_some_and(|(_symbol, keeps_default)| !keeps_default),
+                .is_some_and(|(_symbol, keeps_default, _)| !keeps_default),
             );
             object_ref_expr
           };
           Expression::new_member_expr_or_ident_ref(
             object_ref_expr,
-            // For commonjs member_expr resolving, the resolved ref is always namespace_alias,
-            // so the props actually include the exported name, when inline member_expr access of commonjs exported
-            // symbol, we should skip the first prop
-            &props[usize::from(is_inlined_commonjs_export)..],
+            &props[inlined_props..],
             span,
             self,
           )

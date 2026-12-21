@@ -633,6 +633,8 @@ When the build keeps a deferral of `import defer`, the walk of Step 3 also skips
 
 A guard prevents transferring init calls from a lower-exec-order module to a higher one, which would incorrectly reorder execution.
 
+An importer with a wrapper runs its body when its init call runs. Through an import cycle, a module that runs before the recipient of the init can make that call (`LinkStageOutput::reachable_since`, see [module execution order](../linking/module-execution-order/implementation.md#modules-that-an-earlier-module-can-reach)). The recipient is the unwrapped module, or the site described below. The body would then read the binding of the moved init before the chunk assigns it. So such an importer keeps its init statement, and the recipient gets a copy of the bare call, such as `require_lib1();` (`copy_map`). Any other importer runs after the recipient, because the guard above checks its execution order (fixture `cjs_compat/lazy_init_in_import_cycle`).
+
 Tree shaking can remove the start record of a CommonJS module. The source runs the module at that record, so its init call goes to the importer of the record (the site) instead, when the site has no wrapper and runs no later than the unwrapped module. The init call goes to the start of the site. The init calls of the earlier imports of the site move there too, so they still run before it. The loop handles the modules in execution order, but a `require()` can give a later import of the site a lower execution order. So the calls for a site join `insert_map` after the loop, sorted by their records in the site, after the calls that the site gets as an unwrapped module. Step 3 still follows the removed record for this reason: a later module can read the binding through a cycle. Without the site, the init runs after the body of the site, so it reads a state that the source does not see.
 
 The site is the start record, not the first import in chunk order: an importer runs after the modules of its later imports, but it starts its first import before them. When the entry imports the CommonJS module first, a removed import in a later module is not the site. All three cases are in `crates/rolldown/tests/rolldown/issues/12222` (`order.mjs`).
@@ -643,17 +645,19 @@ Some sites cannot take the init. A site with a wrapper runs its body in its own 
 
 Iterative DFS from the chunk's roots. Only follows `ImportKind::Import` edges — `require()` and `import()` are inherently lazy so they don't contribute to eager initialization order. With the deferral of `import defer` kept, it also skips the deferred records. Returns modules in DFS visit order, and the start record of each module that is not a root: the record through which the walk first reaches the module, as the native evaluation does.
 
-### Output: `insert_map` and `remove_map`
+### Output: `insert_map`, `remove_map` and `copy_map`
 
-These maps are stored on each `Chunk` and consumed during module finalization:
+These maps are stored on each `Chunk` and consumed during module finalization (see [Transferred Finalized Imports](../ast-mutation/implementation.md#transferred-finalized-imports)):
 
-- **`remove_map`** — Read in `finalizer_context.rs`. The `ScopeHoistingFinalizer` checks whether any of the current module's import records should have their init calls suppressed (the init call is being moved elsewhere).
-- **`insert_map`** — Read in `finalize_modules.rs`. For each target module, the rendered init call strings from the original locations are prepended to the module's output via `PrependRenderedImport` mutations.
+- The finalizer of an importer removes the init statement of each record in `remove_map`, and keeps it as a fragment.
+- For each record in `copy_map`, the importer keeps the init statement, and keeps the bare init call (`require_foo();` or `init_foo();`) as a fragment.
+- `finalize_modules` prepends the fragments of the records in `insert_map` to each module, in list order.
 
 ```rust
 // On Chunk (in rolldown_common::chunk)
 pub insert_map: FxHashMap<ModuleIdx, Vec<(ModuleIdx, ImportRecordIdx)>>,
 pub remove_map: FxHashMap<ModuleIdx, Vec<ImportRecordIdx>>,
+pub copy_map: FxHashMap<ModuleIdx, Vec<ImportRecordIdx>>,
 ```
 
 ## ChunkGraph

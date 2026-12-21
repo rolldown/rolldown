@@ -112,6 +112,7 @@ pub fn rewrite_emitted_asset_references(
           source: Arc::from(args.chunk.filename.as_str()),
         })
       }),
+      source_type: None,
     })
   } else {
     None

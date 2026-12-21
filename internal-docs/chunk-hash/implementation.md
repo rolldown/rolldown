@@ -28,6 +28,8 @@ Hash computation lives in `crates/rolldown/src/utils/chunk/finalize_chunks.rs::f
   └─ resolve sourcemap chunk names, hash their final content, then emit them
 ```
 
+Each chunk carries its source type from rendering through minification. A `renderChunk` result can update it for subsequent `renderChunk` hooks, and minification uses the final value after any `renderBundle` edits.
+
 ## Hash Placeholders
 
 A hash placeholder is a fixed-shape string `!~{<index>}~` injected by `HashPlaceholderGenerator` (`crates/rolldown_utils/src/hash_placeholder.rs`) whenever rolldown needs to emit a reference to a chunk before the chunk's final hash is known. It appears in two places:

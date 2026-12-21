@@ -11,12 +11,21 @@ use crate::{
 use anyhow::{Context, Ok, Result};
 use oxc_index::IndexVec;
 use rolldown_common::{
-  ChunkTable, InsChunkIdx, ModuleTable, Output, RollupRenderedChunk, SharedNormalizedBundlerOptions,
+  ChunkSourceType, ChunkTable, InsChunkIdx, ModuleTable, Output, RenderedChunk,
+  SharedNormalizedBundlerOptions,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
 use rolldown_error::{BuildDiagnostic, CausedPlugin};
 use rolldown_sourcemap::SourceMap;
 use tracing::Instrument;
+
+pub struct RenderChunkResult {
+  #[expect(clippy::rc_buffer, reason = "Share the code with unread renderBundle getters")]
+  pub code: Arc<String>,
+  pub source_type: ChunkSourceType,
+  pub sourcemaps: Vec<SourceMap>,
+  pub warnings: Vec<BuildDiagnostic>,
+}
 
 impl PluginDriver {
   #[tracing::instrument(
@@ -149,10 +158,7 @@ impl PluginDriver {
     target = "rolldown_plugin::plugin_driver::output_hooks::total::render_chunk",
     skip_all
   )]
-  pub async fn render_chunk(
-    &self,
-    mut args: HookRenderChunkArgs<'_>,
-  ) -> Result<(Arc<String>, Vec<SourceMap>, Vec<BuildDiagnostic>)> {
+  pub async fn render_chunk(&self, mut args: HookRenderChunkArgs<'_>) -> Result<RenderChunkResult> {
     let mut sourcemap_chain = vec![];
     let mut warnings = vec![];
     let sourcemap_enabled = args.options.is_sourcemap_enabled();
@@ -182,6 +188,9 @@ impl PluginDriver {
             );
           }
           args.code = Arc::new(r.code);
+          if let Some(source_type) = r.source_type {
+            args.chunk.source_type = source_type;
+          }
           if sourcemap_enabled && let Some(map) = r.map.into_sourcemap() {
             sourcemap_chain.push(map);
           }
@@ -214,7 +223,12 @@ impl PluginDriver {
       ))
       .await?;
     }
-    Ok((args.code, sourcemap_chain, warnings))
+    Ok(RenderChunkResult {
+      code: args.code,
+      source_type: args.chunk.source_type,
+      sourcemaps: sourcemap_chain,
+      warnings,
+    })
   }
 
   pub fn has_render_bundle_hooks(&self) -> bool {
@@ -270,15 +284,12 @@ impl PluginDriver {
     target = "rolldown_plugin::plugin_driver::output_hooks::total::augment_chunk_hash",
     skip_all
   )]
-  pub async fn augment_chunk_hash(
-    &self,
-    chunk: Arc<RollupRenderedChunk>,
-  ) -> HookAugmentChunkHashReturn {
+  pub async fn augment_chunk_hash(&self, chunk: RenderedChunk) -> HookAugmentChunkHashReturn {
     let mut hash = None;
     for (_, plugin, ctx) in
       self.iter_plugin_with_context_by_order(&self.order_by_augment_chunk_hash_meta)
     {
-      let result = plugin.call_augment_chunk_hash(ctx, Arc::clone(&chunk)).await;
+      let result = plugin.call_augment_chunk_hash(ctx, chunk.clone()).await;
       if let Some(plugin_hash) = result.with_context(|| CausedPlugin::new(plugin.call_name()))? {
         hash.get_or_insert_with(String::default).push_str(&plugin_hash);
       }

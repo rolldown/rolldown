@@ -287,11 +287,12 @@ impl BindingNormalizedOptions {
           .compress
           .as_ref()
           .map(|compress| Either::B(compress_options_to_napi_compress_options(compress))),
-        mangle: minify_options
-          .options
-          .mangle
-          .as_ref()
-          .map(|mangle| Either::B(mangle_options_to_napi_mangle_options(mangle))),
+        mangle: minify_options.options.mangle.as_ref().map(|mangle| {
+          Either::B(mangle_options_to_napi_mangle_options(
+            mangle,
+            self.inner.format.default_mangle_top_level(),
+          ))
+        }),
         mangle_props: minify_options.options.mangle_properties.as_ref().map(|options| {
           mangle_properties_options_to_napi_mangle_properties_options(
             options,

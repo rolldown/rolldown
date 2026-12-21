@@ -13,7 +13,7 @@ import type {
 } from '../options/normalized-output-options';
 import type { ModuleInfo } from '../types/module-info';
 import type { OutputBundle } from '../types/output-bundle';
-import type { RenderedChunk } from '../types/rolldown-output';
+import type { ChunkSourceType, OutputHookChunk, RenderedChunk } from '../types/rolldown-output';
 import type { SourceMapInput } from '../types/sourcemap';
 import type { MakeAsync, MaybePromise, NullValue, PartialNull } from '../types/utils';
 import type { GeneralHookFilter, HookFilter } from './hook-filter';
@@ -701,7 +701,7 @@ export interface FunctionPluginHooks {
   [DEFINED_HOOK_NAMES.renderChunk]: (
     this: PluginContext,
     code: string,
-    chunk: RenderedChunk,
+    chunk: OutputHookChunk,
     outputOptions: NormalizedOutputOptions,
     meta: RenderedChunkMeta,
   ) =>
@@ -711,6 +711,8 @@ export interface FunctionPluginHooks {
     | {
         code: string | RolldownMagicString;
         map?: SourceMapInput;
+        /** The source type of the returned code. Omit to keep the chunk's current source type. */
+        sourceType?: ChunkSourceType;
       };
 
   /**
@@ -753,7 +755,7 @@ export interface FunctionPluginHooks {
    */
   [DEFINED_HOOK_NAMES.augmentChunkHash]: (
     this: PluginContext,
-    chunk: RenderedChunk,
+    chunk: OutputHookChunk,
   ) => string | void;
 
   /**
@@ -1029,7 +1031,7 @@ export type PluginHooks = {
   >;
 };
 
-type AddonHookFunction = (this: PluginContext, chunk: RenderedChunk) => string | Promise<string>;
+type AddonHookFunction = (this: PluginContext, chunk: OutputHookChunk) => string | Promise<string>;
 
 type AddonHook = string | AddonHookFunction;
 

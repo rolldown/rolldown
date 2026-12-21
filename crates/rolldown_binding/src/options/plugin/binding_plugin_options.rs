@@ -5,8 +5,8 @@ use std::fmt::Debug;
 use crate::types::{
   binding_module_info::BindingModuleInfo,
   binding_normalized_options::BindingNormalizedOptions,
+  binding_output_hook_chunk::BindingOutputHookChunk,
   binding_outputs::{BindingOutputs, JsChangedOutputs},
-  binding_rendered_chunk::BindingRenderedChunk,
   error::{BindingError, BindingResult},
   js_callback::MaybeAsyncJsCallback,
 };
@@ -123,14 +123,14 @@ pub struct BindingPluginOptions {
   pub build_end_meta: Option<BindingPluginHookMeta>,
 
   #[napi(
-    ts_type = "(ctx: BindingPluginContext, code: string, chunk: BindingRenderedChunk, opts: BindingNormalizedOptions, meta: BindingRenderedChunkMeta) => MaybePromise<VoidNullable<BindingHookRenderChunkOutput>>"
+    ts_type = "(ctx: BindingPluginContext, code: string, chunk: BindingOutputHookChunk, opts: BindingNormalizedOptions, meta: BindingRenderedChunkMeta) => MaybePromise<VoidNullable<BindingHookRenderChunkOutput>>"
   )]
   pub render_chunk: Option<
     MaybeAsyncJsCallback<
       FnArgs<(
         BindingPluginContext,
         BindingSharedString,
-        BindingRenderedChunk,
+        BindingOutputHookChunk,
         BindingNormalizedOptions,
         BindingRenderedChunkMeta,
       )>,
@@ -152,10 +152,10 @@ pub struct BindingPluginOptions {
   pub render_bundle_meta: Option<BindingPluginHookMeta>,
 
   #[napi(
-    ts_type = "(ctx: BindingPluginContext, chunk: BindingRenderedChunk) => MaybePromise<void | string>"
+    ts_type = "(ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => MaybePromise<void | string>"
   )]
   pub augment_chunk_hash: Option<
-    MaybeAsyncJsCallback<FnArgs<(BindingPluginContext, BindingRenderedChunk)>, Option<String>>,
+    MaybeAsyncJsCallback<FnArgs<(BindingPluginContext, BindingOutputHookChunk)>, Option<String>>,
   >,
   pub augment_chunk_hash_meta: Option<BindingPluginHookMeta>,
 
@@ -226,27 +226,27 @@ pub struct BindingPluginOptions {
   pub close_watcher: Option<MaybeAsyncJsCallback<FnArgs<(BindingPluginContext,)>>>,
   pub close_watcher_meta: Option<BindingPluginHookMeta>,
 
-  #[napi(ts_type = "(ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void")]
+  #[napi(ts_type = "(ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => void")]
   pub banner: Option<
-    MaybeAsyncJsCallback<FnArgs<(BindingPluginContext, BindingRenderedChunk)>, Option<String>>,
+    MaybeAsyncJsCallback<FnArgs<(BindingPluginContext, BindingOutputHookChunk)>, Option<String>>,
   >,
   pub banner_meta: Option<BindingPluginHookMeta>,
 
-  #[napi(ts_type = "(ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void")]
+  #[napi(ts_type = "(ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => void")]
   pub footer: Option<
-    MaybeAsyncJsCallback<FnArgs<(BindingPluginContext, BindingRenderedChunk)>, Option<String>>,
+    MaybeAsyncJsCallback<FnArgs<(BindingPluginContext, BindingOutputHookChunk)>, Option<String>>,
   >,
   pub footer_meta: Option<BindingPluginHookMeta>,
 
-  #[napi(ts_type = "(ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void")]
+  #[napi(ts_type = "(ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => void")]
   pub intro: Option<
-    MaybeAsyncJsCallback<FnArgs<(BindingPluginContext, BindingRenderedChunk)>, Option<String>>,
+    MaybeAsyncJsCallback<FnArgs<(BindingPluginContext, BindingOutputHookChunk)>, Option<String>>,
   >,
   pub intro_meta: Option<BindingPluginHookMeta>,
 
-  #[napi(ts_type = "(ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void")]
+  #[napi(ts_type = "(ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => void")]
   pub outro: Option<
-    MaybeAsyncJsCallback<FnArgs<(BindingPluginContext, BindingRenderedChunk)>, Option<String>>,
+    MaybeAsyncJsCallback<FnArgs<(BindingPluginContext, BindingOutputHookChunk)>, Option<String>>,
   >,
   pub outro_meta: Option<BindingPluginHookMeta>,
 }

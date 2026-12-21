@@ -2174,6 +2174,20 @@ export declare class BindingOutputChunk {
   getName(): string
 }
 
+export declare class BindingOutputHookChunk {
+  get name(): string
+  get isEntry(): boolean
+  get isDynamicEntry(): boolean
+  get facadeModuleId(): string | null
+  get moduleIds(): Array<string>
+  get exports(): Array<string>
+  get fileName(): string
+  get modules(): BindingModules
+  get imports(): Array<string>
+  get dynamicImports(): Array<string>
+  get sourceType(): 'script' | 'module' | 'commonjs'
+}
+
 export declare class BindingPluginContext {
   /**
    * The module task of this hook call gets no saved result in the persistent cache. The
@@ -2804,6 +2818,7 @@ export interface BindingHookRenderChunkOutput {
    * omitting the field, which mirrors Rollup's "possibly broken" semantics).
    */
   map?: BindingSourcemap | null
+  sourceType?: BindingOutputHookChunk['sourceType'] | undefined
 }
 
 /**
@@ -3142,10 +3157,10 @@ export interface BindingOutputOptions {
   entryFileNames?: string | ((chunk: PreRenderedChunk) => string)
   chunkFileNames?: string | ((chunk: PreRenderedChunk) => string)
   sanitizeFileName?: boolean | ((name: string) => string)
-  banner?: string | ((chunk: BindingRenderedChunk) => MaybePromise<VoidNullable<string>>)
-  postBanner?: string | ((chunk: BindingRenderedChunk) => MaybePromise<VoidNullable<string>>)
-  footer?: string | ((chunk: BindingRenderedChunk) => MaybePromise<VoidNullable<string>>)
-  postFooter?: string | ((chunk: BindingRenderedChunk) => MaybePromise<VoidNullable<string>>)
+  banner?: string | ((chunk: BindingOutputHookChunk) => MaybePromise<VoidNullable<string>>)
+  postBanner?: string | ((chunk: BindingOutputHookChunk) => MaybePromise<VoidNullable<string>>)
+  footer?: string | ((chunk: BindingOutputHookChunk) => MaybePromise<VoidNullable<string>>)
+  postFooter?: string | ((chunk: BindingOutputHookChunk) => MaybePromise<VoidNullable<string>>)
   dir?: string
   file?: string
   charset?: 'ascii' | 'utf8'
@@ -3159,8 +3174,8 @@ export interface BindingOutputOptions {
   hashCharacters?: 'base64' | 'base36' | 'hex'
   inlineDynamicImports?: boolean
   dynamicImportInCjs?: boolean
-  intro?: string | ((chunk: BindingRenderedChunk) => MaybePromise<VoidNullable<string>>)
-  outro?: string | ((chunk: BindingRenderedChunk) => MaybePromise<VoidNullable<string>>)
+  intro?: string | ((chunk: BindingOutputHookChunk) => MaybePromise<VoidNullable<string>>)
+  outro?: string | ((chunk: BindingOutputHookChunk) => MaybePromise<VoidNullable<string>>)
   paths?: Record<string, string> | ((id: string) => string)
   plugins: (BindingBuiltinPlugin | BindingPluginOptions)[]
   sourcemap?: 'file' | 'inline' | 'hidden'
@@ -3281,12 +3296,12 @@ export interface BindingPluginOptions {
   moduleParsedMeta?: BindingPluginHookMeta
   buildEnd?: (ctx: BindingPluginContext, error?: BindingError[]) => MaybePromise<VoidNullable>
   buildEndMeta?: BindingPluginHookMeta
-  renderChunk?: (ctx: BindingPluginContext, code: string, chunk: BindingRenderedChunk, opts: BindingNormalizedOptions, meta: BindingRenderedChunkMeta) => MaybePromise<VoidNullable<BindingHookRenderChunkOutput>>
+  renderChunk?: (ctx: BindingPluginContext, code: string, chunk: BindingOutputHookChunk, opts: BindingNormalizedOptions, meta: BindingRenderedChunkMeta) => MaybePromise<VoidNullable<BindingHookRenderChunkOutput>>
   renderChunkMeta?: BindingPluginHookMeta
   renderChunkFilter?: BindingHookFilter
   renderBundle?: (ctx: BindingPluginContext, opts: BindingNormalizedOptions, chunks: BindingRenderBundleChunk[]) => MaybePromise<VoidNullable<BindingRenderBundleEdit[]>>
   renderBundleMeta?: BindingPluginHookMeta
-  augmentChunkHash?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => MaybePromise<void | string>
+  augmentChunkHash?: (ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => MaybePromise<void | string>
   augmentChunkHashMeta?: BindingPluginHookMeta
   resolveFileUrl?: (ctx: BindingPluginContext, args: BindingHookResolveFileUrlArgs) => MaybePromise<void | string | null>
   resolveFileUrlMeta?: BindingPluginHookMeta
@@ -3306,13 +3321,13 @@ export interface BindingPluginOptions {
   hotUpdateMeta?: BindingPluginHookMeta
   closeWatcher?: (ctx: BindingPluginContext) => MaybePromise<VoidNullable>
   closeWatcherMeta?: BindingPluginHookMeta
-  banner?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void
+  banner?: (ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => void
   bannerMeta?: BindingPluginHookMeta
-  footer?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void
+  footer?: (ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => void
   footerMeta?: BindingPluginHookMeta
-  intro?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void
+  intro?: (ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => void
   introMeta?: BindingPluginHookMeta
-  outro?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void
+  outro?: (ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => void
   outroMeta?: BindingPluginHookMeta
 }
 

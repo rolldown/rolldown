@@ -70,7 +70,7 @@ impl Plugin for HiddenModuleMarkersPlugin {
     };
     // Only whole comment lines and blank lines change, so the existing sourcemap stays valid —
     // `Null` states that on purpose (an omitted map would raise SOURCEMAP_BROKEN).
-    Ok(Some(HookRenderChunkOutput { code, map: HookTransformOutputMap::Null }))
+    Ok(Some(HookRenderChunkOutput { code, map: HookTransformOutputMap::Null, source_type: None }))
   }
 
   async fn generate_bundle(

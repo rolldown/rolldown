@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use anyhow::Result;
 use futures::future::try_join_all;
 use rolldown_plugin::SharedPluginDriver;
@@ -13,7 +11,7 @@ pub async fn augment_chunk_hash(
 ) -> Result<()> {
   try_join_all(assets.iter_mut().map(|asset| async move {
     let augment_chunk_hash =
-      plugin_driver.augment_chunk_hash(Arc::clone(&asset.ecma_meta.rendered_chunk)).await?;
+      plugin_driver.augment_chunk_hash(asset.ecma_meta.rendered_chunk.clone()).await?;
     if let Some(augment_chunk_hash) = augment_chunk_hash {
       asset.augment_chunk_hash = Some(augment_chunk_hash);
     }

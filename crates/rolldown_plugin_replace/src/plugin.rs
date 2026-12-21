@@ -219,6 +219,7 @@ impl Plugin for ReplacePlugin {
             source: Arc::from(args.chunk.filename.as_str()),
           })
         }),
+        source_type: None,
       }));
     }
     Ok(None)

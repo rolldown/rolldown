@@ -17,7 +17,7 @@ import type { PluginContextData } from '../plugin/plugin-context-data';
 import { ChunkingContextImpl } from '../types/chunking-context';
 import { transformAssetSource } from './asset-source';
 import { arraify, unimplemented } from './misc';
-import { transformRenderedChunk } from './transform-rendered-chunk';
+import { transformOutputHookChunk } from './transform-rendered-chunk';
 import {
   measureHookCost,
   measureIfFunction,
@@ -189,10 +189,10 @@ function bindingifyAddon(
     return undefined;
   }
   if (typeof configAddon === 'function') {
-    // Measure the user's callback, not `transformRenderedChunk` around it, so the row is
+    // Measure the user's callback, not `transformOutputHookChunk` around it, so the row is
     // their work rather than the conversion their choice of a function forced.
     const measured = measureHookCost(timings, OUTPUT_OPTIONS_OWNER, name, configAddon);
-    return async (chunk) => measured(transformRenderedChunk(chunk));
+    return async (chunk) => measured(transformOutputHookChunk(chunk));
   }
   return configAddon;
 }

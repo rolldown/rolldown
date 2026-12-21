@@ -30,8 +30,8 @@ use super::{
 use crate::types::{
   binding_module_info::BindingModuleInfo,
   binding_normalized_options::BindingNormalizedOptions,
+  binding_output_hook_chunk::BindingOutputHookChunk,
   binding_outputs::{JsChangedOutputs, to_binding_error},
-  binding_rendered_chunk::BindingRenderedChunk,
   js_callback::MaybeAsyncJsCallbackExt,
 };
 
@@ -354,14 +354,14 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookInjectionOutputReturn {
     match &self.banner {
       Some(cb) => Ok(
-        cb.await_call(
-          (ctx.clone().into(), BindingRenderedChunk::new(Arc::clone(&args.chunk))).into(),
-        )
-        .instrument(debug_span!("banner_hook", plugin_name = self.name))
-        .await?
-        .map(TryInto::try_into)
-        .transpose()
-        .with_context(|| format!("banner hook threw an error for chunkName={}", args.chunk.name))?,
+        cb.await_call((ctx.clone().into(), BindingOutputHookChunk::new(args.chunk.clone())).into())
+          .instrument(debug_span!("banner_hook", plugin_name = self.name))
+          .await?
+          .map(TryInto::try_into)
+          .transpose()
+          .with_context(|| {
+            format!("banner hook threw an error for chunkName={}", args.chunk.name)
+          })?,
       ),
       _ => Ok(None),
     }
@@ -378,14 +378,14 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookInjectionOutputReturn {
     match &self.intro {
       Some(cb) => Ok(
-        cb.await_call(
-          (ctx.clone().into(), BindingRenderedChunk::new(Arc::clone(&args.chunk))).into(),
-        )
-        .instrument(debug_span!("intro_hook", plugin_name = self.name))
-        .await?
-        .map(TryInto::try_into)
-        .transpose()
-        .with_context(|| format!("intro hook threw an error for chunkName={}", args.chunk.name))?,
+        cb.await_call((ctx.clone().into(), BindingOutputHookChunk::new(args.chunk.clone())).into())
+          .instrument(debug_span!("intro_hook", plugin_name = self.name))
+          .await?
+          .map(TryInto::try_into)
+          .transpose()
+          .with_context(|| {
+            format!("intro hook threw an error for chunkName={}", args.chunk.name)
+          })?,
       ),
       _ => Ok(None),
     }
@@ -402,14 +402,14 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookInjectionOutputReturn {
     match &self.outro {
       Some(cb) => Ok(
-        cb.await_call(
-          (ctx.clone().into(), BindingRenderedChunk::new(Arc::clone(&args.chunk))).into(),
-        )
-        .instrument(debug_span!("outro_hook", plugin_name = self.name))
-        .await?
-        .map(TryInto::try_into)
-        .transpose()
-        .with_context(|| format!("outro hook threw an error for chunkName={}", args.chunk.name))?,
+        cb.await_call((ctx.clone().into(), BindingOutputHookChunk::new(args.chunk.clone())).into())
+          .instrument(debug_span!("outro_hook", plugin_name = self.name))
+          .await?
+          .map(TryInto::try_into)
+          .transpose()
+          .with_context(|| {
+            format!("outro hook threw an error for chunkName={}", args.chunk.name)
+          })?,
       ),
       _ => Ok(None),
     }
@@ -426,14 +426,14 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookInjectionOutputReturn {
     match &self.footer {
       Some(cb) => Ok(
-        cb.await_call(
-          (ctx.clone().into(), BindingRenderedChunk::new(Arc::clone(&args.chunk))).into(),
-        )
-        .instrument(debug_span!("footer_hook", plugin_name = self.name))
-        .await?
-        .map(TryInto::try_into)
-        .transpose()
-        .with_context(|| format!("footer hook threw an error for chunkName={}", args.chunk.name))?,
+        cb.await_call((ctx.clone().into(), BindingOutputHookChunk::new(args.chunk.clone())).into())
+          .instrument(debug_span!("footer_hook", plugin_name = self.name))
+          .await?
+          .map(TryInto::try_into)
+          .transpose()
+          .with_context(|| {
+            format!("footer hook threw an error for chunkName={}", args.chunk.name)
+          })?,
       ),
       _ => Ok(None),
     }
@@ -460,7 +460,7 @@ impl Plugin for JsPlugin {
         (
           ctx.clone().into(),
           BindingSharedString::from(Arc::clone(&args.code)),
-          BindingRenderedChunk::new(Arc::clone(&args.chunk)),
+          BindingOutputHookChunk::new(args.chunk.clone()),
           BindingNormalizedOptions::new(Arc::clone(args.options)),
           BindingRenderedChunkMeta::new(Arc::clone(&args.chunks)),
         )
@@ -529,11 +529,11 @@ impl Plugin for JsPlugin {
   async fn augment_chunk_hash(
     &self,
     ctx: &rolldown_plugin::PluginContext,
-    chunk: Arc<rolldown_common::RollupRenderedChunk>,
+    chunk: rolldown_common::RenderedChunk,
   ) -> rolldown_plugin::HookAugmentChunkHashReturn {
     match &self.augment_chunk_hash {
       Some(cb) => Ok(
-        cb.await_call((ctx.clone().into(), BindingRenderedChunk::new(Arc::clone(&chunk))).into())
+        cb.await_call((ctx.clone().into(), BindingOutputHookChunk::new(chunk.clone())).into())
           .instrument(debug_span!("augment_chunk_hash_hook", plugin_name = self.name))
           .await
           .with_context(|| {

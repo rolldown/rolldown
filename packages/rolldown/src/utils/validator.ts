@@ -44,7 +44,7 @@ import type {
 } from '../options/output-options.ts';
 import type { RolldownOutputPluginOption, RolldownPluginOption } from '../plugin/index.ts';
 import type { SourcemapIgnoreListOption, SourcemapPathTransformOption } from '../types/misc.ts';
-import type { RenderedChunk } from '../types/rolldown-output.ts';
+import type { OutputHookChunk } from '../types/rolldown-output.ts';
 import type { AnyFn, StringOrRegExp } from '../types/utils.ts';
 import type { RolldownLog } from '../log/logging.ts';
 import { flattenValibotSchema } from './flatten-valibot-schema.ts';
@@ -878,7 +878,7 @@ function createSchemas() {
 
   const AddonFunctionSchema = v.pipe(
     vFunction<AddonFunction>(),
-    v.args(v.tuple([v.custom<RenderedChunk>(() => true)])),
+    v.args(v.tuple([v.custom<OutputHookChunk>(() => true)])),
     v.returnsAsync(
       v.unionAsync([v.string(), v.pipeAsync(v.promise(), v.awaitAsync(), v.string())]),
     ),

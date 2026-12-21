@@ -94,10 +94,18 @@ impl<'a> PathWithGlob<'a> {
     Self { path, glob: &glob[glob.len() - i..] }
   }
 
-  fn to_glob_below(&self, base: &Path) -> Option<String> {
+  /// The glob below `base`. The literal path is escaped, and so is a `!` the glob starts with,
+  /// which would otherwise read as a negation.
+  pub fn to_glob_below(&self, base: &Path) -> Option<String> {
     let rest = Path::new(&self.path).strip_prefix(base).ok()?.to_slash_lossy();
     let glob = self.glob.trim_start_matches('/');
-    Some(if rest.is_empty() { glob.to_owned() } else { format!("{}/{glob}", escape(&rest)) })
+    Some(if !rest.is_empty() {
+      format!("{}/{glob}", escape(&rest))
+    } else if glob.starts_with('!') {
+      format!("\\{glob}")
+    } else {
+      glob.to_owned()
+    })
   }
 
   fn find_glob_syntax(path: &str) -> usize {

@@ -12,7 +12,6 @@ description = "Rolldown plugin for glob imports"
 
 [lib]
 doctest = false
-test = false
 
 [lints]
 workspace = true
@@ -33,3 +32,6 @@ rolldown_std_utils = { workspace = true }
 rolldown_utils = { workspace = true }
 string_wizard = { workspace = true }
 sugar_path = { workspace = true }
+
+[dev-dependencies]
+futures = { workspace = true }

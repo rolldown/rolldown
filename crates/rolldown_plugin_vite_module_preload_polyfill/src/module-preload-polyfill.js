@@ -38,9 +38,8 @@
       return;
     }
     link.ep = true;
-    // pre populate the load record
+    // only warms the HTTP cache; the real module load reports failures
     const fetchOpts = getFetchOpts(link);
-    // a failed warm-up is not an error: the module's own import reports real failures
     fetch(link.href, fetchOpts).catch(() => {});
   }
 })();

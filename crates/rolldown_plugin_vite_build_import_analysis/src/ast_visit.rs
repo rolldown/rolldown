@@ -1,7 +1,6 @@
 use oxc::allocator::{Allocator, GetAllocator};
 use oxc::ast::builder::{AstBuilder, GetAstBuilder};
 use oxc::{
-  allocator::CloneIn as _,
   ast::ast::{
     BindingIdentifier, BindingPattern, Expression, ImportDeclarationSpecifier, ImportOrExportKind,
     ModuleExportName, Statement, StringLiteral, VariableDeclaration,
@@ -87,13 +86,11 @@ impl<'a> VisitJsMut<'a> for BuildImportAnalysisVisitor<'a> {
             &decl.init,
             Some(Expression::AwaitExpression(expr)) if Self::is_import_with_static_specifier(&expr.argument)
           )
+          && let Some(factory_pat) = self.factory_pattern(object_pat)
         {
           decl.init = Some(Expression::new_await_expression(
             SPAN,
-            self.construct_vite_preload_call(
-              object_pat.clone_in(self.ast_builder.allocator()),
-              decl.init.take().unwrap(),
-            ),
+            self.construct_vite_preload_call(factory_pat, decl.init.take().unwrap()),
             self,
           ));
           self.need_prepend_helper = true;

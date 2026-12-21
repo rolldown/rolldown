@@ -121,9 +121,7 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
         _ => return None,
       };
       match &params.items.first()?.pattern {
-        BindingPattern::ObjectPattern(object_pat) => {
-          Some(object_pat.clone_in(self.ast_builder.allocator()))
-        }
+        BindingPattern::ObjectPattern(object_pat) => self.factory_pattern(object_pat),
         _ => None,
       }
     });
@@ -171,6 +169,26 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
     callee.object =
       self.vite_preload_call(Argument::from(Expression::new_arrow_returning(import_then, self)));
     true
+  }
+
+  /// The pattern that the factory destructures from the namespace. It reads only the top-level
+  /// keys: each value becomes the first name it binds, so nested patterns and defaults run outside,
+  /// on the result. A key computed at runtime would run twice, so such a pattern gets none.
+  pub fn factory_pattern(
+    &self,
+    object_pat: &oxc::allocator::Box<'a, ObjectPattern<'a>>,
+  ) -> Option<oxc::allocator::Box<'a, ObjectPattern<'a>>> {
+    if object_pat.properties.iter().any(|prop| prop.key.static_name().is_none()) {
+      return None;
+    }
+    let mut object_pat = object_pat.clone_in(self.ast_builder.allocator());
+    for prop in &mut object_pat.properties {
+      if !prop.value.is_binding_identifier() {
+        let name = prop.value.get_binding_identifiers().first()?.name;
+        prop.value = BindingPattern::new_binding_identifier(SPAN, name, self);
+      }
+    }
+    Some(object_pat)
   }
 
   /// `.then()` passes one argument, the namespace, which is never `undefined`. So the parameters

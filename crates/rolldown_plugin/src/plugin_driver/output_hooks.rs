@@ -221,7 +221,11 @@ impl PluginDriver {
     !self.order_by_render_bundle_meta.is_empty()
   }
 
-  #[tracing::instrument(level = "trace", skip_all)]
+  #[tracing::instrument(
+    level = "trace",
+    target = "rolldown_plugin::plugin_driver::output_hooks::total::render_bundle",
+    skip_all
+  )]
   pub async fn render_bundle(
     &self,
     options: &SharedNormalizedBundlerOptions,

@@ -37,37 +37,41 @@ impl GenerateStage<'_> {
   /// module table. Free the link tables before that work starts. Incremental builds
   /// still need their symbol scopes to restore the scan cache, including on a render error.
   /// See internal-docs/bundler-data-lifecycle/implementation.md.
-  #[cfg(not(target_family = "wasm"))]
   fn release_link_tables(&mut self) {
-    use rolldown_utils::rayon::IndexedParallelIterator;
-
-    // Leave small tables to the normal link-output drop instead of freeing them in parallel.
+    // Keep small native tables for the final drop. Wasm drops inline either way.
     const MODULES_PER_BATCH: usize = 256;
-    if self.link_output.metas.len() < 2 * MODULES_PER_BATCH {
+    if cfg!(not(target_family = "wasm")) && self.link_output.metas.len() < 2 * MODULES_PER_BATCH {
       return;
     }
     let metas = std::mem::take(&mut self.link_output.metas);
     let statements = std::mem::take(&mut self.link_output.stmt_infos);
     let symbols = (!self.options.experimental.is_incremental_build_enabled())
       .then(|| std::mem::take(&mut self.link_output.symbol_db));
-    rayon::join(
-      || metas.raw.into_par_iter().with_min_len(MODULES_PER_BATCH).for_each(drop),
-      || {
-        rayon::join(
-          || statements.raw.into_par_iter().with_min_len(MODULES_PER_BATCH).for_each(drop),
-          || {
-            if let Some(symbols) = symbols {
-              symbols
-                .into_inner()
-                .raw
-                .into_par_iter()
-                .with_min_len(MODULES_PER_BATCH)
-                .for_each(drop);
-            }
-          },
-        );
-      },
-    );
+    #[cfg(target_family = "wasm")]
+    drop((statements, metas, symbols));
+    #[cfg(not(target_family = "wasm"))]
+    {
+      use rolldown_utils::rayon::IndexedParallelIterator;
+
+      rayon::join(
+        || metas.raw.into_par_iter().with_min_len(MODULES_PER_BATCH).for_each(drop),
+        || {
+          rayon::join(
+            || statements.raw.into_par_iter().with_min_len(MODULES_PER_BATCH).for_each(drop),
+            || {
+              if let Some(symbols) = symbols {
+                symbols
+                  .into_inner()
+                  .raw
+                  .into_par_iter()
+                  .with_min_len(MODULES_PER_BATCH)
+                  .for_each(drop);
+              }
+            },
+          );
+        },
+      );
+    }
   }
 
   pub async fn render_chunk_to_assets(
@@ -102,7 +106,6 @@ impl GenerateStage<'_> {
     // `augmentChunkHash` runs afterwards; minification changes nothing that hook receives.
     let minifier =
       ChunkMinifier::new(self.options, &instantiated_chunks, &mut diagnostics)?.map(Arc::new);
-    #[cfg(not(target_family = "wasm"))]
     self.release_link_tables();
     diagnostics.extend(
       render_chunks(

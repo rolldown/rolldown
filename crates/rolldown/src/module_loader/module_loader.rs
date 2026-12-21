@@ -1475,7 +1475,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         info.as_ref().is_some_and(|info| {
           !info.tracked_records.is_empty()
             && !info.info.star.is_empty()
-            && matches!(barrel_state.requested_exports.get(idx), Some(ImportedExports::Partial(_)))
+            && matches!(
+              barrel_state.requested_exports.get(idx),
+              Some(ImportedExports::Partial { .. })
+            )
         })
       })
       .map(|(idx, _)| *idx)

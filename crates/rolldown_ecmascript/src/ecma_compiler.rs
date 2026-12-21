@@ -4,13 +4,17 @@ use arcstr::ArcStr;
 use oxc::{
   allocator::Allocator,
   ast::{
-    ast::{Program, Statement},
+    ast::{
+      ArrowFunctionBody, Expression, FormalParameterKind, FormalParameters, Program, Statement,
+    },
     builder::AstBuilder,
   },
+  ast_visit::{VisitJsMut, walk_js_mut},
   codegen::{Codegen, CodegenOptions, CodegenReturn, CommentOptions, LegalComment},
   minifier::{ManglePropertyCache, Minifier, MinifierOptions},
   parser::{ParseOptions, Parser},
-  span::{SPAN, SourceType},
+  semantic::{IsGlobalReference, Scoping},
+  span::{GetSpan, SPAN, SourceType},
 };
 use oxc_sourcemap::SourceMap;
 use rolldown_error::{BuildDiagnostic, BuildResult, EventKind, Severity};
@@ -24,6 +28,13 @@ use crate::ecma_ast::{
 // The arena grows normally if the AST needs more space.
 fn allocator_for_source(source: &str) -> Allocator {
   Allocator::with_capacity(source.len().saturating_mul(8).clamp(128, 16 * 1024 - 128))
+}
+
+#[derive(Clone, Copy)]
+pub enum MinifyMode {
+  Compress,
+  Dce,
+  PreserveTdz,
 }
 
 pub struct EcmaCompiler;
@@ -129,8 +140,8 @@ impl EcmaCompiler {
     source_type: SourceType,
     enable_sourcemap: bool,
     filename: &str,
-    compress: bool,
-    minify_options: MinifierOptions,
+    mode: MinifyMode,
+    mut minify_options: MinifierOptions,
     codegen_options: CodegenOptions,
   ) -> BuildResult<(String, Option<SourceMap<'a>>, Option<ManglePropertyCache>)> {
     let ret = Parser::new(allocator, source_text, source_type)
@@ -149,11 +160,25 @@ impl EcmaCompiler {
       );
     }
     let mut program = ret.program;
-    let minifier = Minifier::new(minify_options);
-    let ret = if compress {
-      minifier.minify(allocator, &mut program)
-    } else {
-      minifier.dce(allocator, &mut program)
+    let ret = match mode {
+      MinifyMode::Dce => Minifier::new(minify_options).dce(allocator, &mut program),
+      MinifyMode::Compress => Minifier::new(minify_options).minify(allocator, &mut program),
+      MinifyMode::PreserveTdz => {
+        // DCE and call folding can erase a throwing read. See internal-docs/inline-const/design.md.
+        if let Some(options) = minify_options.compress.take()
+          && (options.drop_console || options.drop_debugger)
+        {
+          let console_scoping =
+            options.drop_console.then(|| EcmaAst::make_semantic(&program).into_scoping());
+          DropConsoleAndDebugger {
+            console_scoping: console_scoping.as_ref(),
+            drop_debugger: options.drop_debugger,
+            builder: AstBuilder::new(allocator),
+          }
+          .visit_program(&mut program);
+        }
+        Minifier::new(minify_options).minify(allocator, &mut program)
+      }
     };
     if codegen_options.comments.jsdoc && codegen_options.comments.legal == LegalComment::None {
       // Oxc can retain legal JSDoc via the JSDoc printer even when legal comments are disabled.
@@ -169,6 +194,59 @@ impl EcmaCompiler {
       .with_private_member_mappings(ret.class_private_mappings)
       .build(&program);
     Ok((ret.code, ret.map, property_mangle_cache))
+  }
+}
+
+struct DropConsoleAndDebugger<'a, 's> {
+  console_scoping: Option<&'s Scoping>,
+  drop_debugger: bool,
+  builder: AstBuilder<'a>,
+}
+
+impl<'a> VisitJsMut<'a> for DropConsoleAndDebugger<'a, '_> {
+  fn visit_statement(&mut self, stmt: &mut Statement<'a>) {
+    if self.drop_debugger
+      && let Statement::DebuggerStatement(debugger) = stmt
+    {
+      *stmt = Statement::new_empty_statement(debugger.span, &self.builder);
+      return;
+    }
+    walk_js_mut::walk_statement(self, stmt);
+  }
+
+  fn visit_expression(&mut self, expr: &mut Expression<'a>) {
+    if let Some(scoping) = self.console_scoping
+      && let Expression::CallExpression(call) = expr
+      && let Some(member) = call.callee.as_member_expression_mut()
+    {
+      if member.object().is_global_reference_name("console".into(), scoping) {
+        *expr = Expression::new_void_0(call.span, &self.builder);
+        return;
+      }
+      if member.static_property_name().is_some_and(|name| name == "bind")
+        && let Some(method) = member.object().as_member_expression()
+        && method.object().is_global_reference_name("console".into(), scoping)
+      {
+        let span = method.span();
+        let builder = &self.builder;
+        *member.object_mut() = Expression::new_arrow_function_expression(
+          span,
+          false,
+          None,
+          FormalParameters::boxed(
+            span,
+            FormalParameterKind::ArrowFormalParameters,
+            [],
+            None,
+            builder,
+          ),
+          None,
+          ArrowFunctionBody::new_function_body(span, [], [], builder),
+          builder,
+        );
+      }
+    }
+    walk_js_mut::walk_expression(self, expr);
   }
 }
 

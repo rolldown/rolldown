@@ -252,7 +252,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
 
     // SAFETY: PreProcessor allocates new nodes with the program allocator.
     unsafe { ast.program_cell_mut() }.with_mut(|fields| {
-      let mut pre_processor = PreProcessor::new(fields.allocator, false, None, false);
+      let mut pre_processor = PreProcessor::new(fields.allocator, None, false);
       pre_processor.visit_program(fields.program);
     });
 

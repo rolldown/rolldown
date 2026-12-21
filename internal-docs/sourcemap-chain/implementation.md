@@ -2,7 +2,7 @@
 
 ## Summary
 
-Each module keeps a `sourcemap_chain` of the maps that the `load` and `transform` hooks return. At render time, `collapse_module_sourcemap` (`crates/rolldown/src/utils/render_ecma_module.rs`) collapses the chain with the oxc codegen map into the module's map. The chunk then joins the module maps.
+Each module keeps a `sourcemap_chain` of the maps that the `load` and `transform` hooks return. At render time, `collapse_module_sourcemap` (`crates/rolldown/src/utils/render_ecma_module.rs`) collapses the chain with the oxc codegen map into the module's map. The chunk then joins the module maps. When output sourcemaps are off and the build is not incremental, `ModuleTask` drops the chain after the module's `transform` hooks, since the chain is read only when sourcemaps are rendered. Incremental builds keep it.
 
 ## Chain elements
 

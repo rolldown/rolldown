@@ -1036,6 +1036,11 @@ export type CodeSplittingGroup = {
    * are captured by this group. Combines with `test` and other filters —
    * a module must match all criteria.
    *
+   * Tags only select the modules the group captures: with
+   * {@linkcode CodeSplittingGroup.includeDependenciesRecursively | includeDependenciesRecursively}
+   * enabled (the default), their dependencies join the group whatever their tags.
+   * Set it to `false` to keep only the tagged modules.
+   *
    * Built-in tags: `'$initial'` (the module is loaded when a user-defined entry starts).
    *
    * @see {@link https://rolldown.rs/in-depth/manual-code-splitting | Manual Code Splitting}

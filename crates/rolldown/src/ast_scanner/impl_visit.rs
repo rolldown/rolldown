@@ -745,14 +745,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               Some(CommonJsAstType::ExportsRead) => {
                 self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
               }
-              None => match self.try_extract_parent_static_member_expr_chain(1) {
-                Some((_node_id, _span, prop)) => {
-                  self.cjs_named_exports_usage.entry(prop[0].name.clone()).or_default().read += 1;
-                }
-                _ => {
+              None => {
+                // With a member parent, this is a write to `exports.__esModule` that is not
+                // `= true`, and `__esModule` is always bailed out.
+                if self.try_extract_parent_static_member_expr_chain(1).is_none() {
                   self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
                 }
-              },
+              }
             }
           }
           "require" => {

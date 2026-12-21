@@ -348,7 +348,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       last_nested_this_stmt_idx: None,
       cjs_named_exports_usage: FxHashMap::from_iter([(
         "__esModule".into(),
-        CommonjsExportSymbolUsage { read: 0, write: 0, bailout: true },
+        CommonjsExportSymbolUsage { write: 0, bailout: true },
       )]),
       cjs_function_exports: Vec::new(),
       annex_b_writes: Vec::new(),

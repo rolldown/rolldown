@@ -122,6 +122,9 @@ pub struct Chunk {
   pub body_external_imports: Vec<ModuleIdx>,
   pub insert_map: FxHashMap<ModuleIdx, Vec<(ModuleIdx, ImportRecordIdx)>>,
   pub remove_map: FxHashMap<ModuleIdx, Vec<ImportRecordIdx>>,
+  /// The init calls that a wrapped importer keeps, because an import cycle can run its body early.
+  /// The module in `insert_map` gets a copy of the bare call.
+  pub copy_map: FxHashMap<ModuleIdx, Vec<ImportRecordIdx>>,
   /// The deferred groups of the chunk (`GenerateStage::group_deferred_modules`).
   pub module_groups: Vec<ModuleGroup>,
   /// The parts of each root and member of a deferred group, from its finalizer.

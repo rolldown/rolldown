@@ -9,7 +9,7 @@ import * as agents from './src/agent.cjs';
 import { Derived } from './src/heritage.cjs';
 import { Computed } from './src/computed.cjs';
 import reassigned from './src/reassigned.cjs';
-import { Server, warn } from './src/server.cjs';
+import { Server, warn, create, f } from './src/server.cjs';
 import * as export_star_from_cjs from './src/export_star_from_cjs/';
 import { another as another1 } from './src/nested_export_star_from_cjs/';
 
@@ -36,8 +36,10 @@ assert.equal(agents.LIMIT, 10);
 assert.ok(new Derived() instanceof Derived);
 assert.equal(new Computed().get(), 3);
 assert.equal(reassigned.Foo(), 7);
-assert.equal(new Server(1234).port, 1234);
+assert.equal(new Server(1234).getPort(), 1234);
 assert.equal(warn('x'), 'w:x');
+assert.equal(create().get(), 1);
+assert.equal(f(), 2);
 
 assert.equal(export_star_from_cjs.a, 'export-star-from-cjs-a');
 

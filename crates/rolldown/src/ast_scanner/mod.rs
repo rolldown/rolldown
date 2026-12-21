@@ -61,7 +61,9 @@ use sugar_path::SugarPath;
 use bitflags::bitflags;
 
 use crate::SharedOptions;
-use crate::ast_scanner::cjs_export_analyzer::{CjsThisUsage, CommonjsExportSymbolUsage};
+use crate::ast_scanner::cjs_export_analyzer::{
+  CjsBinding, CjsFunction, CjsThisUsage, CommonjsExportSymbolUsage,
+};
 use crate::ast_scanner::early_var_reads::{EarlyVarReads, RunsAt};
 
 bitflags! {
@@ -188,14 +190,14 @@ pub struct AstScanner<'me, 'ast> {
   last_nested_this_stmt_idx: Option<StmtInfoIdx>,
   /// Used in commonjs module it self
   cjs_named_exports_usage: FxHashMap<CompactStr, CommonjsExportSymbolUsage>,
-  /// Export, assignment statement and local binding (absent for inline functions).
-  cjs_function_exports: Vec<(SymbolRef, StmtInfoIdx, Option<SymbolId>)>,
-  /// Only populated for statements with nested `this` in modules referencing global `exports`.
-  cjs_this_usage: FxHashMap<StmtInfoIdx, CjsThisUsage<'ast>>,
+  /// Export, assignment statement and the function whose receiver matters.
+  cjs_function_exports: Vec<(SymbolRef, StmtInfoIdx, CjsFunction)>,
+  /// Keyed by the ordinary function that owns each `this`, including uses in nested arrows.
+  cjs_this_usage: FxHashMap<NodeId, CjsThisUsage<'ast>>,
   /// Number of references to the global `exports`, including reads and writes.
   global_exports_ref_count: usize,
-  /// Stable data bindings and functions that only write fields absent from the exports object.
-  cjs_bindings_without_export_access: FxHashSet<SymbolId>,
+  /// Stable top-level bindings used to resolve `exports.f = f` after scanning.
+  cjs_bindings: FxHashMap<SymbolId, CjsBinding>,
   /// Root bindings that a block function can overwrite in a non-strict CommonJS wrapper.
   annex_b_writes: Vec<SymbolId>,
   /// The exports object can be replaced or its properties written through `this`.
@@ -362,7 +364,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       cjs_function_exports: Vec::new(),
       cjs_this_usage: FxHashMap::default(),
       global_exports_ref_count,
-      cjs_bindings_without_export_access: FxHashSet::default(),
+      cjs_bindings: FxHashMap::default(),
       annex_b_writes: Vec::new(),
       has_unknown_cjs_export_writes: false,
       is_top_level: false,
@@ -973,7 +975,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       && !self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval()
       && Self::is_stable_binding(self.result.symbol_ref_db.scoping(), id)
     {
-      self.cjs_bindings_without_export_access.insert(id);
+      self.cjs_bindings.insert(id, CjsBinding::NonCallable);
     }
     self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
     walk_js::walk_class(self, it);

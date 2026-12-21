@@ -27,8 +27,10 @@ use rolldown_utils::ecmascript::to_usv_str;
 use crate::{ast_scanner::cjs_export_analyzer::CommonJsAstType, utils};
 
 use super::{
-  AstScanner, StmtInfoSource, UntranspiledSyntax, cjs_export_analyzer::CjsGlobalAssignmentType,
-  early_var_reads::EarlyVarReads, stmt_eval_analyzer::StmtEvalAnalyzer,
+  AstScanner, StmtInfoSource, UntranspiledSyntax,
+  cjs_export_analyzer::{CjsBinding, CjsFunction, CjsGlobalAssignmentType},
+  early_var_reads::EarlyVarReads,
+  stmt_eval_analyzer::StmtEvalAnalyzer,
   top_level_import_read::TopLevelReads,
 };
 
@@ -286,7 +288,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
   }
 
   fn visit_assignment_expression(&mut self, node: &ast::AssignmentExpression<'ast>) {
-    let mut conditional_function = false;
+    let mut conditional_function = None;
     if let Some(member_expr) = node.left.as_member_expression() {
       match member_expr.object() {
         Expression::Identifier(id) => {
@@ -318,6 +320,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
 
               self.declare_link_only_symbol_ref(exported_symbol.symbol);
 
+              let value = super::indirect_value(&node.right);
               // Only an unconditional `=` assigns the RHS value to `exports.test`.
               // Compound and logical assignments also depend on its previous value.
               if node.operator == ast::AssignmentOperator::Assign
@@ -327,9 +330,13 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
                   self
                     .add_constant_symbol(exported_symbol.symbol, ConstExportMeta::new(value, true));
                 }
-                match super::indirect_value(&node.right) {
-                  Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => {
-                    self.cjs_function_exports.push((exported_symbol, self.current_stmt_idx, None));
+                match value {
+                  value if value.is_function() => {
+                    self.cjs_function_exports.push((
+                      exported_symbol,
+                      self.current_stmt_idx,
+                      CjsFunction::Inline(value.node_id()),
+                    ));
                   }
                   Expression::Identifier(id)
                     if let Some(local) = self.resolve_symbol_from_reference(id) =>
@@ -337,7 +344,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
                     self.cjs_function_exports.push((
                       exported_symbol,
                       self.current_stmt_idx,
-                      Some(local),
+                      CjsFunction::Local(local),
                     ));
                   }
                   value if self.is_non_callable_cjs_value(value) => {}
@@ -345,11 +352,11 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
                 }
               } else if node.operator == ast::AssignmentOperator::Assign
                 && self.is_top_level
-                && super::indirect_value(&node.right).is_function()
+                && value.is_function()
               {
                 // A conditional assignment can be safe for tree shaking without proving
                 // that the property always holds this function at a named call site.
-                conditional_function = true;
+                conditional_function = Some(value.node_id());
               } else if !self.is_non_callable_cjs_value(&node.right) {
                 self.reference_cjs_exports();
               }
@@ -386,8 +393,8 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     }
 
     walk_js::walk_assignment_expression(self, node);
-    if conditional_function
-      && (self.last_nested_this_stmt_idx == Some(self.current_stmt_idx)
+    if let Some(function) = conditional_function
+      && (self.cjs_this_usage.contains_key(&function)
         || self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval())
     {
       self.reference_cjs_exports();
@@ -495,7 +502,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
         && !self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval()
         && Self::is_stable_binding(self.result.symbol_ref_db.scoping(), binding.symbol_id())
       {
-        self.cjs_bindings_without_export_access.insert(binding.symbol_id());
+        self.cjs_bindings.insert(binding.symbol_id(), CjsBinding::NonCallable);
       }
     }
     walk_js::walk_variable_declarator(self, decl);
@@ -662,6 +669,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     stmt.visit(self);
     if self.last_nested_this_stmt_idx != Some(self.current_stmt_idx) {
       self.mark_functions_never_reading_this(stmt);
+    } else if self.global_exports_ref_count != 0 {
+      self.record_cjs_function_binding(stmt);
     }
 
     let strict = self.immutable_ctx.options.is_strict_execution_order_enabled();

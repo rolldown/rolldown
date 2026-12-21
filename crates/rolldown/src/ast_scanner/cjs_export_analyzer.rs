@@ -2,15 +2,14 @@ use oxc::ast::{
   AstKind, MemberExpressionKind,
   ast::{self, AssignmentExpression, Expression, IdentifierReference, PropertyKey},
 };
-use oxc::semantic::NodeId;
+use oxc::semantic::{NodeId, SymbolId};
 use oxc_str::{CompactStr, JSStr};
 use rolldown_common::{AstScopes, EcmaModuleAstUsage, StmtInfoMeta, SymbolRefFlags};
 use rolldown_ecmascript_utils::ExpressionExt;
-use rustc_hash::FxHashSet;
 
 use crate::ast_scanner::IdentifierReferenceKind;
 
-use super::AstScanner;
+use super::{AstScanner, StmtInfoSource};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CommonjsExportSymbolUsage {
@@ -41,6 +40,18 @@ pub enum CommonJsAstType {
   ExportsRead,
   EsModuleFlag,
   Reexport(NodeId),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CjsFunction {
+  Inline(NodeId),
+  Local(SymbolId),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CjsBinding {
+  NonCallable,
+  Function(NodeId),
 }
 
 pub(super) enum CjsThisUsage<'ast> {
@@ -82,9 +93,17 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   }
 
   pub(super) fn record_cjs_this_usage(&mut self, this: &ast::ThisExpression) {
+    // Arrows inherit the receiver. Class fields and static blocks own theirs,
+    // but computed keys and `extends` use the surrounding receiver.
+    let Some(AstKind::Function(function)) = self.visit_path.iter().rev().find(|kind| {
+      matches!(kind, AstKind::Function(_))
+        || (self.is_nested_this_inside_class && matches!(kind, AstKind::ClassBody(_)))
+    }) else {
+      return;
+    };
     let usage = self
       .cjs_this_usage
-      .entry(self.current_stmt_idx)
+      .entry(function.node_id())
       .or_insert_with(|| CjsThisUsage::FieldWrites(Vec::new()));
     let CjsThisUsage::FieldWrites(names) = usage else { return };
     // Only `this.x = value` avoids reading the receiver. `this.x += 1` and
@@ -100,6 +119,28 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       names.push(name);
     } else {
       *usage = CjsThisUsage::Unknown;
+    }
+  }
+
+  /// A nested method can use `this` even when the exported local function does not.
+  pub(super) fn record_cjs_function_binding(&mut self, source: StmtInfoSource<'_, 'ast>) {
+    let (binding, function) = match source {
+      StmtInfoSource::Statement(ast::Statement::FunctionDeclaration(func))
+        if let Some(id) = &func.id =>
+      {
+        (id.symbol_id(), func.node_id())
+      }
+      StmtInfoSource::Declarator { declarator, .. }
+        if let ast::BindingPattern::BindingIdentifier(id) = &declarator.id
+          && let Some(init) = declarator.init.as_ref().map(super::indirect_value)
+          && init.is_function() =>
+      {
+        (id.symbol_id(), init.node_id())
+      }
+      _ => return,
+    };
+    if Self::is_stable_binding(self.result.symbol_ref_db.scoping(), binding) {
+      self.cjs_bindings.insert(binding, CjsBinding::Function(function));
     }
   }
 
@@ -136,37 +177,14 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       && !may_have_setters
       && self.global_exports_ref_count
         == self.result.commonjs_exports.values().map(Vec::len).sum::<usize>();
-    let mut writers = FxHashSet::default();
-    for (&stmt, usage) in &mut self.cjs_this_usage {
+    for usage in self.cjs_this_usage.values_mut() {
       let CjsThisUsage::FieldWrites(names) = usage else { continue };
-      if may_have_setters || has_direct_eval {
+      if may_have_setters {
         *usage = CjsThisUsage::Unknown;
         continue;
       }
       if names.iter().any(|name| self.result.commonjs_exports.contains_key(*name)) {
         *usage = CjsThisUsage::WritesExport;
-      }
-      // See internal-docs/ast-mutation/implementation.md#statement-inclusion.
-      let (body_idx, offset) = self.result.stmt_infos.source_position(stmt);
-      let id = match &program.body[body_idx] {
-        ast::Statement::FunctionDeclaration(func) => func.id.as_ref(),
-        ast::Statement::VariableDeclaration(var)
-          if let Some(decl) = var.declarations.get(offset)
-            && let ast::BindingPattern::BindingIdentifier(id) = &decl.id
-            && decl.init.as_ref().is_some_and(|init| super::indirect_value(init).is_function()) =>
-        {
-          Some(&**id)
-        }
-        _ => None,
-      };
-      if let Some(id) = id
-        && Self::is_stable_binding(scope, id.symbol_id())
-      {
-        if matches!(usage, CjsThisUsage::WritesExport) {
-          writers.insert(id.symbol_id());
-        } else {
-          self.cjs_bindings_without_export_access.insert(id.symbol_id());
-        }
       }
     }
 
@@ -175,34 +193,38 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       if let Some(flags) = self.result.symbol_ref_db.flags.get_mut(id) {
         flags.remove(SymbolRefFlags::NeverReadsThis);
       }
-      self.cjs_bindings_without_export_access.remove(id);
-      writers.remove(id);
+      self.cjs_bindings.remove(id);
     }
 
     // Attach the namespace to the export assignment. The declaration itself can
     // stay live for other reasons, such as writes to Component.prototype in React.
-    self.cjs_function_exports.retain(|&(_, stmt, local)| {
-      let writes_export = if let Some(id) = local {
-        if self
-          .result
-          .symbol_ref_db
-          .flags
-          .get(&id)
-          .is_some_and(|flags| flags.contains(SymbolRefFlags::NeverReadsThis))
-        {
-          return true;
+    self.cjs_function_exports.retain(|&(_, stmt, target)| {
+      let binding = match target {
+        CjsFunction::Inline(function) => Some(CjsBinding::Function(function)),
+        CjsFunction::Local(id) => {
+          if self
+            .result
+            .symbol_ref_db
+            .flags
+            .get(&id)
+            .is_some_and(|flags| flags.contains(SymbolRefFlags::NeverReadsThis))
+          {
+            return true;
+          }
+          self.cjs_bindings.get(&id).copied()
         }
-        if self.cjs_bindings_without_export_access.contains(&id) {
-          return false;
+      };
+      let writes_export = match binding {
+        Some(CjsBinding::NonCallable) => return false,
+        Some(CjsBinding::Function(function)) if !has_direct_eval => {
+          match self.cjs_this_usage.get(&function) {
+            None => return true,
+            Some(CjsThisUsage::FieldWrites(_)) => return false,
+            Some(CjsThisUsage::WritesExport) => true,
+            Some(CjsThisUsage::Unknown) => false,
+          }
         }
-        writers.contains(&id)
-      } else {
-        match self.cjs_this_usage.get(&stmt) {
-          None => return true,
-          Some(CjsThisUsage::FieldWrites(_)) => return false,
-          Some(CjsThisUsage::WritesExport) => true,
-          Some(CjsThisUsage::Unknown) => false,
-        }
+        _ => false,
       };
       if writes_export && only_static_writes {
         // A named import used as `new Server(port)` writes to the instance. The linker

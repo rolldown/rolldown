@@ -146,6 +146,8 @@ bitflags! {
         const ImportMeta = 1 << 4;
         /// Statement contains a top-level await, for await, or await using.
         const TopLevelAwait = 1 << 5;
+        /// An exported function only writes static fields on `this`, including an export name.
+        const CjsWritesExportViaThis = 1 << 6;
     }
 }
 

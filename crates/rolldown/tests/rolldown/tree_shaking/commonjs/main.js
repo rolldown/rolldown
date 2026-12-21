@@ -5,6 +5,8 @@ import default_cjs from './src/basic_ref_with_named_default';
 import service from './src/service.cjs';
 import alias from './src/alias.cjs';
 import settings from './src/settings.cjs';
+import * as agents from './src/agent.cjs';
+import { Server, warn } from './src/server.cjs';
 import * as export_star_from_cjs from './src/export_star_from_cjs/';
 import { another as another1 } from './src/nested_export_star_from_cjs/';
 
@@ -24,6 +26,10 @@ assert.equal(service.version, 2);
 assert.equal(alias.getPort()(), 8080);
 settings.setPort(443);
 assert.equal(settings.port, 443);
+assert.ok(new agents.Agent() instanceof agents.Agent);
+assert.equal(agents.LIMIT, 10);
+assert.equal(new Server(1234).port, 1234);
+assert.equal(warn('x'), 'w:x');
 
 assert.equal(export_star_from_cjs.a, 'export-star-from-cjs-a');
 

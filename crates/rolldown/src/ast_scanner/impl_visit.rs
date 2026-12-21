@@ -360,6 +360,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
   }
 
   fn visit_assignment_expression(&mut self, node: &ast::AssignmentExpression<'ast>) {
+    let mut conditional_function = false;
     if let Some(member_expr) = node.left.as_member_expression() {
       match member_expr.object() {
         Expression::Identifier(id) => {
@@ -416,6 +417,13 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
                   value if self.is_non_callable_cjs_value(value) => {}
                   _ => self.reference_cjs_exports(),
                 }
+              } else if node.operator == ast::AssignmentOperator::Assign
+                && self.is_top_level
+                && super::indirect_value(&node.right).is_function()
+              {
+                // A conditional assignment can be safe for tree shaking without proving
+                // that the property always holds this function at a named call site.
+                conditional_function = true;
               } else if !self.is_non_callable_cjs_value(&node.right) {
                 self.reference_cjs_exports();
               }
@@ -452,6 +460,12 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     }
 
     walk_js::walk_assignment_expression(self, node);
+    if conditional_function
+      && (self.last_nested_this_stmt_idx == Some(self.current_stmt_idx)
+        || self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval())
+    {
+      self.reference_cjs_exports();
+    }
   }
 
   fn visit_new_expression(&mut self, it: &ast::NewExpression<'ast>) {

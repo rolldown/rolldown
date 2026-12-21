@@ -960,6 +960,16 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   fn visit_class_decl(&mut self, it: &ast::Class<'ast>) {
     let previous_class_decl_id = self.cur_class_decl.take();
     self.cur_class_decl = self.get_class_id(it);
+    // A native class requires `new`, so its constructor never receives `exports` as `this`.
+    if self.global_exports_ref_count != 0
+      && it.decorators.is_empty()
+      && let Some(id) = self.cur_class_decl
+      && self.is_root_symbol(id)
+      && !self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval()
+      && Self::is_stable_binding(self.result.symbol_ref_db.scoping(), id)
+    {
+      self.cjs_bindings_without_export_access.insert(id);
+    }
     self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
     walk_js::walk_class(self, it);
     self.cur_class_decl = previous_class_decl_id;

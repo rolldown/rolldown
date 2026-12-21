@@ -698,6 +698,11 @@ impl LinkStage<'_> {
       && !self.options.is_dev_mode_enabled()
       && !idx_to_symbol_ref_to_module_idx_map.is_empty())
     .then(|| self.exposed_cjs_exports(idx_to_symbol_ref_to_module_idx_map.keys().copied()));
+    if let Some(exposed) = &exposed {
+      for &idx in relation_with_commonjs_map.keys() {
+        self.metas[idx].cjs_named_imports_only = !exposed.has_bit(idx);
+      }
+    }
     for (k, (named_import_to_cjs_module, import_record_ns_to_cjs_module)) in
       idx_to_symbol_ref_to_module_idx_map
     {

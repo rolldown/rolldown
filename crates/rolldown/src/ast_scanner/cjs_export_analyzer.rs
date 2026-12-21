@@ -4,8 +4,9 @@ use oxc::ast::{
 };
 use oxc::semantic::NodeId;
 use oxc_str::{CompactStr, JSStr};
-use rolldown_common::{AstScopes, EcmaModuleAstUsage, SymbolRefFlags};
+use rolldown_common::{AstScopes, EcmaModuleAstUsage, StmtInfoMeta, SymbolRefFlags};
 use rolldown_ecmascript_utils::ExpressionExt;
+use rustc_hash::FxHashSet;
 
 use crate::ast_scanner::IdentifierReferenceKind;
 
@@ -44,6 +45,7 @@ pub enum CommonJsAstType {
 
 pub(super) enum CjsThisUsage<'ast> {
   FieldWrites(Vec<&'ast str>),
+  WritesExport,
   Unknown,
 }
 
@@ -126,14 +128,22 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let scope = self.result.symbol_ref_db.scoping();
     let has_direct_eval = scope.root_scope_flags().contains_direct_eval();
     let may_have_setters = self.result.commonjs_exports.contains_key("__proto__");
+    // Local uses of the object can supply it as a receiver even without an importer.
+    let only_static_writes = !self.result.ast_usage.contains(EcmaModuleAstUsage::ModuleRef)
+      && self.top_level_this_expr_set.is_empty()
+      && !has_direct_eval
+      && !may_have_setters
+      && self.global_exports_ref_count
+        == self.result.commonjs_exports.values().map(Vec::len).sum::<usize>();
+    let mut writers = FxHashSet::default();
     for (&stmt, usage) in &mut self.cjs_this_usage {
       let CjsThisUsage::FieldWrites(names) = usage else { continue };
-      if may_have_setters
-        || has_direct_eval
-        || names.iter().any(|name| self.result.commonjs_exports.contains_key(*name))
-      {
+      if may_have_setters || has_direct_eval {
         *usage = CjsThisUsage::Unknown;
         continue;
+      }
+      if names.iter().any(|name| self.result.commonjs_exports.contains_key(*name)) {
+        *usage = CjsThisUsage::WritesExport;
       }
       let id = match &program.body[stmt.index() - 1] {
         ast::Statement::FunctionDeclaration(func) => func.id.as_ref(),
@@ -149,7 +159,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       if let Some(id) = id
         && Self::is_stable_binding(scope, id.symbol_id())
       {
-        self.cjs_bindings_without_export_access.insert(id.symbol_id());
+        if matches!(usage, CjsThisUsage::WritesExport) {
+          writers.insert(id.symbol_id());
+        } else {
+          self.cjs_bindings_without_export_access.insert(id.symbol_id());
+        }
       }
     }
 
@@ -159,12 +173,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         flags.remove(SymbolRefFlags::NeverReadsThis);
       }
       self.cjs_bindings_without_export_access.remove(id);
+      writers.remove(id);
     }
 
     // Attach the namespace to the export assignment. The declaration itself can
     // stay live for other reasons, such as writes to Component.prototype in React.
     self.cjs_function_exports.retain(|&(_, stmt, local)| {
-      if let Some(id) = local {
+      let writes_export = if let Some(id) = local {
         if self
           .result
           .symbol_ref_db
@@ -177,30 +192,29 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         if self.cjs_bindings_without_export_access.contains(&id) {
           return false;
         }
+        writers.contains(&id)
       } else {
         match self.cjs_this_usage.get(&stmt) {
           None => return true,
           Some(CjsThisUsage::FieldWrites(_)) => return false,
-          Some(CjsThisUsage::Unknown) => {}
+          Some(CjsThisUsage::WritesExport) => true,
+          Some(CjsThisUsage::Unknown) => false,
         }
+      };
+      if writes_export && only_static_writes {
+        // A named import used as `new Server(port)` writes to the instance. The linker
+        // knows whether another importer can also call it as `ns.Server(port)`.
+        self.result.stmt_infos[stmt].meta.insert(StmtInfoMeta::CjsWritesExportViaThis);
+      } else {
+        self.result.stmt_infos[stmt]
+          .referenced_symbols
+          .push(self.result.namespace_object_ref.into());
       }
-      self.result.stmt_infos[stmt].referenced_symbols.push(self.result.namespace_object_ref.into());
       self.has_unknown_cjs_export_writes = true;
       false
     });
 
-    if self.cjs_function_exports.is_empty() {
-      return;
-    }
-    // Account for every reference to the exports object. An alias, getter, computed
-    // write, or use of `module` or top-level `this` could replace even a single write.
-    if self.result.ast_usage.contains(EcmaModuleAstUsage::ModuleRef)
-      || !self.top_level_this_expr_set.is_empty()
-      || has_direct_eval
-      || may_have_setters
-      || self.global_exports_ref_count
-        != self.result.commonjs_exports.values().map(Vec::len).sum::<usize>()
-    {
+    if !only_static_writes {
       return;
     }
     for &(export, ..) in &self.cjs_function_exports {

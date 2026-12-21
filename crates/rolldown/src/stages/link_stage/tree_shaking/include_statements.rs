@@ -1372,6 +1372,11 @@ fn handle_include_statement(
   }
 
   scan_import_records_for_cjs_bailout(ctx, module, stmt_info);
+  if stmt_info.meta.contains(StmtInfoMeta::CjsWritesExportViaThis)
+    && !ctx.metas[module_idx].cjs_named_imports_only
+  {
+    ctx.bailout_cjs_tree_shaking_modules.insert(module_idx);
+  }
   let mut include_kind = if stmt_info.meta.contains(StmtInfoMeta::ReExportDynamicExports) {
     SymbolIncludeReason::ReExportDynamicExports
   } else if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX

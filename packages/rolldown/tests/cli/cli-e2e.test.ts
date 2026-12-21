@@ -630,6 +630,8 @@ describe('--silent', () => {
   // With the WASI binding, Node prints an `ExperimentalWarning` itself.
   const env = {
     NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --disable-warning=ExperimentalWarning`,
+    // In debug builds, mimalloc prints its warnings to stderr.
+    MIMALLOC_SHOW_ERRORS: '0',
   };
 
   function lines(output: string) {

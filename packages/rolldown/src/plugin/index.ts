@@ -727,6 +727,8 @@ export interface FunctionPluginHooks {
    * - Keep hash placeholders intact when embedding preliminary file names in code so Rolldown
    *   can resolve them during hashing. Use {@linkcode generateBundle} if you need final file names.
    *
+   * @experimental
+   *
    * @kind async sequential
    * @group Output Generation Hooks
    */

@@ -1,5 +1,5 @@
 import { defineTest } from 'rolldown-tests';
-import { expect, vi } from 'vitest';
+import { vi } from 'vitest';
 
 const fn = vi.fn();
 import { getOutputChunkNames } from 'rolldown-tests/utils';
@@ -24,7 +24,7 @@ export default defineTest({
       },
     ],
   },
-  afterTest(output) {
+  afterTest(output, { expect }) {
     expect(JSON.stringify(getOutputChunkNames(output), null, 2)).toMatchInlineSnapshot(`
       "[
         "entry.js",

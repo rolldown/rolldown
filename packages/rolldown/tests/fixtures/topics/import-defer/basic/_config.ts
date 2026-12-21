@@ -5,7 +5,6 @@ import { expect } from 'vitest';
 const warnings: RolldownLog[] = [];
 
 export default defineTest({
-  sequential: true,
   config: {
     experimental: {
       importDefer: true,

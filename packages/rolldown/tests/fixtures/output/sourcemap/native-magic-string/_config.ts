@@ -1,5 +1,4 @@
 import { defineTest } from 'rolldown-tests';
-import { expect } from 'vitest';
 
 export default defineTest({
   config: {
@@ -22,7 +21,7 @@ export default defineTest({
       },
     ],
   },
-  afterTest: function (output) {
+  afterTest: function (output, { expect }) {
     expect(output.output[0].map).toBeDefined();
     // The last segment maps `"res"` to `'res'` (column 20). A line-level map from the
     // MagicString would map it to column 17, where the text after `test` starts.

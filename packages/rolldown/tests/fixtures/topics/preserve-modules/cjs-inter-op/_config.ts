@@ -1,6 +1,5 @@
 import type { OutputChunk } from 'rolldown';
 import { defineTest } from 'rolldown-tests';
-import { expect } from 'vitest';
 
 export default defineTest({
   config: {
@@ -8,7 +7,7 @@ export default defineTest({
       preserveModules: true,
     },
   },
-  afterTest: (output) => {
+  afterTest: (output, { expect }) => {
     expect(output.output[0].fileName).toMatchInlineSnapshot(`"main.js"`);
     expect(output.output[1].fileName.replace(/\\/g, '/')).toMatchInlineSnapshot(
       `"_virtual/_rolldown/runtime.js"`,

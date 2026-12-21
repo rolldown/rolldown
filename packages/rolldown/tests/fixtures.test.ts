@@ -21,7 +21,7 @@ function main() {
         retry: testConfig.retry,
         timeout: 60_000,
       },
-      async () => {
+      async (context) => {
         try {
           if (testConfig.beforeTest) {
             await testConfig.beforeTest();
@@ -31,13 +31,13 @@ function main() {
             testConfig,
           ).catch(async (err) => {
             if (testConfig.catchError) {
-              await testConfig.catchError(err);
+              await testConfig.catchError(err, context);
               return;
             }
             throw err;
           });
           if (testConfig.afterTest && output) {
-            await testConfig.afterTest(output);
+            await testConfig.afterTest(output, context);
           }
         } catch (err) {
           throw new Error(`Failed in ${testConfigPath}`, { cause: err });

@@ -1,5 +1,4 @@
 import { defineTest } from 'rolldown-tests';
-import { expect } from 'vitest';
 import { globSync } from 'glob';
 import path from 'node:path';
 
@@ -11,7 +10,7 @@ export default defineTest({
       preserveModulesRoot: 'src/main',
     },
   },
-  afterTest: () => {
+  afterTest: (_output, { expect }) => {
     let files = globSync('**/*.js', { cwd: path.resolve(import.meta.dirname, './dist') });
     files.sort();
     files = files.map((file) => file.replace(/\\/g, '/'));

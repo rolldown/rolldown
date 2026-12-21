@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { defineTest } from 'rolldown-tests';
 import { viteJsonPlugin } from 'rolldown/experimental';
-import { expect } from 'vitest';
+
+let transformed: string;
 
 export default defineTest({
   config: {
@@ -10,14 +11,17 @@ export default defineTest({
       viteJsonPlugin({ namedExports: false, stringify: true, minify: true }),
       {
         name: 'test-plugin',
-        async transform(code, id) {
+        transform(code, id) {
           if (id.endsWith('data.json')) {
-            await expect(code).toMatchFileSnapshot(
-              path.resolve(import.meta.dirname, 'data.json.snap'),
-            );
+            transformed = code;
           }
         },
       },
     ],
+  },
+  async afterTest(_output, { expect }) {
+    await expect(transformed).toMatchFileSnapshot(
+      path.resolve(import.meta.dirname, 'data.json.snap'),
+    );
   },
 });

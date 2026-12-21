@@ -6,6 +6,7 @@ import { getOutputAsset } from 'rolldown-tests/utils';
 import { expect } from 'vitest';
 
 let referenceId: string;
+let emittedFileName: string;
 
 const ORIGINAL_FILE_NAME = 'original.txt';
 
@@ -29,7 +30,7 @@ export default defineTest({
           testEmitFileThis(this.emitFile);
         },
         generateBundle() {
-          expect(this.getFileName(referenceId)).toMatchInlineSnapshot(`"_emitted-C6bBH0W1.txt"`);
+          emittedFileName = this.getFileName(referenceId);
           // emit asset buffer source
           this.emitFile({
             type: 'asset',
@@ -40,13 +41,14 @@ export default defineTest({
       },
     ],
   },
-  afterTest: (output) => {
+  afterTest: (output, { expect }) => {
     const assets = getOutputAsset(output);
     for (const asset of assets) {
       switch (asset.name) {
         case '+emitted.txt':
           expect(asset.names).toStrictEqual(['+emitted.txt']);
           expect(asset.fileName).toMatchInlineSnapshot(`"_emitted-C6bBH0W1.txt"`);
+          expect(emittedFileName).toBe(asset.fileName);
           expect(asset.originalFileName).toBe(ORIGINAL_FILE_NAME);
           expect(asset.originalFileNames).toStrictEqual([ORIGINAL_FILE_NAME]);
           break;

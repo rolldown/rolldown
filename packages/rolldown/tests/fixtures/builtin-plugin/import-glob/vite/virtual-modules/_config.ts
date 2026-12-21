@@ -1,7 +1,6 @@
 import path from 'node:path';
 import { defineTest } from 'rolldown-tests';
 import { viteImportGlobPlugin } from 'rolldown/experimental';
-import { expect } from 'vitest';
 
 const root = path.join(path.dirname(path.resolve(import.meta.dirname)), 'fixtures/a');
 
@@ -37,7 +36,7 @@ export default defineTest({
       },
     ],
   },
-  async afterTest(output) {
+  async afterTest(output, { expect }) {
     await expect(output.output[0].code).toMatchFileSnapshot(
       path.resolve(import.meta.dirname, 'index.ts.snap'),
     );

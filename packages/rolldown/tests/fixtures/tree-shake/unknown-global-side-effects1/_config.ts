@@ -1,8 +1,7 @@
 import { defineTest } from 'rolldown-tests';
-import { expect } from 'vitest';
 
 export default defineTest({
-  afterTest: (output) => {
+  afterTest: (output, { expect }) => {
     let code = output.output[0].code;
 
     expect(code).toMatchInlineSnapshot(`

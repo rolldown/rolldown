@@ -1,4 +1,5 @@
 import type { OutputOptions, RolldownOptions, RolldownOutput } from 'rolldown';
+import type { TestContext } from 'vitest';
 
 export type WithoutValue = 0;
 type OutputOptsToOutputInner<OutputOpts extends undefined | OutputOptions | OutputOptions[]> =
@@ -23,8 +24,16 @@ export interface TestConfig<
   retry?: number;
   config?: RolldownOptions & { output?: OutputOpts };
   beforeTest?: () => Promise<void> | void;
-  afterTest?: (output: OutputOptsToOutput<OutputOpts>) => Promise<void> | void;
-  catchError?: (err: unknown) => Promise<void> | void;
+  /**
+   * Fixtures run concurrently, so snapshot matchers must use `expect` from `context`.
+   * The global `expect` can lose track of the current test.
+   */
+  afterTest?: (
+    output: OutputOptsToOutput<OutputOpts>,
+    context: TestContext,
+  ) => Promise<void> | void;
+  /** See `afterTest` for `context`. */
+  catchError?: (err: unknown, context: TestContext) => Promise<void> | void;
 }
 
 export type { Plugin } from 'rolldown';

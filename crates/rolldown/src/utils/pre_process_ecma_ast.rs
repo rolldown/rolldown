@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use arcstr::ArcStr;
 use oxc::allocator::Allocator;
@@ -15,13 +15,15 @@ use oxc::minifier::{CompressOptions, Compressor, TreeShakeOptions};
 use oxc::semantic::{NodeId, Reference, ReferenceFlags, ScopeFlags, Scoping, Stats, SymbolId};
 use oxc::span::SPAN;
 use oxc::syntax::symbol::SymbolFlags;
-use oxc::transformer::Transformer;
+use oxc::transformer::{TransformOptions as OxcTransformOptions, Transformer};
 use oxc::transformer_plugins::{
   InjectGlobalVariables, ReplaceGlobalDefines, ReplaceGlobalDefinesConfig,
 };
 use oxc_str::CompactStr;
 
-use rolldown_common::{ConstExportMeta, ConstantValue, ModuleId, NormalizedBundlerOptions};
+use rolldown_common::{
+  ConstExportMeta, ConstantValue, ModuleId, NormalizedBundlerOptions, TransformOptions,
+};
 use rolldown_ecmascript::{EcmaAst, WithMutFields, semantic_builder_for_transform};
 use rolldown_ecmascript_utils::contains_script_closing_tag;
 use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, EventKind, Severity};
@@ -57,6 +59,31 @@ fn import_defer_removal_warning(
       "`import.defer()` with a `/* @vite-ignore */` comment is lowered to `import()`. The module evaluates when it loads, not at the first access to its namespace.",
     ),
   }
+}
+
+fn transform_options_for_module(
+  options: &TransformOptions,
+  module_id: &ModuleId,
+  parsed_type: &OxcParseType,
+  source: &str,
+  scoping: &Scoping,
+  warnings: &mut Vec<BuildDiagnostic>,
+) -> BuildResult<Option<Arc<OxcTransformOptions>>> {
+  if !matches!(parsed_type, OxcParseType::Js) {
+    return options.options_for_file(Some(Path::new(module_id.raw_id())), warnings).map(Some);
+  }
+  let needs_transform =
+    options.should_transform_js || contains_script_closing_tag(source.as_bytes());
+  let has_decorators = scoping.has_decorators_or_auto_accessors();
+  if !needs_transform && !has_decorators {
+    return Ok(None);
+  }
+  let file_path = if has_decorators { module_id.as_path() } else { None };
+  let options = options.options_for_file(file_path, warnings)?;
+  Ok(
+    (needs_transform || options.decorator.transforms_decorators(&options.env, scoping))
+      .then_some(options),
+  )
 }
 
 #[derive(Default)]
@@ -205,29 +232,19 @@ impl PreProcessEcmaAst {
       });
     }
 
-    // Step 3: Transform TypeScript and jsx.
-    // Note: Currently, the newest syntax oxc_transform can lower is ES2026
-    // explicit resource management (`using`); the ES2025 regexp features are
-    // not transformed. `LOWERABLE_ES_FEATURES` in `rolldown_common` holds the
-    // full list `should_transform_js` is decided from.
-    let is_not_js = !matches!(parsed_type, OxcParseType::Js);
-    let mut preserve_jsx = false;
-    if is_not_js
-      || bundle_options.transform_options.should_transform_js
-      // Run transformer on JS files containing `</script` to handle tagged template literals.
-      || contains_script_closing_tag(source.as_bytes())
-    {
+    // Step 3: Run the transformer. Check the updated AST because `define` can introduce decorators.
+    let transform_options = transform_options_for_module(
+      &bundle_options.transform_options,
+      module_id,
+      parsed_type,
+      &source,
+      scoping.get_or_insert_with(|| self.build_scoping(ast.program(), 0)),
+      &mut warnings,
+    )?;
+    let preserve_jsx = transform_options.as_ref().is_some_and(|options| !options.jsx.jsx_plugin);
+    if let Some(transform_options) = transform_options {
       // SAFETY: Transformer allocates new nodes in the program's arena.
       unsafe { ast.program_cell_mut() }.with_mut(|fields| {
-        // Pass file path only for non-JS modules (TS/TSX/JSX) to enable tsconfig discovery.
-        // For plain JS files, we skip tsconfig lookup since they don't need TS-specific transformations.
-        let transform_options = bundle_options
-          .transform_options
-          .options_for_file(is_not_js.then_some(Path::new(module_id.raw_id())), &mut warnings)?;
-        if !transform_options.jsx.jsx_plugin {
-          preserve_jsx = true;
-        }
-
         let scoping = self.recreate_scoping(&mut scoping, fields.program);
         // The source phase marker and import attributes are not part of the file name, e.g.
         // `_jsxFileName`.

@@ -7,3 +7,6 @@ function read() {
 exports.dead = function () {
   return this.b;
 };
+exports.Box = function (value) {
+  this.value = value;
+};

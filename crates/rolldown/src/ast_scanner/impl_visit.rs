@@ -360,7 +360,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
   }
 
   fn visit_assignment_expression(&mut self, node: &ast::AssignmentExpression<'ast>) {
-    let mut function_export = None;
     if let Some(member_expr) = node.left.as_member_expression() {
       match member_expr.object() {
         Expression::Identifier(id) => {
@@ -403,14 +402,16 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
                 }
                 match super::indirect_value(&node.right) {
                   Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => {
-                    function_export = Some(exported_symbol);
+                    self.cjs_function_exports.push((exported_symbol, self.current_stmt_idx, None));
                   }
                   Expression::Identifier(id)
                     if let Some(local) = self.resolve_symbol_from_reference(id) =>
                   {
-                    self
-                      .cjs_function_exports
-                      .push((exported_symbol, Some((local, self.current_stmt_idx))));
+                    self.cjs_function_exports.push((
+                      exported_symbol,
+                      self.current_stmt_idx,
+                      Some(local),
+                    ));
                   }
                   value if self.is_non_callable_cjs_value(value) => {}
                   _ => self.reference_cjs_exports(),
@@ -451,13 +452,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     }
 
     walk_js::walk_assignment_expression(self, node);
-    if let Some(symbol) = function_export {
-      if self.last_nested_this_stmt_idx == Some(self.current_stmt_idx) {
-        self.reference_cjs_exports();
-      } else {
-        self.cjs_function_exports.push((symbol, None));
-      }
-    }
   }
 
   fn visit_new_expression(&mut self, it: &ast::NewExpression<'ast>) {
@@ -493,6 +487,9 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
   fn visit_this_expression(&mut self, it: &ast::ThisExpression) {
     if self.is_this_nested() {
       self.last_nested_this_stmt_idx = Some(self.current_stmt_idx);
+      if self.global_exports_ref_count != 0 {
+        self.record_cjs_this_usage(it);
+      }
     } else {
       self.top_level_this_expr_set.insert(it.node_id());
       // An arrow can close over the CommonJS wrapper's `this` (the exports object).
@@ -544,9 +541,9 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
           if self.global_exports_ref_count != 0
             && self.is_non_callable_cjs_value(init)
             && !self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval()
-            && self.is_stable_binding(binding.symbol_id())
+            && Self::is_stable_binding(self.result.symbol_ref_db.scoping(), binding.symbol_id())
           {
-            self.cjs_non_callable_bindings.insert(binding.symbol_id());
+            self.cjs_bindings_without_export_access.insert(binding.symbol_id());
           }
         }
       }

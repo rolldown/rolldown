@@ -13,9 +13,11 @@ On an export symbol, `CjsFunctionNeverReadsThis` records the scanner's proof tha
 
 ## Tree shaking methods on the exports object
 
-In `exports.get = get`, calling `service.get()` can read a sibling export through `this` even when the importer never names that sibling. The scanner adds a reference to the CommonJS namespace to the **assignment** if the function can use `this` or the value is unknown. Tree shaking follows that reference only when the assignment survives. Attaching it to the declaration would keep all of React when an unused `exports.Component = Component` is removed but prototype writes keep `Component` alive.
+In `exports.get = get`, calling `service.get()` can read a sibling export through `this` even when the importer never names that sibling. The scanner adds a reference to the CommonJS namespace to the **assignment** if the function may access sibling exports or the value is unknown. Tree shaking follows that reference only when the assignment survives. Attaching it to the declaration would keep unrelated exports when prototype writes keep a function alive but its export is unused.
 
-Inline functions and stable local functions use the same `this` check as named calls. A known non-callable value such as a `Symbol.for(...)` result needs no receiver. An arrow that captures the CommonJS wrapper's `this` references the namespace where the capture occurs. Writes through a receiver also affect [constant inlining](../../inline-const/design.md). See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
+An inline function or stable local function that only writes fields like `this.props = props` can still be tree-shaken by export. The scanner checks the field names against **all** exports after scanning the module, since `exports.props` might appear later. This keeps React's `Component` and `PureComponent` constructors small. They still need their original receiver when called. A matching name, a read, a dynamic key or an escaping `this` keeps the namespace and prevents [constant inlining](../../inline-const/design.md).
+
+A known non-callable value such as a `Symbol.for(...)` result needs no receiver. An arrow that captures the CommonJS wrapper's `this` references the namespace where the capture occurs. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
 
 ## React package calls
 

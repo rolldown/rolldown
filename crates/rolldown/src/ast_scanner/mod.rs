@@ -58,7 +58,7 @@ use sugar_path::SugarPath;
 use bitflags::bitflags;
 
 use crate::SharedOptions;
-use crate::ast_scanner::cjs_export_analyzer::CommonjsExportSymbolUsage;
+use crate::ast_scanner::cjs_export_analyzer::{CjsThisUsage, CommonjsExportSymbolUsage};
 use crate::ast_scanner::early_var_reads::{EarlyVarReads, RunsAt};
 
 bitflags! {
@@ -185,13 +185,14 @@ pub struct AstScanner<'me, 'ast> {
   last_nested_this_stmt_idx: Option<StmtInfoIdx>,
   /// Used in commonjs module it self
   cjs_named_exports_usage: FxHashMap<CompactStr, CommonjsExportSymbolUsage>,
-  /// For `exports.f = local`, keep the local and the assignment until we see its declaration.
-  /// Inline functions that never read `this` have no local to check.
-  cjs_function_exports: Vec<(SymbolRef, Option<(SymbolId, StmtInfoIdx)>)>,
+  /// Export, assignment statement and local binding (absent for inline functions).
+  cjs_function_exports: Vec<(SymbolRef, StmtInfoIdx, Option<SymbolId>)>,
+  /// Only populated for statements with nested `this` in modules referencing global `exports`.
+  cjs_this_usage: FxHashMap<StmtInfoIdx, CjsThisUsage<'ast>>,
   /// Number of references to the global `exports`, including reads and writes.
   global_exports_ref_count: usize,
-  /// Stable top-level data bindings that can be assigned to `exports.x` without exposing `this`.
-  cjs_non_callable_bindings: FxHashSet<SymbolId>,
+  /// Stable data bindings and functions that only write fields absent from the exports object.
+  cjs_bindings_without_export_access: FxHashSet<SymbolId>,
   /// Root bindings that a block function can overwrite in a non-strict CommonJS wrapper.
   annex_b_writes: Vec<SymbolId>,
   /// The exports object can be replaced or its properties written through `this`.
@@ -356,8 +357,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         CommonjsExportSymbolUsage { write: 0, bailout: true },
       )]),
       cjs_function_exports: Vec::new(),
+      cjs_this_usage: FxHashMap::default(),
       global_exports_ref_count,
-      cjs_non_callable_bindings: FxHashSet::default(),
+      cjs_bindings_without_export_access: FxHashSet::default(),
       annex_b_writes: Vec::new(),
       has_unknown_cjs_export_writes: false,
       is_top_level: false,
@@ -790,15 +792,14 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
-  fn is_stable_binding(&self, symbol_id: SymbolId) -> bool {
-    let scoping = self.result.symbol_ref_db.scoping();
+  fn is_stable_binding(scoping: &Scoping, symbol_id: SymbolId) -> bool {
     // A repeated `var` declaration assigns without a write reference.
     scoping.symbol_redeclarations(symbol_id).is_empty()
       && !scoping.get_resolved_references(symbol_id).any(Reference::is_write)
   }
 
   fn mark_never_reads_this(&mut self, symbol_id: SymbolId) {
-    if self.is_stable_binding(symbol_id) {
+    if Self::is_stable_binding(self.result.symbol_ref_db.scoping(), symbol_id) {
       let symbol_ref: SymbolRef = (self.immutable_ctx.idx, symbol_id).into();
       symbol_ref.flags_mut(&mut self.result.symbol_ref_db).insert(SymbolRefFlags::NeverReadsThis);
     }

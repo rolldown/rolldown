@@ -15,6 +15,11 @@ var require_basic_ns = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.read = function() {
 		return 42;
 	};
+	exports.Component = Component;
+	function Component(props) {
+		this.props = props;
+		this.refs = {};
+	}
 	dead.prototype.method = () => 42;
 	function dead() {
 		return this.b;
@@ -27,6 +32,9 @@ var require_basic_ref_with_named_default = /* @__PURE__ */ __commonJSMin(((expor
 	function read() {
 		return 42;
 	}
+	exports.Box = function(value) {
+		this.value = value;
+	};
 }));
 // src/service.cjs
 var require_service = /* @__PURE__ */ __commonJSMin(((exports) => {
@@ -45,6 +53,14 @@ var require_alias = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return () => this.port;
 	}
 }));
+// src/settings.cjs
+var require_settings = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.setPort = setPort;
+	function setPort(port) {
+		this.port = port;
+	}
+	exports.port = 80;
+}));
 // src/export_star_from_cjs/cjs.js
 var require_cjs$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = "export-star-from-cjs-a";
@@ -54,6 +70,7 @@ var import_basic_ns = /* @__PURE__ */ __toESM(require_basic_ns());
 var import_basic_ref_with_named_default = /* @__PURE__ */ __toESM(require_basic_ref_with_named_default());
 var import_service = /* @__PURE__ */ __toESM(require_service());
 var import_alias = /* @__PURE__ */ __toESM(require_alias());
+var import_settings = /* @__PURE__ */ __toESM(require_settings());
 __reExport(/* @__PURE__ */ __exportAll({}, 2), /* @__PURE__ */ __toESM(require_cjs$2()));
 __reExport(/* @__PURE__ */ __exportAll({}, 2), /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = "nested-export-star-from-cjs-a";
@@ -75,11 +92,15 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 assert.equal(import_basic_ns.a, "basic-a");
 assert.equal(import_basic_ns.tag, Symbol.for("tag"));
 assert.equal(import_basic_ns.read(), 42);
+assert.equal(new import_basic_ns.Component(42).props, 42);
 assert.equal(import_basic_ref_with_named_default.a, "basic-ref-with-named-default-a");
 assert.equal(import_basic_ref_with_named_default.default.read(), 42);
+assert.equal(new import_basic_ref_with_named_default.Box(42).value, 42);
 assert.equal(import_service.default.getConfig().port, 3e3);
 assert.equal(import_service.version, 2);
 assert.equal(import_alias.default.getPort()(), 8080);
+import_settings.default.setPort(443);
+assert.equal(import_settings.port, 443);
 assert.equal("export-star-from-cjs-a", "export-star-from-cjs-a");
 assert.equal(named_import_export_star_from_cjs_exports.a, "named-import-export-star-from-cjs-a");
 assert.equal("nested-export-star-from-cjs-a", "nested-export-star-from-cjs-a");

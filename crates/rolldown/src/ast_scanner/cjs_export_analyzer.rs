@@ -42,6 +42,11 @@ pub enum CommonJsAstType {
   Reexport(NodeId),
 }
 
+pub(super) enum CjsThisUsage<'ast> {
+  FieldWrites(Vec<&'ast str>),
+  Unknown,
+}
+
 impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   /// Values that cannot be called with the exports object as their receiver.
   pub(super) fn is_non_callable_cjs_value(&self, value: &Expression<'ast>) -> bool {
@@ -73,6 +78,28 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
+  pub(super) fn record_cjs_this_usage(&mut self, this: &ast::ThisExpression) {
+    let usage = self
+      .cjs_this_usage
+      .entry(self.current_stmt_idx)
+      .or_insert_with(|| CjsThisUsage::FieldWrites(Vec::new()));
+    let CjsThisUsage::FieldWrites(names) = usage else { return };
+    // Only `this.x = value` avoids reading the receiver. `this.x += 1` and
+    // `this.x.y = value` both depend on the previous value of `this.x`.
+    if let [.., parent @ AstKind::AssignmentExpression(assign), member] = self.visit_path.as_slice()
+      && assign.operator == ast::AssignmentOperator::Assign
+      && let Some(member) = member.as_member_expression_kind()
+      && member.object().node_id() == this.node_id()
+      && member.is_assigned_to_in_parent(parent)
+      && let Some(name) = member.static_property_name().and_then(JSStr::as_str)
+      && name != "__proto__"
+    {
+      names.push(name);
+    } else {
+      *usage = CjsThisUsage::Unknown;
+    }
+  }
+
   /// A live method can read or write sibling exports through `this` (#12429).
   /// See internal-docs/linking/commonjs-import-calls/implementation.md.
   pub(super) fn reference_cjs_exports(&mut self) {
@@ -94,52 +121,89 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       self.result.ast_usage.insert(EcmaModuleAstUsage::DirectCjsReexport);
     }
 
+    // An export can follow the constructor that writes the field. Check after scanning
+    // the whole module, and never mark these functions as safe to call with a different receiver.
+    let scope = self.result.symbol_ref_db.scoping();
+    let has_direct_eval = scope.root_scope_flags().contains_direct_eval();
+    let may_have_setters = self.result.commonjs_exports.contains_key("__proto__");
+    for (&stmt, usage) in &mut self.cjs_this_usage {
+      let CjsThisUsage::FieldWrites(names) = usage else { continue };
+      if may_have_setters
+        || has_direct_eval
+        || names.iter().any(|name| self.result.commonjs_exports.contains_key(*name))
+      {
+        *usage = CjsThisUsage::Unknown;
+        continue;
+      }
+      let id = match &program.body[stmt.index() - 1] {
+        ast::Statement::FunctionDeclaration(func) => func.id.as_ref(),
+        ast::Statement::VariableDeclaration(var)
+          if let [decl] = var.declarations.as_slice()
+            && let ast::BindingPattern::BindingIdentifier(id) = &decl.id
+            && decl.init.as_ref().is_some_and(|init| super::indirect_value(init).is_function()) =>
+        {
+          Some(&**id)
+        }
+        _ => None,
+      };
+      if let Some(id) = id
+        && Self::is_stable_binding(scope, id.symbol_id())
+      {
+        self.cjs_bindings_without_export_access.insert(id.symbol_id());
+      }
+    }
+
     // A hoisted root declaration can follow the block that overwrites it.
     for id in &self.annex_b_writes {
       if let Some(flags) = self.result.symbol_ref_db.flags.get_mut(id) {
         flags.remove(SymbolRefFlags::NeverReadsThis);
       }
-      self.cjs_non_callable_bindings.remove(id);
+      self.cjs_bindings_without_export_access.remove(id);
     }
 
     // Attach the namespace to the export assignment. The declaration itself can
     // stay live for other reasons, such as writes to Component.prototype in React.
-    self.cjs_function_exports.retain(|&(_, local)| {
-      let Some((id, stmt)) = local else { return true };
-      if self
-        .result
-        .symbol_ref_db
-        .flags
-        .get(&id)
-        .is_some_and(|flags| flags.contains(SymbolRefFlags::NeverReadsThis))
-      {
-        return true;
+    self.cjs_function_exports.retain(|&(_, stmt, local)| {
+      if let Some(id) = local {
+        if self
+          .result
+          .symbol_ref_db
+          .flags
+          .get(&id)
+          .is_some_and(|flags| flags.contains(SymbolRefFlags::NeverReadsThis))
+        {
+          return true;
+        }
+        if self.cjs_bindings_without_export_access.contains(&id) {
+          return false;
+        }
+      } else {
+        match self.cjs_this_usage.get(&stmt) {
+          None => return true,
+          Some(CjsThisUsage::FieldWrites(_)) => return false,
+          Some(CjsThisUsage::Unknown) => {}
+        }
       }
-      if !self.cjs_non_callable_bindings.contains(&id) {
-        self.result.stmt_infos[stmt]
-          .referenced_symbols
-          .push(self.result.namespace_object_ref.into());
-        self.has_unknown_cjs_export_writes = true;
-      }
+      self.result.stmt_infos[stmt].referenced_symbols.push(self.result.namespace_object_ref.into());
+      self.has_unknown_cjs_export_writes = true;
       false
     });
 
     if self.cjs_function_exports.is_empty() {
       return;
     }
-    let scope = self.result.symbol_ref_db.scoping();
     // Account for every reference to the exports object. An alias, getter, computed
     // write, or use of `module` or top-level `this` could replace even a single write.
     if self.result.ast_usage.contains(EcmaModuleAstUsage::ModuleRef)
       || !self.top_level_this_expr_set.is_empty()
-      || scope.root_scope_flags().contains_direct_eval()
-      || self.result.commonjs_exports.contains_key("__proto__")
+      || has_direct_eval
+      || may_have_setters
       || self.global_exports_ref_count
         != self.result.commonjs_exports.values().map(Vec::len).sum::<usize>()
     {
       return;
     }
-    for &(export, _) in &self.cjs_function_exports {
+    for &(export, ..) in &self.cjs_function_exports {
       export
         .flags_mut(&mut self.result.symbol_ref_db)
         .insert(SymbolRefFlags::CjsFunctionNeverReadsThis);

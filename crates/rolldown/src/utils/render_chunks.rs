@@ -98,7 +98,9 @@ pub async fn render_chunks(
       }
       _ => {
         asset.content = Arc::unwrap_or_clone(code).into();
-        asset.map = chain_chunk_sourcemaps(asset.map.take(), sourcemaps);
+        if let Some(map) = chain_render_chunk_sourcemaps(asset.map.as_ref(), &sourcemaps) {
+          asset.map = Some(map);
+        }
         None
       }
     };
@@ -162,21 +164,19 @@ struct RenderedChunk<'a> {
   warnings: Vec<BuildDiagnostic>,
 }
 
-/// Chains render hook maps onto the chunk's map. If the chunk began without a map, the
-/// first hook map supplies the original source.
-fn chain_chunk_sourcemaps(
-  asset_map: Option<SourceMap>,
-  mut sourcemaps: Vec<SourceMap>,
+/// The chunk's map with the maps returned by its `renderChunk` hooks chained on, or `None` when
+/// there is nothing to chain.
+fn chain_render_chunk_sourcemaps(
+  asset_map: Option<&SourceMap>,
+  sourcemaps: &[SourceMap],
 ) -> Option<SourceMap> {
+  let asset_map = asset_map?;
   if sourcemaps.is_empty() {
-    return asset_map;
-  }
-  if asset_map.is_none() && sourcemaps.len() == 1 {
-    return sourcemaps.pop();
+    return None;
   }
   let mut sourcemap_chain = Vec::with_capacity(sourcemaps.len() + 1);
-  sourcemap_chain.extend(asset_map.as_ref());
-  sourcemap_chain.extend(&sourcemaps);
+  sourcemap_chain.push(asset_map);
+  sourcemap_chain.extend(sourcemaps.iter());
   Some(collapse_sourcemaps(&sourcemap_chain))
 }
 
@@ -217,7 +217,11 @@ struct MinifyJob {
 impl MinifyJob {
   fn run(self, minifier: &ChunkMinifier) -> BuildResult<(String, Option<SourceMap>)> {
     let Self { code, map, sourcemaps, filename, keep_imports } = self;
-    let map = chain_chunk_sourcemaps(map, sourcemaps);
+    let map = match chain_render_chunk_sourcemaps(map.as_ref(), &sourcemaps) {
+      Some(chained) => Some(chained),
+      None => map,
+    };
+    drop(sourcemaps);
     minifier.minify(code, map, &filename, keep_imports)
   }
 }

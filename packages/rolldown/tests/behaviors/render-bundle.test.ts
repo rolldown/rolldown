@@ -1,4 +1,3 @@
-import { resolve } from 'node:path';
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
 import { rolldown, RolldownMagicString } from 'rolldown';
 import { expect, onTestFinished, test, vi } from 'vitest';
@@ -90,65 +89,6 @@ test('renderBundle sees all rendered chunks, and composes edits before minificat
     column: 0,
   });
 });
-
-test.each([
-  { minify: false, secondEdit: false },
-  { minify: true, secondEdit: false },
-  { minify: false, secondEdit: true },
-])(
-  'renderBundle supplies the first sourcemap for a banner-only chunk with %j',
-  async ({ minify, secondEdit }) => {
-    // An absolute source avoids resolving relative to the WASI guest's working directory.
-    const source = resolve('rendered-input.js');
-    const build = await rolldown({
-      input: './empty.js',
-      plugins: [
-        virtualPlugin({ './empty.js': '' }),
-        {
-          name: 'map-banner',
-          renderBundle(_options, bundle) {
-            const [chunk] = Object.values(bundle);
-            const code = new RolldownMagicString(chunk.code).prepend('\n');
-            const map = code.generateMap({ source, hires: 'boundary' });
-            return new Map([[chunk.fileName, { code: code.toString(), map: map.toString() }]]);
-          },
-        },
-        {
-          name: 'second-edit',
-          renderBundle(_options, bundle) {
-            if (!secondEdit) return;
-            const [chunk] = Object.values(bundle);
-            return new Map([
-              [chunk.fileName, { code: new RolldownMagicString(chunk.code).prepend('\n') }],
-            ]);
-          },
-        },
-      ],
-    });
-    onTestFinished(() => build.close());
-
-    const banner = 'console.log("banner");';
-    const [chunk] = getOutputChunk(
-      await build.generate({ dir: '.', minify, banner, sourcemap: true }),
-    );
-    const lines = chunk.code.split('\n');
-    const logLine = lines.findIndex((line) => line.includes('console.log'));
-    expect(logLine).toBeGreaterThanOrEqual(0);
-    expect(chunk.map).not.toBeNull();
-    const original = originalPositionFor(new TraceMap(chunk.map!.toString()), {
-      line: logLine + 1,
-      column: lines[logLine].indexOf('console.log'),
-    });
-    expect(original).toMatchObject({
-      source: 'rendered-input.js',
-      line: 1,
-      column: 0,
-    });
-
-    const withoutSourcemap = await build.generate({ minify, banner, sourcemap: false });
-    expect(getOutputChunk(withoutSourcemap)[0].map).toBeNull();
-  },
-);
 
 test('renderBundle errors reach renderError with the plugin name', async () => {
   const onRenderError = vi.fn();

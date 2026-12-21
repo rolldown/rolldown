@@ -59,16 +59,8 @@ Foo$1 = _Foo = __decorate([
 ], Foo$1);
 var all_default = Foo$1;
 // all_computed.ts
-var _ref;
-var _ref2;
-let _mUndef;
-let _mDef;
-let _mDecl;
-let _xDef;
-let _yDef;
-let _sUndef;
-let _sDef;
-let _mDecl2;
+var _ref, _ref2;
+let _mUndef, _mDef, _mDecl, _xDef, _yDef, _sUndef, _sDef, _mDecl2;
 var Foo = class Foo {
 	constructor() {
 		this[_mDef] = 1;

@@ -356,3 +356,31 @@ strip = "none"
 
 [patch.crates-io]
 parking_lot_core = { git = "https://github.com/napi-rs/parking_lot", rev = "eb33ab62f79d27d1c7880b60e06187be1cbd21f4" }
+# oxc-project/oxc#31310 on top of oxc 0.163.0. Remove once oxc releases it.
+oxc = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_allocator = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_ast = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_ast_macros = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_ast_visit = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_codegen = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_compat = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_data_structures = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_diagnostics = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_ecmascript = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_estree = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_isolated_declarations = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_mangler = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_minifier = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_minify_napi = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_napi = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_parser = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_parser_napi = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_regular_expression = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_semantic = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_span = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_str = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_syntax = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_transform_napi = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_transformer = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_transformer_plugins = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }
+oxc_traverse = { git = "https://github.com/nulluid/oxc", rev = "542766c600094f65ccab59853cca8c52ed4f79fc" }

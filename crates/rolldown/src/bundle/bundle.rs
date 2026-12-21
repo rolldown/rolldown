@@ -573,12 +573,6 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       .generate_bundle(&mut output.assets, is_write, &self.options, &mut output.warnings)
       .await?;
 
-    if let Err(errors) =
-      GenerateStage::validate_mangle_properties_output(&self.options, &output.assets)
-    {
-      return Err(self.handle_render_error(errors).await);
-    }
-
     for asset in &output.assets {
       if is_filename_outside_output_dir(asset.filename()) {
         return Err(

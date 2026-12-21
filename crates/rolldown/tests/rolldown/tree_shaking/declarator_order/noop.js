@@ -1,0 +1,2 @@
+function noop() {}
+export { noop };

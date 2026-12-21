@@ -17,8 +17,8 @@ use rolldown_common::{
   EcmaModuleAstUsage, ExportsKind, ImportAttributes, ImportKind, ImportRecordIdx, ImportRecordMeta,
   InlineConstMode, MemberExprProp, MemberExprRefResolution, Module, ModuleIdx,
   ModuleNamespaceIncludedReason, ModuleType, NamespaceAlias, NormalModule, OutputExports,
-  OutputFormat, Platform, RenderedConcatenatedModuleParts, Specifier, SymbolRef, SymbolRefFlags,
-  WrapKind, is_lazy_proxy,
+  OutputFormat, Platform, RenderedConcatenatedModuleParts, Specifier, StmtInfoIdx, SymbolRef,
+  SymbolRefFlags, WrapKind, is_lazy_proxy,
 };
 use rolldown_ecmascript::{EcmaAst, ToSourceString};
 use rolldown_ecmascript_utils::{
@@ -3451,6 +3451,35 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     None
   }
 
+  /// Returns whether any part of this statement survives tree shaking.
+  fn retain_included_declarators(
+    &self,
+    stmt: &mut Statement<'ast>,
+    mut range: std::ops::Range<usize>,
+  ) -> bool {
+    let included = |idx| {
+      self.ctx.linking_info.stmt_info_included.has_bit(idx)
+        || self.ctx.order_wrap_state.forces_runtime_stmt(
+          self.ctx.runtime,
+          self.ctx.idx,
+          &self.ctx.stmt_infos[idx],
+        )
+    };
+    if range.len() == 1 {
+      return included(StmtInfoIdx::new(range.start));
+    }
+    let declaration = match stmt {
+      Statement::ExportDeclaration(export) => &mut export.declaration,
+      stmt => stmt.to_declaration_mut(),
+    };
+    let ast::Declaration::VariableDeclaration(decl) = declaration else {
+      unreachable!("only variable declarations have multiple statement infos");
+    };
+    debug_assert_eq!(decl.declarations.len(), range.len());
+    decl.declarations.retain(|_| included(StmtInfoIdx::new(range.next().unwrap())));
+    !decl.declarations.is_empty()
+  }
+
   #[expect(clippy::too_many_lines)]
   fn remove_unused_top_level_stmt(&mut self, program: &mut ast::Program<'ast>) -> usize {
     let mut last_import_stmt_idx = None;
@@ -3464,10 +3493,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         && !self.ctx.options.format.keep_esm_import_export_syntax();
 
     let old_body = program.body.take_in(self);
-    // the first statement info is the namespace variable declaration
-    // skip first statement info to make sure `program.body` has same index as `stmt_infos`
-    old_body.into_iter().enumerate().zip(self.ctx.stmt_infos.iter_enumerated().skip(1)).for_each(
-      |((_top_stmt_idx, mut top_stmt), (stmt_info_idx, stmt_info))| {
+    old_body.into_iter().zip(self.ctx.stmt_infos.source_ranges()).for_each(
+      |(mut top_stmt, range)| {
+        let stmt_info_idx = StmtInfoIdx::new(range.start);
         if tracked_tla && user_body_start.is_none() && !top_stmt.is_module_declaration_with_source()
         {
           user_body_start = Some(program.body.len());
@@ -3490,12 +3518,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           }
         }
 
-        let is_order_runtime_stmt =
-          self.ctx.order_wrap_state.forces_runtime_stmt(self.ctx.runtime, self.ctx.idx, stmt_info);
-        let is_stmt_included =
-          self.ctx.linking_info.stmt_info_included.has_bit(stmt_info_idx) || is_order_runtime_stmt;
-
-        if !is_stmt_included {
+        if !self.retain_included_declarators(&mut top_stmt, range) {
           // For ESM-wrapped modules, excluded re-export statements still need init calls for
           // correct initialization order. Their targets are precomputed by the generate
           // stage's `Sealed<FinalEsmInitMetadata>`; emitting the calls (with the module-wide dedup
@@ -3594,7 +3617,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           return;
         }
 
-        let is_module_decl = is_stmt_included && top_stmt.is_module_declaration_with_source();
+        let is_module_decl = top_stmt.is_module_declaration_with_source();
 
         if let Some(import_decl) = top_stmt.as_import_declaration() {
           let span = import_decl.span;

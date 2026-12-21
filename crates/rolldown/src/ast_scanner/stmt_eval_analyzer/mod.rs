@@ -25,6 +25,7 @@ use rolldown_common::{
 use rolldown_ecmascript_utils::ExpressionExt;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::StmtInfoSource;
 use crate::utils;
 
 bitflags! {
@@ -849,42 +850,60 @@ impl<'a> StmtEvalAnalyzer<'a> {
     facts.without_unknown_side_effect()
   }
 
-  fn analyze_var_decl(&self, var_decl: &ast::VariableDeclaration) -> StmtEvalFacts {
-    match var_decl.kind {
-      VariableDeclarationKind::AwaitUsing => StmtEvalFacts::from_unknown_side_effect(),
-      VariableDeclarationKind::Using => self.analyze_using_declarators(&var_decl.declarations),
-      _ => {
-        let mut facts = StmtEvalFacts::default();
-        for declarator in &var_decl.declarations {
-          facts |= match &declarator.id {
-            // Default values and computed keys run code even when property reads don't.
-            BindingPattern::ObjectPattern(_) if declarator.id.may_have_side_effects(self) => {
-              StmtEvalFacts::from_unknown_side_effect()
-            }
-            BindingPattern::ArrayPattern(pat)
-              if pat.elements.iter().any(|p| {
-                !matches!(
-                  p,
-                  ast::ArrayPatternElement::Elision(_)
-                    | ast::ArrayPatternElement::BindingIdentifier(_)
-                )
-              }) || pat
-                .rest
-                .as_ref()
-                .is_some_and(|rest| !matches!(rest.argument, BindingPattern::BindingIdentifier(_)))
-                // Destructuring calls the iterator of the value, which can be any code. Only the
-                // iterator of an array literal is known to be side-effect free.
-                || (self.flat_options.property_read_side_effects()
-                  && !matches!(declarator.init, Some(Expression::ArrayExpression(_)))) =>
-            {
-              StmtEvalFacts::from_unknown_side_effect()
-            }
-            _ => declarator.init.as_ref().map(|init| self.analyze_expr(init)).unwrap_or_default(),
-          };
-        }
-        facts
+  fn analyze_var_decl(&self, declaration: &ast::VariableDeclaration) -> StmtEvalFacts {
+    let mut facts = StmtEvalFacts::default();
+    for declarator in &declaration.declarations {
+      facts |= self.analyze_declarator(declaration.kind, declarator);
+      if declaration.kind.is_using() && facts.has_side_effect_for_tree_shaking() {
+        break;
       }
     }
+    facts
+  }
+
+  fn analyze_declarator(
+    &self,
+    kind: VariableDeclarationKind,
+    declarator: &ast::VariableDeclarator,
+  ) -> StmtEvalFacts {
+    if kind == VariableDeclarationKind::AwaitUsing {
+      return StmtEvalFacts::from_unknown_side_effect();
+    }
+    if kind == VariableDeclarationKind::Using {
+      return match &declarator.init {
+        None | Some(Expression::NullLiteral(_)) => StmtEvalFacts::default(),
+        Some(Expression::Identifier(id))
+          if id.name == "undefined" && self.is_unresolved_reference(id) =>
+        {
+          StmtEvalFacts::default()
+        }
+        Some(Expression::UnaryExpression(expr)) if expr.operator == UnaryOperator::Void => {
+          self.analyze_expr(&expr.argument)
+        }
+        _ => StmtEvalFacts::from_unknown_side_effect(),
+      };
+    }
+    let binding_has_effects = match &declarator.id {
+      BindingPattern::BindingIdentifier(_) | BindingPattern::AssignmentPattern(_) => false,
+      // Default values and computed keys run code even when property reads don't.
+      BindingPattern::ObjectPattern(_) => declarator.id.may_have_side_effects(self),
+      BindingPattern::ArrayPattern(pat) => {
+        // Only an array literal is known to have a side-effect-free iterator.
+        (self.flat_options.property_read_side_effects()
+          && !matches!(declarator.init, Some(Expression::ArrayExpression(_))))
+          || pat.elements.iter().any(|element| {
+            !matches!(
+              element,
+              ast::ArrayPatternElement::Elision(_) | ast::ArrayPatternElement::BindingIdentifier(_)
+            )
+          })
+          || pat.rest.as_ref().is_some_and(|rest| !rest.argument.is_binding_identifier())
+      }
+    };
+    if binding_has_effects {
+      return StmtEvalFacts::from_unknown_side_effect();
+    }
+    declarator.init.as_ref().map(|init| self.analyze_expr(init)).unwrap_or_default()
   }
 
   /// Base facts for a `class` declaration/expression, plus its definition-time order-sensitive
@@ -911,7 +930,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
   /// cross-module tree-shaking re-analysis, and `tree_shaking_flags` unchanged.
   pub(crate) fn add_top_level_eager_order_reasons(
     &self,
-    stmt: &ast::Statement,
+    stmt: StmtInfoSource,
     facts: &mut StmtEvalFacts,
   ) {
     debug_assert!(!facts.is_order_sensitive());
@@ -931,32 +950,6 @@ impl<'a> StmtEvalAnalyzer<'a> {
       }
       _ => StmtEvalFacts::from_tree_shaking_side_effect(decl.may_have_side_effects(self)),
     }
-  }
-
-  fn analyze_using_declarators(&self, declarators: &[ast::VariableDeclarator]) -> StmtEvalFacts {
-    let mut facts = StmtEvalFacts::default();
-    for decl in declarators {
-      facts |= decl
-        .init
-        .as_ref()
-        .map(|init| match init {
-          Expression::NullLiteral(_) => StmtEvalFacts::default(),
-          // Side effect detection of identifier is different with other position when as initialization of using declaration.
-          // Global variable `undefined` is considered as side effect free.
-          Expression::Identifier(id) => StmtEvalFacts::from_tree_shaking_side_effect(
-            !(id.name == "undefined" && self.is_unresolved_reference(id)),
-          ),
-          Expression::UnaryExpression(expr) if matches!(expr.operator, UnaryOperator::Void) => {
-            self.analyze_expr(&expr.argument)
-          }
-          _ => StmtEvalFacts::from_unknown_side_effect(),
-        })
-        .unwrap_or_default();
-      if facts.has_side_effect_for_tree_shaking() {
-        break;
-      }
-    }
-    facts
   }
 
   fn analyze_identifier(&self, ident_ref: &IdentifierReference) -> StmtEvalFacts {
@@ -1014,9 +1007,15 @@ impl<'a> StmtEvalAnalyzer<'a> {
   /// Some oxc rules trust a known type further than a coercion (see [`ConstantTrustFinder`]). If a
   /// constant made `stmt` side-effect free and `stmt` has such a construct, the facts come from a
   /// second analysis without constants.
-  pub fn analyze_stmt(&self, stmt: &ast::Statement) -> StmtEvalFacts {
+  pub(crate) fn analyze_stmt(&self, stmt: StmtInfoSource) -> StmtEvalFacts {
+    let analyze = || match stmt {
+      StmtInfoSource::Statement(stmt) => self.analyze_stmt_inner(stmt),
+      StmtInfoSource::Declarator { declaration, declarator, .. } => {
+        self.analyze_declarator(declaration.kind, declarator)
+      }
+    };
     self.read_constant.set(false);
-    let facts = self.analyze_stmt_inner(stmt);
+    let facts = analyze();
     if !self.read_constant.get()
       || facts.has_unknown_side_effect()
       || !ConstantTrustFinder::find(self, stmt)
@@ -1024,7 +1023,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
       return facts;
     }
     self.use_constants.set(false);
-    let facts = self.analyze_stmt_inner(stmt);
+    let facts = analyze();
     self.use_constants.set(true);
     facts
   }
@@ -1130,10 +1129,10 @@ impl<'analyzer, 'ctx> EagerEvaluationOrderReasonCollector<'analyzer, 'ctx> {
 
   fn collect_statement(
     analyzer: &'analyzer StmtEvalAnalyzer<'ctx>,
-    stmt: &ast::Statement,
+    stmt: StmtInfoSource,
   ) -> StmtOrderSensitiveReasons {
     let mut collector = Self::new(analyzer, true);
-    collector.visit_statement(stmt);
+    stmt.visit(&mut collector);
     collector.reasons
   }
 
@@ -1454,9 +1453,9 @@ struct ConstantTrustFinder<'s, 'a> {
 }
 
 impl ConstantTrustFinder<'_, '_> {
-  fn find(analyzer: &StmtEvalAnalyzer, stmt: &ast::Statement) -> bool {
+  fn find(analyzer: &StmtEvalAnalyzer, stmt: StmtInfoSource) -> bool {
     let mut finder = ConstantTrustFinder { analyzer, found: false };
-    finder.visit_statement(stmt);
+    stmt.visit(&mut finder);
     finder.found
   }
 }
@@ -1644,7 +1643,7 @@ mod test {
   use rolldown_ecmascript::{EcmaAst, EcmaCompiler};
   use rustc_hash::FxHashMap;
 
-  use super::StmtEvalAnalyzer;
+  use super::{StmtEvalAnalyzer, StmtInfoSource};
   use rolldown_common::FlatOptions;
 
   fn has_side_effect_for_tree_shaking(code: &str) -> bool {
@@ -1659,7 +1658,7 @@ mod test {
     let flags = FlatOptions::from_shared_options(&options);
     program.body.iter().any(|stmt| {
       StmtEvalAnalyzer::new(&ast_scopes, flags, &options, None, None, None)
-        .analyze_stmt(stmt)
+        .analyze_stmt(StmtInfoSource::Statement(stmt))
         .has_side_effect_for_tree_shaking()
     })
   }
@@ -1679,7 +1678,7 @@ mod test {
     let flags = FlatOptions::from_shared_options(&options);
     program.body.iter().any(|stmt| {
       StmtEvalAnalyzer::new(&ast_scopes, flags, &options, None, None, None)
-        .analyze_stmt(stmt)
+        .analyze_stmt(StmtInfoSource::Statement(stmt))
         .has_side_effect_for_tree_shaking()
     })
   }
@@ -1699,7 +1698,7 @@ mod test {
       .iter()
       .map(|stmt| {
         StmtEvalAnalyzer::new(&ast_scopes, flags, &options, None, None, None)
-          .analyze_stmt(stmt)
+          .analyze_stmt(StmtInfoSource::Statement(stmt))
           .tree_shaking_flags()
       })
       .collect_vec()
@@ -1734,7 +1733,7 @@ mod test {
       .iter()
       .map(|stmt| {
         StmtEvalAnalyzer::new(&ast_scopes, flags, &options, None, None, Some(&constant_map))
-          .analyze_stmt(stmt)
+          .analyze_stmt(StmtInfoSource::Statement(stmt))
           .tree_shaking_flags()
       })
       .collect_vec()
@@ -1755,7 +1754,7 @@ mod test {
       .iter()
       .map(|stmt| {
         StmtEvalAnalyzer::new(&ast_scopes, flags, &options, None, None, None)
-          .analyze_stmt(stmt)
+          .analyze_stmt(StmtInfoSource::Statement(stmt))
           .is_order_sensitive()
       })
       .collect_vec()
@@ -1777,8 +1776,8 @@ mod test {
       .body
       .iter()
       .map(|stmt| {
-        let facts =
-          StmtEvalAnalyzer::new(&ast_scopes, flags, options, None, None, None).analyze_stmt(stmt);
+        let facts = StmtEvalAnalyzer::new(&ast_scopes, flags, options, None, None, None)
+          .analyze_stmt(StmtInfoSource::Statement(stmt));
         (facts.tree_shaking_flags(), facts.is_order_sensitive())
       })
       .collect_vec()
@@ -1801,9 +1800,9 @@ mod test {
       .iter()
       .map(|stmt| {
         let analyzer = StmtEvalAnalyzer::new(&ast_scopes, flags, options, None, None, None);
-        let mut facts = analyzer.analyze_stmt(stmt);
+        let mut facts = analyzer.analyze_stmt(StmtInfoSource::Statement(stmt));
         if options.is_strict_execution_order_enabled() && !facts.is_order_sensitive() {
-          analyzer.add_top_level_eager_order_reasons(stmt, &mut facts);
+          analyzer.add_top_level_eager_order_reasons(StmtInfoSource::Statement(stmt), &mut facts);
         }
         (facts.tree_shaking_flags(), facts.is_order_sensitive())
       })
@@ -2997,7 +2996,7 @@ mod test {
 
     // `propertyReadSideEffects: false` promises that property reads run no observable user code,
     // so a getter body invoked through a certified read stays invisible here, exactly as it does
-    // for `TopLevelImportReadDetector`. This is the option's documented contract, not a gap.
+    // for `TopLevelReads`. This is the option's documented contract, not a gap.
     let property_read_options = strict_on_demand_options(InnerOptions {
       property_read_side_effects: Some(PropertyReadSideEffects::False),
       ..InnerOptions::default()
@@ -3281,7 +3280,7 @@ let remove15 = class {
         if !deferred_ids.is_empty() {
           analyzer = analyzer.with_deferred_namespaces(&deferred_ids);
         }
-        let facts = analyzer.analyze_stmt(stmt);
+        let facts = analyzer.analyze_stmt(StmtInfoSource::Statement(stmt));
         (facts.tree_shaking_flags(), facts.is_order_sensitive())
       })
       .collect_vec()

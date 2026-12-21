@@ -145,10 +145,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       if names.iter().any(|name| self.result.commonjs_exports.contains_key(*name)) {
         *usage = CjsThisUsage::WritesExport;
       }
-      let id = match &program.body[stmt.index() - 1] {
+      // See internal-docs/ast-mutation/implementation.md#statement-inclusion.
+      let (body_idx, offset) = self.result.stmt_infos.source_position(stmt);
+      let id = match &program.body[body_idx] {
         ast::Statement::FunctionDeclaration(func) => func.id.as_ref(),
         ast::Statement::VariableDeclaration(var)
-          if let [decl] = var.declarations.as_slice()
+          if let Some(decl) = var.declarations.get(offset)
             && let ast::BindingPattern::BindingIdentifier(id) = &decl.id
             && decl.init.as_ref().is_some_and(|init| super::indirect_value(init).is_function()) =>
         {

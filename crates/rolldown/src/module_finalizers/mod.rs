@@ -1129,15 +1129,43 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   /// computed, so a synthesized call to any other wrapper would render as a bare identifier
   /// with no backing import (`ReferenceError` at runtime).
   ///
+  /// When `inlineChunks` is active, `self.ctx.chunk` is the physical carrier file whose
+  /// `canonical_names` merges its own symbols with every carried record's symbols and imports.
+  /// Presence in `canonical_names` therefore cannot establish reachability across logical chunk
+  /// boundaries: a wrapper owned by another inline record is reachable only through a bridge
+  /// (`inline_bridge_member`), and a wrapper owned by a plain file is reachable from a carried
+  /// record only if that record itself imports it (`imports_from_other_chunks`).
+  ///
   /// Skipping the init call in that case is sound because cross-chunk registration pairs every
   /// live referenced binding with its required init companion: ordinary module bindings register
   /// their module wrapper, while a carrier namespace additionally registers its matching per-record
   /// carrier wrapper (`add_depended_symbol_with_wrapped_esm_init`). A wrapper absent here has no
   /// retained declaration or backing import, so synthesizing a call would be invalid.
+  /// See internal-docs/inline-common-chunks/implementation.md ("Consumer references").
   fn wrapper_is_reachable_in_chunk(&self, wrapper_ref: SymbolRef) -> bool {
     let canonical_ref = self.ctx.symbol_db.canonical_ref_for(wrapper_ref);
+
+    if self.ctx.inline_state.has_records()
+      && let Some(owner) = self.ctx.symbol_db.get(canonical_ref).chunk_idx
+      && owner != self.ctx.chunk_idx
+    {
+      if self.ctx.inline_state.is_record(owner) {
+        return self.inline_bridge_member(canonical_ref).is_some();
+      }
+      if self.ctx.chunk_idx != self.ctx.file_idx {
+        return self.ctx.chunk.canonical_names.contains_key(&canonical_ref)
+          && self.ctx.chunk_graph.chunk_table[self.ctx.chunk_idx]
+            .imports_from_other_chunks
+            .get(&owner)
+            .is_some_and(|items| {
+              items
+                .iter()
+                .any(|item| self.ctx.symbol_db.canonical_ref_for(item.import_ref) == canonical_ref)
+            });
+      }
+    }
+
     self.ctx.chunk.canonical_names.contains_key(&canonical_ref)
-      || self.inline_bridge_member(canonical_ref).is_some()
   }
 
   /// `Some((bridge, export_name))` when `canonical_ref` is owned by an inline common chunk record

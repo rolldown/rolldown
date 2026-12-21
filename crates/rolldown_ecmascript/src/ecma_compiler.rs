@@ -11,7 +11,7 @@ use oxc::{
   },
   ast_visit::{VisitJsMut, walk_js_mut},
   codegen::{Codegen, CodegenOptions, CodegenReturn, CommentOptions, LegalComment},
-  minifier::{ManglePropertyCache, Minifier, MinifierOptions},
+  minifier::{CompressOptions, ManglePropertyCache, Minifier, MinifierOptions},
   parser::{ParseOptions, Parser},
   semantic::{IsGlobalReference, Scoping},
   span::{GetSpan, SPAN, SourceType},
@@ -166,13 +166,13 @@ impl EcmaCompiler {
       MinifyMode::PreserveTdz => {
         // DCE and call folding can erase a throwing read. See internal-docs/inline-const/design.md.
         if let Some(options) = minify_options.compress.take()
-          && (options.drop_console || options.drop_debugger)
+          && (options.drop_console || options.drop_debugger || !options.drop_labels.is_empty())
         {
           let console_scoping =
             options.drop_console.then(|| EcmaAst::make_semantic(&program).into_scoping());
-          DropConsoleAndDebugger {
+          ApplyDropOptions {
+            options: &options,
             console_scoping: console_scoping.as_ref(),
-            drop_debugger: options.drop_debugger,
             builder: AstBuilder::new(allocator),
           }
           .visit_program(&mut program);
@@ -197,21 +197,24 @@ impl EcmaCompiler {
   }
 }
 
-struct DropConsoleAndDebugger<'a, 's> {
+struct ApplyDropOptions<'a, 's> {
+  options: &'s CompressOptions,
   console_scoping: Option<&'s Scoping>,
-  drop_debugger: bool,
   builder: AstBuilder<'a>,
 }
 
-impl<'a> VisitJsMut<'a> for DropConsoleAndDebugger<'a, '_> {
+impl<'a> VisitJsMut<'a> for ApplyDropOptions<'a, '_> {
   fn visit_statement(&mut self, stmt: &mut Statement<'a>) {
-    if self.drop_debugger
-      && let Statement::DebuggerStatement(debugger) = stmt
-    {
-      *stmt = Statement::new_empty_statement(debugger.span, &self.builder);
-      return;
-    }
-    walk_js_mut::walk_statement(self, stmt);
+    let span = match stmt {
+      Statement::DebuggerStatement(debugger) if self.options.drop_debugger => debugger.span,
+      Statement::LabeledStatement(labeled)
+        if self.options.drop_labels.contains(labeled.label.name.as_str()) =>
+      {
+        labeled.span
+      }
+      _ => return walk_js_mut::walk_statement(self, stmt),
+    };
+    *stmt = Statement::new_empty_statement(span, &self.builder);
   }
 
   fn visit_expression(&mut self, expr: &mut Expression<'a>) {

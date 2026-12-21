@@ -40,6 +40,10 @@ jobs:
     permissions:
       contents: read
       id-token: write # Authenticates the Seabed upload.
+    env:
+      # mimalloc returns memory to the OS on wall-clock delays, which makes counts differ run to run.
+      MIMALLOC_PURGE_DELAY: '-1'
+      MIMALLOC_ARENA_PURGE_MULT: '-1'
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 

@@ -182,6 +182,8 @@ pub fn run_bench_group(
     // Timers only: bundling from the in-memory file system needs no I/O driver, and Seabed's
     // deterministic Valgrind can hang on a worker parked in `epoll_wait`.
     .enable_time()
+    // A fixed interval: otherwise tokio tunes it from wall-clock poll timings, which differ run to run.
+    .global_queue_interval(31)
     .max_blocking_threads(4)
     .build()
     .expect("Failed to build tokio runtime");

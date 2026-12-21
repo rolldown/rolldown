@@ -5,3 +5,4 @@ exports.Parser = function Parser(port) {
   this.port = port;
 };
 exports.port = 'unused-port';
+exports.iterator = typeof Symbol === 'function' ? Symbol.iterator : '@@iterator';

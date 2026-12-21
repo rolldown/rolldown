@@ -760,6 +760,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               },
             }
           }
+          "Symbol" => self.record_global_symbol_reference(ident_ref),
           "require" => {
             let is_dummy_record = match self.visit_path.last() {
               Some(AstKind::CallExpression(call_expr))

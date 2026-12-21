@@ -17,7 +17,8 @@ var require_basic_ns = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 }));
 // src/basic_ref_with_named_default/index.js
-var require_basic_ref_with_named_default = /* @__PURE__ */ __commonJSMin(((exports) => {
+var require_basic_ref_with_named_default = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
+	this$1 && this$1.__assign;
 	exports.a = "basic-ref-with-named-default-a";
 	exports.getConfig = function() {
 		return this._cfg;

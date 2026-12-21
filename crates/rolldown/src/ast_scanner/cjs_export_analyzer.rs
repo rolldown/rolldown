@@ -4,7 +4,7 @@ use oxc::ast::{
 };
 use oxc::semantic::NodeId;
 use oxc_str::{CompactStr, JSStr};
-use rolldown_common::{AstScopes, EcmaModuleAstUsage, SymbolRefFlags};
+use rolldown_common::{AstScopes, EcmaModuleAstUsage, StmtInfoIdx, SymbolRefFlags};
 use rolldown_ecmascript_utils::ExpressionExt;
 
 use crate::ast_scanner::IdentifierReferenceKind;
@@ -44,8 +44,45 @@ pub enum CommonJsAstType {
   Reexport(NodeId),
 }
 
+#[derive(Default)]
+pub(super) struct CjsThisUsage<'ast> {
+  reads: Vec<CjsThisRead<'ast>>,
+  may_use_symbol_has_instance: bool,
+}
+
+enum CjsThisRead<'ast> {
+  Property(StmtInfoIdx, &'ast str),
+  LocalInstanceof(StmtInfoIdx),
+  Unknown(StmtInfoIdx),
+}
+
 impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
+  pub(super) fn record_global_symbol_reference(&mut self, ident: &IdentifierReference) {
+    // Iterator feature checks cannot expose Symbol.hasInstance. Other uses can
+    // alias Symbol, even through a member like `Symbol.valueOf()`.
+    let is_iterator_check = match self.visit_path.last() {
+      Some(AstKind::UnaryExpression(expr)) => expr.operator == ast::UnaryOperator::Typeof,
+      parent => parent.and_then(AstKind::as_member_expression_kind).is_some_and(|member| {
+        member.object().node_id() == ident.node_id()
+          && matches!(
+            member.static_property_name().and_then(JSStr::as_str),
+            Some("iterator" | "asyncIterator")
+          )
+      }),
+    };
+    self.cjs_this_usage.may_use_symbol_has_instance |= !is_iterator_check;
+  }
+
   pub(super) fn record_cjs_this_read(&mut self, this: &ast::ThisExpression) {
+    // In TypeScript helpers like `(this && this.__assign) || ...`, the left operand
+    // only tests truthiness. The property read on the right is visited separately.
+    if let Some(AstKind::LogicalExpression(expr)) = self.visit_path.last()
+      && expr.operator == ast::LogicalOperator::And
+      && expr.left.node_id() == this.node_id()
+    {
+      return;
+    }
+
     let member = self.visit_path.last().and_then(AstKind::as_member_expression_kind);
     // `this.port = port` doesn't read the old value. Both `this.port += 1` and
     // `this.port.value = 1` still read `port`.
@@ -58,24 +95,50 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       return;
     }
 
-    // A constructor guard like `this instanceof Parser` normally checks the prototype.
-    // A custom Symbol.hasInstance can read the receiver, so limit this to local functions
-    // and stay conservative when the module could install a handler.
+    // Decide after scanning the whole module, since a custom Symbol.hasInstance
+    // can be installed after the constructor declaration.
     let scope = self.result.symbol_ref_db.scoping();
-    if let Some(AstKind::BinaryExpression(expr)) = self.visit_path.last()
+    let stmt = self.current_stmt_idx;
+    let read = if let Some(AstKind::BinaryExpression(expr)) = self.visit_path.last()
       && expr.operator == ast::BinaryOperator::Instanceof
       && expr.left.node_id() == this.node_id()
       && let Expression::Identifier(id) = &expr.right
       && let Some(symbol) = self.resolve_symbol_from_reference(id)
       && scope.symbol_flags(symbol).is_function()
       && !scope.symbol_is_mutated(symbol)
-      && !scope.root_unresolved_references().contains_key("Symbol")
+      && scope.symbol_redeclarations(symbol).is_empty()
     {
-      return;
-    }
+      CjsThisRead::LocalInstanceof(stmt)
+    } else {
+      member
+        .and_then(|m| m.static_property_name())
+        .and_then(JSStr::as_str)
+        .map_or(CjsThisRead::Unknown(stmt), |name| CjsThisRead::Property(stmt, name))
+    };
+    self.cjs_this_usage.reads.push(read);
+  }
 
-    let name = member.and_then(|member| member.static_property_name()).and_then(JSStr::as_str);
-    self.cjs_this_reads.push((self.current_stmt_idx, name));
+  // Calling `service.getConfig()` can read another export via `this._cfg` (#12429).
+  // Keep that export only if the statement containing the read survives tree shaking.
+  pub(super) fn resolve_cjs_this_reads(&mut self) {
+    for read in &self.cjs_this_usage.reads {
+      let (stmt, symbol) = match *read {
+        CjsThisRead::Property(stmt, name) => {
+          let Some([export]) = self.result.commonjs_exports.get(name).map(Vec::as_slice) else {
+            continue;
+          };
+          (stmt, export.referenced)
+        }
+        CjsThisRead::LocalInstanceof(_) if !self.cjs_this_usage.may_use_symbol_has_instance => {
+          continue;
+        }
+        // A computed key, escaping receiver or custom handler can expose every export.
+        CjsThisRead::LocalInstanceof(stmt) | CjsThisRead::Unknown(stmt) => {
+          (stmt, self.result.namespace_object_ref)
+        }
+      };
+      self.result.stmt_infos[stmt].referenced_symbols.push(symbol.into());
+    }
   }
 
   /// A named import can call a CommonJS function as a method only if the property keeps

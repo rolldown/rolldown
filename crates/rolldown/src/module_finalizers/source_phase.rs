@@ -1,7 +1,7 @@
 //! Rendering of `import.source()`. See internal-docs/source-phase-imports/implementation.md.
 
 use oxc::ast::ast::{self, Expression};
-use oxc::span::{GetSpan, SPAN};
+use oxc::span::SPAN;
 use oxc_str::Str;
 use rolldown_common::{
   ImportRecordMeta, Module, NormalModule, ResolvedImportRecord, WasmSourcePhase,
@@ -72,12 +72,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           // Render the dynamic asset import directly using the external placeholder specifier
           // so `builtin:source-phase-wasm`'s `render_chunk` rewrites it to the relative asset path.
           expr.options = None;
-          expr.source = Expression::new_string_literal(
-            expr.source.span(),
-            Str::from_str_in(importee.name.as_str(), self),
-            None,
-            self,
-          );
+          self.rewrite_specifier(&mut expr.source, importee.name.as_str());
           return match self.ctx.options.experimental.wasm_source_phase(self.ctx.options.platform) {
             WasmSourcePhase::Preserve => true,
             WasmSourcePhase::DefaultImport => {
@@ -96,12 +91,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         self.rewrite_external_import_options(expr, &rec.attributes, &importee.attributes);
         let import_path = importee.get_import_path(self.ctx.chunk, self.ctx.resolved_paths);
         if expr.source.as_static_module_request().is_none_or(|request| request != import_path) {
-          expr.source = Expression::new_string_literal(
-            expr.source.span(),
-            Str::from_str_in(&import_path, self),
-            None,
-            self,
-          );
+          self.rewrite_specifier(&mut expr.source, &import_path);
         }
         false
       }

@@ -11,6 +11,10 @@ import assert from "node:assert";
 // src/basic_ns/index.js
 var require_basic_ns = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = "basic-a";
+	exports.Parser = function Parser(port) {
+		if (!(this instanceof Parser)) return new Parser(port);
+		this.port = port;
+	};
 }));
 // src/basic_ref_with_named_default/index.js
 var require_basic_ref_with_named_default = /* @__PURE__ */ __commonJSMin(((exports) => {
@@ -32,7 +36,8 @@ var require_dynamic_this = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_cjs$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = "export-star-from-cjs-a";
 }));
-require_basic_ns();
+// src/export_star_from_cjs/index.js
+var import_basic_ns = /* @__PURE__ */ __toESM(require_basic_ns());
 var import_basic_ref_with_named_default = /* @__PURE__ */ __toESM(require_basic_ref_with_named_default());
 var import_dynamic_this = /* @__PURE__ */ __toESM(require_dynamic_this());
 __reExport(/* @__PURE__ */ __exportAll({}, 2), /* @__PURE__ */ __toESM(require_cjs$2()));
@@ -54,6 +59,7 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 	module.exports = require_lib();
 })))();
 assert.equal("basic-a", "basic-a");
+assert.equal(import_basic_ns.Parser(4e3).port, 4e3);
 assert.equal("basic-ref-with-named-default-a", "basic-ref-with-named-default-a");
 assert.equal(import_basic_ref_with_named_default.getConfig().port, 3e3);
 assert.equal(import_dynamic_this.get("answer"), 42);

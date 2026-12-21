@@ -492,13 +492,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     if !self.is_nested_this_inside_class
       && self.result.symbol_ref_db.scoping().root_unresolved_references().contains_key("exports")
     {
-      let name = self
-        .visit_path
-        .last()
-        .and_then(AstKind::as_member_expression_kind)
-        .and_then(|member| member.static_property_name())
-        .and_then(JSStr::as_str);
-      self.cjs_this_reads.push((self.current_stmt_idx, name));
+      self.record_cjs_this_read(it);
     }
     walk_js::walk_this_expression(self, it);
   }

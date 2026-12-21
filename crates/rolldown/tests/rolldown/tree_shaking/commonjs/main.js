@@ -11,6 +11,7 @@ import { a } from './src/named_import_export_star_from_cjs/';
 import react from './src/indirect_common_js/';
 
 assert.equal(ns.a, 'basic-a');
+assert.equal(ns.Parser(4000).port, 4000);
 // //
 assert.equal(default_cjs.a, 'basic-ref-with-named-default-a');
 assert.equal(default_cjs.getConfig().port, 3000);

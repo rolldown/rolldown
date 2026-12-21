@@ -45,6 +45,39 @@ pub enum CommonJsAstType {
 }
 
 impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
+  pub(super) fn record_cjs_this_read(&mut self, this: &ast::ThisExpression) {
+    let member = self.visit_path.last().and_then(AstKind::as_member_expression_kind);
+    // `this.port = port` doesn't read the old value. Both `this.port += 1` and
+    // `this.port.value = 1` still read `port`.
+    if let Some(member) = member
+      && member.object().node_id() == this.node_id()
+      && let [.., parent @ AstKind::AssignmentExpression(assign), _] = self.visit_path.as_slice()
+      && assign.operator == ast::AssignmentOperator::Assign
+      && member.is_assigned_to_in_parent(parent)
+    {
+      return;
+    }
+
+    // A constructor guard like `this instanceof Parser` normally checks the prototype.
+    // A custom Symbol.hasInstance can read the receiver, so limit this to local functions
+    // and stay conservative when the module could install a handler.
+    let scope = self.result.symbol_ref_db.scoping();
+    if let Some(AstKind::BinaryExpression(expr)) = self.visit_path.last()
+      && expr.operator == ast::BinaryOperator::Instanceof
+      && expr.left.node_id() == this.node_id()
+      && let Expression::Identifier(id) = &expr.right
+      && let Some(symbol) = self.resolve_symbol_from_reference(id)
+      && scope.symbol_flags(symbol).is_function()
+      && !scope.symbol_is_mutated(symbol)
+      && !scope.root_unresolved_references().contains_key("Symbol")
+    {
+      return;
+    }
+
+    let name = member.and_then(|member| member.static_property_name()).and_then(JSStr::as_str);
+    self.cjs_this_reads.push((self.current_stmt_idx, name));
+  }
+
   /// A named import can call a CommonJS function as a method only if the property keeps
   /// that function. Check local writes here and access from other modules during linking.
   pub(super) fn record_cjs_function_exports(&mut self, program: &ast::Program<'ast>) {

@@ -307,6 +307,42 @@ console.log(JSON.stringify({ code: sync.code, errors: async.errors.length }));
       // Raw tsconfig doesn't load from file, so no file paths
       expect(result.tsconfigFilePaths).toHaveLength(0);
     });
+
+    it('should warn about a missing extends target and still use the tsconfig', () => {
+      const filename = path.join(fixtures, 'extends-missing', 'test.ts');
+      const code = `class Foo { bar = 'bar' }`;
+      const expected = transformSync(filename, code, {
+        target: 'esnext',
+        tsconfig: { compilerOptions: { useDefineForClassFields: false } },
+      });
+      for (const cache of [undefined, new TsconfigCache()]) {
+        const result = transformSync(filename, code, { target: 'esnext' }, cache);
+        expect(result.errors).toHaveLength(0);
+        expect(result.warnings).toMatchObject([
+          { code: 'TSCONFIG_ERROR', message: expect.stringContaining('missing.json') },
+        ]);
+        expect(result.code).toBe(expected.code);
+      }
+    });
+
+    it('should report extended tsconfigs after the tsconfig itself', async () => {
+      const filename = path.join(fixtures, 'extends', 'test.ts');
+      const code = 'const a: number = 1;';
+      const expected = [
+        path.join(fixtures, 'extends', 'tsconfig.json'),
+        path.join(fixtures, 'tsconfig.json'),
+      ];
+
+      for (const cache of [undefined, new TsconfigCache()]) {
+        for (const result of [
+          transformSync(filename, code, { target: 'esnext' }, cache),
+          await transform(filename, code, { target: 'esnext' }, cache),
+        ]) {
+          expect(result.errors).toHaveLength(0);
+          expect(result.tsconfigFilePaths).toStrictEqual(expected);
+        }
+      }
+    });
   });
 
   describe('TsconfigCache', () => {

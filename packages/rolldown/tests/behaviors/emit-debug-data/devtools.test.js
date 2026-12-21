@@ -1,4 +1,5 @@
 import { rolldown } from 'rolldown';
+import { replacePlugin } from 'rolldown/plugins';
 
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -68,6 +69,28 @@ test(`emit data for devtool`, async () => {
     ),
   ).toBe(true);
   const chunkById = new Map(chunkGraphReady.chunks.map((chunk) => [chunk.chunk_id, chunk]));
+
+  const renderChunkStarts = logs.filter((event) => event.action === 'HookRenderChunkStart');
+  const renderChunkEnds = new Map(
+    logs
+      .filter((event) => event.action === 'HookRenderChunkEnd')
+      .map((event) => [event.call_id, event]),
+  );
+  for (const start of renderChunkStarts) {
+    expect(chunkById.has(start.chunk_id)).toBe(true);
+    expect(renderChunkEnds.get(start.call_id)?.chunk_id).toBe(start.chunk_id);
+  }
+  const assetsReady = logs.find((event) => event.action === 'AssetsReady');
+  const renderedChunkIds = assetsReady.assets
+    .map((asset) => asset.chunk_id)
+    .filter((chunkId) => chunkId !== null);
+  expect(renderedChunkIds.length).toBeGreaterThan(1);
+  expect(
+    renderChunkStarts
+      .filter((event) => event.plugin_name === 'test')
+      .map((event) => event.chunk_id)
+      .sort((a, b) => a - b),
+  ).toEqual(renderedChunkIds.sort((a, b) => a - b));
 
   const packageGraphReady = logs.find((event) => event.action === 'PackageGraphReady');
   expect(packageGraphReady).toBeDefined();
@@ -202,6 +225,12 @@ test(`emit data for devtool`, async () => {
   expect(metaEvents.length).toBeGreaterThan(0);
   expect(metaEvents.every((event) => event.session_id === requestedSessionId)).toBe(true);
 
+  // `is_js` comes from the plugin's implementation, not its name.
+  const pluginsByName = new Map(metaEvents[0].plugins.map((plugin) => [plugin.name, plugin]));
+  expect(pluginsByName.get('test')?.is_js).toBe(true);
+  expect(pluginsByName.get('rolldown:js-named-like-builtin')?.is_js).toBe(true);
+  expect(pluginsByName.get('builtin:replace')?.is_js).toBe(false);
+
   async function runBundle() {
     const bundle = await rolldown({
       devtools: {
@@ -216,6 +245,10 @@ test(`emit data for devtool`, async () => {
         conditionNames: ['import'],
       },
       plugins: [
+        replacePlugin({ __DEVTOOLS_TEST_UNUSED__: '0' }),
+        {
+          name: 'rolldown:js-named-like-builtin',
+        },
         {
           name: 'test',
           renderChunk(code) {

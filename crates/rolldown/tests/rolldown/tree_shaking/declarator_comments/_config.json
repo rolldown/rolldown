@@ -1,0 +1,4 @@
+{
+  "visualizeSourcemap": true,
+  "config": { "minify": false }
+}

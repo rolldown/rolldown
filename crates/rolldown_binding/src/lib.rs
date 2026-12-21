@@ -3,16 +3,6 @@
 #![allow(clippy::type_complexity)]
 // Due to the bound of NAPI-RS, we need to use `String` though we only need `&str`.
 #![allow(clippy::needless_pass_by_value)]
-// Most of transmute are just change the lifetime `'a` to `'static`., the annotation, e.g.
-//
-// BindingTransformPluginContext::new(unsafe {
-//   std::mem::transmute::<
-//     &rolldown_plugin::TransformPluginContext<'_>,
-//     &rolldown_plugin::TransformPluginContext<'_>,
-//   >(ctx)
-// }),
-// Looks redundant
-#![allow(clippy::missing_transmute_annotations)]
 // NAPI-RS requires `std::collections::HashMap`/`HashSet` to generate the TypeScript definitions,
 // so the whole binding crate opts out of the `FxHashMap`/`FxHashSet` type ban (the hasher is
 // already `FxBuildHasher` at every use site).
@@ -26,24 +16,15 @@ use std::sync::{
 
 use napi_derive::napi;
 
-#[cfg(all(
-  not(target_family = "wasm"),
-  not(feature = "default_global_allocator"),
-  not(target_env = "ohos"),
-  not(feature = "tracking_allocator")
-))]
+// `use_mimalloc` is set by `build.rs`.
+#[cfg(all(use_mimalloc, not(feature = "tracking_allocator")))]
 #[global_allocator]
 static ALLOC: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
 // Same mimalloc, wrapped with allocation counters. The counters are read
 // through `getNativeMemoryStats()` in `native_memory.rs`; the cfg there must
 // stay in sync with this one.
-#[cfg(all(
-  not(target_family = "wasm"),
-  not(feature = "default_global_allocator"),
-  not(target_env = "ohos"),
-  feature = "tracking_allocator"
-))]
+#[cfg(all(use_mimalloc, feature = "tracking_allocator"))]
 #[global_allocator]
 static ALLOC: rolldown_tracking_allocator::TrackingAllocator =
   rolldown_tracking_allocator::TrackingAllocator;
@@ -54,6 +35,7 @@ pub mod binding_dev_options;
 pub mod binding_watcher_bundler;
 pub mod classic_bundler;
 mod generated;
+pub mod memory_reclaim;
 pub mod native_memory;
 pub mod options;
 #[cfg(not(target_family = "wasm"))]
@@ -119,14 +101,19 @@ fn init() {
       // we don't have that many `blocking` tasks to run at this moment
       .unwrap_or(4);
     let mut builder = tokio::runtime::Builder::new_multi_thread();
+    let reclaim_memory = crate::memory_reclaim::configure();
 
     let rt = builder
       .max_blocking_threads(max_blocking_threads)
       .worker_threads(runtime::worker_threads())
       .thread_name("rolldown-worker")
+      .on_thread_stop(crate::memory_reclaim::collect_exiting_thread)
       .enable_all()
       .build()
       .expect("Failed to create tokio runtime");
+    if reclaim_memory {
+      crate::memory_reclaim::init(rt.handle().clone());
+    }
     create_custom_tokio_runtime(rt);
   }
 

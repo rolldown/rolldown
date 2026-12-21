@@ -93,7 +93,7 @@ impl TransformPluginContext {
   }
 
   fn create_sourcemap(&self) -> SourceMap {
-    let magic_string = MagicString::new(self.original_code.as_str());
+    let mut magic_string = MagicString::new(self.original_code.as_str());
     magic_string.source_map(SourceMapOptions {
       hires: string_wizard::Hires::Boundary,
       include_content: true,
@@ -114,9 +114,12 @@ impl TransformPluginContext {
 
     // Add to this module's transform dependencies
     if let crate::PluginContext::Native(ctx) = &self.inner {
+      let dependency = WatchPath::new(file, &ctx.options.cwd);
+      if let Some(recorder) = &ctx.cache_recorder {
+        recorder.record(crate::RecordedAction::TransformDependency(dependency.to_string().into()));
+      }
       if let Some(plugin_driver) = ctx.plugin_driver.upgrade() {
-        plugin_driver
-          .add_transform_dependency(self.module_idx, WatchPath::new(file, &ctx.options.cwd));
+        plugin_driver.add_transform_dependency(self.module_idx, dependency);
       }
     }
   }
@@ -125,7 +128,7 @@ impl TransformPluginContext {
   /// is generated later and `None` is returned.
   pub fn send_magic_string(
     &self,
-    magic_string: MagicString<'static>,
+    mut magic_string: MagicString<'static>,
   ) -> anyhow::Result<Option<String>> {
     if !self.has_sourcemap_worker {
       // Same resolution as `PendingSourcemap::get`.

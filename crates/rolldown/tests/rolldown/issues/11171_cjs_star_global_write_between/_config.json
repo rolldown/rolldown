@@ -1,0 +1,9 @@
+{
+  "_comment": "`mut.js` changes the exports of `cjs.cjs` through a global after the first `import` of `cjs.cjs` runs it, and Node reads the exports at that `import`. The default build moves that `import` ahead of `mut.js`, and `strictExecutionOrder` keeps source order; in both, the synthesized exports are read there.",
+  "config": {
+    "input": [{ "name": "entry", "import": "./entry.js" }],
+    "platform": "node"
+  },
+  "configVariants": [{ "_configName": "strict", "strictExecutionOrder": true }],
+  "snapshot": false
+}

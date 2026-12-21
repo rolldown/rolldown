@@ -35,6 +35,8 @@ impl GenerateStage<'_> {
   /// - All known uses of the namespace read exports of the module
   ///   (`dynamic_entry_partial_usage_allows_plain_merge`).
   /// - The importers already read an extracted namespace of the module from `chunk_idx`.
+  /// - Each `import()` and `import.defer()` of the module reads a binding that the chunk exports
+  ///   for `import defer` (`dynamic_entry_reads_defer_bindings`).
   pub(super) fn dynamic_entry_namespace_is_observable(
     &self,
     chunk_graph: &ChunkGraph,
@@ -49,6 +51,25 @@ impl GenerateStage<'_> {
         .common_chunk_exported_facade_chunk_namespace
         .get(&chunk_idx)
         .is_some_and(|modules| modules.contains(&module))
+      && !self.dynamic_entry_reads_defer_bindings(chunk_graph, chunk_idx, module)
+  }
+
+  /// Whether each `import()` and `import.defer()` of the dynamic entry `module` reads a binding
+  /// that the chunk `chunk_idx` exports for `import defer`, not the namespace of the chunk
+  /// (`rewrite_dynamic_import_of_defer_target`). The chunk must hold the module. The module must
+  /// be an `import.defer()` target, or the chunk must be its lazy host
+  /// (`ChunkGraph::lazy_dynamic_defer_host`). `import()` reads `init_x` and `x_exports`, or only
+  /// `x_exports` for a module with no wrapper (a JSON module, when `strictExecutionOrder` does not
+  /// wrap it). `import.defer()` reads `x_deferred`.
+  fn dynamic_entry_reads_defer_bindings(
+    &self,
+    chunk_graph: &ChunkGraph,
+    chunk_idx: ChunkIdx,
+    module: ModuleIdx,
+  ) -> bool {
+    let meta = &self.link_output.metas[module];
+    chunk_graph.module_to_chunk[module] == Some(chunk_idx)
+      && (meta.dynamic_defer_target || chunk_graph.lazy_dynamic_defer_host(module, meta).is_some())
   }
 
   /// Why the importers of the dynamic entry `module` in the chunk `chunk_idx` cannot read an
@@ -176,6 +197,43 @@ impl GenerateStage<'_> {
       meta.namespace_included = flag;
     }
     leaks
+  }
+
+  /// Retained dynamic facades can forward a namespace object already used by static code.
+  /// Keep the facade's evaluation boundary, but have `import()` read that same object.
+  pub(super) fn extract_retained_dynamic_entry_namespaces(&self, chunk_graph: &mut ChunkGraph) {
+    if !self.options.format.is_esm() {
+      return;
+    }
+    for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
+      let ChunkKind::EntryPoint { module, .. } = chunk.kind else { continue };
+      if !is_pure_dynamic_entry_chunk(chunk)
+        || !chunk_graph.chunk_is_live(chunk_idx)
+        || !chunk.modules.is_empty()
+        || chunk_graph.entry_module_to_entry_chunk.get(&module) != Some(&chunk_idx)
+      {
+        continue;
+      }
+      let meta = &self.link_output.metas[module];
+      if !meta.namespace_included
+        || !chunk_graph.module_is_in_live_chunk(module)
+        || !self.dynamic_entry_namespace_is_observable(chunk_graph, chunk_idx, module)
+        || !self.link_output.module_table[module]
+          .as_normal()
+          .is_some_and(|module| module.exports_kind.is_esm())
+        || meta.wrapped_by_import_defer
+        || meta.dynamic_defer_target
+        || chunk_graph.lazy_dynamic_defer_host(module, meta).is_some()
+        || self.dynamic_entry_extraction_skip_reason(chunk_graph, chunk_idx, module).is_some()
+      {
+        continue;
+      }
+      chunk_graph
+        .common_chunk_exported_facade_chunk_namespace
+        .entry(chunk_idx)
+        .or_default()
+        .insert(module);
+    }
   }
 
   /// Whether the runtime can go into `target_chunk_idx` when that chunk is a pure dynamic entry

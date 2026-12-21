@@ -1,0 +1,5 @@
+{
+  "config": {
+    "external": ["wasm-pkg/add.wasm", "wasm-pkg/unused.wasm"]
+  }
+}

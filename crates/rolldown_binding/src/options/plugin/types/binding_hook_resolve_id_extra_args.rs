@@ -1,9 +1,6 @@
 use super::binding_import_attributes::BindingImportAttributes;
 
-// This struct is used to both pass to JS and receive from JS:
-// - Pass to JS: Created in js_plugin.rs and passed to JS plugin resolve_id hooks
-// - Receive from JS: Received in binding_callable_builtin_plugin.rs as parameter (unused currently)
-#[napi_derive::napi(object)]
+#[napi_derive::napi(object, object_from_js = false)]
 #[derive(Default, Debug)]
 pub struct BindingHookResolveIdExtraArgs {
   pub custom: Option<u32>,
@@ -23,9 +20,12 @@ pub struct BindingHookResolveIdExtraArgs {
   /// The import attributes of the import being resolved. Omitted when empty.
   #[napi(ts_type = "Record<string, string>")]
   pub attributes: Option<BindingImportAttributes>,
-  /// The importer without its import attributes. Omitted when equal to the importer.
+  /// The importer without its source phase marker and import attributes. Omitted when equal to
+  /// the importer.
   pub importer_raw_id: Option<String>,
   /// The import attributes of the importer itself. Omitted when empty.
   #[napi(ts_type = "Record<string, string>")]
   pub importer_attributes: Option<BindingImportAttributes>,
+  /// Whether the importer is a source phase module. Omitted when `false`.
+  pub importer_source_phase: Option<bool>,
 }

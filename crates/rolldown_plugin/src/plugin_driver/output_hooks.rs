@@ -152,6 +152,7 @@ impl PluginDriver {
   ) -> Result<(String, Vec<SourceMap>, Vec<BuildDiagnostic>)> {
     let mut sourcemap_chain = vec![];
     let mut warnings = vec![];
+    let sourcemap_enabled = args.options.is_sourcemap_enabled();
     for (plugin_idx, plugin, ctx) in
       self.iter_plugin_with_context_by_order(&self.order_by_render_chunk_meta)
     {
@@ -162,6 +163,7 @@ impl PluginDriver {
         if trace_action_enabled!() {
           trace_action!(action::HookRenderChunkStart {
             action: "HookRenderChunkStart",
+            chunk_id: args.chunk_idx.raw(),
             plugin_name: plugin.call_name().to_string(),
             plugin_id: plugin_idx.raw(),
             call_id: "${call_id}",
@@ -170,20 +172,20 @@ impl PluginDriver {
         }
         let result = plugin.call_render_chunk(ctx, &args).await;
         if let Some(r) = result.with_context(|| CausedPlugin::new(plugin.call_name()))? {
-          if matches!(r.map, HookTransformOutputMap::Omitted) && args.options.is_sourcemap_enabled()
-          {
+          if matches!(r.map, HookTransformOutputMap::Omitted) && sourcemap_enabled {
             warnings.push(
               BuildDiagnostic::sourcemap_broken(plugin.call_name().to_string(), None)
                 .with_severity_warning(),
             );
           }
           args.code = Arc::new(r.code);
-          if let Some(map) = r.map.into_sourcemap() {
+          if sourcemap_enabled && let Some(map) = r.map.into_sourcemap() {
             sourcemap_chain.push(map);
           }
           if trace_action_enabled!() {
             trace_action!(action::HookRenderChunkEnd {
               action: "HookRenderChunkEnd",
+              chunk_id: args.chunk_idx.raw(),
               plugin_name: plugin.call_name().to_string(),
               plugin_id: plugin_idx.raw(),
               call_id: "${call_id}",
@@ -193,6 +195,7 @@ impl PluginDriver {
         } else if trace_action_enabled!() {
           trace_action!(action::HookRenderChunkEnd {
             action: "HookRenderChunkEnd",
+            chunk_id: args.chunk_idx.raw(),
             plugin_name: plugin.call_name().to_string(),
             plugin_id: plugin_idx.raw(),
             call_id: "${call_id}",

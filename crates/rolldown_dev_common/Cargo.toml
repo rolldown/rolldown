@@ -1,6 +1,6 @@
 [package]
 name = "rolldown_dev_common"
-version = "1.3.3"
+version = "1.5.1"
 publish = true
 description = "Common types for rolldown dev mode"
 readme = "../../README.md"
@@ -19,17 +19,8 @@ test = false
 [lints]
 workspace = true
 
-[features]
-deserialize_dev_options = [
-  "dep:schemars",
-  "dep:serde",
-  "rolldown_common/deserialize_bundler_options",
-]
-
 [dependencies]
 derive_more = { workspace = true }
 rolldown_common = { workspace = true }
 rolldown_error = { workspace = true }
 rolldown_utils = { workspace = true }
-schemars = { workspace = true, optional = true }
-serde = { workspace = true, features = ["derive"], optional = true }

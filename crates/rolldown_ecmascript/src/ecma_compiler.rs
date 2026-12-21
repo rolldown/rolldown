@@ -4,13 +4,17 @@ use arcstr::ArcStr;
 use oxc::{
   allocator::Allocator,
   ast::{
-    ast::{Program, Statement},
+    ast::{
+      ArrowFunctionBody, Expression, FormalParameterKind, FormalParameters, Program, Statement,
+    },
     builder::AstBuilder,
   },
+  ast_visit::{VisitJsMut, walk_js_mut},
   codegen::{Codegen, CodegenOptions, CodegenReturn, CommentOptions, LegalComment},
-  minifier::{ManglePropertyCache, Minifier, MinifierOptions},
+  minifier::{CompressOptions, ManglePropertyCache, Minifier, MinifierOptions},
   parser::{ParseOptions, Parser},
-  span::{SPAN, SourceType},
+  semantic::{IsGlobalReference, Scoping},
+  span::{GetSpan, SPAN, SourceType},
 };
 use oxc_sourcemap::SourceMap;
 use rolldown_error::{BuildDiagnostic, BuildResult, EventKind, Severity};
@@ -19,12 +23,26 @@ use crate::ecma_ast::{
   EcmaAst,
   program_cell::{ProgramCell, ProgramCellDependent, ProgramCellOwner},
 };
+// Many module ASTs stay alive together until code generation. Size the first arena
+// chunk for small inputs and leave room for Oxc's footer in a 16 KiB allocation.
+// The arena grows normally if the AST needs more space.
+fn allocator_for_source(source: &str) -> Allocator {
+  Allocator::with_capacity(source.len().saturating_mul(8).clamp(128, 16 * 1024 - 128))
+}
+
+#[derive(Clone, Copy)]
+pub enum MinifyMode {
+  Compress,
+  Dce,
+  PreserveTdz,
+}
+
 pub struct EcmaCompiler;
 
 impl EcmaCompiler {
   pub fn parse(id: &str, source: impl Into<ArcStr>, ty: SourceType) -> BuildResult<EcmaAst> {
     let source: ArcStr = source.into();
-    let allocator = oxc::allocator::Allocator::default();
+    let allocator = allocator_for_source(&source);
     let inner =
       ProgramCell::try_new(ProgramCellOwner { source: source.clone(), allocator }, |owner| {
         let parser = Parser::new(&owner.allocator, &owner.source, ty).with_options(ParseOptions {
@@ -54,7 +72,7 @@ impl EcmaCompiler {
     ty: SourceType,
   ) -> BuildResult<EcmaAst> {
     let source: ArcStr = source.into();
-    let allocator = oxc::allocator::Allocator::default();
+    let allocator = allocator_for_source(&source);
     let inner =
       ProgramCell::try_new(ProgramCellOwner { source: source.clone(), allocator }, |owner| {
         let builder = AstBuilder::new(&owner.allocator);
@@ -88,6 +106,12 @@ impl EcmaCompiler {
   }
 
   pub fn print_with(ast: &EcmaAst, options: PrintOptions) -> CodegenReturn<'_> {
+    Self::print_program_with(ast.program.program(), options)
+  }
+
+  /// `print_with` for a program that is not the program of an `EcmaAst`, for example a part of
+  /// one.
+  pub fn print_program_with<'a>(program: &Program<'a>, options: PrintOptions) -> CodegenReturn<'a> {
     let legal = if options.comments.legal { LegalComment::Inline } else { LegalComment::None };
     Codegen::new()
       .with_options(CodegenOptions {
@@ -102,7 +126,7 @@ impl EcmaCompiler {
         source_map_path: options.sourcemap.then(|| PathBuf::from(options.filename)),
         ..CodegenOptions::default()
       })
-      .build(ast.program())
+      .build(program)
   }
 
   /// The returned map borrows `source_text` (its `sourcesContent` and token names are slices
@@ -116,8 +140,8 @@ impl EcmaCompiler {
     source_type: SourceType,
     enable_sourcemap: bool,
     filename: &str,
-    compress: bool,
-    minify_options: MinifierOptions,
+    mode: MinifyMode,
+    mut minify_options: MinifierOptions,
     codegen_options: CodegenOptions,
   ) -> BuildResult<(String, Option<SourceMap<'a>>, Option<ManglePropertyCache>)> {
     let ret = Parser::new(allocator, source_text, source_type)
@@ -136,12 +160,30 @@ impl EcmaCompiler {
       );
     }
     let mut program = ret.program;
-    let minifier = Minifier::new(minify_options);
-    let ret = if compress {
-      minifier.minify(allocator, &mut program)
-    } else {
-      minifier.dce(allocator, &mut program)
+    let ret = match mode {
+      MinifyMode::Dce => Minifier::new(minify_options).dce(allocator, &mut program),
+      MinifyMode::Compress => Minifier::new(minify_options).minify(allocator, &mut program),
+      MinifyMode::PreserveTdz => {
+        // DCE and call folding can erase a throwing read. See internal-docs/inline-const/design.md.
+        if let Some(options) = minify_options.compress.take()
+          && (options.drop_console || options.drop_debugger || !options.drop_labels.is_empty())
+        {
+          let console_scoping =
+            options.drop_console.then(|| EcmaAst::make_semantic(&program).into_scoping());
+          ApplyDropOptions {
+            options: &options,
+            console_scoping: console_scoping.as_ref(),
+            builder: AstBuilder::new(allocator),
+          }
+          .visit_program(&mut program);
+        }
+        Minifier::new(minify_options).minify(allocator, &mut program)
+      }
     };
+    if codegen_options.comments.jsdoc && codegen_options.comments.legal == LegalComment::None {
+      // Oxc can retain legal JSDoc via the JSDoc printer even when legal comments are disabled.
+      program.comments.retain(|comment| !comment.is_legal());
+    }
     let property_mangle_cache = ret.property_mangle_cache;
     let ret = Codegen::new()
       .with_options(CodegenOptions {
@@ -152,6 +194,62 @@ impl EcmaCompiler {
       .with_private_member_mappings(ret.class_private_mappings)
       .build(&program);
     Ok((ret.code, ret.map, property_mangle_cache))
+  }
+}
+
+struct ApplyDropOptions<'a, 's> {
+  options: &'s CompressOptions,
+  console_scoping: Option<&'s Scoping>,
+  builder: AstBuilder<'a>,
+}
+
+impl<'a> VisitJsMut<'a> for ApplyDropOptions<'a, '_> {
+  fn visit_statement(&mut self, stmt: &mut Statement<'a>) {
+    let span = match stmt {
+      Statement::DebuggerStatement(debugger) if self.options.drop_debugger => debugger.span,
+      Statement::LabeledStatement(labeled)
+        if self.options.drop_labels.contains(labeled.label.name.as_str()) =>
+      {
+        labeled.span
+      }
+      _ => return walk_js_mut::walk_statement(self, stmt),
+    };
+    *stmt = Statement::new_empty_statement(span, &self.builder);
+  }
+
+  fn visit_expression(&mut self, expr: &mut Expression<'a>) {
+    if let Some(scoping) = self.console_scoping
+      && let Expression::CallExpression(call) = expr
+      && let Some(member) = call.callee.as_member_expression_mut()
+    {
+      if member.object().is_global_reference_name("console".into(), scoping) {
+        *expr = Expression::new_void_0(call.span, &self.builder);
+        return;
+      }
+      if member.static_property_name().is_some_and(|name| name == "bind")
+        && let Some(method) = member.object().as_member_expression()
+        && method.object().is_global_reference_name("console".into(), scoping)
+      {
+        let span = method.span();
+        let builder = &self.builder;
+        *member.object_mut() = Expression::new_arrow_function_expression(
+          span,
+          false,
+          None,
+          FormalParameters::boxed(
+            span,
+            FormalParameterKind::ArrowFormalParameters,
+            [],
+            None,
+            builder,
+          ),
+          None,
+          ArrowFunctionBody::new_function_body(span, [], [], builder),
+          builder,
+        );
+      }
+    }
+    walk_js_mut::walk_expression(self, expr);
   }
 }
 

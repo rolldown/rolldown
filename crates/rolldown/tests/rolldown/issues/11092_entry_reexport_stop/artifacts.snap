@@ -1,0 +1,123 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+export { t as fromC, t as value } from "./c2.js";
+import "ext2";
+export * from "ext0";
+
+```
+
+## b-mixed.js
+
+```js
+import "./a.js";
+import "./c2.js";
+// b-mixed.js
+const got = 7;
+export { got };
+
+```
+
+## b.js
+
+```js
+import "./a.js";
+
+```
+
+## c.js
+
+```js
+export { t as fromC } from "./c2.js";
+export * from "ext0";
+
+```
+
+## c2.js
+
+```js
+// d.js
+const value = 7;
+export { value as t };
+
+```
+
+# Variant: [format: Cjs]
+
+## Assets
+
+### a.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_c = require("./c2.js");
+require("ext2");
+exports.fromC = require_c.value;
+exports.value = require_c.value;
+var ext0 = require("ext0");
+Object.keys(ext0).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext0[k];
+		}
+	});
+});
+
+```
+
+### b-mixed.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+require("./a.js");
+require("./c2.js");
+// b-mixed.js
+const got = 7;
+exports.got = got;
+
+```
+
+### b.js
+
+```js
+require("./a.js");
+
+```
+
+### c.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_c = require("./c2.js");
+exports.fromC = require_c.value;
+var ext0 = require("ext0");
+Object.keys(ext0).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext0[k];
+		}
+	});
+});
+
+```
+
+### c2.js
+
+```js
+// d.js
+const value = 7;
+Object.defineProperty(exports, "value", {
+	enumerable: true,
+	get: function() {
+		return value;
+	}
+});
+
+```

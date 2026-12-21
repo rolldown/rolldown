@@ -1,7 +1,10 @@
 use std::{borrow::Cow, path::Path};
 
 use json_escape_simd::escape;
-use oxc::{semantic::Scoping, span::SourceType as OxcSourceType};
+use oxc::{
+  semantic::{Scoping, SymbolId},
+  span::SourceType as OxcSourceType,
+};
 use oxc_str::CompactStr;
 use rolldown_common::{
   ConstExportMeta, ModuleDefFormat, ModuleId, ModuleType, NormalizedBundlerOptions,
@@ -38,14 +41,17 @@ fn pure_esm_js_oxc_source_type(module_def_format: ModuleDefFormat) -> OxcSourceT
 pub struct ParseToEcmaAstResult {
   pub ast: EcmaAst,
   pub scoping: Scoping,
+  /// The extra symbol capacity that the final semantic build requested for facade symbols. See
+  /// [`crate::ast_scanner::facade_symbol_reserve`].
+  pub facade_symbol_reserve: u32,
   pub has_lazy_export: bool,
   pub warnings: Vec<BuildDiagnostic>,
   /// Whether JSX syntax should be preserved in the output, determined per-module
   /// during transformation based on the resolved tsconfig.
   pub preserve_jsx: bool,
-  /// Enum member constant values, keyed by enum name → member name → value.
+  /// Enum member constant values, keyed by the symbol of a top-level enum → member name → value.
   /// Used by the finalizer to inline cross-module enum member accesses (e.g., `Direction.Up` → `0`).
-  pub enum_member_value_map: FxHashMap<CompactStr, FxHashMap<CompactStr, ConstExportMeta>>,
+  pub enum_member_value_map: FxHashMap<SymbolId, FxHashMap<CompactStr, ConstExportMeta>>,
 }
 
 pub async fn parse_to_ecma_ast(

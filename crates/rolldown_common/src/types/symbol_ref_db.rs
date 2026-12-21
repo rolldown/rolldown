@@ -61,13 +61,20 @@ bitflags::bitflags! {
     /// A binding that always holds a top-level function that never reads `this`, so calling it as
     /// a namespace member cannot observe the namespace.
     const NeverReadsThis = 1 << 7;
-    /// A root `var` that code may read before its declarator assigns it, when it is `undefined`.
+    /// A root binding that code may read before its declarator initializes it.
     /// Its value is not inlined. See `internal-docs/inline-const/design.md`.
     const ReadBeforeAssigned = 1 << 8;
     /// Set with `SideEffectsFreeFunction` when `export { fn }` or `export default fn` exports the
     /// function instead of its declaration. The linker checks initialization, the result, and
     /// the rest of the statement before removing these calls. See `cross_module_optimization.rs`.
     const ExportedSeparately = 1 << 9;
+    /// Calling this function only binds and returns a parameter. Its result can expose an
+    /// argument to later code, for example a callback containing a dynamic import.
+    const ReturnsParameter = 1 << 10;
+    /// On a CommonJS export, the scanner proved the assigned function never reads `this`.
+    /// On a named import, the linker allows member calls after the export and exposure
+    /// checks or through the React package exception.
+    const CjsFunctionNeverReadsThis = 1 << 11;
   }
 }
 
@@ -107,14 +114,21 @@ impl Default for SymbolRefDbForModule {
 }
 
 impl SymbolRefDbForModule {
-  pub fn new(scoping: Scoping, owner_idx: ModuleIdx, top_level_scope_id: ScopeId) -> Self {
+  /// Reserves `facade_symbol_reserve` extra slots in `classic_data` for the facade symbols that
+  /// are added later.
+  pub fn new(
+    scoping: Scoping,
+    owner_idx: ModuleIdx,
+    top_level_scope_id: ScopeId,
+    facade_symbol_reserve: u32,
+  ) -> Self {
+    let len = scoping.symbols_len();
+    let mut classic_data = IndexVec::with_capacity(len + facade_symbol_reserve as usize);
+    classic_data.resize(len, SymbolRefDataClassic::default());
     Self {
       owner_idx,
       root_scope_id: top_level_scope_id,
-      classic_data: IndexVec::from_vec(vec![
-        SymbolRefDataClassic::default();
-        scoping.symbols_len()
-      ]),
+      classic_data,
       ast_scopes: AstScopes::new(scoping),
       flags: FxHashMap::default(),
       reusable_link_facades: FxHashMap::default(),
@@ -303,6 +317,10 @@ impl SymbolRefDb {
     &self.inner
   }
 
+  pub fn inner_mut(&mut self) -> &mut IndexVec<ModuleIdx, Option<SymbolRefDbForModule>> {
+    &mut self.inner
+  }
+
   pub fn store_local_db(&mut self, module_idx: ModuleIdx, local_db: SymbolRefDbForModule) {
     self.ensure_exact_capacity(module_idx);
 
@@ -487,7 +505,7 @@ mod tests {
     let mut db = SymbolRefDb::new();
     db.store_local_db(
       module(),
-      SymbolRefDbForModule::new(Scoping::default(), module(), ScopeId::new(0)),
+      SymbolRefDbForModule::new(Scoping::default(), module(), ScopeId::new(0), 0),
     );
     db
   }

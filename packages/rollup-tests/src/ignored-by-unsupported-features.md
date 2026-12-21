@@ -24,6 +24,7 @@
  - rollup@form@import-attributes@keep-dynamic-attributes-default: keep import attributes for dynamic imports@generates es
  - rollup@form@import-attributes@keep-dynamic-attributes-with: keep import attributes for dynamic imports with "with" key@generates es
  - rollup@form@import-attributes@plugin-attributes-resolvedynamicimport: allows plugins to read and write import attributes in resolveDynamicImport
+ - rollup@function@source-phase-dynamic-import-error-resolved: throws for non-external dynamic source phase imports with dynamic attributes
 
 ### The plugin `sequential` is not supported
  - rollup@function@enforce-sequential-plugin-order: allows to enforce sequential plugin hook order for parallel plugin hooks
@@ -147,6 +148,8 @@
  - rollup@function@system-export-catch-parameter: does not export catch parameters that shadow an exported var
  - rollup@function@system-export-destructuring-assignment: parenthesizes system export updates for destructuring assignments that start a statement
  - rollup@function@system-export-for-loop-bindings: updates system exports for bindings assigned in for-of and for-in heads
+ - rollup@function@system-export-inferred-names-keep-export-order: exports anonymous functions in system declarations before evaluating later declarators
+ - rollup@function@system-export-preserves-inferred-function-names: preserves inferred names of anonymous functions and classes in exported system declarations
  - rollup@function@system-export-var-braceless-loop-bodies: updates system exports for multiple var declarations in braceless loop bodies
  - rollup@function@system-export-var-for-init: updates system exports for multiple and destructured var declarations in for-loop initializers
  - rollup@function@system-export-var-for-loops: updates system exports for var bindings in for-of and for-in heads
@@ -317,6 +320,17 @@
  - rollup@chunking form@min-chunk-size@track-external-effects2: does not tracks external imports as side effects if they are marked as side effect free@generates es
  - rollup@chunking form@min-chunk-size@tree-shaking: takes tree-shaking into account and ignores top-level comments@generates cjs
  - rollup@chunking form@min-chunk-size@tree-shaking: takes tree-shaking into account and ignores top-level comments@generates es
+ - rollup@chunking form@min-chunk-size-await-cycle: does not merge shared modules into an awaiting entry@generates es
+ - rollup@chunking form@min-chunk-size-await-input: preserves awaited edges when the import target is an explicit input@generates es
+ - rollup@chunking form@min-chunk-size-isolated-awaited-target: does not merge helpers across an isolated awaited target@generates es
+ - rollup@chunking form@min-chunk-size-merged-awaited-target: preserves awaited edges when the awaited target merges before another merge@generates es
+ - rollup@chunking form@min-chunk-size-shared-await-cycle: does not merge helpers into a shared chunk containing top-level await@generates es
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies2: avoids circular dependencies when merging chunks@generates cjs
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies2: avoids circular dependencies when merging chunks@generates es
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies: avoids circular dependencies when merging chunks@generates cjs
+ - rollup@chunking form@min-chunk-size@avoid-circular-dependencies: avoids circular dependencies when merging chunks@generates es
+ - rollup@chunking form@min-chunk-size@avoid-transitive-side-effects: does not merge chunks if a dependency would introduce a new side effect@generates cjs
+ - rollup@chunking form@min-chunk-size@avoid-transitive-side-effects: does not merge chunks if a dependency would introduce a new side effect@generates es
 
 
 ### The `format: amd` not supported
@@ -406,6 +420,9 @@
  - rollup@chunking form@synthetic-named-exports@multi-level: handles multiple levels of synthetic named exports@generates cjs
  - rollup@chunking form@synthetic-named-exports@multi-level: handles multiple levels of synthetic named exports@generates es
  - rollup@function@synthetic-named-exports@preserve-modules-static-namespace: includes synthetic named exports in static namespace imports in preserveModules mode
+ - rollup@function@circular-namespace-merged-synthetic-from-other-chunk: creates namespace objects early if they merge a synthetic namespace from another chunk
+ - rollup@function@circular-namespace-merged-synthetic-not-hoisted: does not create namespace objects early if they merge a synthetic namespace from a module that has not run yet
+ - rollup@function@circular-namespace-merged-synthetic-resolved-to-same-chunk: does not create namespace objects early if a synthetic namespace from another chunk resolves to a variable of this chunk
 
 ### The `output.externalImportAttributes` and `output.externalImportAssertions` options are not supported
  - rollup@form@deprecated@removes-dynamic-assertions: keep import assertions for dynamic imports
@@ -425,13 +442,6 @@
 ### Invalid attributes in the `import()` options of an external are kept instead of removed
  - rollup@form@import-attributes@attribute-shapes: handles special shapes of attributes
 
-### Source phase import is not supported
- - rollup@form@source-phase-imports-external: preserves source phase import externals
- - rollup@function@source-phase-dynamic-import-error-resolved: throws for non-external dynamic source phase imports with dynamic attributes
- - rollup@function@source-phase-dynamic-import-error: throws for non-external dynamic source phase imports
- - rollup@function@source-phase-format-unsupported: throws for source phase imports in non-ES output formats
- - rollup@function@source-phase-import-error: throws for non-external source phase imports
-
 ### watch behavior is not compatible yet
  - rollup@hooks@allows to enforce plugin hook order in watch mode
 
@@ -440,6 +450,10 @@
 
 ### remove `use strict` from function body
  - rollup@function@function-use-strict-directive-removed: should delete use strict from function body
+
+### `originalMessage` on `RollupLog` is not supported
+ - rollup@function@logging@original-message: preserves original messages through prefixes and log forwarding
+ - rollup@function@logging@promote-log-to-error: allows turning logs into errors
 
 ### The namespace object is not compatible with rollup
  - rollup@function@dynamic-import-only-default: correctly imports dynamic namespaces with only a default export from entry- and non-entry-point chunks
@@ -485,6 +499,8 @@
  - rollup@function@close-bundle-error@compound: preserves the compound build and buildEnd error when closeBundle rejects (https://github.com/rollup/rollup/pull/6554 not ported)
  - rollup@function@close-bundle-error@standalone: reports closeBundle errors when closing a successful build (https://github.com/rollup/rollup/pull/6554 not ported)
  - rollup@function@close-bundle-error@successful-cleanup: preserves the build error after successful closeBundle cleanup (https://github.com/rollup/rollup/pull/6554 not ported)
+ - rollup@function@namespace-member-star-reexport-conflict-with-external: warns when a namespace member is provided by two internal star reexports while an external star is present (Rolldown emits `NAMESPACE_CONFLICT` with a different payload and omits the `MISSING_EXPORT` warning)
+ - rollup@function@source-phase-dynamic-import-error: throws for non-external dynamic source phase imports (Rolldown warns, and the `import.source()` call rejects with a `SyntaxError` at runtime, as in the spec)
 
 
 ### The error/warning not implement
@@ -495,6 +511,12 @@
  - rollup@function@assign-namespace-to-var: allows a namespace to be assigned to a variable (`EMPTY_BUNDLE` warning)
  - rollup@function@can-import-self-treeshake: direct self import (`EMPTY_BUNDLE` warning)
  - rollup@function@conflicting-reexports@named-import-external: warns when a conflicting binding is imported via a named import from external namespaces (`AMBIGUOUS_EXTERNAL_NAMESPACES` warning)
+ - rollup@function@namespace-member-cached-ambiguous-reexport: warns about an ambiguous star when an explicit reexport reuses a probe cached under another namespace (`AMBIGUOUS_EXTERNAL_NAMESPACES` warning)
+ - rollup@function@namespace-member-explicit-reexport-ambiguous-star: warns about an ambiguous external star when the member is accessed through an explicit reexport (`AMBIGUOUS_EXTERNAL_NAMESPACES` warning)
+ - rollup@function@namespace-member-external-star-reexport-conflict-mixed-import: warns once when an ambiguous external star member is both imported by name and accessed through a namespace (`AMBIGUOUS_EXTERNAL_NAMESPACES` and `UNUSED_EXTERNAL_IMPORT` warnings)
+ - rollup@function@namespace-member-external-star-reexport-conflict: keeps namespace member access dynamic and warns when several external star reexports share a name (`AMBIGUOUS_EXTERNAL_NAMESPACES` warning)
+ - rollup@function@namespace-member-external-star-reexport-unused-import: warns about an unused named external import when the same member is accessed through a namespace (`UNUSED_EXTERNAL_IMPORT` warning)
+ - rollup@function@namespace-member-transitive-star-reexport-unused-import: keeps the direct external importer when a transitive namespace probe precedes an unused named import (`UNUSED_EXTERNAL_IMPORT` warning)
  - rollup@function@cycles-pathological-2: resolves even more pathological cyclical dependencies gracefully
  - rollup@function@circular-missed-reexports: handles circular reexports (`MISSING_EXPORT` should be warning instead of error)
  - rollup@function@iife-code-splitting: throws when generating multiple chunks for an IIFE build (`INVALID_OPTION` error)

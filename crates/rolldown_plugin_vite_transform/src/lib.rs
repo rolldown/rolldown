@@ -7,11 +7,18 @@ use oxc::codegen::{Codegen, CodegenOptions, CodegenReturn, CommentOptions};
 use oxc::diagnostics::Severity as OxcSeverity;
 use oxc::parser::{ParseOptions, Parser};
 use oxc::transformer::Transformer;
-use rolldown_common::{BundlerTransformOptions, LogWithoutPlugin, ModuleType};
+use rolldown_common::{
+  BundlerTransformOptions, LogWithoutPlugin, ModuleType, WatchPath, WatcherChangeKind,
+};
 use rolldown_ecmascript::semantic_builder_for_transform;
 use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, EventKind, Severity};
-use rolldown_plugin::{HookTransformOutputMap, HookUsage, Plugin, SharedTransformPluginContext};
-use rolldown_utils::{concat_string, pattern_filter::StringOrRegex, url::clean_url};
+use rolldown_plugin::{
+  HookBuildStartArgs, HookNoopReturn, HookTransformOutputMap, HookUsage, Plugin, PluginContext,
+  PluginHookMeta, SharedTransformPluginContext,
+};
+use rolldown_utils::{
+  concat_string, dashmap::FxDashSet, pattern_filter::StringOrRegex, url::clean_url,
+};
 
 #[derive(Debug, Default)]
 pub struct ViteTransformPlugin {
@@ -25,12 +32,16 @@ pub struct ViteTransformPlugin {
   pub sourcemap: bool,
   pub transform_options: BundlerTransformOptions,
   pub resolver: oxc_resolver::Resolver,
+  /// The tsconfig files and the files they extend, as passed to `add_watch_file`, in the form the
+  /// watcher reports. `resolver` caches their contents, so `watch_change` clears it when one of
+  /// them changes.
+  pub watched_tsconfig_paths: FxDashSet<WatchPath>,
 }
 
 impl ViteTransformPlugin {
   pub fn new_resolver(yarn_pnp: bool, tsconfig: Option<PathBuf>) -> oxc_resolver::Resolver {
     oxc_resolver::Resolver::new(oxc_resolver::ResolveOptions {
-      tsconfig: Some(tsconfig.map_or(oxc_resolver::TsconfigDiscovery::Auto, |config_file| {
+      tsconfig: Some(tsconfig.map_or(oxc_resolver::TsconfigDiscovery::AutoStrict, |config_file| {
         oxc_resolver::TsconfigDiscovery::Manual(oxc_resolver::TsconfigOptions {
           config_file,
           references: oxc_resolver::TsconfigReferences::Auto,
@@ -130,7 +141,40 @@ impl Plugin for ViteTransformPlugin {
     }))
   }
 
+  // `watch_change` does not see every tsconfig edit before a scan: the event can come after the
+  // scan started, and a queued dev full build drops the changed files of the tasks it merges.
+  // With the persistent cache, the output of the old tsconfig would then be saved under the key
+  // of the new one.
+  async fn build_start(
+    &self,
+    _ctx: &PluginContext,
+    _args: &HookBuildStartArgs<'_>,
+  ) -> HookNoopReturn {
+    self.resolver.clear_cache();
+    Ok(())
+  }
+
+  // HMR and lazy compiles run `transform` without `build_start`.
+  // See internal-docs/dev-engine/implementation.md §9c.
+  async fn watch_change(
+    &self,
+    _ctx: &PluginContext,
+    path: &str,
+    _event: WatcherChangeKind,
+  ) -> HookNoopReturn {
+    if self.watched_tsconfig_paths.contains(Path::new(path)) {
+      self.resolver.clear_cache();
+    }
+    Ok(())
+  }
+
   fn register_hook_usage(&self) -> HookUsage {
-    HookUsage::Transform
+    HookUsage::BuildStart | HookUsage::Transform | HookUsage::WatchChange
+  }
+
+  // The result depends on the code, the options and the tsconfig. `get_modified_transform_options`
+  // makes the tsconfig and the files it extends transform dependencies with `add_watch_file`.
+  fn transform_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
   }
 }

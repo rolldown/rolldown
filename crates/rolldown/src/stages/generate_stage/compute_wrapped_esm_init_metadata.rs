@@ -2,12 +2,10 @@
 
 use std::ops::Deref;
 
-use oxc::ast::ast::{Declaration, Statement};
-use oxc_index::IndexVec;
 use rolldown_common::{
   ChunkIdx, ConstExportMeta, ImportKind, ImportRecordIdx, ImportRecordMeta, IndexModules,
   InlineConstMode, Module, ModuleIdx, ModuleNamespaceIncludedReason, NormalModule, StmtInfoIdx,
-  StmtInfos, SymbolRef, SymbolRefDb, UsedSymbolRefsView, WrapKind,
+  StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, UsedSymbolRefsView, WrapKind,
 };
 use rolldown_ecmascript::EcmaAst;
 use rolldown_utils::{index_vec_ext::IndexVecRefExt, rayon::ParallelIterator as _};
@@ -17,7 +15,8 @@ use crate::{
   chunk_graph::ChunkGraph,
   esm_init_obligations::{
     WrappedEsmInitTarget, WrappedEsmInitTargetContext, collect_order_wrap_esm_init_targets,
-    collect_wrapped_esm_init_targets_for_import_record, import_record_has_live_binding_consumer,
+    collect_wrapped_esm_init_targets_for_import_record,
+    collect_wrapped_esm_init_targets_for_module_namespace, import_record_has_live_binding_consumer,
     importer_reexports_binding, reexport_record_owns_hop,
   },
   type_alias::{IndexEcmaAst, IndexStmtInfos},
@@ -26,7 +25,7 @@ use crate::{
 
 use super::{
   GenerateStage,
-  order_wrap_state::{EsmInitOrigin, OrderImportKey, OrderWrapState},
+  order_wrap_state::{ConsumedReexportPath, EsmInitOrigin, OrderImportKey, OrderWrapState},
 };
 
 /// An artifact whose owner can only read the sealed value.
@@ -104,7 +103,7 @@ impl GenerateStage<'_> {
     let results = metas
       .par_iter_enumerated()
       .filter_map(|(module_idx, meta)| {
-        if !meta.is_included {
+        if !meta.is_included || meta.is_synthetic_deferred_only() {
           return None;
         }
         let init_target = order_state.esm_init_target(module_idx, meta)?;
@@ -243,6 +242,13 @@ impl EsmInitTargetContext<'_> {
             .is_some_and(|carrier| self.metas[carrier.importee].is_included)
         }
       }
+      WrappedEsmInitTarget::SharedDeferredEagerInit(module_idx) => {
+        let meta = &self.metas[module_idx];
+        meta.shared_deferred_eager_init.is_some()
+          && self
+            .placement
+            .map_or(meta.is_included, |(graph, _)| graph.module_is_in_live_chunk(module_idx))
+      }
     }
   }
 }
@@ -264,36 +270,9 @@ fn init_is_noop(meta: &LinkingMetadata, ast: Option<&EcmaAst>, keep_names: bool)
   // their binding is unused). We deliberately check non-included statements too: a
   // statement that is *not* a function declaration is treated as making the init non-empty,
   // which only ever keeps a redundant (harmless) init call — never drops a needed one.
-  ast.is_some_and(|ast| {
-    ast.program().body.iter().all(|stmt| contributes_no_closure_body(stmt, keep_names))
-  })
-}
-
-/// Whether a top-level statement contributes nothing to the `__esm` closure body. Qualifying
-/// statements:
-/// - function declarations (`function f(){}`) — hoisted out of the closure;
-/// - `export function f(){}` — same, just re-exported;
-/// - source-less export clauses (`export {}`, `export { a, b }`) — namespace-level only; any
-///   actual bindings they reference live in separate statements that are checked on their own.
-///
-/// Everything else (variables, classes, expressions, and crucially any `import`/`export … from`
-/// which can lower to an eager init call inside the closure) is treated as making the init
-/// non-empty. Being conservative here only keeps a redundant (harmless) init call — it never
-/// drops a needed one. A [`debug_assert!`] in the finalizer guards this classification against
-/// the actual closure contents.
-fn contributes_no_closure_body(stmt: &Statement, keep_names: bool) -> bool {
-  match stmt {
-    // With `keepNames`, a function declaration gets a `__name(fn, "...")` assignment inserted
-    // into the wrapper closure to preserve `fn.name` (see `insert_keep_name_statements`), so the
-    // init is no longer a no-op.
-    Statement::FunctionDeclaration(_) => !keep_names,
-    Statement::ExportDeclaration(export) => match &export.declaration {
-      Declaration::FunctionDeclaration(_) => !keep_names,
-      _ => false,
-    },
-    Statement::ExportNamedDeclaration(_) => true,
-    _ => false,
-  }
+  // Source-less export clauses add no code. With keep_names, even a hoisted function
+  // can add a name-restoration call to the wrapper.
+  ast.is_some_and(|ast| ast.contains_only_named_exports_and_functions(!keep_names))
 }
 
 /// For each non-included static import/re-export statement of `module`, the wrapped-ESM modules
@@ -317,6 +296,7 @@ fn transitive_esm_init_targets(
   // traversed at most once and each target is attributed to the first statement that reaches
   // it (matching the finalizer's per-module emission dedup).
   let mut visited = FxHashSet::default();
+  let mut legacy_walk = LegacyInitWalkVisited::default();
   for (stmt_idx, stmt_info) in stmt_infos.iter_enumerated_without_namespace_stmt() {
     let stmt_is_included = meta.stmt_info_included.has_bit(stmt_idx);
     if stmt_is_included && !ctx.order_wrap {
@@ -324,7 +304,7 @@ fn transitive_esm_init_targets(
     }
     for &rec_idx in &stmt_info.import_records {
       let rec = &module.import_records[rec_idx];
-      if rec.kind != ImportKind::Import {
+      if rec.kind != ImportKind::Import || rec.is_defer_phase() {
         continue;
       }
       if ctx.order_state.is_consumer_local_reexport_record(module.idx, rec_idx) {
@@ -361,13 +341,22 @@ fn transitive_esm_init_targets(
           |importer_idx| ctx.module_is_live(importer_idx),
         )
       };
+      let namespace_is_observed = namespace_is_included && namespace_is_semantically_observed;
       let namespace_reexport_is_retained = rec.meta.contains(ImportRecordMeta::IsExportStar)
-        && namespace_is_included
-        && namespace_is_semantically_observed
+        && namespace_is_observed
         && (ctx.metas[root].has_dynamic_exports
           || meta.star_export_record_by_name.iter().any(|(name, owner)| {
             *owner == rec_idx && meta.sorted_and_non_ambiguous_resolved_exports.contains_key(name)
           }));
+      let interop_namespace_demand = if ctx.order_state.is_unused_require_only_namespace(module.idx)
+      {
+        InteropNamespaceDemand { observed: false, retained_star: false }
+      } else {
+        InteropNamespaceDemand {
+          observed: namespace_is_observed,
+          retained_star: namespace_reexport_is_retained,
+        }
+      };
       if ctx.order_wrap {
         if !order_wrap_record_forwards(
           ctx.order_state,
@@ -400,13 +389,24 @@ fn transitive_esm_init_targets(
         {
           continue;
         }
+      } else if ctx.order_state.is_consumer_local_reexport_route(root) {
+        let record_targets = interop_consumer_local_init_targets(
+          module,
+          meta,
+          ctx,
+          rec_idx,
+          root,
+          interop_namespace_demand,
+        );
+        if !record_targets.is_empty() {
+          targets_by_stmt.entry(stmt_idx).or_default().extend(record_targets);
+        }
+        continue;
       } else if !is_reexport {
         continue;
       }
       let mut targets = vec![];
-      if namespace_reexport_is_retained
-        && (ctx.order_wrap || ctx.order_state.is_consumer_local_reexport_route(root))
-      {
+      if namespace_reexport_is_retained && ctx.order_wrap {
         targets.extend(retained_import_record_init_targets(module, meta, ctx, rec_idx));
       } else if ctx.order_wrap {
         let retained_reexport_path = overlay
@@ -425,17 +425,22 @@ fn transitive_esm_init_targets(
           &|module_idx| ctx.forwarding_module_owns_initialization(module_idx),
         );
       } else {
-        let (chunk_graph, chunk_idx) =
-          ctx.placement.expect("interop excluded-statement routing requires chunk placement");
-        collect_legacy_esm_init_targets(
-          ctx.modules,
-          ctx.metas,
-          &chunk_graph.module_to_chunk,
-          chunk_idx,
-          root,
-          &mut visited,
-          &mut targets,
-        );
+        let hit_consumer_local_route =
+          collect_legacy_esm_init_targets(ctx, root, &mut legacy_walk, &mut targets);
+        if hit_consumer_local_route {
+          for target in interop_consumer_local_init_targets(
+            module,
+            meta,
+            ctx,
+            rec_idx,
+            root,
+            interop_namespace_demand,
+          ) {
+            if !targets.contains(&target) {
+              targets.push(target);
+            }
+          }
+        }
       }
       if !targets.is_empty() {
         targets_by_stmt.entry(stmt_idx).or_default().extend(targets);
@@ -443,6 +448,131 @@ fn transitive_esm_init_targets(
     }
   }
   targets_by_stmt
+}
+
+#[derive(Clone, Copy)]
+struct InteropNamespaceDemand {
+  observed: bool,
+  retained_star: bool,
+}
+
+/// Resolve consumer-local init targets for an excluded static import or re-export of a monolithic
+/// interop-wrapped (`WrapKind::Esm`) module. Only demand actually consumed through `module`'s
+/// local statements, observed namespace, or recorded downstream export paths may initialize a
+/// consumer-local route; an unused re-export must not eagerly run a lazy CJS carrier kept live by
+/// an unrelated consumer.
+fn interop_consumer_local_init_targets(
+  module: &NormalModule,
+  meta: &LinkingMetadata,
+  ctx: &EsmInitTargetContext<'_>,
+  rec_idx: ImportRecordIdx,
+  root: ModuleIdx,
+  namespace: InteropNamespaceDemand,
+) -> Vec<WrappedEsmInitTarget> {
+  let rec = &module.import_records[rec_idx];
+  if rec.meta.contains(ImportRecordMeta::IsExportStar) {
+    if namespace.retained_star {
+      return retained_import_record_init_targets(module, meta, ctx, rec_idx);
+    }
+    if let Some(path) = ctx.order_state.consumed_reexport_path(module.idx, rec_idx) {
+      return collect_consumer_local_path_init_targets(ctx, root, path);
+    }
+    return Vec::new();
+  }
+
+  if namespace.observed
+    && module.named_imports.iter().any(|(imported_as_ref, import)| {
+      import.record_idx == rec_idx && importer_reexports_binding(module, *imported_as_ref)
+    })
+  {
+    return retained_import_record_init_targets(module, meta, ctx, rec_idx);
+  }
+
+  let is_reexport = rec.meta.contains(ImportRecordMeta::IsReExportOnly);
+  if !is_reexport && import_record_has_local_binding_consumer(module, meta, ctx, rec_idx) {
+    return retained_import_record_init_targets(module, meta, ctx, rec_idx);
+  }
+
+  let Some(path) = ctx.order_state.consumed_reexport_path(module.idx, rec_idx) else {
+    return Vec::new();
+  };
+  collect_consumer_local_path_init_targets(ctx, root, path)
+}
+
+fn import_record_has_local_binding_consumer(
+  module: &NormalModule,
+  meta: &LinkingMetadata,
+  ctx: &EsmInitTargetContext<'_>,
+  rec_idx: ImportRecordIdx,
+) -> bool {
+  let skip_namespace_stmt = ctx.order_state.is_unused_require_only_namespace(module.idx);
+  module.named_imports.iter().filter(|(_, import)| import.record_idx == rec_idx).any(
+    |(local_ref, _)| {
+      (!skip_namespace_stmt && ctx.used_symbol_refs.contains(local_ref))
+        || ctx.stmt_infos_vec[module.idx].iter_enumerated().any(|(stmt_idx, stmt_info)| {
+          !(skip_namespace_stmt && stmt_idx == StmtInfos::NAMESPACE_STMT_IDX)
+            && meta.stmt_info_included.has_bit(stmt_idx)
+            && stmt_info.referenced_symbols.iter().any(|reference| match reference {
+              SymbolOrMemberExprRef::Symbol(symbol_ref) => symbol_ref == local_ref,
+              SymbolOrMemberExprRef::MemberExpr(member_expr) => {
+                member_expr.object_ref == *local_ref
+              }
+            })
+        })
+    },
+  )
+}
+
+fn collect_consumer_local_path_init_targets(
+  ctx: &EsmInitTargetContext<'_>,
+  root: ModuleIdx,
+  path: &ConsumedReexportPath,
+) -> Vec<WrappedEsmInitTarget> {
+  let mut visited = FxHashSet::default();
+  let mut targets = Vec::new();
+  collect_order_wrap_esm_init_targets(
+    ctx.modules,
+    ctx.metas,
+    ctx.order_state,
+    root,
+    Some(&path.records),
+    &mut visited,
+    &mut targets,
+    &|target| ctx.target_is_live(target),
+    &|module_idx| ctx.forwarding_module_owns_initialization(module_idx),
+  );
+  // `collect_star_reexport_path` stops at `export * as ns` / `import * as ns` and records that
+  // path's terminal namespace target. Expand only those recorded consumer-local targets, so a
+  // sibling namespace binding on the same import record consumed by an unrelated entry cannot
+  // leak into this importer's initializer.
+  for &ns_target_idx in &path.namespace_targets {
+    if !ctx.order_state.is_consumer_local_reexport_route(ns_target_idx)
+      && !ctx.order_state.has_consumer_local_reexport_records(ns_target_idx)
+    {
+      continue;
+    }
+    let Some(ns_target) = ctx.modules[ns_target_idx].as_normal() else {
+      continue;
+    };
+    let ns_ctx = WrappedEsmInitTargetContext {
+      importer: ns_target,
+      importer_meta: &ctx.metas[ns_target_idx],
+      modules: ctx.modules,
+      metas: ctx.metas,
+      stmt_infos: ctx.stmt_infos_vec,
+      symbol_db: ctx.symbol_db,
+      constant_value_map: ctx.constant_value_map,
+      inline_const_mode: ctx.inline_const_mode,
+      order_wrap_state: ctx.order_state,
+      strict_execution_order: true,
+    };
+    for target in collect_wrapped_esm_init_targets_for_module_namespace(&ns_ctx, |_| true) {
+      if ctx.target_is_live(target) && !targets.contains(&target) {
+        targets.push(target);
+      }
+    }
+  }
+  targets
 }
 
 /// Resolve retained namespace and binding consumers through the included-record router. A mixed
@@ -532,35 +662,97 @@ fn order_wrap_record_forwards(
       && reexport_record_owns_hop(order_state, importer_idx, rec_idx, is_reexport))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum LegacyInitWalkState {
+  /// Walking through removed modules without yet encountering a removed tracked module or an
+  /// included cross-chunk wrapper.
+  Direct,
+  /// Walked through at least one removed tracked module (before any included wrapper), so
+  /// surviving ESM wrappers are emitted even across chunks.
+  ViaRemovedTracked,
+  /// Crossed an included wrapper in another chunk without `ViaRemovedTracked`; continue the
+  /// legacy same-chunk walk only and never upgrade to `ViaRemovedTracked`.
+  SameChunkOnly,
+}
+
+#[derive(Default)]
+struct LegacyInitWalkVisited {
+  visited: FxHashSet<(ModuleIdx, LegacyInitWalkState)>,
+  emitted: FxHashSet<ModuleIdx>,
+}
+
 fn collect_legacy_esm_init_targets(
-  modules: &IndexModules,
-  metas: &LinkingMetadataVec,
-  module_to_chunk: &IndexVec<ModuleIdx, Option<ChunkIdx>>,
-  chunk_idx: ChunkIdx,
+  ctx: &EsmInitTargetContext<'_>,
   root: ModuleIdx,
-  visited: &mut FxHashSet<ModuleIdx>,
+  walk: &mut LegacyInitWalkVisited,
   targets: &mut Vec<WrappedEsmInitTarget>,
-) {
-  let mut stack = vec![root];
-  while let Some(module_idx) = stack.pop() {
-    let Module::Normal(importee) = &modules[module_idx] else { continue };
-    let importee_linking_info = &metas[importee.idx];
+) -> bool {
+  let (chunk_graph, chunk_idx) =
+    ctx.placement.expect("interop excluded-statement routing requires chunk placement");
+  let module_to_chunk = &chunk_graph.module_to_chunk;
+  let mut hit_consumer_local_route = false;
+  let mut stack = vec![(root, LegacyInitWalkState::Direct)];
+  while let Some((module_idx, state)) = stack.pop() {
+    let Module::Normal(importee) = &ctx.modules[module_idx] else { continue };
+    let importee_linking_info = &ctx.metas[importee.idx];
     if !matches!(importee_linking_info.wrap_kind(), WrapKind::Esm) {
       continue;
     }
-
-    if !visited.insert(importee.idx) {
+    if ctx.order_state.is_consumer_local_reexport_route(importee.idx) {
+      hit_consumer_local_route = true;
       continue;
     }
 
-    if importee_linking_info.is_included && module_to_chunk[importee.idx] == Some(chunk_idx) {
-      targets.push(WrappedEsmInitTarget::Module(importee.idx));
+    let has_included_wrapper = importee_linking_info.has_included_wrapper();
+    // Normalize `Direct` to `ViaRemovedTracked` before recording the visit to a removed tracked
+    // module so a cyclic back edge (`c -> b -> c`) matches the initial visit instead of
+    // re-entering `c` and emitting its later leaves out of order.
+    let effective_state = if !has_included_wrapper
+      && state == LegacyInitWalkState::Direct
+      && importee_linking_info.import_defer_tracked_deps.is_some()
+    {
+      LegacyInitWalkState::ViaRemovedTracked
     } else {
+      state
+    };
+
+    if !walk.visited.insert((importee.idx, effective_state)) || walk.emitted.contains(&importee.idx)
+    {
+      continue;
+    }
+
+    // A removed barrel can own a shared readiness lookup (`deps_*`) and/or a shared eager
+    // initializer (`eager_*`). Eager imports stop at `eager_*` when present (outside
+    // `SameChunkOnly`), and otherwise forward through the removed barrel to its surviving
+    // initializers — preserving cross-chunk eager initialization once a removed tracked module is
+    // crossed.
+    if has_included_wrapper
+      && (module_to_chunk[importee.idx] == Some(chunk_idx)
+        || effective_state == LegacyInitWalkState::ViaRemovedTracked)
+    {
+      walk.emitted.insert(importee.idx);
+      targets.push(WrappedEsmInitTarget::Module(importee.idx));
+    } else if !has_included_wrapper
+      && effective_state != LegacyInitWalkState::SameChunkOnly
+      && importee_linking_info.shared_deferred_eager_init.is_some()
+    {
+      walk.emitted.insert(importee.idx);
+      targets.push(WrappedEsmInitTarget::SharedDeferredEagerInit(importee.idx));
+    } else {
+      let next_state =
+        if has_included_wrapper { LegacyInitWalkState::SameChunkOnly } else { effective_state };
       for rec in importee.import_records.iter().rev() {
+        if rec.is_defer_phase()
+          || (next_state == LegacyInitWalkState::ViaRemovedTracked
+            && rec.kind != ImportKind::Import)
+        {
+          continue;
+        }
         if let Some(sub_importee_idx) = rec.resolved_module {
-          stack.push(sub_importee_idx);
+          stack.push((sub_importee_idx, next_state));
         }
       }
     }
   }
+  hit_consumer_local_route
 }

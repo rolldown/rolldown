@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use json_escape_simd::escape;
 use rolldown_common::{ModuleType, parse_json_to_ecma_ast};
-use rolldown_plugin::{HookTransformOutput, HookUsage, Plugin};
+use rolldown_plugin::{HookTransformOutput, HookUsage, Plugin, PluginHookMeta};
 use rolldown_plugin_utils::{constants, is_special_query, json_to_esm};
 use rolldown_sourcemap::SourceMap;
 use rolldown_utils::concat_string;
@@ -44,7 +44,8 @@ impl Plugin for ViteJsonPlugin {
 
     let code = rolldown_plugin_utils::strip_bom(args.code);
 
-    let is_name_exports = self.named_exports && code.trim_start().starts_with('{');
+    let named_exports = self.named_exports && args.attributes.get("type") != Some("json");
+    let is_name_exports = named_exports && code.trim_start().starts_with('{');
     let is_stringify = self.stringify != ViteJsonPluginStringify::False
       && (self.stringify == ViteJsonPluginStringify::True
         || code.len() > constants::THRESHOLD_SIZE);
@@ -74,11 +75,15 @@ impl Plugin for ViteJsonPlugin {
     }
 
     Ok(Some(HookTransformOutput {
-      code: Some(json_to_esm(code, self.named_exports)?),
+      code: Some(json_to_esm(code, named_exports)?),
       map: SourceMap::default().into(),
       module_type: Some(ModuleType::Js),
       ..Default::default()
     }))
+  }
+
+  fn transform_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
   }
 
   fn register_hook_usage(&self) -> rolldown_plugin::HookUsage {

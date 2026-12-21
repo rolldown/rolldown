@@ -42,6 +42,7 @@ import type {
   BuiltinModuleTag,
   CodeSplittingGroup,
   CodeSplittingOptions,
+  InlineChunksOptions,
   ExperimentalInlineCommonChunksOptions,
   AddonFunction,
   ChunkFileNamesFunction,
@@ -82,6 +83,7 @@ import type {
   RolldownPlugin,
   RolldownPluginOption,
   SourceDescription,
+  TransformExtraOptions,
   TransformResult,
 } from './plugin';
 import type { UniqueModuleId } from './utils/module-id';
@@ -133,6 +135,7 @@ export type {
   BundleError,
   CodeSplittingGroup,
   CodeSplittingOptions,
+  InlineChunksOptions,
   ExperimentalInlineCommonChunksOptions,
   AsyncPluginHooks,
   AdvancedChunksGroup,
@@ -230,6 +233,7 @@ export type {
   SourceMap,
   SourcemapIgnoreListOption,
   SourceMapInput,
+  TransformExtraOptions,
   TransformPluginContext,
   TransformResult,
   TreeshakingOptions,

@@ -1,0 +1,27 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// legacy.cjs
+var require_legacy = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = { x: "inner" };
+	exports.x = "outer";
+}));
+// babel.js
+var import_legacy$1 = /* @__PURE__ */ __toESM(require_legacy()), import_legacy = /* @__PURE__ */ __toESM(require_legacy(), 1);
+console.log("babel", JSON.stringify(import_legacy$1.default));
+// mid.js
+console.log("mid", JSON.stringify(getD()));
+// node.mjs
+function getD() {
+	return import_legacy.default;
+}
+console.log("node", JSON.stringify(import_legacy.default));
+export {};
+
+```

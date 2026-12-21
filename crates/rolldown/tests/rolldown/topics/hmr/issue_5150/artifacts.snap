@@ -27,6 +27,14 @@ __rolldown_runtime__.registerGraph({
 		],
 		[3]
 	],
+	nums: [
+		1,
+		2,
+		0,
+		4,
+		3
+	],
+	epoch: 1,
 	entries: [4]
 });
 // common.js
@@ -69,55 +77,76 @@ if (messenger_hot) messenger_hot.accept((mod) => {
 var main_exports = /* @__PURE__ */ __exportAll({});
 __rolldown_runtime__.createModuleHotContext("main.js");
 __rolldown_runtime__.registerModule("main.js", { exports: main_exports });
-setInterval(sayMessage, 1e3);
+sayMessage();
 
 ```
 
 # HMR Step 0
 
-## Code
+## Meta
+
+- update type: changed
+- gen: 1
+
+### Changed Ids
+
+- common.js
+
+### Stale Ids
+
+- common.js
+
+## Pull 0
+
+- g: 1
+- update: bar.js, common.js, foo.js, messenger.js
+- executed: main.js
+- factories: (none)
+
+### Code
 
 ```js
-__rolldown_runtime__.registerGraph({ids:["bar.js","common.js","foo.js","messenger.js"],localCount:4,edges:[[1],[],[1],[2,0,1]],stamps:{1:1}});
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
+__rolldown_payload__.registerGraph({ids:["bar.js","common.js","foo.js","messenger.js"],localCount:4,edges:[[1],[],[1],[2,0,1]],nums:[0,1,2,4]});
 //#region bar.js
-__rolldown_runtime__.registerFactory("bar.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("bar.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ bar: () => bar });
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("common.js");
-		var import_common_00 = __rolldown_runtime__.loadExports("common.js");
+		var import_common_0 = __rolldown_runtime__.loadExports("common.js");
 		const hot_bar = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
-		const bar = import_common_00.prefix + "bar";
+		const bar = import_common_0.prefix + "bar";
 	} finally {}
 }));
 
 //#endregion
 //#region common.js
-__rolldown_runtime__.registerFactory("common.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("common.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ prefix: () => prefix });
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		const hot_common = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		const prefix = "prefix-new:";
 	} finally {}
-}), 1);
+}));
 
 //#endregion
 //#region foo.js
-__rolldown_runtime__.registerFactory("foo.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("foo.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ foo: () => foo });
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("common.js");
-		var import_common_20 = __rolldown_runtime__.loadExports("common.js");
+		var import_common_0 = __rolldown_runtime__.loadExports("common.js");
 		const hot_foo = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
-		const foo = import_common_20.prefix + "foo";
+		const foo = import_common_0.prefix + "foo";
 	} finally {}
 }));
 
 //#endregion
 //#region messenger.js
-__rolldown_runtime__.registerFactory("messenger.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("messenger.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({
 			msg: () => msg,
@@ -125,18 +154,18 @@ __rolldown_runtime__.registerFactory("messenger.js", (function(__rolldown_module
 		});
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("foo.js");
-		var import_foo_30 = __rolldown_runtime__.loadExports("foo.js");
+		var import_foo_0 = __rolldown_runtime__.loadExports("foo.js");
 		__rolldown_runtime__.initModule("bar.js");
-		var import_bar_31 = __rolldown_runtime__.loadExports("bar.js");
+		var import_bar_1 = __rolldown_runtime__.loadExports("bar.js");
 		__rolldown_runtime__.initModule("common.js");
-		var import_common_32 = __rolldown_runtime__.loadExports("common.js");
+		var import_common_2 = __rolldown_runtime__.loadExports("common.js");
 		const hot_messenger = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		let msg = [
-			import_common_32.prefix,
-			import_foo_30.foo,
-			import_bar_31.bar,
-			import_common_32.prefix,
-			import_common_32.prefix
+			import_common_2.prefix,
+			import_foo_0.foo,
+			import_bar_1.bar,
+			import_common_2.prefix,
+			import_common_2.prefix
 		].join(",");
 		function sayMessage() {
 			console.log(msg);
@@ -153,10 +182,6 @@ __rolldown_runtime__.registerFactory("messenger.js", (function(__rolldown_module
 //#endregion
 ```
 
-## Meta
+## Client
 
-- update type: patch
-
-### Changed Ids
-
-- common.js
+- result: applied

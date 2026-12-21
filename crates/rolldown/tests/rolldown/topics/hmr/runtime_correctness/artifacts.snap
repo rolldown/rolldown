@@ -70,6 +70,27 @@ __rolldown_runtime__.registerGraph({
 			16
 		]
 	],
+	nums: [
+		17,
+		8,
+		9,
+		10,
+		12,
+		11,
+		7,
+		5,
+		6,
+		0,
+		1,
+		2,
+		14,
+		15,
+		13,
+		4,
+		3,
+		16
+	],
+	epoch: 1,
 	entries: [17]
 });
 // trigger-dep.js
@@ -249,17 +270,38 @@ if (main_hot) main_hot.accept();
 
 # HMR Step 0
 
-## Code
+## Meta
+
+- update type: changed
+- gen: 1
+
+### Changed Ids
+
+- trigger-dep.js
+
+### Stale Ids
+
+- trigger-dep.js
+
+## Pull 0
+
+- g: 1
+- update: cases/deconflict_import_bindings/foo.mjs, cases/deconflict_import_bindings/foo/index.mjs, cases/deconflict_import_bindings/index.js, cases/imported_callee_this/index.js, cases/imported_callee_this/lib.js, cases/manual_reexport/barrel.js, cases/manual_reexport/index.js, cases/manual_reexport/lib.js, cases/require/cjs-lib-assign-exports.js, cases/require/cjs-lib-reassign-module-exports.js, cases/require/cjs-lib.js, cases/require/index.js, cases/require/umd-lib.js, cases/string_import_name/index.js, cases/string_import_name/lib.js, cases/string_import_name/reexport.js, main.js, trigger-dep.js
+- executed: (none)
+- factories: (none)
+
+### Code
 
 ```js
-__rolldown_runtime__.registerGraph({ids:["cases/deconflict_import_bindings/foo.mjs","cases/deconflict_import_bindings/foo/index.mjs","cases/deconflict_import_bindings/index.js","cases/imported_callee_this/index.js","cases/imported_callee_this/lib.js","cases/manual_reexport/barrel.js","cases/manual_reexport/index.js","cases/manual_reexport/lib.js","cases/require/cjs-lib-assign-exports.js","cases/require/cjs-lib-reassign-module-exports.js","cases/require/cjs-lib.js","cases/require/index.js","cases/require/umd-lib.js","cases/string_import_name/index.js","cases/string_import_name/lib.js","cases/string_import_name/reexport.js","main.js","trigger-dep.js"],localCount:18,edges:[[17],[17],[0,1,17],[4,17],[17],[7,17],[5,17],[17],[17],[17],[17],[17,8,9,10,12],[17],[14,15,17],[17],[14,17],[11,6,2,13,3],[]],stamps:{17:1},entries:[16]});
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
+__rolldown_payload__.registerGraph({ids:["cases/deconflict_import_bindings/foo.mjs","cases/deconflict_import_bindings/foo/index.mjs","cases/deconflict_import_bindings/index.js","cases/imported_callee_this/index.js","cases/imported_callee_this/lib.js","cases/manual_reexport/barrel.js","cases/manual_reexport/index.js","cases/manual_reexport/lib.js","cases/require/cjs-lib-assign-exports.js","cases/require/cjs-lib-reassign-module-exports.js","cases/require/cjs-lib.js","cases/require/index.js","cases/require/umd-lib.js","cases/string_import_name/index.js","cases/string_import_name/lib.js","cases/string_import_name/reexport.js","main.js","trigger-dep.js"],localCount:18,edges:[[17],[17],[0,1,17],[4,17],[17],[7,17],[5,17],[17],[17],[17],[17],[17,8,9,10,12],[17],[14,15,17],[17],[14,17],[11,6,2,13,3],[]],nums:[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17],entries:[16]});
 //#region cases/deconflict_import_bindings/foo.mjs
-__rolldown_runtime__.registerFactory("cases/deconflict_import_bindings/foo.mjs", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("cases/deconflict_import_bindings/foo.mjs", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ foo: () => foo });
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_00 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_0 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_foo = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		const foo = "foo";
 	} finally {}
@@ -267,12 +309,12 @@ __rolldown_runtime__.registerFactory("cases/deconflict_import_bindings/foo.mjs",
 
 //#endregion
 //#region cases/deconflict_import_bindings/foo/index.mjs
-__rolldown_runtime__.registerFactory("cases/deconflict_import_bindings/foo/index.mjs", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("cases/deconflict_import_bindings/foo/index.mjs", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ foo: () => foo });
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_10 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_0 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_foo = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		const foo = "foo-index";
 	} finally {}
@@ -280,46 +322,46 @@ __rolldown_runtime__.registerFactory("cases/deconflict_import_bindings/foo/index
 
 //#endregion
 //#region cases/deconflict_import_bindings/index.js
-import * as import_node_assert_20 from "node:assert";
-__rolldown_runtime__.registerFactory("cases/deconflict_import_bindings/index.js", (function(__rolldown_module_id__) {
+import * as import$cases$2fdeconflict$5fimport$5fbindings$2findex$2ejs_0_node_assert from "node:assert";
+__rolldown_payload__.registerFactory("cases/deconflict_import_bindings/index.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("cases/deconflict_import_bindings/foo.mjs");
-		var import_foo_21 = __rolldown_runtime__.loadExports("cases/deconflict_import_bindings/foo.mjs");
+		var import_foo_1 = __rolldown_runtime__.loadExports("cases/deconflict_import_bindings/foo.mjs");
 		__rolldown_runtime__.initModule("cases/deconflict_import_bindings/foo/index.mjs");
-		var import_foo_22 = __rolldown_runtime__.loadExports("cases/deconflict_import_bindings/foo/index.mjs");
+		var import_foo_2 = __rolldown_runtime__.loadExports("cases/deconflict_import_bindings/foo/index.mjs");
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_23 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_3 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_deconflict_import_bindings = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
-		import_node_assert_20.default.strictEqual(import_foo_21.foo, "foo");
-		import_node_assert_20.default.strictEqual(import_foo_22.foo, "foo-index");
+		import$cases$2fdeconflict$5fimport$5fbindings$2findex$2ejs_0_node_assert.default.strictEqual(import_foo_1.foo, "foo");
+		import$cases$2fdeconflict$5fimport$5fbindings$2findex$2ejs_0_node_assert.default.strictEqual(import_foo_2.foo, "foo-index");
 	} finally {}
 }));
 
 //#endregion
 //#region cases/imported_callee_this/index.js
-import * as import_node_assert_30 from "node:assert";
-__rolldown_runtime__.registerFactory("cases/imported_callee_this/index.js", (function(__rolldown_module_id__) {
+import * as import$cases$2fimported$5fcallee$5fthis$2findex$2ejs_0_node_assert from "node:assert";
+__rolldown_payload__.registerFactory("cases/imported_callee_this/index.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("cases/imported_callee_this/lib.js");
-		var import_lib_31 = __rolldown_runtime__.loadExports("cases/imported_callee_this/lib.js");
+		var import_lib_1 = __rolldown_runtime__.loadExports("cases/imported_callee_this/lib.js");
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_32 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_2 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_imported_callee_this = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
-		import_node_assert_30.default.strictEqual((0, import_lib_31.getThis)(), undefined);
-		import_node_assert_30.default.strictEqual((0, import_lib_31.getThis)?.(), undefined);
-		import_node_assert_30.default.strictEqual((0, import_lib_31.getThis)`x`, undefined);
-		import_node_assert_30.default.strictEqual((0, import_lib_31.default)(), undefined);
-		import_node_assert_30.default.strictEqual((0, import_lib_31["get-this"])(), undefined);
+		import$cases$2fimported$5fcallee$5fthis$2findex$2ejs_0_node_assert.default.strictEqual((0, import_lib_1.getThis)(), undefined);
+		import$cases$2fimported$5fcallee$5fthis$2findex$2ejs_0_node_assert.default.strictEqual((0, import_lib_1.getThis)?.(), undefined);
+		import$cases$2fimported$5fcallee$5fthis$2findex$2ejs_0_node_assert.default.strictEqual((0, import_lib_1.getThis)`x`, undefined);
+		import$cases$2fimported$5fcallee$5fthis$2findex$2ejs_0_node_assert.default.strictEqual((0, import_lib_1.default)(), undefined);
+		import$cases$2fimported$5fcallee$5fthis$2findex$2ejs_0_node_assert.default.strictEqual((0, import_lib_1["get-this"])(), undefined);
 	} finally {}
 }));
 
 //#endregion
 //#region cases/imported_callee_this/lib.js
-__rolldown_runtime__.registerFactory("cases/imported_callee_this/lib.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("cases/imported_callee_this/lib.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({
 			getThis: () => getThis,
@@ -328,7 +370,7 @@ __rolldown_runtime__.registerFactory("cases/imported_callee_this/lib.js", (funct
 		});
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_40 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_0 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_lib = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		function getThis() {
 			return this;
@@ -341,41 +383,41 @@ __rolldown_runtime__.registerFactory("cases/imported_callee_this/lib.js", (funct
 
 //#endregion
 //#region cases/manual_reexport/barrel.js
-__rolldown_runtime__.registerFactory("cases/manual_reexport/barrel.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("cases/manual_reexport/barrel.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({
-			Globals: () => import_lib_50.Globals,
-			value: () => import_lib_50.value
+			Globals: () => import_lib_0.Globals,
+			value: () => import_lib_0.value
 		});
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("cases/manual_reexport/lib.js");
-		var import_lib_50 = __rolldown_runtime__.loadExports("cases/manual_reexport/lib.js");
+		var import_lib_0 = __rolldown_runtime__.loadExports("cases/manual_reexport/lib.js");
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_51 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_1 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_barrel = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 	} finally {}
 }));
 
 //#endregion
 //#region cases/manual_reexport/index.js
-import * as import_node_assert_60 from "node:assert";
-__rolldown_runtime__.registerFactory("cases/manual_reexport/index.js", (function(__rolldown_module_id__) {
+import * as import$cases$2fmanual$5freexport$2findex$2ejs_0_node_assert from "node:assert";
+__rolldown_payload__.registerFactory("cases/manual_reexport/index.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("cases/manual_reexport/barrel.js");
-		var import_barrel_61 = __rolldown_runtime__.loadExports("cases/manual_reexport/barrel.js");
+		var import_barrel_1 = __rolldown_runtime__.loadExports("cases/manual_reexport/barrel.js");
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_62 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_2 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_manual_reexport = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
-		import_node_assert_60.default.strictEqual(import_barrel_61.value, "lib");
-		import_node_assert_60.default.strictEqual(import_barrel_61.Globals, Object);
+		import$cases$2fmanual$5freexport$2findex$2ejs_0_node_assert.default.strictEqual(import_barrel_1.value, "lib");
+		import$cases$2fmanual$5freexport$2findex$2ejs_0_node_assert.default.strictEqual(import_barrel_1.Globals, Object);
 	} finally {}
 }));
 
 //#endregion
 //#region cases/manual_reexport/lib.js
-__rolldown_runtime__.registerFactory("cases/manual_reexport/lib.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("cases/manual_reexport/lib.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({
 			Globals: () => Globals,
@@ -383,7 +425,7 @@ __rolldown_runtime__.registerFactory("cases/manual_reexport/lib.js", (function(_
 		});
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_70 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_0 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_lib = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		const Globals = Object;
 		const value = "lib";
@@ -392,13 +434,13 @@ __rolldown_runtime__.registerFactory("cases/manual_reexport/lib.js", (function(_
 
 //#endregion
 //#region cases/require/cjs-lib-assign-exports.js
-__rolldown_runtime__.registerFactory("cases/require/cjs-lib-assign-exports.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("cases/require/cjs-lib-assign-exports.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_module__ = { exports: {} };
 		var __rolldown_exports__ = __rolldown_module__.exports;
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, __rolldown_module__, 1);
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_80 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_0 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_cjs_lib_assign_exports = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		__rolldown_exports__ = "exports";
 	} finally {}
@@ -406,13 +448,13 @@ __rolldown_runtime__.registerFactory("cases/require/cjs-lib-assign-exports.js", 
 
 //#endregion
 //#region cases/require/cjs-lib-reassign-module-exports.js
-__rolldown_runtime__.registerFactory("cases/require/cjs-lib-reassign-module-exports.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("cases/require/cjs-lib-reassign-module-exports.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_module__ = { exports: {} };
 		var __rolldown_exports__ = __rolldown_module__.exports;
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, __rolldown_module__, 1);
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_90 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_0 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_cjs_lib_reassign_module_exports = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		__rolldown_module__.exports = function() {
 			return "exports";
@@ -423,13 +465,13 @@ __rolldown_runtime__.registerFactory("cases/require/cjs-lib-reassign-module-expo
 
 //#endregion
 //#region cases/require/cjs-lib.js
-__rolldown_runtime__.registerFactory("cases/require/cjs-lib.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("cases/require/cjs-lib.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_module__ = { exports: {} };
 		var __rolldown_exports__ = __rolldown_module__.exports;
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, __rolldown_module__, 1);
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_100 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_0 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_cjs_lib = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		__rolldown_exports__.foo = "foo";
 		__rolldown_exports__.bar = "bar";
@@ -449,45 +491,45 @@ __rolldown_runtime__.registerFactory("cases/require/cjs-lib.js", (function(__rol
 
 //#endregion
 //#region cases/require/index.js
-import * as import_node_assert_110 from "node:assert";
-__rolldown_runtime__.registerFactory("cases/require/index.js", (function(__rolldown_module_id__) {
+import * as import$cases$2frequire$2findex$2ejs_0_node_assert from "node:assert";
+__rolldown_payload__.registerFactory("cases/require/index.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_111 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_1 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_require = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		const requiredAssignExports = (__rolldown_runtime__.initModule("cases/require/cjs-lib-assign-exports.js"), __rolldown_runtime__.loadExports("cases/require/cjs-lib-assign-exports.js"));
-		import_node_assert_110.default.deepStrictEqual(requiredAssignExports, {});
+		import$cases$2frequire$2findex$2ejs_0_node_assert.default.deepStrictEqual(requiredAssignExports, {});
 		const requiredCjsLibReassignModuleExports = (__rolldown_runtime__.initModule("cases/require/cjs-lib-reassign-module-exports.js"), __rolldown_runtime__.loadExports("cases/require/cjs-lib-reassign-module-exports.js"));
-		import_node_assert_110.default.strictEqual(requiredCjsLibReassignModuleExports(), "exports");
-		import_node_assert_110.default.strictEqual(requiredCjsLibReassignModuleExports.foo, "foo");
+		import$cases$2frequire$2findex$2ejs_0_node_assert.default.strictEqual(requiredCjsLibReassignModuleExports(), "exports");
+		import$cases$2frequire$2findex$2ejs_0_node_assert.default.strictEqual(requiredCjsLibReassignModuleExports.foo, "foo");
 		const requireCjsLib = (__rolldown_runtime__.initModule("cases/require/cjs-lib.js"), __rolldown_runtime__.loadExports("cases/require/cjs-lib.js"));
-		import_node_assert_110.default.strictEqual(requireCjsLib.foo, "foo");
-		import_node_assert_110.default.strictEqual(requireCjsLib.bar, "bar");
-		import_node_assert_110.default.strictEqual(requireCjsLib.baz, undefined);
-		import_node_assert_110.default.strictEqual(requireCjsLib.baz3, undefined);
-		import_node_assert_110.default.strictEqual(requireCjsLib.qux, "qux");
+		import$cases$2frequire$2findex$2ejs_0_node_assert.default.strictEqual(requireCjsLib.foo, "foo");
+		import$cases$2frequire$2findex$2ejs_0_node_assert.default.strictEqual(requireCjsLib.bar, "bar");
+		import$cases$2frequire$2findex$2ejs_0_node_assert.default.strictEqual(requireCjsLib.baz, undefined);
+		import$cases$2frequire$2findex$2ejs_0_node_assert.default.strictEqual(requireCjsLib.baz3, undefined);
+		import$cases$2frequire$2findex$2ejs_0_node_assert.default.strictEqual(requireCjsLib.qux, "qux");
 		const requiredUmdLib = (__rolldown_runtime__.initModule("cases/require/umd-lib.js"), __rolldown_runtime__.loadExports("cases/require/umd-lib.js"));
-		import_node_assert_110.default.strictEqual(requiredUmdLib(), "exports");
-		import_node_assert_110.default.strictEqual(requiredUmdLib.foo, "foo");
+		import$cases$2frequire$2findex$2ejs_0_node_assert.default.strictEqual(requiredUmdLib(), "exports");
+		import$cases$2frequire$2findex$2ejs_0_node_assert.default.strictEqual(requiredUmdLib.foo, "foo");
 		{
 			const require = () => 1;
-			import_node_assert_110.default.strictEqual(require(), 1);
+			import$cases$2frequire$2findex$2ejs_0_node_assert.default.strictEqual(require(), 1);
 		}
 	} finally {}
 }));
 
 //#endregion
 //#region cases/require/umd-lib.js
-__rolldown_runtime__.registerFactory("cases/require/umd-lib.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("cases/require/umd-lib.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_module__ = { exports: {} };
 		var __rolldown_exports__ = __rolldown_module__.exports;
 		var define;
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, __rolldown_module__, 1);
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_120 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_0 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_umd_lib = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		(function(root, umdLib) {
 			if (typeof __rolldown_runtime__.loadExports === "function" && typeof __rolldown_exports__ === "object" && typeof __rolldown_module__ === "object") {
@@ -511,31 +553,31 @@ __rolldown_runtime__.registerFactory("cases/require/umd-lib.js", (function(__rol
 
 //#endregion
 //#region cases/string_import_name/index.js
-import * as import_node_assert_130 from "node:assert";
-__rolldown_runtime__.registerFactory("cases/string_import_name/index.js", (function(__rolldown_module_id__) {
+import * as import$cases$2fstring$5fimport$5fname$2findex$2ejs_0_node_assert from "node:assert";
+__rolldown_payload__.registerFactory("cases/string_import_name/index.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("cases/string_import_name/lib.js");
-		var import_lib_131 = __rolldown_runtime__.loadExports("cases/string_import_name/lib.js");
+		var import_lib_1 = __rolldown_runtime__.loadExports("cases/string_import_name/lib.js");
 		__rolldown_runtime__.initModule("cases/string_import_name/reexport.js");
-		var import_reexport_132 = __rolldown_runtime__.loadExports("cases/string_import_name/reexport.js");
+		var import_reexport_2 = __rolldown_runtime__.loadExports("cases/string_import_name/reexport.js");
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_133 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_3 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_string_import_name = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
-		import_node_assert_130.default.strictEqual(import_lib_131["a-b"], "lib");
-		import_node_assert_130.default.strictEqual(import_reexport_132.value, "lib");
+		import$cases$2fstring$5fimport$5fname$2findex$2ejs_0_node_assert.default.strictEqual(import_lib_1["a-b"], "lib");
+		import$cases$2fstring$5fimport$5fname$2findex$2ejs_0_node_assert.default.strictEqual(import_reexport_2.value, "lib");
 	} finally {}
 }));
 
 //#endregion
 //#region cases/string_import_name/lib.js
-__rolldown_runtime__.registerFactory("cases/string_import_name/lib.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("cases/string_import_name/lib.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ ["a-b"]: () => value });
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_140 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_0 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_lib = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		const value = "lib";
 	} finally {}
@@ -543,34 +585,34 @@ __rolldown_runtime__.registerFactory("cases/string_import_name/lib.js", (functio
 
 //#endregion
 //#region cases/string_import_name/reexport.js
-__rolldown_runtime__.registerFactory("cases/string_import_name/reexport.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("cases/string_import_name/reexport.js", (function(__rolldown_module_id__) {
 	try {
-		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ value: () => import_lib_150["a-b"] });
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ value: () => import_lib_0["a-b"] });
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("cases/string_import_name/lib.js");
-		var import_lib_150 = __rolldown_runtime__.loadExports("cases/string_import_name/lib.js");
+		var import_lib_0 = __rolldown_runtime__.loadExports("cases/string_import_name/lib.js");
 		__rolldown_runtime__.initModule("trigger-dep.js");
-		var import_trigger_dep_151 = __rolldown_runtime__.loadExports("trigger-dep.js");
+		var import_trigger_dep_1 = __rolldown_runtime__.loadExports("trigger-dep.js");
 		const hot_reexport = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 	} finally {}
 }));
 
 //#endregion
 //#region main.js
-__rolldown_runtime__.registerFactory("main.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("main.js", (function(__rolldown_module_id__) {
 	try {
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("cases/require/index.js");
-		var import_require_160 = __rolldown_runtime__.loadExports("cases/require/index.js");
+		var import_require_0 = __rolldown_runtime__.loadExports("cases/require/index.js");
 		__rolldown_runtime__.initModule("cases/manual_reexport/index.js");
-		var import_manual_reexport_161 = __rolldown_runtime__.loadExports("cases/manual_reexport/index.js");
+		var import_manual_reexport_1 = __rolldown_runtime__.loadExports("cases/manual_reexport/index.js");
 		__rolldown_runtime__.initModule("cases/deconflict_import_bindings/index.js");
-		var import_deconflict_import_bindings_162 = __rolldown_runtime__.loadExports("cases/deconflict_import_bindings/index.js");
+		var import_deconflict_import_bindings_2 = __rolldown_runtime__.loadExports("cases/deconflict_import_bindings/index.js");
 		__rolldown_runtime__.initModule("cases/string_import_name/index.js");
-		var import_string_import_name_163 = __rolldown_runtime__.loadExports("cases/string_import_name/index.js");
+		var import_string_import_name_3 = __rolldown_runtime__.loadExports("cases/string_import_name/index.js");
 		__rolldown_runtime__.initModule("cases/imported_callee_this/index.js");
-		var import_imported_callee_this_164 = __rolldown_runtime__.loadExports("cases/imported_callee_this/index.js");
+		var import_imported_callee_this_4 = __rolldown_runtime__.loadExports("cases/imported_callee_this/index.js");
 		const hot_main = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		if (hot_main) {
 			hot_main.accept();
@@ -580,21 +622,17 @@ __rolldown_runtime__.registerFactory("main.js", (function(__rolldown_module_id__
 
 //#endregion
 //#region trigger-dep.js
-__rolldown_runtime__.registerFactory("trigger-dep.js", (function(__rolldown_module_id__) {
+__rolldown_payload__.registerFactory("trigger-dep.js", (function(__rolldown_module_id__) {
 	try {
 		__rolldown_runtime__.registerModule(__rolldown_module_id__);
 		const hot_trigger_dep = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		console.log("hmr");
 	} finally {}
-}), 1);
+}));
 
 //#endregion
 ```
 
-## Meta
+## Client
 
-- update type: patch
-
-### Changed Ids
-
-- trigger-dep.js
+- result: applied

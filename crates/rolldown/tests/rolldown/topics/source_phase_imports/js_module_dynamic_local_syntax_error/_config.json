@@ -1,0 +1,3 @@
+{
+  "_comment": "The rejection of `import.source()` of a JavaScript module uses the global `SyntaxError`, also when a local binding has that name."
+}

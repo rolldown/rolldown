@@ -1,0 +1,27 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## assets/add-DkMAU0Nf.wasm
+
+## main.js
+
+```js
+// add.wasm?phase=source
+var add_default = await fetch(new URL("assets/add-DkMAU0Nf.wasm", import.meta.url).href).then((response) => {
+	if (!response.ok) throw new TypeError(`WebAssembly response has status code ${response.status}`);
+	const compileOptions = {
+		builtins: ["js-string"],
+		importedStringConstants: "wasm:js/string-constants"
+	};
+	const compile = () => response.arrayBuffer().then((bytes) => WebAssembly.compile(bytes, compileOptions));
+	if (typeof WebAssembly.compileStreaming === "function" && response.headers.get("content-type")?.toLowerCase() === "application/wasm") return WebAssembly.compileStreaming(response, compileOptions).catch((error) => {
+		if (error instanceof TypeError && !response.bodyUsed && !response.body?.locked) return compile();
+		throw error;
+	});
+	return compile();
+});
+export { add_default as wasm };
+
+```

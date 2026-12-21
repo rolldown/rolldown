@@ -1,0 +1,16 @@
+{
+  "_comment": "Manual group hosting an entry that observes a namespace re-exporting `ext0` and also does `export * from 'ext1'` must evaluate `ext0` before `ext1`.",
+  "config": {
+    "input": [{ "name": "e1", "import": "./m1.js" }],
+    "external": ["ext0", "ext1"],
+    "preserveEntrySignatures": "exports-only",
+    "codeSplitting": {
+      "groups": [
+        {
+          "name": "grp",
+          "test": "[\\\\/]m[12]\\.js$"
+        }
+      ]
+    }
+  }
+}

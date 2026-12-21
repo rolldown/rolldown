@@ -44,7 +44,7 @@ The benchmark was ran on the following environment:
 
 #### Containers and CPU emulation
 
-Rolldown's native runtime uses 1.5 times the smaller of the physical CPU count and the parallelism available to the process, rounded down. On Linux, available parallelism accounts for CPU affinity and cgroup CPU quotas. This prevents a container from sizing its runtime from the host's unrestricted physical CPU count.
+Rolldown's native runtime uses one worker thread per CPU available to the process. On Linux, this accounts for CPU affinity and cgroup CPU quotas, so a container does not size its runtime from the host's CPU count.
 
 When building under CPU emulation such as QEMU, reducing concurrency can help diagnose stalls or excessive overhead:
 
@@ -56,6 +56,18 @@ Set these variables before starting the process. The native runtime uses the fir
 
 Prefer running the build on the builder's native architecture when possible. A successful build with reduced concurrency does not by itself identify the cause of a hang; include the exact dependency versions, container image, emulator version, CPU limits, and reproduction when reporting one.
 
+#### Memory after a build
+
+When Rolldown is idle, it gives the memory it no longer uses back to the operating system. This happens 0.5 seconds after the last build ends or the last output is collected, and never starts while a build runs. The next build takes that memory back from the operating system, which costs some CPU time.
+
+`ROLLDOWN_MEMORY_RECLAIM_DELAY` changes this. A number sets the idle time in milliseconds, 500 by default. `off` turns the cleanup off.
+
+```sh
+ROLLDOWN_MEMORY_RECLAIM_DELAY=off npm run build
+```
+
+Set it before starting the process. It only works on Linux, macOS, Windows, FreeBSD and Android.
+
 ### Plugins
 
 Plugins extend Rolldown's functionality, but can also introduce performance overhead. To see plugin timings for `resolveId`, `load`, `transform` and `renderChunk`, turn on the [build report](/in-depth/build-report) and read its `timing.md`.
@@ -64,7 +76,7 @@ Plugins extend Rolldown's functionality, but can also introduce performance over
 
 Rolldown provides a feature called **Plugin Hook Filters**. This allows you to specify precisely which modules a plugin hook should process, reducing the communication overhead between JavaScript and Rust. For detailed information on how filters work internally, refer to the [Hook Filters](/apis/plugin-api/hook-filters) page.
 
-The `timing.md` file of the [build report](/in-depth/build-report#files) lists the hooks that did no work. Those hooks are the first candidates for a filter.
+The `timing.md` file of the [build report](/in-depth/build-report#files) lists the hooks that returned nothing in most calls. Those hooks are the first candidates for a filter, after you check that the hook does nothing else on those calls.
 
 If you are a plugin user and the plugin you use does not have hook filters specified, you can apply them by using the `withFilter` utility function exported by Rolldown.
 

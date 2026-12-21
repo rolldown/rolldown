@@ -1,0 +1,53 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// p.js
+function init_p() {
+	return (init_p = __esmAsync((async () => {
+		globalThis.__tlaSiblingOrder.push("p s");
+		await 0;
+		globalThis.__tlaSiblingOrder.push("p e");
+	})))();
+}
+// r.js
+function init_r() {
+	return (init_r = __esmAsync((async () => {
+		globalThis.__tlaSiblingOrder.push("r s");
+		await 0;
+		await 0;
+		globalThis.__tlaSiblingOrder.push("r e");
+	})))();
+}
+// b.js
+function init_b() {
+	return (init_b = __esmAsync((() => {
+		globalThis.__tlaSiblingOrder.push("b");
+	}), () => (init_a(), init_r())))();
+}
+// q.js
+function init_q() {
+	return (init_q = __esmAsync((() => {
+		globalThis.__tlaSiblingOrder.push("q");
+	})))();
+}
+// a.js
+function init_a() {
+	return (init_a = __esmAsync((() => {
+		globalThis.__tlaSiblingOrder.push("a");
+	}), () => (init_p(), init_b(), init_q())))();
+}
+// main.js
+function init_main() {
+	return (init_main = __esmAsync((() => {
+		globalThis.__tlaSiblingOrder.push("main");
+	}), () => (init_a(), init_q())))();
+}
+await init_main();
+
+```

@@ -1,0 +1,26 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e1.js
+
+```js
+import "./grp.js";
+export * from "ext1";
+
+```
+
+## grp.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// m2.js
+var m2_exports = /* @__PURE__ */ __exportAll({ v2: () => v2 }, 2);
+import * as import_ext0 from "ext0";
+__reExport(m2_exports, import_ext0);
+const v2 = "val-2";
+// m1.js
+globalThis.nsKeys = Object.keys(m2_exports).sort().join(",");
+
+```

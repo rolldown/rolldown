@@ -4,29 +4,30 @@ use oxc::{
   ast::{
     AstKind,
     ast::{
-      BindingIdentifier, BindingPattern, CallExpression, Declaration, ExportDeclaration,
-      ExportDefaultDeclaration, ExportDefaultDeclarationKind, Expression, IdentifierReference,
-      MemberExpression, Statement,
+      Argument, ArrowFunctionExpression, BindingPattern, CallExpression, ExportDefaultDeclaration,
+      Expression, Function, IdentifierReference, MemberExpression, ObjectMethodProperty, Statement,
+      VariableDeclarator,
     },
     builder::AstBuilder,
   },
   ast_visit::{VisitJs, walk_js},
-  semantic::{NodeId, SymbolId},
+  semantic::{NodeId, ScopeFlags, SymbolId},
 };
 use oxc_ecmascript::ToBoolean;
 use rolldown_common::{
   AstScopes, ConstExportMeta, EcmaViewMeta, ExportsKind, FlatOptions, GetLocalDb, IndexModules,
   MemberExprRefResolutionMap, ModuleIdx, SharedNormalizedBundlerOptions, Specifier, StmtEvalFlags,
-  StmtInfoIdx, SymbolRef, SymbolRefDb, SymbolRefFlags,
+  StmtInfoIdx, StmtInfoMeta, SymbolRef, SymbolRefDb, SymbolRefFlags,
 };
 use rolldown_ecmascript_utils::ExpressionExt;
-use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
+use rolldown_utils::{index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
   ast_scanner::{
+    StmtInfoSource,
     const_eval::{ConstEvalCtx, eval_can_assign, try_extract_const_literal},
-    stmt_eval_analyzer::StmtEvalAnalyzer,
+    stmt_eval_analyzer::{StmtEvalAnalyzer, chain_root_ident},
   },
   type_alias::IndexStmtInfos,
 };
@@ -234,20 +235,23 @@ impl LinkStage<'_> {
     all_unreachable_node_ids: &mut FxHashSet<(ModuleIdx, NodeId)>,
     modules_to_process: Option<&FxHashSet<ModuleIdx>>,
   ) -> FxHashSet<SymbolRef> {
+    // Each worker reads the previous pass's constants and returns updates for its own module.
+    // The merge below can therefore consume results in AST table order.
     let mutation_result: Vec<MutationResult> = self
-      .sorted_modules
-      .par_iter()
-      .filter_map(|item| {
-        if modules_to_process.is_some_and(|filter| !filter.contains(item)) {
+      .ast_table
+      .par_iter_mut_enumerated()
+      .filter_map(|(module_idx, ast)| {
+        if modules_to_process.is_some_and(|filter| !filter.contains(&module_idx)) {
           return None;
         }
-        let module = self.module_table[*item].as_normal()?;
-        let module_idx = module.idx;
-        let ast =
-          self.ast_table[module_idx].as_ref().expect("ast should be set in a normal module");
-        // A dummy map to fits the api of `ConstEvalCtx`
+        let module = self.module_table[module_idx].as_normal()?;
+        // sort_modules assigns an execution order to each reachable module.
+        if module.exec_order == u32::MAX {
+          return None;
+        }
+        let ast = ast.as_mut().expect("ast should be set in a normal module");
         let constant_map = FxHashMap::default();
-        ast.program.with_dependent(|owner, dep| {
+        ast.program_cell().with_dependent(|owner, dep| {
           let module_symbol_table = self.symbols.local_db(module_idx);
           // `0` is preserved for namespace stmt
           let toplevel_stmt_idx = Cell::new(StmtInfoIdx::from_raw_unchecked(1));
@@ -290,13 +294,18 @@ impl LinkStage<'_> {
             .named_imports
             .iter()
             .filter_map(|(local_ref, named_import)| {
-              matches!(named_import.imported, Specifier::Star).then_some(local_ref.symbol)
+              // A property read on a deferred namespace evaluates the deferred module.
+              (matches!(named_import.imported, Specifier::Star)
+                && !module.import_records[named_import.record_idx].is_defer_phase())
+              .then_some(local_ref.symbol)
             })
             .collect();
           let mut ctx = CrossModuleOptimizationRunnerContext {
             local_constant_symbol_map: FxHashMap::default(),
             tree_shaking_flags_mutations: FxHashMap::default(),
             side_effect_free_call_expr_node_ids: FxHashSet::default(),
+            pure_callee_node_ids: FxHashSet::default(),
+            parameter_return_calls: Vec::new(),
             has_separately_exported_call: false,
             immutable_ctx: CrossModuleOptimizationImmutableCtx {
               eval_ctx: &eval_ctx,
@@ -397,6 +406,9 @@ struct CrossModuleOptimizationRunnerContext<'a, 'ast: 'a> {
   local_constant_symbol_map: FxHashMap<SymbolRef, ConstExportMeta>,
   tree_shaking_flags_mutations: FxHashMap<StmtInfoIdx, StmtEvalFlags>,
   side_effect_free_call_expr_node_ids: FxHashSet<NodeId>,
+  pure_callee_node_ids: FxHashSet<NodeId>,
+  /// The call and callee node IDs of parameter-returning calls in the current top-level statement.
+  parameter_return_calls: Vec<(NodeId, NodeId)>,
   has_separately_exported_call: bool,
   immutable_ctx: CrossModuleOptimizationImmutableCtx<'a, 'ast>,
   /// Shared with the constant lookup of `eval_ctx`.
@@ -449,6 +461,25 @@ impl<'ast> CrossModuleOptimizationRunnerContext<'_, 'ast> {
     self.resolve_member_binding(callee.as_member_expression()?)
   }
 
+  /// Whether the statement analyzer already treats `call` as pure through a `/* @__PURE__ */`
+  /// comment or `treeshake.manualPureFunctions`, without the parameter-return proof.
+  fn call_is_already_pure(&self, call: &CallExpression<'ast>) -> bool {
+    (call.pure && !self.immutable_ctx.flat_options.ignore_annotations())
+      || self.immutable_ctx.options.treeshake.manual_pure_functions().is_some_and(|names| {
+        chain_root_ident(&call.callee).is_some_and(|root| names.contains(root))
+      })
+  }
+
+  /// Whether an argument reads a global variable when the call runs. Reading a global can run a
+  /// getter on `globalThis` or throw a `ReferenceError`. Function bodies do not run at the call.
+  fn arguments_read_global(&self, call: &CallExpression<'ast>) -> bool {
+    let mut finder = GlobalReadFinder { ctx: self, found: false };
+    for argument in &call.arguments {
+      finder.visit_argument(argument);
+    }
+    finder.found
+  }
+
   /// Whether a canonical binding has its initialized value when the current statement runs.
   /// See `internal-docs/linking/module-execution-order/implementation.md`.
   fn binding_is_initialized(&self, symbol_ref: SymbolRef) -> bool {
@@ -498,12 +529,26 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
 
   fn visit_program(&mut self, program: &oxc::ast::ast::Program<'ast>) {
     // Custom visit
-    for (idx, stmt) in program.body.iter().enumerate() {
+    for stmt in program.body.iter().flat_map(StmtInfoSource::iter) {
       let pre_node_id_len = self.side_effect_free_call_expr_node_ids.len();
-      self.visit_statement(stmt);
+      stmt.visit(self);
       let has_separately_exported_call = std::mem::take(&mut self.has_separately_exported_call);
-      if pre_node_id_len != self.side_effect_free_call_expr_node_ids.len() {
-        let stmt_info_idx = StmtInfoIdx::new(idx + 1);
+      let parameter_return_calls = std::mem::take(&mut self.parameter_return_calls);
+      let mut has_parameter_return = !parameter_return_calls.is_empty();
+      if has_parameter_return && !StatementRemovalGuard::can_remove(self, stmt, true) {
+        // The parameter-return proof does not cover this statement, so analyze it without the proof.
+        for (call, callee) in &parameter_return_calls {
+          self.side_effect_free_call_expr_node_ids.remove(call);
+          self.pure_callee_node_ids.remove(callee);
+        }
+        has_parameter_return = false;
+      }
+      if pre_node_id_len != self.side_effect_free_call_expr_node_ids.len()
+        && !self.stmt_infos[self.immutable_ctx.module_idx][self.toplevel_stmt_idx.get()]
+          .meta
+          .contains(StmtInfoMeta::MayReadUninitializedBinding)
+      {
+        let stmt_info_idx = self.toplevel_stmt_idx.get();
         let constants = LinkedConstantLookup {
           module_idx: self.immutable_ctx.module_idx,
           stmt_idx: stmt_info_idx,
@@ -521,6 +566,7 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
           Some(self.immutable_ctx.namespace_object_symbol_ids),
           Some(&constants),
         )
+        .with_pure_callees(&self.pure_callee_node_ids)
         .with_top_level_return_ends_module(
           !self.immutable_ctx.modules[self.immutable_ctx.module_idx]
             .as_normal()
@@ -530,12 +576,15 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
         .tree_shaking_flags();
         // Cross-module optimization only refreshes tree-shaking flags. Module-level
         // execution-order sensitivity is recorded during AST scanning.
-        let drops_effects = has_separately_exported_call
+        let drops_effects = (has_separately_exported_call || has_parameter_return)
           && !flags.contains(StmtEvalFlags::UnknownSideEffect)
           && self.stmt_infos[self.immutable_ctx.module_idx][stmt_info_idx]
             .eval_flags
             .contains(StmtEvalFlags::UnknownSideEffect);
-        if !drops_effects || StatementRemovalGuard::can_remove(self, stmt) {
+        if !drops_effects
+          || has_parameter_return
+          || StatementRemovalGuard::can_remove(self, stmt, false)
+        {
           self.tree_shaking_flags_mutations.insert(stmt_info_idx, flags);
         }
       }
@@ -574,13 +623,24 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
     {
       let flags = symbol_ref.flags(self.symbols).copied().unwrap_or_default();
       let exported_separately = flags.contains(SymbolRefFlags::ExportedSeparately);
-      if !exported_separately
-        || (self.binding_is_initialized(symbol_ref) && call_result_runs_no_code(&self.visit_path))
+      let returns_parameter = flags.contains(SymbolRefFlags::ReturnsParameter);
+      if (!exported_separately
+        || (self.binding_is_initialized(symbol_ref) && call_result_runs_no_code(&self.visit_path)))
+        && (!returns_parameter
+          || (it.callee.as_identifier().is_some()
+            && !it.arguments.iter().any(Argument::is_spread)
+            && !self.arguments_read_global(it)
+            && !self.call_is_already_pure(it)
+            && !has_function_or_class_ancestor(&self.visit_path)))
       {
         self.side_effect_free_call_expr_node_ids.insert(it.node_id());
         self.has_separately_exported_call |= exported_separately;
+        if returns_parameter {
+          self.pure_callee_node_ids.insert(it.callee.node_id());
+          self.parameter_return_calls.push((it.node_id(), it.callee.node_id()));
+        }
         // A truly empty function cannot invoke its callback arguments.
-        if !flags.contains(SymbolRefFlags::PureAnnotationOnly)
+        if !flags.intersects(SymbolRefFlags::PureAnnotationOnly | SymbolRefFlags::ReturnsParameter)
           && !self.stmt_idx_to_dynamic_import_expr_node_ids.is_empty()
         {
           self.latest_side_effect_free_call_expr_node_id = Some(it.node_id());
@@ -591,34 +651,34 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
     self.latest_side_effect_free_call_expr_node_id = previous_lazy_call;
   }
 
-  fn visit_export_declaration(&mut self, it: &ExportDeclaration<'ast>) {
+  fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'ast>) {
     if self.immutable_ctx.config.inline_const_optimization
-      && let Declaration::VariableDeclaration(var_decl) = &it.declaration
+      && matches!(
+        self.visit_path.as_slice(),
+        [AstKind::ExportDeclaration(_), AstKind::VariableDeclaration(_)]
+      )
     {
-      var_decl.declarations.iter().for_each(|declarator| {
-        if let BindingPattern::BindingIdentifier(ref binding) = declarator.id {
-          let symbol_ref: SymbolRef = (self.immutable_ctx.module_idx, binding.symbol_id()).into();
-          let local_db = self.immutable_ctx.symbols.local_db(self.immutable_ctx.module_idx);
-          // `IsNotReassigned` does not see an assignment inside direct `eval`.
-          let is_not_assigned = symbol_ref.is_not_reassigned(self.immutable_ctx.symbols)
-            && !eval_can_assign(local_db.scoping(), symbol_ref.symbol);
+      if let BindingPattern::BindingIdentifier(ref binding) = declarator.id {
+        let symbol_ref: SymbolRef = (self.immutable_ctx.module_idx, binding.symbol_id()).into();
+        let local_db = self.immutable_ctx.symbols.local_db(self.immutable_ctx.module_idx);
+        // `IsNotReassigned` does not see an assignment inside direct `eval`.
+        let is_not_assigned = symbol_ref.is_not_reassigned(self.immutable_ctx.symbols)
+          && !eval_can_assign(local_db.scoping(), symbol_ref.symbol);
 
-          if is_not_assigned
-            && let Some(value) = declarator
-              .init
-              .as_ref()
-              .and_then(|expr| try_extract_const_literal(self.immutable_ctx.eval_ctx, expr))
+        if is_not_assigned
+          && let Some(value) = declarator
+            .init
+            .as_ref()
+            .and_then(|expr| try_extract_const_literal(self.immutable_ctx.eval_ctx, expr))
+        {
+          if self.local_constant_symbol_map.get(&symbol_ref).map(|meta| &meta.value) != Some(&value)
           {
-            if self.local_constant_symbol_map.get(&symbol_ref).map(|meta| &meta.value)
-              != Some(&value)
-            {
-              self.local_constant_symbol_map.insert(symbol_ref, ConstExportMeta::new(value, false));
-            }
+            self.local_constant_symbol_map.insert(symbol_ref, ConstExportMeta::new(value, false));
           }
         }
-      });
+      }
     }
-    walk_js::walk_export_declaration(self, it);
+    walk_js::walk_variable_declarator(self, declarator);
   }
 
   fn visit_export_default_declaration(&mut self, it: &ExportDefaultDeclaration<'ast>) {
@@ -637,20 +697,8 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
     let Some(expr) = it.declaration.as_expression() else {
       return;
     };
-    let local_binding_for_default_export = match &it.declaration {
-      oxc::ast::match_expression!(ExportDefaultDeclarationKind) => None,
-      ExportDefaultDeclarationKind::FunctionDeclaration(fn_decl) => {
-        fn_decl.id.as_ref().map(BindingIdentifier::symbol_id)
-      }
-      ExportDefaultDeclarationKind::ClassDeclaration(cls_decl) => {
-        cls_decl.id.as_ref().map(BindingIdentifier::symbol_id)
-      }
-      ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) => unreachable!(),
-    };
-
-    let symbol_id =
-      local_binding_for_default_export.unwrap_or(self.immutable_ctx.export_default_symbol.symbol);
-    let symbol_ref: SymbolRef = (self.immutable_ctx.module_idx, symbol_id).into();
+    let symbol_ref: SymbolRef =
+      (self.immutable_ctx.module_idx, self.immutable_ctx.export_default_symbol.symbol).into();
     if let Some(v) = try_extract_const_literal(self.immutable_ctx.eval_ctx, expr) {
       if self.local_constant_symbol_map.get(&symbol_ref).map(|meta| &meta.value) != Some(&v) {
         self.local_constant_symbol_map.insert(symbol_ref, ConstExportMeta::new(v, false));
@@ -659,26 +707,62 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
   }
 }
 
-/// Checks effects that the general statement analyzer does not model. Run this only when a
-/// separately exported call would let us relax a statement's side-effect flags. Check the whole
+/// Checks effects that the general statement analyzer does not model. Run this when a
+/// separately exported or parameter-returning call would relax a statement's flags. Check the whole
 /// statement because other expressions in it can also read bindings or fail to terminate.
 struct StatementRemovalGuard<'ctx, 'a, 'ast> {
   ctx: &'ctx CrossModuleOptimizationRunnerContext<'a, 'ast>,
   can_remove: bool,
+  only_plain_values: bool,
 }
 
 impl<'ast> StatementRemovalGuard<'_, '_, 'ast> {
   fn can_remove(
     ctx: &CrossModuleOptimizationRunnerContext<'_, 'ast>,
-    stmt: &Statement<'ast>,
+    stmt: StmtInfoSource<'_, 'ast>,
+    only_plain_values: bool,
   ) -> bool {
-    let mut guard = StatementRemovalGuard { ctx, can_remove: true };
-    guard.visit_statement(stmt);
+    if only_plain_values {
+      // The proof covers values stored or discarded without any operation on the result.
+      match stmt {
+        StmtInfoSource::Statement(Statement::ExpressionStatement(_)) => {}
+        StmtInfoSource::Declarator { declaration, declarator, .. }
+          if !declaration.kind.is_using() && declarator.id.is_binding_identifier() => {}
+        _ => return false,
+      }
+    }
+    let mut guard = StatementRemovalGuard { ctx, can_remove: true, only_plain_values };
+    stmt.visit(&mut guard);
     guard.can_remove
   }
 }
 
 impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
+  fn visit_expression(&mut self, expr: &Expression<'ast>) {
+    if self.only_plain_values {
+      self.can_remove &= match expr.get_inner_expression() {
+        // Creating a function does not evaluate its body or parameters.
+        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => return,
+        Expression::ObjectExpression(obj) => {
+          obj.properties.iter().all(|prop| prop.key().is_some_and(|key| !key.is_computed()))
+        }
+        Expression::ArrayExpression(array) => array
+          .elements
+          .iter()
+          .all(|elem| !matches!(elem, oxc::ast::ast::ArrayExpressionElement::SpreadElement(_))),
+        Expression::CallExpression(call) => {
+          self.ctx.pure_callee_node_ids.contains(&call.callee.node_id())
+        }
+        // The walk below checks each item.
+        Expression::SequenceExpression(_) => true,
+        expr => expr.as_identifier().is_some() || expr.is_literal(),
+      };
+    }
+    if self.can_remove {
+      walk_js::walk_expression(self, expr);
+    }
+  }
+
   fn visit_statement(&mut self, stmt: &Statement<'ast>) {
     let loop_test = match stmt {
       Statement::WhileStatement(stmt) => Some(&stmt.test),
@@ -689,6 +773,14 @@ impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
       .is_none_or(|test| test.get_inner_expression().to_boolean(self.ctx.eval_ctx) == Some(false));
     if self.can_remove {
       walk_js::walk_statement(self, stmt);
+    }
+  }
+
+  fn visit_object_method_property(&mut self, method: &ObjectMethodProperty<'ast>) {
+    if self.only_plain_values {
+      self.visit_property_key(&method.key);
+    } else {
+      walk_js::walk_object_method_property(self, method);
     }
   }
 
@@ -742,6 +834,29 @@ impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
       walk_js::walk_call_expression(self, call);
     }
   }
+}
+
+struct GlobalReadFinder<'ctx, 'a, 'ast> {
+  ctx: &'ctx CrossModuleOptimizationRunnerContext<'a, 'ast>,
+  found: bool,
+}
+
+impl<'ast> VisitJs<'ast> for GlobalReadFinder<'_, '_, 'ast> {
+  fn visit_identifier_reference(&mut self, it: &IdentifierReference<'ast>) {
+    self.found |= self.ctx.local_symbol(it).is_none();
+  }
+
+  fn visit_function(&mut self, _it: &Function<'ast>, _flags: ScopeFlags) {}
+
+  fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'ast>) {}
+}
+
+/// Whether `visit_path` contains a function, arrow function or class. The parameter-return proof
+/// skips calls inside them, including static class members that run when the class is defined.
+fn has_function_or_class_ancestor(visit_path: &[AstKind]) -> bool {
+  visit_path.iter().any(|kind| {
+    matches!(kind, AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) | AstKind::Class(_))
+  })
 }
 
 /// Whether the call whose ancestors are `visit_path` runs no code on its result. The result can be

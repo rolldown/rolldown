@@ -42,10 +42,8 @@ impl<'ast> WebWorkerPostVisitor<'ast> {
         SPAN,
         [ObjectPropertyKind::new_object_property(
           SPAN,
-          oxc::ast::ast::PropertyKind::Init,
           oxc::ast::ast::PropertyKey::new_static_identifier(SPAN, "url", self),
           self.create_self_location_href_expr(),
-          false,
           false,
           self,
         )],

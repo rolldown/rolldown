@@ -23,7 +23,11 @@ async function removeFiles(files: string[]): Promise<unknown[]> {
 
 let configLoadCount = 0;
 
-async function bundleTsConfig(configFile: string, isEsm: boolean): Promise<BundledConfig> {
+async function bundleTsConfig(
+  configFile: string,
+  isEsm: boolean,
+  silent: boolean,
+): Promise<BundledConfig> {
   const dirnameVarName = 'injected_original_dirname';
   const filenameVarName = 'injected_original_filename';
   const importMetaUrlVarName = 'injected_original_import_meta_url';
@@ -35,6 +39,7 @@ async function bundleTsConfig(configFile: string, isEsm: boolean): Promise<Bundl
   const bundle = await rolldown({
     input: configFile,
     platform: 'node',
+    logLevel: silent ? 'silent' : 'info',
     resolve: {
       mainFields: ['main'],
     },
@@ -126,9 +131,9 @@ async function findConfigFileNameInCwd(): Promise<string> {
   throw new Error('No `rolldown.config` configuration file found.');
 }
 
-async function loadTsConfig(configFile: string): Promise<ConfigExport> {
+async function loadTsConfig(configFile: string, silent: boolean): Promise<ConfigExport> {
   const isEsm = isFilePathESM(configFile);
-  const { entryFile, generatedFiles } = await bundleTsConfig(configFile, isEsm);
+  const { entryFile, generatedFiles } = await bundleTsConfig(configFile, isEsm, silent);
   const errors: unknown[] = [];
   let config: ConfigExport | undefined;
   try {
@@ -208,6 +213,11 @@ export interface LoadConfigOptions {
   configLoader?: ConfigLoader;
 }
 
+interface CliLoadConfigOptions extends LoadConfigOptions {
+  /** `--silent`: don't print the logs of bundling a TypeScript config, like Rollup. */
+  silent?: boolean;
+}
+
 async function loadNativeConfig(resolvedPath: string): Promise<ConfigExport> {
   const url = pathToFileURL(resolvedPath).href;
   const { freshImport } = await import('fresh-import');
@@ -234,6 +244,14 @@ export async function loadConfig(
   configPath: string,
   options: LoadConfigOptions = {},
 ): Promise<ConfigExport> {
+  return loadConfigForCli(configPath, options);
+}
+
+/** {@linkcode loadConfig}, plus the options only the CLI passes. */
+export async function loadConfigForCli(
+  configPath: string,
+  options: CliLoadConfigOptions,
+): Promise<ConfigExport> {
   const configLoader = options.configLoader ?? 'bundle';
   const ext = path.extname((configPath = configPath || (await findConfigFileNameInCwd())));
 
@@ -250,7 +268,7 @@ export async function loadConfig(
       return (await import(pathToFileURL(configPath).href)).default;
     } else if (SUPPORTED_TS_CONFIG_FORMATS.includes(ext)) {
       const rawConfigPath = path.resolve(configPath);
-      return await loadTsConfig(rawConfigPath);
+      return await loadTsConfig(rawConfigPath, options.silent ?? false);
     } else {
       throw new Error(
         `Unsupported config format. Expected: \`${SUPPORTED_CONFIG_FORMATS.join(

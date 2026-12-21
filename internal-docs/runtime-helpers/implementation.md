@@ -6,6 +6,10 @@ After the first call in either helper, `mod` is set and `cb` is never accessed a
 
 Reference: https://github.com/rolldown/rolldown/issues/9063
 
+## `__requireESM`: shared wrappers for bundled ESM requires
+
+Used require results for bundled ES modules with a fixed export set go through this helper unless the module exports `module.exports`. Linking records the decision with the helper dependency before chunking can rewrite dynamic export flags. A runtime WeakMap uses the namespace object as its key.
+
 ## `__exportAll`: namespace objects with the native shape
 
 `__exportAll(all, flags)` creates the namespace object of a module. `all` maps each export name to a getter, so code that reads an export sees the live binding. The object has the shape of a native module namespace:
@@ -19,10 +23,10 @@ The flag `2` keeps the object open: the object accepts new properties. A later `
 A writer is a place in the module finalizer that emits a `__reExport` call into a namespace object. Each writer checks `namespace_object_is_open` with a debug assertion. `namespace_object_is_open` has one condition for each kind of writer:
 
 - The writer for an ESM importee with dynamic exports and the writer for a CommonJS importee read the current flags. They emit `__reExport` only for an `export *` of a module with dynamic exports. Each pass that gives a module dynamic exports also gives dynamic exports to each module that has an `export *` of that module. These passes are `determine_has_dynamic_exports` in `link_stage/wrapping.rs` and `find_entry_level_external_module` in `generate_stage/code_splitting.rs`.
-- The writer for an external `export *` reads `star_exports_from_external_modules`, not `has_dynamic_exports`. `find_entry_level_external_module` ignores the records that it marks with `EntryLevelExternal`. So a module can lose its dynamic exports while this writer still emits `__reExport(ns, <external>)`. The fixture `misc/namespace_object_shape_open_flattened_external_star` shows this case.
+- The writer for an external `export *` reads `star_exports_from_external_modules`, not `has_dynamic_exports`. `find_entry_level_external_module` ignores the records in `ChunkGraph::entry_level_star_records`. So a module can lose its dynamic exports while this writer still emits `__reExport(ns, <external>)`. The fixture `misc/namespace_object_shape_open_flattened_external_star` shows this case.
 - The overlay writer of strict execution order reads `reexports_dynamic_exports`, a copy that `apply_order_wraps` makes of the `has_dynamic_exports` flag of the importee. `namespace_object_is_open` also returns `true` when an overlay of the module has `reexports_dynamic_exports`. So the object stays open when the overlay writer emits `__reExport`. Today two facts make this condition not necessary:
   - When tree shaking keeps a module, it keeps each `export *` of a module with dynamic exports. `reference_needed_symbols` gives such a statement a side effect, and `is_gated_side_effect_stmt` is always `false` for a statement with an import record. The overlay writer runs only for an `export *` that tree shaking removes, so it never emits `__reExport`.
-  - `finalize_chunk_plan` runs `find_entry_level_external_module` again after `apply_order_wraps`, but each later call gives the same flags as the copy. No pass removes an `EntryLevelExternal` mark or an `Unknown` namespace reason, and no pass after the first call adds an entry module. So `has_dynamic_exports` also covers the overlay writer.
+  - `finalize_chunk_plan` runs `find_entry_level_external_module` again after `apply_order_wraps`, and the live entry chunks with external star chains stay live (neither order-wrap facade collapse nor strict-entry-signature preservation removes them), and no pass removes an `Unknown` namespace reason or adds an entry module after the first call. So `has_dynamic_exports` also covers the overlay writer.
 
 No build runs the overlay writer. So the unit tests in `module_finalizers/mod.rs` call `is_namespace_object_open` with an `OrderWrapState` that they make. In this state, the flags of the module say that the object is closed, and an overlay of the module has `reexports_dynamic_exports`.
 
@@ -60,7 +64,7 @@ The fixture `misc/copy_props_getters` checks the getters.
 
 ## `__share`, `__share_require`, `__share_export`: the inline common chunk registry
 
-`experimentalInlineCommonChunks` (see `internal-docs/inline-common-chunks/`) prints a common chunk's modules into the files that read them, wrapped in a factory. The registry makes those copies one module instance:
+`inlineChunks` (see `internal-docs/inline-common-chunks/`) prints a common chunk's modules into the files that read them, wrapped in a factory. The registry makes those copies one module instance:
 
 - `__share(id, factory)` — records `factory` under `id` unless an id is already registered. The first registration wins; a page that loads two carriers keeps the first factory it saw and ignores the second. Registration never runs the factory.
 - `__share_require(id)` — the five states. _Unregistered_: throws `Error("Shared chunk \"<id>\" was not registered before it was required.")`; along supported loading paths, the bundler places a registration before every require, earlier in the same file, in a static dependency outside the file's import cycle, or on every known prior entry loading path. Loading through paths outside the build graph can reach this state (see `inline-common-chunks/design.md`, Supported loading paths). _Registered_: creates the record `{ exports: {}, failed: false, error }`, stores it before calling the factory, and calls `factory(exports)`. _Executing_: a nested require of the same id (a cycle between records) returns the same, partially filled `exports` object. _Completed_: returns the same `exports` object every time. _Failed_: a factory that threw is never re-run; the same thrown value is rethrown, including `undefined` and `null` (`failed` is a separate flag so `throw undefined` is not mistaken for success).
@@ -100,3 +104,19 @@ They agree because the wrap arrives through exactly **two channels**, each carry
 So the invariant is pairwise, not one source answering both questions. Narrowing a channel's wrap without its edge — or the more tempting inverse, registering `ToEsm` only for imports tree-shaking kept alive — reopens the panic for the cases the other channel does not cover.
 
 Chunks do not exist yet when `patch_module_dependencies` runs, so `is_included` stands in for "will have a chunk". An observer that is not included cannot be attributed to one, and rendering falls back to wrapping every chunk emitting the external — so every referencing module keeps the edge, matching that fallback.
+
+## Shared CommonJS namespace helpers
+
+With `experimental.importDefer`, CommonJS output loads an external module lazily in two places: the deferred namespace of `import defer * as ns from 'ext'` or `import.defer('ext')` (with `output.dynamicImportInCjs: false`), and the import statements of a module in a deferred closure, which stay at their position in the init of the module. Each load calls `require("ext")`, and `__toESM` returns a new object for each call, so an eager namespace and a lazy namespace of the same external would be different objects.
+
+`__toESMCached(key, mod, isNodeMode)` keeps one `__toESM` result for each key and interop mode, in one `Map` for each mode. The key is the file name of the external module (`ExternalModule::get_file_name`), which is the same in all chunks. The `require()` path is not a correct key, because it is relative to the folder of the chunk. The exports object is not a correct key either: a primitive cannot be a key, and two externals can export one object (fixture `external_cjs_cache_key`). The cache is global to the runtime, so loads in different chunks also give one object. When an included module of a deferred closure loads the external lazily with interop, `mark_lazy_namespace_externals` sets `has_lazy_namespace_load` on the external. Then the hoisted binding of each chunk uses `__toESMCached` too (`render_cjs_chunk_imports` in `crates/rolldown/src/ecmascript/format/cjs.rs`). Else the bindings keep `__toESM`.
+
+`__deferNsCached(key, init, isNodeMode)` does the same for the deferred namespace object, with the same key. Each deferred import of the external (`import defer * as ns from 'ext'`, and `import.defer('ext')` with `dynamicImportInCjs: false`) gets one `__deferNs` result for each key and interop mode, also in another chunk or in a wrapper (fixture `external_cjs_shared_namespace`). `init` returns the result of `__toESMCached`, so all accesses read one namespace object.
+
+Bundled CommonJS modules expose partial `module.exports` to recursive loads. Repeated deferred imports share a reader keyed by execution order and interop mode. The factory marks successful completion, so a recursive load can return a temporary interop namespace without publishing it to other readers or fixing the keys of their shared deferred object. See [CommonJS targets](../import-defer/implementation.md#commonjs-targets).
+
+## The helpers of `import defer`: only with the option
+
+The helpers of `import defer` (`__esmState` and the other `__esm*` state helpers, `__deferNs`, `__toESMCached`, `__deferNsCached`) are in `crates/rolldown/src/runtime/runtime-defer.js`, not in `runtime-base.js`. `RuntimeModuleTask` adds the file to the runtime source only when `experimental.importDefer` is on. Each build parses and scans the full runtime source, also the helpers that tree shaking removes later, and the `transform` hook of a plugin gets that source. With the helpers in `runtime-base.js`, a build without the option would pay for them and give a different runtime source to plugins.
+
+The generator (`tasks/generator/src/generators/runtime_helper.rs`) reads the file last, so the other helpers keep their bits in `RuntimeHelper`. It also writes the names of the file to `RUNTIME_IMPORT_DEFER_HELPER_NAMES`. With these helpers, `RuntimeHelper` needs more than 32 bits, so it is a `u64`. When the option is off, the module loader leaves these names out of the runtime symbol check, and no code path may resolve them: `RuntimeModuleBrief::resolve_symbol` panics on a missing name.

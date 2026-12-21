@@ -1,0 +1,245 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## lazy-barrel.js
+
+```js
+import { n as __esmMin, t as __commonJSMin } from "./rolldown-runtime.js";
+// lazy-dep.cjs
+var require_lazy_dep = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.lazy = "lazy";
+}));
+var import_lazy_dep;
+function init_lazy_barrel_cjs_1() {
+	return (init_lazy_barrel_cjs_1 = __esmMin((() => {
+		import_lazy_dep = require_lazy_dep();
+	})))();
+}
+init_lazy_barrel_cjs_1();
+var lazy = import_lazy_dep.lazy;
+export { lazy };
+
+```
+
+## main.js
+
+```js
+import { n as __esmMin, t as __commonJSMin } from "./rolldown-runtime.js";
+// state.js
+function bump() {
+	state++;
+}
+var state;
+function init_state() {
+	return (init_state = __esmMin((() => {
+		state = 0;
+	})))();
+}
+// snapshot.js
+var snapshot;
+function init_snapshot() {
+	return (init_snapshot = __esmMin((() => {
+		init_state();
+		snapshot = state;
+	})))();
+}
+// dep.cjs
+var require_dep = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.cjs = "cjs";
+}));
+var import_dep;
+function init_barrel_cjs_0() {
+	return (init_barrel_cjs_0 = __esmMin((() => {
+		import_dep = require_dep();
+	})))();
+}
+// main.js
+var result, load;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_snapshot(), init_barrel_cjs_0();
+		init_state();
+		bump();
+		result = [import_dep.cjs, snapshot];
+		load = () => import("./lazy-barrel.js").then(({ lazy }) => lazy);
+	})))();
+}
+init_main();
+export { load, result };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as n, __commonJSMin as t };
+
+```
+
+# Variant: on-demand: [on_demand_wrapping: true]
+
+## Assets
+
+### lazy-barrel.js
+
+```js
+import { n as __esmMin, t as __commonJSMin } from "./rolldown-runtime.js";
+// lazy-dep.cjs
+var require_lazy_dep = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.lazy = "lazy";
+}));
+var import_lazy_dep;
+function init_lazy_barrel_cjs_1() {
+	return (init_lazy_barrel_cjs_1 = __esmMin((() => {
+		import_lazy_dep = require_lazy_dep();
+	})))();
+}
+init_lazy_barrel_cjs_1();
+var lazy = import_lazy_dep.lazy;
+export { lazy };
+
+```
+
+### main.js
+
+```js
+import { n as __esmMin, t as __commonJSMin } from "./rolldown-runtime.js";
+// state.js
+let state = 0;
+function bump() {
+	state++;
+}
+// snapshot.js
+const snapshot = state;
+// dep.cjs
+var require_dep = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.cjs = "cjs";
+}));
+var import_dep;
+function init_barrel_cjs_0() {
+	return (init_barrel_cjs_0 = __esmMin((() => {
+		import_dep = require_dep();
+	})))();
+}
+// main.js
+var result, load;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_barrel_cjs_0();
+		bump();
+		result = [import_dep.cjs, snapshot];
+		load = () => import("./lazy-barrel.js").then(({ lazy }) => lazy);
+	})))();
+}
+init_main();
+export { load, result };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as n, __commonJSMin as t };
+
+```
+
+# Variant: cjs-output: [format: Cjs]
+
+## Assets
+
+### lazy-barrel.js
+
+```js
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+// lazy-dep.cjs
+var require_lazy_dep = /* @__PURE__ */ require_rolldown_runtime.__commonJSMin(((exports) => {
+	exports.lazy = "lazy";
+}));
+var import_lazy_dep;
+function init_lazy_barrel_cjs_1() {
+	return (init_lazy_barrel_cjs_1 = require_rolldown_runtime.__esmMin((() => {
+		import_lazy_dep = require_lazy_dep();
+	})))();
+}
+init_lazy_barrel_cjs_1();
+Object.defineProperty(exports, "lazy", {
+	enumerable: true,
+	get: function() {
+		return import_lazy_dep.lazy;
+	}
+});
+
+```
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+// state.js
+function bump() {
+	state++;
+}
+var state;
+function init_state() {
+	return (init_state = require_rolldown_runtime.__esmMin((() => {
+		state = 0;
+	})))();
+}
+// snapshot.js
+var snapshot;
+function init_snapshot() {
+	return (init_snapshot = require_rolldown_runtime.__esmMin((() => {
+		init_state();
+		snapshot = state;
+	})))();
+}
+// dep.cjs
+var require_dep = /* @__PURE__ */ require_rolldown_runtime.__commonJSMin(((exports) => {
+	exports.cjs = "cjs";
+}));
+var import_dep;
+function init_barrel_cjs_0() {
+	return (init_barrel_cjs_0 = require_rolldown_runtime.__esmMin((() => {
+		import_dep = require_dep();
+	})))();
+}
+// main.js
+var result, load;
+function init_main() {
+	return (init_main = require_rolldown_runtime.__esmMin((() => {
+		init_snapshot(), init_barrel_cjs_0();
+		init_state();
+		bump();
+		result = [import_dep.cjs, snapshot];
+		load = () => Promise.resolve().then(() => require("./lazy-barrel.js")).then(({ lazy }) => lazy);
+	})))();
+}
+init_main();
+exports.load = load;
+exports.result = result;
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__commonJSMin", {
+	enumerable: true,
+	get: function() {
+		return __commonJSMin;
+	}
+});
+Object.defineProperty(exports, "__esmMin", {
+	enumerable: true,
+	get: function() {
+		return __esmMin;
+	}
+});
+
+```

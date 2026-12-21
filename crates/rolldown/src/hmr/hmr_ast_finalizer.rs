@@ -25,6 +25,7 @@ use rolldown_utils::{
   indexmap::{FxIndexMap, FxIndexSet},
 };
 use rustc_hash::FxHashMap;
+use std::fmt::Write as _;
 
 use crate::hmr::utils::{HmrAstBuilder, MODULE_EXPORTS_NAME_FOR_ESM, create_request_lazy_call};
 
@@ -34,10 +35,6 @@ pub struct HmrAstFinalizer<'me, 'ast> {
   pub modules: &'me IndexModules,
   pub module: &'me NormalModule,
   pub use_pife_for_module_wrappers: bool,
-
-  // Each module has a unique index, which is used to generate something that needs to be unique.
-  pub unique_index: usize,
-  pub stamp: u32,
 
   // --- Internal state
   /// For
@@ -317,9 +314,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
     rec_id: ImportRecordIdx,
   ) -> &str {
     self.generated_static_import_infos.entry(importee_idx).or_insert_with(|| {
-      let importee = &self.modules[importee_idx];
-
-      format!("import_{}_{}{}", importee.repr_name(), self.unique_index, rec_id.raw())
+      hmr_import_binding_name(self.module.stable_id.as_str(), &self.modules[importee_idx], rec_id)
     })
   }
 
@@ -576,50 +571,62 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
 
     // TODO: hyf0 should switch to a more robust way to identify lazy proxy modules
     if is_lazy_proxy(&importee.id) {
-      *it = create_request_lazy_call(&importee.id, &importee.stable_id, is_node_mode, self);
+      *it = create_request_lazy_call(&importee.stable_id, is_node_mode, self);
       return;
     }
 
-    // __rolldown_runtime__.loadExports('./foo.js')
-    // Use stable module ID for consistent runtime lookup
-    let mut load_exports_call_expr = ast::Expression::new_call_expression(
+    // The target is not a static dep, so the payload that carries this module does not carry
+    // it, and the client may not have it. `loadDynamic` pulls it from the server when needed,
+    // runs it, and resolves to its exports.
+    // See internal-docs/hmr/design.md, "Plain `import()` in a factory".
+    let importee_id = ast::Expression::new_string_literal(
       SPAN,
-      Expression::new_identifier(SPAN, "__rolldown_runtime__.loadExports", self),
+      Str::from_str_in(&importee.stable_id, self),
       None,
-      [ast::Argument::new_string_literal(
-        SPAN,
-        Str::from_str_in(&importee.stable_id, self),
-        None,
-        self,
-      )],
+      self,
+    );
+    let load_dynamic_call = Expression::new_call_with_arg(
+      Expression::new_member_access_expr("__rolldown_runtime__", "loadDynamic", self),
+      importee_id,
       false,
       self,
     );
 
-    if importee.exports_kind.is_commonjs() {
-      // __rolldown_runtime__.__toESM(__rolldown_runtime__.loadExports('./foo.js')[, 1])
-      load_exports_call_expr = Expression::new_to_esm_wrapper(
-        Expression::new_identifier(SPAN, "__rolldown_runtime__.__toESM", self),
-        load_exports_call_expr,
-        is_node_mode,
-        self,
-      );
+    if !importee.exports_kind.is_commonjs() {
+      *it = load_dynamic_call;
+      return;
     }
 
-    // `import()` is an execution point like static imports and `require`, so it goes through
-    // the same unconditional registry gate. Factories outlive the payload that shipped them:
-    // whether the importee rides this payload says nothing about whether it will be registered
-    // when these bytes run (a later patch may evict it), so the emitted code must not depend
-    // on payload membership. `initModule` short-circuits on a resident module and re-runs an
-    // evicted one from its factory.
-    // Turn `import('./foo.js')` into
-    // `(__rolldown_runtime__.initModule('./foo.js'), Promise.resolve().then(() => __rolldown_runtime__.loadExports('./foo.js')))`
-    let init_call = self.make_init_module_call(&self.modules[importee_idx]);
-    let promise_resolve_then_load_exports =
-      Expression::new_promise_resolve_then(load_exports_call_expr, self);
-    *it = ast::Expression::new_sequence_expression(
+    // `__rolldown_runtime__.loadDynamic('./foo.js').then(() => __rolldown_runtime__.__toESM(__rolldown_runtime__.loadExports('./foo.js')[, 1]))`
+    let load_exports_call_expr = Expression::new_call_with_arg(
+      Expression::new_member_access_expr("__rolldown_runtime__", "loadExports", self),
+      ast::Expression::new_string_literal(
+        SPAN,
+        Str::from_str_in(&importee.stable_id, self),
+        None,
+        self,
+      ),
+      false,
+      self,
+    );
+    let to_esm_call_expr = Expression::new_to_esm_wrapper(
+      Expression::new_identifier(SPAN, "__rolldown_runtime__.__toESM", self),
+      load_exports_call_expr,
+      is_node_mode,
+      self,
+    );
+    *it = ast::Expression::new_call_expression(
       SPAN,
-      [init_call, promise_resolve_then_load_exports],
+      Expression::new_static_member_expression(
+        SPAN,
+        load_dynamic_call,
+        IdentifierName::new(SPAN, "then", self),
+        false,
+        self,
+      ),
+      None,
+      [ast::Argument::from(Expression::new_arrow_returning(to_esm_call_expr, self))],
+      false,
       self,
     );
   }
@@ -781,4 +788,68 @@ impl<'ast> GetAllocator<'ast> for HmrAstFinalizer<'_, 'ast> {
 
 pub struct NamedExport {
   pub local_binding: SymbolId,
+}
+
+/// The name that holds an importee's namespace in an HMR factory.
+///
+/// The name must not depend on the module's place in the payload, because the same factory
+/// code goes into many payloads:
+///
+/// - A normal importee is a `var` inside the importer's factory. The map that calls this is
+///   keyed by importee, so the first record id alone keeps the name unique there.
+/// - An external importee is an `import * as` at the payload top level, which all modules of
+///   the payload share. So its name also holds the importer's stable id, escaped with no `_`,
+///   so the first `_` ends it. The `import$` prefix keeps it apart from the `var` names.
+fn hmr_import_binding_name(
+  importer_stable_id: &str,
+  importee: &Module,
+  rec_id: ImportRecordIdx,
+) -> String {
+  match importee {
+    Module::Normal(_) => format!("import_{}_{}", importee.repr_name(), rec_id.raw()),
+    Module::External(_) => {
+      external_import_binding_name(importer_stable_id, rec_id.raw(), importee.repr_name())
+    }
+  }
+}
+
+/// `import$<escaped importer id>_<rec>_<importee repr>`. The escape keeps ASCII letters and
+/// digits and writes every other byte as `$` plus two hex digits. `$` itself is escaped too,
+/// so two different importer ids never give the same text.
+fn external_import_binding_name(importer_stable_id: &str, rec: u32, importee_repr: &str) -> String {
+  let mut name = String::from("import$");
+  for byte in importer_stable_id.bytes() {
+    if byte.is_ascii_alphanumeric() {
+      name.push(char::from(byte));
+    } else {
+      write!(name, "${byte:02x}").unwrap();
+    }
+  }
+  write!(name, "_{rec}_{importee_repr}").unwrap();
+  name
+}
+
+#[cfg(test)]
+mod tests {
+  use super::external_import_binding_name;
+
+  fn external_binding_name(importer: &str, rec: u32) -> String {
+    external_import_binding_name(importer, rec, "react")
+  }
+
+  #[test]
+  fn hmr_import_binding_name_escapes_the_importer_id() {
+    assert_eq!(external_binding_name("src/a.js", 0), "import$src$2fa$2ejs_0_react");
+    assert_eq!(external_binding_name("a_$b", 3), "import$a$5f$24b_3_react");
+  }
+
+  #[test]
+  fn hmr_import_binding_name_is_unique_per_importer_and_record() {
+    assert_ne!(external_binding_name("src/a.js", 12), external_binding_name("src/a1.js", 2));
+    assert_ne!(external_binding_name("a$2e", 0), external_binding_name("a.", 0));
+    assert_ne!(
+      external_import_binding_name("a", 1, "b_2_c"),
+      external_import_binding_name("a_1_b", 2, "c")
+    );
+  }
 }

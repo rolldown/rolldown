@@ -1,0 +1,31 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## COMMONJS_VARIABLE_IN_ESM
+
+```text
+[COMMONJS_VARIABLE_IN_ESM] The CommonJS `module` variable is treated as a global variable in an ECMAScript module and may not work as expected
+   ╭─[ main.js:2:1 ]
+   │
+ 1 │ await Promise.resolve();
+   │ ───────────┬───────────  
+   │            ╰───────────── This file is considered to be an ECMAScript module because of the top-level `await` here:
+ 2 │ module.exports = {};
+   │ ───┬──  
+   │    ╰──── 
+───╯
+
+```
+
+# Assets
+
+## main.js
+
+```js
+// main.js
+await Promise.resolve();
+module.exports = {};
+
+```

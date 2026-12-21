@@ -3,27 +3,30 @@ use crate::utils::chunk::render_chunk_exports::{
   get_chunk_export_names_with_ctx, render_wrapped_entry_chunk,
 };
 use crate::{
+  chunk_graph::LazyHostInits,
   ecmascript::ecma_generator::RenderedModuleSources,
   types::generator::GenerateContext,
   utils::chunk::render_chunk_exports::render_chunk_exports,
   utils::external_import_interop::{ChunkAssignments, chunk_external_interop_modes},
 };
 use itertools::Either;
-use rolldown_common::{AddonRenderContext, ExportsKind, OutputExports, StaticImport};
+use rolldown_common::{AddonRenderContext, EsModuleFlag, ExportsKind, OutputExports, StaticImport};
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
   concat_string,
-  ecmascript::{escape_non_ascii, to_ecma_string_literal},
+  ecmascript::{escape_non_ascii, property_access_str_with_ascii, to_ecma_string_literal},
 };
 use rustc_hash::FxHashMap;
 
-use super::utils::{render_chunk_directives, render_modules_with_peek_runtime_module_at_first};
+use super::utils::{
+  external_import_kind, render_chunk_directives, render_modules_with_peek_runtime_module_at_first,
+};
 
 #[expect(clippy::needless_pass_by_value)]
 pub fn render_cjs<'code>(
   ctx: &GenerateContext<'_>,
   addon_render_context: AddonRenderContext<'code>,
-  module_sources: &'code RenderedModuleSources,
+  module_sources: &mut RenderedModuleSources,
 ) -> SourceJoiner<'code> {
   let mut source_joiner = SourceJoiner::default();
   let AddonRenderContext { hashbang, banner, intro, outro, footer, directives } =
@@ -67,6 +70,16 @@ pub fn render_cjs<'code>(
         source_joiner.append_source(marker);
       }
     }
+  } else if ctx.options.generated_code.symbols
+    && let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table)
+    && ctx.link_output.metas[entry_module.idx].is_native_namespace(
+      &ctx.link_output.module_table[entry_module.idx],
+      entry_module.namespace_object_ref,
+    )
+    && let Some(marker) =
+      render_namespace_markers(EsModuleFlag::Never, false, &ctx.options.generated_code)
+  {
+    source_joiner.append_source(marker);
   }
 
   // Runtime module should be placed before the generated `requires` in CJS format.
@@ -123,14 +136,21 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
       StaticImport::Chunk(exporter_id) => Some(Either::Left(exporter_id)),
       StaticImport::External(importee_idx) => direct_external_imports
         .get(&importee_idx)
-        .map(|named_imports| Either::Right((importee_idx, Some(*named_imports)))),
+        .map(|named_imports| Either::Right((importee_idx, Some(*named_imports), false)))
+        .or_else(|| {
+          ctx
+            .chunk_graph
+            .hoisted_entry_external_imports
+            .contains(&(ctx.chunk_idx, importee_idx))
+            .then_some(Either::Right((importee_idx, None, true)))
+        }),
     })
     .chain(
       ctx
         .chunk
         .import_symbol_from_external_modules
         .iter()
-        .map(|importee_idx| Either::Right((*importee_idx, None))),
+        .map(|importee_idx| Either::Right((*importee_idx, None, false))),
     )
     .for_each(|import| match import {
       Either::Left(exporter_id) => {
@@ -156,24 +176,48 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
           }
           s.push_str(&require_path_str);
         } else {
+          let binding = &ctx.chunk.require_binding_names_for_other_chunks[&exporter_id];
           s.push_str("const ");
-          s.push_str(&ctx.chunk.require_binding_names_for_other_chunks[&exporter_id]);
+          s.push_str(binding);
           s.push_str(" = ");
           s.push_str(&require_path_str);
         }
+        // The chunk initializes deferred modules right after this `require()`, before the later
+        // imports run (`plan_lazy_host_inits`). The host is this chunk or an earlier import, so
+        // its binding exists here.
+        // See internal-docs/import-defer/implementation.md ("Init after the import of a host").
+        for init in ctx.chunk_graph.lazy_host_inits.inits_after(ctx.chunk_idx, exporter_id) {
+          if let Some(name) = LazyHostInits::init_export_name(
+            ctx.chunk_graph,
+            ctx.link_output,
+            init.host,
+            init.module,
+          ) {
+            let binding = &ctx.chunk.require_binding_names_for_other_chunks[&init.host];
+            s.push_str(&property_access_str_with_ascii(binding, &name, ascii_only));
+            s.push_str("();\n");
+          }
+        }
       }
-      Either::Right((importee_idx, named_imports)) => {
+      Either::Right((importee_idx, named_imports, hoisted_entry_star)) => {
         let importee = ctx.link_output.module_table[importee_idx]
           .as_external()
           .expect("Should be external module here");
 
+        let file_name = importee.get_file_name(ctx.resolved_paths);
         let import_path = to_ecma_string_literal(
-          &importee.get_import_path(ctx.chunk, ctx.resolved_paths),
+          &importee.import_path_from_file_name(ctx.chunk, file_name.clone()),
           ascii_only,
         );
         let require_path_str = concat_string!("require(", import_path, ")");
 
-        if ctx.link_output.used_external_symbols.contains(&importee.namespace_ref) {
+        if hoisted_entry_star {
+          render_cjs_entry_star_require(ctx, importee, &require_path_str, ascii_only, &mut s);
+          return;
+        }
+
+        let Some(kind) = external_import_kind(ctx, importee, std::iter::empty()) else { return };
+        if kind.is_used() {
           let external_module_symbol_name = ctx
             .link_output
             .symbol_db
@@ -191,11 +235,27 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
             named_imports.map(Vec::as_slice),
           );
           if let Some(interop_modes) = interop_modes {
+            // A module of a deferred closure loads the external lazily with `__toESMCached`, in
+            // this chunk or in another chunk (`has_lazy_namespace_load`). The binding of each chunk
+            // uses the same helper and key, so all loads give one namespace object. The key is the
+            // file name of the external, which is the same in all chunks.
+            let cache_key = ctx.link_output.metas[importee_idx]
+              .has_lazy_namespace_load
+              .then(|| to_ecma_string_literal(&file_name, ascii_only));
             let to_esm_fn = ctx.finalized_string_pattern_for_symbol_ref(
-              ctx.link_output.runtime.resolve_symbol("__toESM"),
+              ctx.link_output.runtime.resolve_symbol(if cache_key.is_some() {
+                "__toESMCached"
+              } else {
+                "__toESM"
+              }),
               ctx.chunk_idx,
               &ctx.chunk.canonical_names,
             );
+            // `__toESMCached("ext", ` or `__toESM(`.
+            let to_esm_call_start = match &cache_key {
+              Some(cache_key) => concat_string!(to_esm_fn, "(", cache_key, ", "),
+              None => concat_string!(to_esm_fn, "("),
+            };
             let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(importee.namespace_ref);
             if let Some(node_mode_name) = ctx.chunk.node_mode_external_ns_names.get(&canonical_ref)
             {
@@ -211,14 +271,12 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
                 "let ",
                 escape_non_ascii(node_mode_name, ascii_only),
                 " = ",
-                to_esm_fn,
-                "(",
+                to_esm_call_start,
                 external_module_symbol_name.as_ref(),
                 ", 1);\n",
                 external_module_symbol_name.as_ref(),
                 " = ",
-                to_esm_fn,
-                "(",
+                to_esm_call_start,
                 external_module_symbol_name.as_ref(),
                 ");\n"
               ));
@@ -238,8 +296,7 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
               conversions.push_str(&concat_string!(
                 external_module_symbol_name.as_ref(),
                 " = ",
-                to_esm_fn,
-                "(",
+                to_esm_call_start,
                 external_module_symbol_name.as_ref(),
                 node_mode_arg,
                 ");\n"
@@ -257,7 +314,9 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
             );
             s.push_str(&require_external);
           }
-        } else if importee.side_effects.has_side_effects() {
+        } else if ctx.chunk.is_entry_level_external(importee_idx) {
+          render_cjs_entry_star_require(ctx, importee, &require_path_str, ascii_only, &mut s);
+        } else {
           s.push_str(&require_path_str);
           s.push_str(";\n");
         }
@@ -266,4 +325,25 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
 
   s.push_str(&conversions);
   s
+}
+
+fn render_cjs_entry_star_require(
+  ctx: &GenerateContext<'_>,
+  importee: &rolldown_common::ExternalModule,
+  require_path_str: &str,
+  ascii_only: bool,
+  out: &mut String,
+) {
+  let external_module_symbol_name = ctx
+    .link_output
+    .symbol_db
+    .canonical_name_for_or_original(importee.namespace_ref, &ctx.chunk.canonical_names);
+  let external_module_symbol_name = escape_non_ascii(external_module_symbol_name, ascii_only);
+  out.push_str(&concat_string!(
+    "var ",
+    external_module_symbol_name.as_ref(),
+    " = ",
+    require_path_str,
+    ";\n"
+  ));
 }

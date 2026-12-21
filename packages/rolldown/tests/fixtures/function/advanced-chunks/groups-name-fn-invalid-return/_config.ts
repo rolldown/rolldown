@@ -1,4 +1,4 @@
-import { stripAnsi } from 'consola/utils';
+import { stripVTControlCharacters as stripAnsi } from 'node:util';
 import { defineTest } from 'rolldown-tests';
 import { expect } from 'vitest';
 

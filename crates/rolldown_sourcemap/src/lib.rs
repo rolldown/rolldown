@@ -1,3 +1,4 @@
+mod name_table;
 mod resolve_sources;
 mod source;
 mod source_joiner;
@@ -5,6 +6,7 @@ mod source_joiner;
 use std::borrow::Cow;
 
 use oxc_sourcemap::{LookupCursor, SourceMapParts, Token};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 pub use oxc_sourcemap::{JSONSourceMap, OwnedSourceMap, SourceMapBuilder, SourcemapVisualizer};
 pub use resolve_sources::{resolve_sources_against_module, source_names_module};
@@ -19,7 +21,12 @@ pub type SourceMap = oxc_sourcemap::SourceMap<'static>;
 /// not `into_owned` it first.
 pub type SourceMapRef<'a> = oxc_sourcemap::SourceMap<'a>;
 
-pub use crate::source::{Source, SourceMapSource};
+/// Parses a sourcemap from its JSON form. `None` if the JSON is not a valid sourcemap.
+pub fn sourcemap_from_json(json: &str) -> Option<SourceMap> {
+  oxc_sourcemap::SourceMap::from_json_string(json).ok().map(oxc_sourcemap::SourceMap::into_owned)
+}
+
+pub use crate::source::{SharedSourceMapSource, Source, SourceMapSource};
 
 /// Strips the first `lines` destination lines from the sourcemap, decrementing all remaining
 /// destination line numbers accordingly. Used to re-anchor a sourcemap after removing a
@@ -74,10 +81,75 @@ pub fn collapse_sourcemaps(sourcemap_chain: &[&oxc_sourcemap::SourceMap<'_>]) ->
     // If there's only one sourcemap, return it as is.
     return sourcemap_chain[0].clone().into_owned();
   }
-  let tokens = remap_chain(sourcemap_chain, &mut []);
+  let (tokens, names) = remap_chain(sourcemap_chain);
   let (sources, source_contents) = copy_sources(sourcemap_chain[0], None);
-  let names = copy_names(sourcemap_chain, None);
   SourceMap::new(None, names, None, sources, source_contents, tokens, None)
+}
+
+/// Collapses `[origin_map, second_map]` while consuming both maps by value so `origin_map`'s
+/// `sources` and `source_contents` and surviving `names` from either map are moved directly
+/// without cloning, while pruning unreferenced/overridden names and deduplicating surviving names.
+pub fn collapse_two_sourcemaps_owned(origin_map: SourceMap, second_map: SourceMap) -> SourceMap {
+  let origin_name_count = origin_map.get_names().len();
+  let second_name_count = second_map.get_names().len();
+  let total_names = origin_name_count + second_name_count;
+  #[expect(clippy::cast_possible_truncation)]
+  let origin_name_count_u32 = origin_name_count as u32;
+  #[expect(clippy::cast_possible_truncation)]
+  let second_name_count_u32 = second_name_count as u32;
+
+  let (tokens, kept_raw_ids) = {
+    let maps = [&origin_map, &second_map];
+    let mut name_interner = NameInterner::new(&maps, total_names);
+    let mut chain = [(origin_map.lookup_cursor(), 0u32, origin_name_count_u32)];
+    let tokens = match (origin_name_count == 0, total_names == 0) {
+      (_, true) => remap_tokens::<false, false>(&second_map, &mut chain, 0, 0, &mut name_interner),
+      (true, false) => remap_tokens::<false, true>(
+        &second_map,
+        &mut chain,
+        0,
+        second_name_count_u32,
+        &mut name_interner,
+      ),
+      (false, false) => remap_tokens::<true, true>(
+        &second_map,
+        &mut chain,
+        origin_name_count_u32,
+        second_name_count_u32,
+        &mut name_interner,
+      ),
+    };
+    (tokens, name_interner.into_kept_raw_ids())
+  };
+
+  let mut origin_parts = origin_map.into_parts();
+  let names = if kept_raw_ids.is_empty() {
+    Vec::new()
+  } else {
+    let mut second_parts = second_map.into_parts();
+    let mut names = Vec::with_capacity(kept_raw_ids.len());
+    for raw_id in kept_raw_ids {
+      let raw_idx = raw_id as usize;
+      // Each `raw_id` in `kept_raw_ids` is strictly distinct, so moving each slot out once is safe.
+      let name = if raw_idx < origin_name_count {
+        std::mem::take(&mut origin_parts.names[raw_idx])
+      } else {
+        std::mem::take(&mut second_parts.names[raw_idx - origin_name_count])
+      };
+      names.push(name);
+    }
+    names
+  };
+
+  SourceMap::new(
+    None,
+    names,
+    None,
+    origin_parts.sources,
+    origin_parts.source_contents,
+    tokens,
+    None,
+  )
 }
 
 /// Like `collapse_sourcemaps`, but keeps only the sources and names that a traced token
@@ -85,70 +157,83 @@ pub fn collapse_sourcemaps(sourcemap_chain: &[&oxc_sourcemap::SourceMap<'_>]) ->
 /// `{ mappings: '' }`) cuts out the code before it. A chain of one map is traced too, but it
 /// keeps its other fields, such as `sourceRoot`, as `getCombinedSourcemap` did before.
 ///
-/// The result copies only the strings that it keeps. The token ids change only when an item that
-/// goes comes before an item that stays, or when a token has an id out of range.
+/// The result copies only the strings that it keeps and deduplicates surviving names.
 pub fn collapse_sourcemaps_traced(sourcemap_chain: &[&oxc_sourcemap::SourceMap<'_>]) -> SourceMap {
   if let [map] = sourcemap_chain {
     return trace_single_map(map);
   }
   let first_map = sourcemap_chain.first().expect("sourcemap_chain should not be empty");
-  let name_count: usize = sourcemap_chain.iter().map(|map| map.get_names().len()).sum();
-  // The last flag is for the name ids out of range. A chain without names marks no names.
-  let mut name_used = if name_count == 0 { Vec::new() } else { vec![false; name_count + 1] };
-  let mut tokens = remap_chain(sourcemap_chain, &mut name_used);
-  let name_out_of_range = name_used.pop();
+  let (mut tokens, names) = remap_chain(sourcemap_chain);
   let (mut stack_flags, mut heap_flags) = ([false; 64], Vec::new());
   let source_used = source_flags(first_map.get_sources().len(), &mut stack_flags, &mut heap_flags);
   let scan = scan_sources(tokens.iter().copied(), source_used);
-  let every_name_used = name_used.iter().all(|&used| used);
   let source_used = (!scan.every_source_used).then_some(&*source_used);
-  if source_used.is_some() || !every_name_used {
-    // A chain without names has no flag for the ids out of range, because each of its name ids
-    // is out of range. This block runs for it only when a source goes, and then the scan read
-    // every token.
-    let name_out_of_range = name_out_of_range.unwrap_or(scan.has_name_id);
-    let new_ids = NewIds::new(source_used, scan.source_out_of_range, &name_used, name_out_of_range);
-    if !new_ids.keeps_ids() {
-      for token in &mut tokens {
-        *token = new_ids.apply(*token);
+  if let Some(used) = source_used
+    && ids_change(used, scan.source_out_of_range)
+  {
+    let source_ids = renumber_used(used);
+    for token in &mut tokens {
+      if let Some(id) = token.get_source_id() {
+        *token = Token::new(
+          token.get_dst_line(),
+          token.get_dst_col(),
+          token.get_src_line(),
+          token.get_src_col(),
+          new_id(&source_ids, id),
+          token.get_name_id(),
+        );
       }
     }
   }
   let (sources, source_contents) = copy_sources(first_map, source_used);
-  let names = copy_names(sourcemap_chain, (!every_name_used).then_some(&name_used));
   SourceMap::new(None, names, None, sources, source_contents, tokens, None)
 }
 
-/// One map has nothing to remap. When a token references every source and name, the map is copied
-/// as is. Otherwise, the copy keeps the other fields, but not `token_chunks`.
+/// One map has nothing to remap. When a token references every source and name and no duplicate
+/// names exist, the map is copied as is. Otherwise, the copy keeps the other fields, but not
+/// `token_chunks`.
 fn trace_single_map(map: &oxc_sourcemap::SourceMap<'_>) -> SourceMap {
   let (mut stack_flags, mut heap_flags) = ([false; 64], Vec::new());
   let source_used = source_flags(map.get_sources().len(), &mut stack_flags, &mut heap_flags);
   let scan = scan_sources(map.get_tokens(), source_used);
-  let (name_used, name_out_of_range) = if map.get_names().len() == 0 {
+  let name_count = map.get_names().len();
+  let (name_used, name_out_of_range) = if name_count == 0 {
     // Each name id is out of range, so the name scan is not necessary. The result is used only
     // when a source goes, and then the source scan read every token.
     (Vec::new(), scan.has_name_id)
   } else {
     mark_names(map)
   };
-  let every_name_used = name_used.iter().all(|&used| used);
-  if scan.every_source_used && every_name_used {
-    return map.clone().into_owned();
-  }
-  let source_used = (!scan.every_source_used).then_some(&*source_used);
-  let new_ids = NewIds::new(source_used, scan.source_out_of_range, &name_used, name_out_of_range);
-  let (sources, source_contents) = copy_sources(map, source_used);
-  let ignore_list = map.get_ignore_list().map(|ids| match source_used {
-    Some(used) => {
-      let source_ids = renumber_used(used);
-      ids.iter().filter_map(|&id| new_id(&source_ids, id)).collect()
+  let used_name_count = name_used.iter().filter(|&&used| used).count();
+  let every_name_used = used_name_count == name_count;
+  if scan.every_source_used && every_name_used && (name_count == 0 || !name_out_of_range) {
+    let has_duplicate_names = name_count > 1 && {
+      let mut seen = FxHashSet::with_capacity_and_hasher(name_count, FxBuildHasher);
+      !map.get_names().all(|name| seen.insert(name))
+    };
+    if !has_duplicate_names {
+      return map.clone().into_owned();
     }
+  }
+
+  let source_used = (!scan.every_source_used).then_some(&*source_used);
+  let source_ids = source_used.map(renumber_used);
+  let source_ids_change =
+    source_used.is_some_and(|used| ids_change(used, scan.source_out_of_range));
+
+  let (names, name_remap) =
+    compact_single_map_names(map, &name_used, used_name_count, name_out_of_range);
+
+  let (sources, source_contents) = copy_sources(map, source_used);
+  let ignore_list = map.get_ignore_list().map(|ids| match source_ids.as_deref() {
+    Some(source_ids) => ids.iter().filter_map(|&id| new_id(source_ids, id)).collect(),
     None => ids.to_vec(),
   });
+  let new_ids =
+    NewIds { sources: source_ids_change.then_some(source_ids).flatten(), names: name_remap };
   SourceMap::from_parts(SourceMapParts {
     file: map.get_file().map(owned),
-    names: copy_names(std::slice::from_ref(&map), (!every_name_used).then_some(&name_used)),
+    names,
     source_root: map.get_source_root().map(owned),
     sources,
     source_contents,
@@ -161,7 +246,76 @@ fn trace_single_map(map: &oxc_sourcemap::SourceMap<'_>) -> SourceMap {
     token_chunks: None,
     ignore_list,
     debug_id: map.get_debug_id().map(owned),
+    scopes: None,
+    ranges: None,
   })
+}
+
+/// Compacts and deduplicates the referenced names of a single map in original first-occurrence
+/// order, sizing the output vector for the live names and avoiding a remap allocation when live
+/// ids are unchanged (e.g. only trailing unused names are dropped).
+fn compact_single_map_names(
+  map: &oxc_sourcemap::SourceMap<'_>,
+  name_used: &[bool],
+  used_name_count: usize,
+  name_out_of_range: bool,
+) -> (Vec<Cow<'static, str>>, Option<Vec<Option<u32>>>) {
+  if used_name_count == 0 {
+    return (Vec::new(), name_out_of_range.then(Vec::new));
+  }
+  if used_name_count == 1 {
+    let only_id = name_used.iter().position(|&used| used).expect("used_name_count == 1");
+    #[expect(clippy::cast_possible_truncation)]
+    let name = map.get_name(only_id as u32).expect("used name id is in range");
+    let names = vec![owned(name)];
+    let name_remap = (only_id != 0 || name_out_of_range).then(|| {
+      let mut remap = vec![None; only_id + 1];
+      remap[only_id] = Some(0);
+      remap
+    });
+    return (names, name_remap);
+  }
+
+  let last_used = name_used.iter().rposition(|&used| used).expect("used_name_count > 1");
+  let mut names = Vec::with_capacity(used_name_count);
+  let mut seen = FxHashMap::with_capacity_and_hasher(used_name_count, FxBuildHasher);
+  let mut name_remap: Option<Vec<Option<u32>>> = None;
+
+  for (old_id, (name, &used)) in map.get_names().zip(&name_used[..=last_used]).enumerate() {
+    if !used {
+      if let Some(remap) = &mut name_remap {
+        remap.push(None);
+      }
+      continue;
+    }
+    let new_id = *seen.entry(name).or_insert_with(|| {
+      #[expect(clippy::cast_possible_truncation)]
+      let id = names.len() as u32;
+      names.push(owned(name));
+      id
+    });
+    if new_id as usize != old_id {
+      let remap = name_remap.get_or_insert_with(|| {
+        let mut remap = Vec::with_capacity(last_used + 1);
+        #[expect(clippy::cast_possible_truncation)]
+        remap.extend((0..old_id).map(|i| name_used[i].then_some(i as u32)));
+        remap
+      });
+      remap.push(Some(new_id));
+    } else if let Some(remap) = &mut name_remap {
+      remap.push(Some(new_id));
+    }
+  }
+
+  if names.len() < names.capacity() {
+    names.shrink_to_fit();
+  }
+  if name_out_of_range && name_remap.is_none() {
+    #[expect(clippy::cast_possible_truncation)]
+    let remap = (0..=last_used).map(|i| name_used[i].then_some(i as u32)).collect();
+    name_remap = Some(remap);
+  }
+  (names, name_remap)
 }
 
 /// Returns one flag for each of `count` sources. Most maps have few sources, so the flags usually
@@ -239,19 +393,6 @@ struct NewIds {
 }
 
 impl NewIds {
-  /// `source_used` is `None` when every source stays.
-  fn new(
-    source_used: Option<&[bool]>,
-    source_out_of_range: bool,
-    name_used: &[bool],
-    name_out_of_range: bool,
-  ) -> Self {
-    Self {
-      sources: source_used.filter(|used| ids_change(used, source_out_of_range)).map(renumber_used),
-      names: ids_change(name_used, name_out_of_range).then(|| renumber_used(name_used)),
-    }
-  }
-
   fn keeps_ids(&self) -> bool {
     self.sources.is_none() && self.names.is_none()
   }
@@ -291,32 +432,13 @@ fn renumber_used(used: &[bool]) -> Vec<Option<u32>> {
     .collect()
 }
 
-fn owned(value: &str) -> Cow<'static, str> {
+pub(crate) fn owned(value: &str) -> Cow<'static, str> {
   Cow::Owned(value.to_owned())
 }
 
 /// Returns the item when its flag is set.
 fn kept<T>((item, &used): (T, &bool)) -> Option<T> {
   used.then_some(item)
-}
-
-/// Copies the names of every map in chain order. With `used`, it copies only the marked names.
-fn copy_names(
-  sourcemap_chain: &[&oxc_sourcemap::SourceMap<'_>],
-  used: Option<&[bool]>,
-) -> Vec<Cow<'static, str>> {
-  let Some(used) = used else {
-    let mut names =
-      Vec::with_capacity(sourcemap_chain.iter().map(|map| map.get_names().len()).sum());
-    for map in sourcemap_chain {
-      names.extend(map.get_names().map(owned));
-    }
-    return names;
-  };
-  let mut names = Vec::with_capacity(used.iter().filter(|&&used| used).count());
-  let all_names = sourcemap_chain.iter().flat_map(|map| map.get_names());
-  names.extend(all_names.zip(used).filter_map(kept).map(owned));
-  names
 }
 
 type SourcesAndContents = (Vec<Option<Cow<'static, str>>>, Vec<Option<Cow<'static, str>>>);
@@ -341,19 +463,111 @@ fn copy_sources(map: &oxc_sourcemap::SourceMap<'_>, used: Option<&[bool]>) -> So
   )
 }
 
-/// Remaps the last map's tokens through the earlier maps. A name id in the result points into the
-/// names of every map, in chain order. When `name_used` is not empty, the remap also marks the
-/// names that a traced token references. Its last flag is then for the ids out of range.
+const UNINTERNED_NAME_ID: u32 = u32::MAX;
+
+/// Lazily prunes unreferenced/overridden names and deduplicates surviving names in a single pass
+/// during token remapping.
+///
+/// The hot path (`intern`) is a single bounds-checked `u32` load with no hashing; `intern_slow`
+/// runs at most once per actually-referenced raw name id (dead or overridden names are never
+/// hashed or copied), recording `kept_raw_ids` in deterministic first-reference order.
+struct NameInterner<'a, 'm, 'd> {
+  maps: &'a [&'m oxc_sourcemap::SourceMap<'d>],
+  raw_to_new: Vec<u32>,
+  str_to_new: FxHashMap<&'m str, u32>,
+  kept_raw_ids: Vec<u32>,
+}
+
+impl<'a, 'm, 'd> NameInterner<'a, 'm, 'd> {
+  fn empty() -> Self {
+    Self {
+      maps: &[],
+      raw_to_new: Vec::new(),
+      str_to_new: FxHashMap::default(),
+      kept_raw_ids: Vec::new(),
+    }
+  }
+
+  fn new(maps: &'a [&'m oxc_sourcemap::SourceMap<'d>], total_names: usize) -> Self {
+    if total_names == 0 {
+      return Self::empty();
+    }
+    Self {
+      maps,
+      raw_to_new: vec![UNINTERNED_NAME_ID; total_names],
+      str_to_new: FxHashMap::default(),
+      kept_raw_ids: Vec::new(),
+    }
+  }
+
+  #[expect(clippy::inline_always, reason = "hot per-token name lookup during remap")]
+  #[inline(always)]
+  fn intern(&mut self, raw_id: u32) -> Option<u32> {
+    let cached = *self.raw_to_new.get(raw_id as usize)?;
+    if cached != UNINTERNED_NAME_ID {
+      return Some(cached);
+    }
+    self.intern_slow(raw_id)
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn intern_slow(&mut self, raw_id: u32) -> Option<u32> {
+    let name = self.resolve_raw_name(raw_id)?;
+    let new_id = *self.str_to_new.entry(name).or_insert_with(|| {
+      #[expect(clippy::cast_possible_truncation)]
+      let id = self.kept_raw_ids.len() as u32;
+      self.kept_raw_ids.push(raw_id);
+      id
+    });
+    self.raw_to_new[raw_id as usize] = new_id;
+    Some(new_id)
+  }
+
+  fn resolve_raw_name(&self, raw_id: u32) -> Option<&'m str> {
+    let mut remaining = raw_id as usize;
+    for map in self.maps {
+      let len = map.get_names().len();
+      if remaining < len {
+        #[expect(clippy::cast_possible_truncation)]
+        return map.get_name(remaining as u32);
+      }
+      remaining -= len;
+    }
+    None
+  }
+
+  fn into_kept_raw_ids(self) -> Vec<u32> {
+    self.kept_raw_ids
+  }
+
+  fn collect_owned_names(&self) -> Vec<Cow<'static, str>> {
+    if self.kept_raw_ids.is_empty() {
+      return Vec::new();
+    }
+    let mut names = Vec::with_capacity(self.kept_raw_ids.len());
+    for &raw_id in &self.kept_raw_ids {
+      let name = self
+        .resolve_raw_name(raw_id)
+        .expect("kept_raw_ids only contains validated in-range raw name ids");
+      names.push(owned(name));
+    }
+    names
+  }
+}
+
+/// Remaps the last map's tokens through the earlier maps while lazily pruning unreferenced /
+/// overridden names and deduplicating surviving names in deterministic first-reference order.
 fn remap_chain(
   sourcemap_chain: &[&oxc_sourcemap::SourceMap<'_>],
-  name_used: &mut [bool],
-) -> Box<[Token]> {
+) -> (Box<[Token]>, Vec<Cow<'static, str>>) {
   let (last_map, chain_without_last) =
     sourcemap_chain.split_last().expect("sourcemap_chain should not be empty");
 
-  // A token's name id in the result is `local_id + offset`, where `offset` counts the names of
-  // the maps before its map.
-  let mut offset = 0;
+  // A token's raw name id is `local_id + offset`, where `offset` counts the names of the maps
+  // before its map. Storing each map's `name_count` guards against malformed out-of-range ids
+  // aliasing into a later map's range.
+  let mut offset = 0u32;
   // Pre-compute lookup tables paired with their offsets in reverse order so we avoid reversing
   // on every token lookup.
   let mut chain_with_offsets: Vec<_> = chain_without_last
@@ -363,86 +577,138 @@ fn remap_chain(
       #[expect(clippy::cast_possible_truncation)]
       let name_count = sourcemap.get_names().len() as u32;
       offset += name_count;
-      (sourcemap.lookup_cursor(), map_offset)
+      (sourcemap.lookup_cursor(), map_offset, name_count)
     })
     .collect();
   chain_with_offsets.reverse();
   let last_offset = offset;
+  #[expect(clippy::cast_possible_truncation)]
+  let last_name_count = last_map.get_names().len() as u32;
+  let total_names = (last_offset as usize) + (last_name_count as usize);
+  if total_names == 0 {
+    let mut name_interner = NameInterner::empty();
+    let tokens =
+      remap_tokens::<false, false>(last_map, &mut chain_with_offsets, 0, 0, &mut name_interner);
+    return (tokens, Vec::new());
+  }
 
-  // `last_offset` counts the names of every map before the last one. When it is 0, no traced
-  // token can carry a name, so the remap loop skips the per-step name tracking. A chain without
-  // names also skips the marks.
-  let remap = match (last_offset == 0, name_used.is_empty()) {
-    (true, true) => remap_tokens::<false, false>,
-    (true, false) => remap_tokens::<false, true>,
-    (false, true) => remap_tokens::<true, false>,
-    (false, false) => remap_tokens::<true, true>,
+  let mut name_interner = NameInterner::new(sourcemap_chain, total_names);
+  // `last_offset` counts the names of every map before the last one. When it is 0, only
+  // `last_map` has names, so the remap loop skips per-hop name tracking.
+  let tokens = if last_offset == 0 {
+    remap_tokens::<false, true>(
+      last_map,
+      &mut chain_with_offsets,
+      0,
+      last_name_count,
+      &mut name_interner,
+    )
+  } else {
+    remap_tokens::<true, true>(
+      last_map,
+      &mut chain_with_offsets,
+      last_offset,
+      last_name_count,
+      &mut name_interner,
+    )
   };
-  remap(last_map, &mut chain_with_offsets, last_offset, name_used)
+  let names = name_interner.collect_owned_names();
+  (tokens, names)
 }
 
 /// Remaps `last_map`'s tokens through `chain`, the earlier maps with the nearest one first.
-/// `TRACK_NAMES` and `MARK_NAMES` are consts so that a chain without names, or a collapse that
-/// does not mark names in `name_used`, compiles without that work. With `MARK_NAMES`, `name_used`
-/// has one flag for each name and one more flag for the ids out of range.
-fn remap_tokens<const TRACK_NAMES: bool, const MARK_NAMES: bool>(
+/// `TRACK_NAMES` and `INTERN_NAMES` are consts so that a nameless chain compiles without name
+/// tracking or interning, and a chain with names only in `last_map` skips per-hop name lookup.
+fn remap_tokens<const TRACK_NAMES: bool, const INTERN_NAMES: bool>(
   last_map: &oxc_sourcemap::SourceMap<'_>,
-  chain: &mut [(LookupCursor<'_>, u32)],
+  chain: &mut [(LookupCursor<'_>, u32, u32)],
   last_offset: u32,
-  name_used: &mut [bool],
+  last_name_count: u32,
+  name_interner: &mut NameInterner<'_, '_, '_>,
 ) -> Box<[Token]> {
   // Remapping only needs numeric token fields, not the source/name strings that
   // SourceViewToken associates with a map. Keep raw tokens throughout the chain.
-  let tokens = last_map.get_tokens();
+  let mut tokens = last_map.get_tokens();
   let mut remapped = Vec::with_capacity(tokens.size_hint().0);
-  let mut dst_line = None;
-  let mut has_mapping = false;
+
+  // Fast path: while every token traces to a mapped token, each one emits exactly one mapped
+  // token, in order, so no unmapped segment exists and none of the per-line bookkeeping of the
+  // general loop below is needed. The first token that does not trace hands the rest of the map
+  // to that loop, which resumes its per-line state from the tokens emitted so far.
+  let mut untraced = None;
+  for token in tokens.by_ref() {
+    let Some(mapped) = trace_token::<TRACK_NAMES, INTERN_NAMES>(
+      token,
+      chain,
+      last_offset,
+      last_name_count,
+      name_interner,
+    ) else {
+      untraced = Some(token);
+      break;
+    };
+    remapped.push(mapped);
+  }
+
+  if let Some(token) = untraced {
+    remap_tokens_with_unmapped::<TRACK_NAMES, INTERN_NAMES>(
+      token,
+      tokens,
+      &mut remapped,
+      chain,
+      last_offset,
+      last_name_count,
+      name_interner,
+    );
+  }
+  remapped.into_boxed_slice()
+}
+
+/// The general remap loop, for a map with an unmapped segment. `first` is the token the fast path
+/// stopped at (already known not to trace), and `remapped` holds the tokens it emitted: one mapped
+/// token per token. Handling `first` up front — terminating the mapped range if it is on the same
+/// line as the last emitted token, or deferring it as a leading unmapped segment otherwise — avoids
+/// re-tracing `first` and lets the loop iterate the remaining `tokens` directly.
+///
+/// Kept out of line so its state machine cannot slow the fast path down.
+#[inline(never)]
+fn remap_tokens_with_unmapped<const TRACK_NAMES: bool, const INTERN_NAMES: bool>(
+  first: Token,
+  tokens: impl Iterator<Item = Token>,
+  remapped: &mut Vec<Token>,
+  chain: &mut [(LookupCursor<'_>, u32, u32)],
+  last_offset: u32,
+  last_name_count: u32,
+  name_interner: &mut NameInterner<'_, '_, '_>,
+) {
+  let mut dst_line = first.get_dst_line();
+  let first_unmapped = Token::new(dst_line, first.get_dst_col(), 0, 0, None, None);
+  let same_line = remapped.last().is_some_and(|token| token.get_dst_line() == dst_line);
+  let mut has_mapping = same_line;
   let mut is_mapped = false;
-  let mut leading_unmapped = None;
+  let mut leading_unmapped = if same_line {
+    remapped.push(first_unmapped);
+    None
+  } else {
+    Some(first_unmapped)
+  };
 
   for token in tokens {
-    if dst_line != Some(token.get_dst_line()) {
-      dst_line = Some(token.get_dst_line());
+    if dst_line != token.get_dst_line() {
+      dst_line = token.get_dst_line();
       has_mapping = false;
       is_mapped = false;
       leading_unmapped = None;
     }
 
     let unmapped_token = || Token::new(token.get_dst_line(), token.get_dst_col(), 0, 0, None, None);
-    let mapped_token = (|| {
-      token.get_source_id()?;
-
-      let mut original_token = token;
-      let mut name_id = token.get_name_id().map(|id| id + last_offset);
-      for (lookup, offset) in chain.iter_mut() {
-        let traced = lookup
-          .lookup_token_approx(original_token.get_src_line(), original_token.get_src_col())?;
-        traced.get_source_id()?;
-        if TRACK_NAMES {
-          // Prefer the name from this (earlier) map; otherwise carry forward the downstream one.
-          name_id = traced.get_name_id().map(|id| id + *offset).or(name_id);
-        }
-        original_token = traced;
-      }
-
-      if MARK_NAMES {
-        if let Some(id) = name_id {
-          // An id out of range marks the last flag.
-          let out_of_range = name_used.len() - 1;
-          if let Some(used) = name_used.get_mut((id as usize).min(out_of_range)) {
-            *used = true;
-          }
-        }
-      }
-      Some(Token::new(
-        token.get_dst_line(),
-        token.get_dst_col(),
-        original_token.get_src_line(),
-        original_token.get_src_col(),
-        original_token.get_source_id(),
-        name_id,
-      ))
-    })();
+    let mapped_token = trace_token::<TRACK_NAMES, INTERN_NAMES>(
+      token,
+      chain,
+      last_offset,
+      last_name_count,
+      name_interner,
+    );
 
     if let Some(mapped_token) = mapped_token {
       if !has_mapping {
@@ -467,8 +733,58 @@ fn remap_tokens<const TRACK_NAMES: bool, const MARK_NAMES: bool>(
       leading_unmapped = Some(unmapped_token());
     }
   }
+}
 
-  remapped.into_boxed_slice()
+/// Traces `token` through `chain` and returns the token it emits: its generated position with the
+/// traced source position, source, and interned name. `None` when the token is unmapped or a hop
+/// finds no token or an unmapped one. An earlier map's valid name wins over a downstream one.
+///
+/// Both remap loops call this for every token; `inline(always)` keeps the call out of the fast
+/// path, where tracing is the whole per-token work.
+#[expect(clippy::inline_always, reason = "the remap loops trace every token through it")]
+#[inline(always)]
+fn trace_token<const TRACK_NAMES: bool, const INTERN_NAMES: bool>(
+  token: Token,
+  chain: &mut [(LookupCursor<'_>, u32, u32)],
+  last_offset: u32,
+  last_name_count: u32,
+  name_interner: &mut NameInterner<'_, '_, '_>,
+) -> Option<Token> {
+  token.get_source_id()?;
+
+  let mut original_token = token;
+  let mut name_id = if INTERN_NAMES {
+    if TRACK_NAMES {
+      token.get_name_id().filter(|&id| id < last_name_count).map(|id| id + last_offset)
+    } else {
+      // `TRACK_NAMES` is false only when `last_offset == 0`; `name_interner.intern` checks range.
+      token.get_name_id()
+    }
+  } else {
+    None
+  };
+  for (lookup, offset, name_count) in chain.iter_mut() {
+    let traced =
+      lookup.lookup_token_approx(original_token.get_src_line(), original_token.get_src_col())?;
+    traced.get_source_id()?;
+    if TRACK_NAMES {
+      // Prefer the name from this (earlier) map; otherwise carry forward the downstream one.
+      // Guard per-map bounds so a malformed out-of-range id cannot alias into a later map.
+      name_id =
+        traced.get_name_id().filter(|&id| id < *name_count).map(|id| id + *offset).or(name_id);
+    }
+    original_token = traced;
+  }
+
+  let name_id = if INTERN_NAMES { name_id.and_then(|id| name_interner.intern(id)) } else { None };
+  Some(Token::new(
+    token.get_dst_line(),
+    token.get_dst_col(),
+    original_token.get_src_line(),
+    original_token.get_src_col(),
+    original_token.get_source_id(),
+    name_id,
+  ))
 }
 
 #[test]
@@ -990,4 +1306,655 @@ fn test_collapse_sourcemaps_traced_beyond_stack_flags() {
   assert_eq!(dropped.get_names().collect::<Vec<_>>(), ["used"]);
   let token = dropped.get_tokens().next().unwrap();
   assert_eq!((token.get_source_id(), token.get_name_id()), (Some(0), Some(0)));
+}
+
+/// The fast path stops at the first token that does not trace; the general loop it hands over to
+/// must resume the per-line state from the tokens the fast path emitted.
+#[test]
+fn test_remap_tokens_fast_path_handoff() {
+  // `earlier` maps generated line 0 onto source line 5 and has no line 1, so a token on line 1
+  // or a token without a source does not trace.
+  let earlier = SourceMap::new(
+    None,
+    vec![],
+    None,
+    vec![Some("a.js".into())],
+    vec![None],
+    vec![Token::new(0, 0, 5, 1, Some(0), None), Token::new(0, 4, 5, 5, Some(0), None)]
+      .into_boxed_slice(),
+    None,
+  );
+  let mapped = |dst_line, dst_col, src_line, src_col| {
+    Token::new(dst_line, dst_col, src_line, src_col, Some(0), None)
+  };
+  let unmapped = |dst_line, dst_col| Token::new(dst_line, dst_col, 0, 0, None, None);
+  let remap = |tokens: Vec<Token>| {
+    let last_map = SourceMap::new(
+      None,
+      vec![],
+      None,
+      vec![Some("b.js".into())],
+      vec![None],
+      tokens.into_boxed_slice(),
+      None,
+    );
+    let mut interner = NameInterner::empty();
+    remap_tokens::<false, false>(
+      &last_map,
+      &mut [(earlier.lookup_cursor(), 0, 0)],
+      0,
+      0,
+      &mut interner,
+    )
+    .iter()
+    .map(|token| {
+      (
+        token.get_dst_line(),
+        token.get_dst_col(),
+        token.get_src_line(),
+        token.get_src_col(),
+        token.get_source_id(),
+      )
+    })
+    .collect::<Vec<_>>()
+  };
+
+  // Every token traces, so the fast path keeps the whole map.
+  assert_eq!(
+    remap(vec![mapped(0, 0, 0, 0), mapped(0, 2, 0, 2), mapped(0, 6, 0, 6)]),
+    [(0, 0, 5, 1, Some(0)), (0, 2, 5, 1, Some(0)), (0, 6, 5, 5, Some(0))]
+  );
+  // The first token is unmapped, so the hand over is at token 0 and the general loop defers it
+  // as the leading unmapped segment.
+  assert_eq!(
+    remap(vec![unmapped(0, 0), mapped(0, 1, 0, 1), mapped(0, 5, 0, 5)]),
+    [(0, 0, 0, 0, None), (0, 1, 5, 1, Some(0)), (0, 5, 5, 5, Some(0))]
+  );
+  // An unmapped token mid-line terminates the mapped range; the mapped token after it does not
+  // start a new leading segment.
+  assert_eq!(
+    remap(vec![mapped(0, 0, 0, 0), unmapped(0, 3), mapped(0, 6, 0, 6), unmapped(0, 8)]),
+    [(0, 0, 5, 1, Some(0)), (0, 3, 0, 0, None), (0, 6, 5, 5, Some(0)), (0, 8, 0, 0, None)]
+  );
+  // An unmapped token at the start of a new line resets the line state, so it is kept as the
+  // leading segment of that line once a later token maps.
+  assert_eq!(
+    remap(vec![mapped(0, 0, 0, 0), unmapped(1, 0), mapped(1, 4, 0, 4)]),
+    [(0, 0, 5, 1, Some(0)), (1, 0, 0, 0, None), (1, 4, 5, 5, Some(0))]
+  );
+  // Runs of unmapped tokens on one line keep only the segment that starts the range, and a whole
+  // unmapped line after the hand over emits nothing.
+  assert_eq!(
+    remap(vec![
+      mapped(0, 0, 0, 0),
+      unmapped(0, 2),
+      unmapped(0, 4),
+      unmapped(1, 0),
+      unmapped(1, 2),
+      mapped(1, 6, 0, 6),
+      unmapped(2, 0),
+    ]),
+    [(0, 0, 5, 1, Some(0)), (0, 2, 0, 0, None), (1, 0, 0, 0, None), (1, 6, 5, 5, Some(0))]
+  );
+  // When `first` is the last token, an unmapped token on a new/empty line is dropped while one on
+  // the last mapped line still terminates the mapped range.
+  assert_eq!(remap(vec![unmapped(0, 0)]), []);
+  assert_eq!(
+    remap(vec![mapped(0, 0, 0, 0), unmapped(0, 3)]),
+    [(0, 0, 5, 1, Some(0)), (0, 3, 0, 0, None)]
+  );
+  // An empty last map emits nothing.
+  assert_eq!(remap(vec![]), []);
+  // Without earlier maps every token passes through with its own source position.
+  let last_map = SourceMap::new(
+    None,
+    vec![],
+    None,
+    vec![Some("b.js".into())],
+    vec![None],
+    vec![mapped(0, 0, 3, 4)].into_boxed_slice(),
+    None,
+  );
+  let mut interner = NameInterner::empty();
+  assert_eq!(
+    remap_tokens::<false, false>(&last_map, &mut [], 0, 0, &mut interner).first(),
+    Some(&Token::new(0, 0, 3, 4, Some(0), None))
+  );
+}
+
+/// A traced name takes the earliest map that has a valid one, a downstream name carries forward,
+/// unreferenced/overridden names are pruned, and out-of-range ids yield `None`.
+#[test]
+fn test_remap_tokens_traced_names() {
+  let earlier = SourceMap::new(
+    None,
+    vec!["early".into()],
+    None,
+    vec![Some("a.js".into())],
+    vec![None],
+    vec![Token::new(0, 0, 1, 0, Some(0), Some(0)), Token::new(0, 10, 1, 10, Some(0), None)]
+      .into_boxed_slice(),
+    None,
+  );
+  let last_map = SourceMap::new(
+    None,
+    vec!["late0".into(), "late1".into()],
+    None,
+    vec![Some("b.js".into())],
+    vec![None],
+    vec![
+      Token::new(0, 0, 0, 0, Some(0), Some(0)),
+      Token::new(0, 12, 0, 12, Some(0), Some(1)),
+      Token::new(0, 20, 0, 20, Some(0), Some(7)),
+    ]
+    .into_boxed_slice(),
+    None,
+  );
+  let maps = [&earlier, &last_map];
+  let mut interner = NameInterner::new(&maps, 3);
+  let remapped = remap_tokens::<true, true>(
+    &last_map,
+    &mut [(earlier.lookup_cursor(), 0, 1)],
+    1,
+    2,
+    &mut interner,
+  );
+  assert_eq!(remapped.iter().map(Token::get_name_id).collect::<Vec<_>>(), [Some(0), Some(1), None]);
+  assert_eq!(interner.collect_owned_names(), [Cow::Borrowed("early"), Cow::Borrowed("late1")]);
+}
+
+/// The fast path hands over to the general loop at the first token that does not trace. Together
+/// they must emit the same tokens and interned names as one loop that handles every token, and
+/// the two-map owned entry point must match `collapse_sourcemaps`.
+#[test]
+fn test_collapse_remap_matches_general_loop() {
+  /// The per-token general loop, as the reference output of `remap_chain`.
+  fn reference_remap_chain<'m>(
+    sourcemap_chain: &[&'m oxc_sourcemap::SourceMap<'_>],
+  ) -> (Box<[Token]>, Vec<Cow<'static, str>>) {
+    let (last_map, earlier) = sourcemap_chain.split_last().expect("chain is not empty");
+    let mut chain: Vec<_> = earlier.iter().rev().map(|&map| (map.lookup_cursor(), map)).collect();
+    let mut names: Vec<Cow<'static, str>> = Vec::new();
+    let mut name_map: FxHashMap<&'m str, u32> = FxHashMap::default();
+    let mut intern_str = |name: &'m str| -> u32 {
+      if let Some(&id) = name_map.get(name) {
+        return id;
+      }
+      let id = u32::try_from(names.len()).unwrap();
+      name_map.insert(name, id);
+      names.push(owned(name));
+      id
+    };
+
+    let tokens = last_map.get_tokens();
+    let mut remapped = Vec::with_capacity(tokens.size_hint().0);
+    let mut dst_line = None;
+    let mut has_mapping = false;
+    let mut is_mapped = false;
+    let mut leading_unmapped = None;
+    for token in tokens {
+      if dst_line != Some(token.get_dst_line()) {
+        dst_line = Some(token.get_dst_line());
+        has_mapping = false;
+        is_mapped = false;
+        leading_unmapped = None;
+      }
+      let unmapped_token =
+        || Token::new(token.get_dst_line(), token.get_dst_col(), 0, 0, None, None);
+      let mapped_token = (|| {
+        token.get_source_id()?;
+        let mut original_token = token;
+        let mut name = token.get_name_id().and_then(|id| last_map.get_name(id));
+        for (lookup, map) in &mut chain {
+          let traced = lookup
+            .lookup_token_approx(original_token.get_src_line(), original_token.get_src_col())?;
+          traced.get_source_id()?;
+          name = traced.get_name_id().and_then(|id| map.get_name(id)).or(name);
+          original_token = traced;
+        }
+        let name_id = name.map(&mut intern_str);
+        Some(Token::new(
+          token.get_dst_line(),
+          token.get_dst_col(),
+          original_token.get_src_line(),
+          original_token.get_src_col(),
+          original_token.get_source_id(),
+          name_id,
+        ))
+      })();
+      if let Some(mapped_token) = mapped_token {
+        if !has_mapping {
+          if let Some(leading_unmapped) = leading_unmapped.take() {
+            remapped.push(leading_unmapped);
+          }
+          has_mapping = true;
+        }
+        remapped.push(mapped_token);
+        is_mapped = true;
+      } else if is_mapped {
+        remapped.push(unmapped_token());
+        is_mapped = false;
+      } else if !has_mapping && leading_unmapped.is_none() {
+        leading_unmapped = Some(unmapped_token());
+      }
+    }
+    (remapped.into_boxed_slice(), names)
+  }
+
+  fn next(seed: &mut u64, bound: u32) -> u32 {
+    *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+    u32::try_from((*seed >> 33) % u64::from(bound)).unwrap()
+  }
+
+  // Maps with and without sources and names, with shared/duplicate names across maps, and with
+  // mapped, unmapped, and out-of-range ids.
+  fn make_map(seed: &mut u64, id: u32) -> SourceMap {
+    let source_count = next(seed, 3);
+    let name_count = next(seed, 4);
+    let names = (0..name_count)
+      .map(|i| {
+        if next(seed, 2) == 0 {
+          Cow::Owned(format!("shared_{}", next(seed, 2)))
+        } else {
+          Cow::Owned(format!("n{id}_{i}"))
+        }
+      })
+      .collect();
+    let sources = (0..source_count).map(|i| Some(Cow::Owned(format!("s{id}_{i}.js")))).collect();
+    let contents = (0..source_count).map(|_| Some(Cow::Owned(format!("content {id}")))).collect();
+    let mut tokens = Vec::new();
+    for line in 0..next(seed, 4) {
+      let mut col = next(seed, 3);
+      for _ in 0..next(seed, 5) {
+        let token = if next(seed, 3) == 0 {
+          Token::new(line, col, 0, 0, None, None)
+        } else {
+          let name_id = if next(seed, 2) == 0 { Some(next(seed, name_count + 2)) } else { None };
+          let source_id = next(seed, source_count + 1);
+          Token::new(line, col, next(seed, 4), next(seed, 6), Some(source_id), name_id)
+        };
+        tokens.push(token);
+        col += next(seed, 3);
+      }
+    }
+    SourceMap::new(None, names, None, sources, contents, tokens.into_boxed_slice(), None)
+  }
+
+  let mut seed = 0x5eed_2026_0000_0001_u64;
+  let mut instantiations = 0u8;
+  for chain_len in 2_usize..=4 {
+    for _ in 0..250 {
+      let maps: Vec<SourceMap> =
+        (0..chain_len).map(|id| make_map(&mut seed, u32::try_from(id).unwrap())).collect();
+      let chain: Vec<&SourceMap> = maps.iter().collect();
+      let total_names: usize = maps.iter().map(|map| map.get_names().len()).sum();
+      let last_offset: usize = maps[..chain_len - 1].iter().map(|map| map.get_names().len()).sum();
+
+      let (expected_tokens, expected_names) = reference_remap_chain(&chain);
+      let (tokens, names) = remap_chain(&chain);
+      assert_eq!(tokens, expected_tokens, "chain of {chain_len} maps");
+      assert_eq!(names, expected_names, "chain of {chain_len} maps");
+
+      let mode_bit = match (last_offset != 0, total_names != 0) {
+        (_, false) => 0,
+        (false, true) => 1,
+        (true, true) => 2,
+      };
+      instantiations |= 1 << mode_bit;
+
+      if chain_len == 2 {
+        let owned = collapse_two_sourcemaps_owned(maps[0].clone(), maps[1].clone());
+        let collapsed = collapse_sourcemaps(&chain);
+        assert!(owned.get_tokens().eq(collapsed.get_tokens()));
+        assert!(owned.get_names().eq(collapsed.get_names()));
+        assert!(owned.get_sources().eq(collapsed.get_sources()));
+        assert!(owned.get_source_contents().eq(collapsed.get_source_contents()));
+      }
+
+      let traced = collapse_sourcemaps_traced(&chain);
+      assert!(traced.get_names().eq(names.iter().map(AsRef::as_ref)));
+    }
+  }
+  assert_eq!(instantiations, 0b111, "every reachable const-generic instantiation is exercised");
+}
+
+#[test]
+fn test_collapse_prunes_deduplicates_and_guards_name_ids() {
+  // 1. Prune dead `$N`/overridden names and deduplicate surviving names across maps.
+  let origin = SourceMap::new(
+    None,
+    vec!["keep".into(), "dead$1".into(), "shared".into()],
+    None,
+    vec![Some("a.js".into())],
+    vec![Some("a".into())],
+    vec![
+      Token::new(0, 0, 0, 0, Some(0), Some(0)),   // "keep"
+      Token::new(0, 5, 0, 5, Some(0), None),      // falls back to second_map
+      Token::new(0, 10, 0, 10, Some(0), Some(2)), // "shared"
+      Token::new(0, 15, 0, 15, Some(0), None),    // falls back to second_map "shared"
+    ]
+    .into_boxed_slice(),
+    None,
+  );
+  let second = SourceMap::new(
+    None,
+    vec!["keep$1".into(), "fallback".into(), "shared".into(), "unused$2".into()],
+    None,
+    vec![Some("chunk.js".into())],
+    vec![None],
+    vec![
+      Token::new(0, 0, 0, 0, Some(0), Some(0)), // overridden by origin "keep"
+      Token::new(0, 2, 0, 5, Some(0), Some(1)), // keeps "fallback"
+      Token::new(0, 4, 0, 10, Some(0), Some(3)), // overridden by origin "shared"
+      Token::new(0, 6, 0, 15, Some(0), Some(2)), // dedups with origin "shared"
+    ]
+    .into_boxed_slice(),
+    None,
+  );
+
+  for collapsed in [
+    collapse_two_sourcemaps_owned(origin.clone(), second.clone()),
+    collapse_sourcemaps(&[&origin, &second]),
+    collapse_sourcemaps_traced(&[&origin, &second]),
+  ] {
+    assert_eq!(collapsed.get_names().collect::<Vec<_>>(), ["keep", "fallback", "shared"]);
+    assert_eq!(
+      collapsed.get_source_view_tokens().map(|t| t.get_name()).collect::<Vec<_>>(),
+      [Some("keep"), Some("fallback"), Some("shared"), Some("shared")]
+    );
+  }
+
+  // 2. Keep fallback `second_map` names when `origin_map` has 0 names (`TRACK_NAMES = false, INTERN_NAMES = true`).
+  let nameless_origin = SourceMap::new(
+    None,
+    vec![],
+    None,
+    vec![Some("a.js".into())],
+    vec![Some("a".into())],
+    vec![Token::new(0, 0, 0, 0, Some(0), None), Token::new(0, 4, 0, 4, Some(0), None)]
+      .into_boxed_slice(),
+    None,
+  );
+  let named_second = SourceMap::new(
+    None,
+    vec!["unused".into(), "dup".into(), "kept".into(), "dup".into()],
+    None,
+    vec![Some("chunk.js".into())],
+    vec![None],
+    vec![
+      Token::new(0, 0, 0, 0, Some(0), Some(1)),
+      Token::new(0, 2, 0, 4, Some(0), Some(2)),
+      Token::new(0, 4, 0, 4, Some(0), Some(3)),
+    ]
+    .into_boxed_slice(),
+    None,
+  );
+  for collapsed in [
+    collapse_two_sourcemaps_owned(nameless_origin.clone(), named_second.clone()),
+    collapse_sourcemaps(&[&nameless_origin, &named_second]),
+    collapse_sourcemaps_traced(&[&nameless_origin, &named_second]),
+  ] {
+    assert_eq!(collapsed.get_names().collect::<Vec<_>>(), ["dup", "kept"]);
+    assert_eq!(
+      collapsed.get_tokens().map(|t| t.get_name_id()).collect::<Vec<_>>(),
+      [Some(0), Some(1), Some(0)]
+    );
+  }
+
+  // 3. Guard out-of-range `name_id`s in earlier and final maps so they never alias into another map.
+  let oor_origin = SourceMap::new(
+    None,
+    vec!["origin_only".into()],
+    None,
+    vec![Some("a.js".into())],
+    vec![Some("a".into())],
+    // `Some(1)` equals `origin_name_count` (i.e. `second_map`'s offset 1) — out of range for `origin`!
+    vec![Token::new(0, 0, 0, 0, Some(0), Some(1)), Token::new(0, 5, 0, 5, Some(0), Some(1))]
+      .into_boxed_slice(),
+    None,
+  );
+  let oor_second = SourceMap::new(
+    None,
+    vec!["second_only".into()],
+    None,
+    vec![Some("chunk.js".into())],
+    vec![None],
+    vec![
+      Token::new(0, 0, 0, 0, Some(0), None), // earlier oor must NOT alias to "second_only"
+      Token::new(0, 2, 0, 5, Some(0), Some(0)), // earlier oor lets valid "second_only" carry forward
+      Token::new(0, 4, 0, 5, Some(0), Some(99)), // final oor yields None
+    ]
+    .into_boxed_slice(),
+    None,
+  );
+  for collapsed in [
+    collapse_two_sourcemaps_owned(oor_origin.clone(), oor_second.clone()),
+    collapse_sourcemaps(&[&oor_origin, &oor_second]),
+    collapse_sourcemaps_traced(&[&oor_origin, &oor_second]),
+  ] {
+    assert_eq!(collapsed.get_names().collect::<Vec<_>>(), ["second_only"]);
+    assert_eq!(
+      collapsed.get_source_view_tokens().map(|t| t.get_name()).collect::<Vec<_>>(),
+      [None, Some("second_only"), None]
+    );
+  }
+}
+
+#[test]
+fn test_trace_single_map_fast_path_and_dedup() {
+  let parse = |json: &str| oxc_sourcemap::SourceMap::from_json_string(json).unwrap().into_owned();
+
+  // Untouched fast path (#11176): every source and name used and distinct -> exact JSON preserved.
+  let untouched = parse(
+    r#"{"version":3,"file":"out.js","sourceRoot":"src/","names":["a","b"],"sources":["a.js"],"sourcesContent":["a"],"ignoreList":[0],"mappings":"AAAAA,KAAAC","debugId":"11111111-1111-4111-8111-111111111111"}"#,
+  );
+  assert_eq!(
+    collapse_sourcemaps_traced(&[&untouched]).to_json_string(),
+    untouched.to_json_string()
+  );
+
+  // Duplicate names (all referenced) -> deduplicated in original first-occurrence order, fields kept.
+  let dup_only = parse(
+    r#"{"version":3,"file":"out.js","sourceRoot":"src/","names":["a","b","a"],"sources":["a.js"],"sourcesContent":["a"],"ignoreList":[0],"mappings":"AAAAA,KAAAC,KAAAC","debugId":"22222222-2222-4222-8222-222222222222"}"#,
+  );
+  let traced_dup = collapse_sourcemaps_traced(&[&dup_only]);
+  assert_eq!(traced_dup.get_file(), Some("out.js"));
+  assert_eq!(traced_dup.get_source_root(), Some("src/"));
+  assert_eq!(traced_dup.get_ignore_list(), Some(&[0][..]));
+  assert_eq!(traced_dup.get_debug_id(), Some("22222222-2222-4222-8222-222222222222"));
+  assert_eq!(traced_dup.get_names().collect::<Vec<_>>(), ["a", "b"]);
+  assert_eq!(
+    traced_dup.get_tokens().map(|t| t.get_name_id()).collect::<Vec<_>>(),
+    [Some(0), Some(1), Some(0)]
+  );
+
+  // Unused + duplicate names -> pruned and deduplicated in original first-occurrence order.
+  let unused_and_dup = parse(
+    r#"{"version":3,"names":["dead","a","b","a"],"sources":["a.js"],"sourcesContent":["a"],"mappings":"AAAAC,KAAAC,KAAAC"}"#,
+  );
+  let traced = collapse_sourcemaps_traced(&[&unused_and_dup]);
+  assert_eq!(traced.get_names().collect::<Vec<_>>(), ["a", "b"]);
+  assert_eq!(
+    traced.get_tokens().map(|t| t.get_name_id()).collect::<Vec<_>>(),
+    [Some(0), Some(1), Some(0)]
+  );
+
+  // Sparse single map (1 live name + 10,000 trailing unused names): output vector capacity stays
+  // proportional to live names (1 slot) and tokens keep their unchanged ids.
+  let sparse_names: Vec<Cow<'static, str>> = std::iter::once(Cow::Borrowed("live"))
+    .chain((0..10_000).map(|i| Cow::Owned(format!("unused_{i}"))))
+    .collect();
+  let sparse = SourceMap::new(
+    None,
+    sparse_names,
+    None,
+    vec![Some("entry.js".into())],
+    vec![None],
+    vec![Token::new(0, 0, 0, 0, Some(0), Some(0))].into_boxed_slice(),
+    None,
+  );
+  let sparse_parts = collapse_sourcemaps_traced(&[&sparse]).into_parts();
+  assert_eq!(sparse_parts.names.as_slice(), ["live"]);
+  assert_eq!(sparse_parts.names.capacity(), 1);
+  assert_eq!(sparse_parts.tokens[0].get_name_id(), Some(0));
+
+  // Sparse single map with multiple live names that collapse by dedup + trailing unused names.
+  let sparse_dup_names: Vec<Cow<'static, str>> =
+    [Cow::Borrowed("a"), Cow::Borrowed("a"), Cow::Borrowed("b")]
+      .into_iter()
+      .chain((0..1_000).map(|i| Cow::Owned(format!("unused_{i}"))))
+      .collect();
+  let sparse_dup = SourceMap::new(
+    None,
+    sparse_dup_names,
+    None,
+    vec![Some("entry.js".into())],
+    vec![None],
+    vec![
+      Token::new(0, 0, 0, 0, Some(0), Some(0)),
+      Token::new(0, 2, 0, 2, Some(0), Some(1)),
+      Token::new(0, 4, 0, 4, Some(0), Some(2)),
+    ]
+    .into_boxed_slice(),
+    None,
+  );
+  let sparse_dup_parts = collapse_sourcemaps_traced(&[&sparse_dup]).into_parts();
+  assert_eq!(sparse_dup_parts.names.as_slice(), ["a", "b"]);
+  assert_eq!(sparse_dup_parts.names.capacity(), 2);
+  assert_eq!(
+    sparse_dup_parts.tokens.iter().map(Token::get_name_id).collect::<Vec<_>>(),
+    [Some(0), Some(0), Some(1)]
+  );
+
+  // Single live name at non-zero index + out-of-range token -> remapped to 0, OOR dropped, cap 1.
+  let sparse_shifted = SourceMap::new(
+    None,
+    vec![Cow::Borrowed("dead0"), Cow::Borrowed("live"), Cow::Borrowed("dead1")],
+    None,
+    vec![Some("entry.js".into())],
+    vec![None],
+    vec![Token::new(0, 0, 0, 0, Some(0), Some(1)), Token::new(0, 2, 0, 2, Some(0), Some(99))]
+      .into_boxed_slice(),
+    None,
+  );
+  let sparse_shifted_parts = collapse_sourcemaps_traced(&[&sparse_shifted]).into_parts();
+  assert_eq!(sparse_shifted_parts.names.as_slice(), ["live"]);
+  assert_eq!(sparse_shifted_parts.names.capacity(), 1);
+  assert_eq!(
+    sparse_shifted_parts.tokens.iter().map(Token::get_name_id).collect::<Vec<_>>(),
+    [Some(0), None]
+  );
+
+  // Unique live prefix + trailing unused + out-of-range token -> keeps ids, drops OOR, cap 2.
+  let sparse_oor = SourceMap::new(
+    None,
+    vec![Cow::Borrowed("a"), Cow::Borrowed("b"), Cow::Borrowed("dead")],
+    None,
+    vec![Some("entry.js".into())],
+    vec![None],
+    vec![
+      Token::new(0, 0, 0, 0, Some(0), Some(0)),
+      Token::new(0, 2, 0, 2, Some(0), Some(1)),
+      Token::new(0, 4, 0, 4, Some(0), Some(99)),
+    ]
+    .into_boxed_slice(),
+    None,
+  );
+  let sparse_oor_parts = collapse_sourcemaps_traced(&[&sparse_oor]).into_parts();
+  assert_eq!(sparse_oor_parts.names.as_slice(), ["a", "b"]);
+  assert_eq!(sparse_oor_parts.names.capacity(), 2);
+  assert_eq!(
+    sparse_oor_parts.tokens.iter().map(Token::get_name_id).collect::<Vec<_>>(),
+    [Some(0), Some(1), None]
+  );
+}
+
+/// Distinct generated columns mapping to the same original position must stay intact (interpolating
+/// consumers like Node's `SourceMap.findOrigin` and reverse lookups depend on them), and duplicate
+/// generated columns (`5->A, 5->B`) must keep their exact ordering for subsequent collapses.
+#[test]
+fn test_collapse_preserves_distinct_dst_col_and_duplicate_col_order() {
+  // Case 1: `0->(0,0), 5->(0,0), 10->(0,10)` (`AAAA,KAAA,KAAU`).
+  let origin1 = SourceMap::new(
+    None,
+    vec![],
+    None,
+    vec![Some("orig.js".into())],
+    vec![Some("0123456789abcdefghij".into())],
+    vec![Token::new(0, 0, 0, 0, Some(0), None), Token::new(0, 10, 0, 10, Some(0), None)]
+      .into_boxed_slice(),
+    None,
+  );
+  let second1 = SourceMap::new(
+    None,
+    vec![],
+    None,
+    vec![Some("mid.js".into())],
+    vec![None],
+    vec![
+      Token::new(0, 0, 0, 0, Some(0), None),
+      Token::new(0, 5, 0, 3, Some(0), None), // traces to (0, 0), same original pos as col 0
+      Token::new(0, 10, 0, 10, Some(0), None),
+    ]
+    .into_boxed_slice(),
+    None,
+  );
+  for collapsed in [
+    collapse_two_sourcemaps_owned(origin1.clone(), second1.clone()),
+    collapse_sourcemaps(&[&origin1, &second1]),
+    collapse_sourcemaps_traced(&[&origin1, &second1]),
+  ] {
+    assert_eq!(collapsed.to_json().mappings, "AAAA,KAAA,KAAU");
+    assert_eq!(
+      collapsed
+        .get_tokens()
+        .map(|t| (t.get_dst_col(), t.get_src_line(), t.get_src_col()))
+        .collect::<Vec<_>>(),
+      [(0, 0, 0), (5, 0, 0), (10, 0, 10)]
+    );
+  }
+
+  // Case 2: `0->A, 5->A, 5->B` (`AAAA,KAAA,AAAU`) followed by a second collapse.
+  let second2 = SourceMap::new(
+    None,
+    vec![],
+    None,
+    vec![Some("mid.js".into())],
+    vec![None],
+    vec![
+      Token::new(0, 0, 0, 0, Some(0), None),
+      Token::new(0, 5, 0, 3, Some(0), None),  // 5 -> A (0, 0)
+      Token::new(0, 5, 0, 10, Some(0), None), // 5 -> B (0, 10)
+    ]
+    .into_boxed_slice(),
+    None,
+  );
+  let third = SourceMap::new(
+    None,
+    vec![],
+    None,
+    vec![Some("out.js".into())],
+    vec![None],
+    vec![
+      Token::new(0, 5, 0, 5, Some(0), None), // exact column 5 -> must trace to A (0, 0)
+      Token::new(0, 6, 0, 6, Some(0), None), // column 6 -> must trace to B (0, 10)
+    ]
+    .into_boxed_slice(),
+    None,
+  );
+  for first_collapse in [
+    collapse_two_sourcemaps_owned(origin1.clone(), second2.clone()),
+    collapse_sourcemaps(&[&origin1, &second2]),
+    collapse_sourcemaps_traced(&[&origin1, &second2]),
+  ] {
+    assert_eq!(first_collapse.to_json().mappings, "AAAA,KAAA,AAAU");
+    let second_collapse = collapse_sourcemaps(&[&first_collapse, &third]);
+    assert_eq!(
+      second_collapse
+        .get_tokens()
+        .map(|t| (t.get_dst_col(), t.get_src_line(), t.get_src_col()))
+        .collect::<Vec<_>>(),
+      [(5, 0, 0), (6, 0, 10)]
+    );
+  }
 }

@@ -1,0 +1,31 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## default.js
+
+```js
+// default.js
+var default_default = (0, () => console.log("default"));
+
+export { default_default as default };
+```
+
+## main.js
+
+```js
+// main.js
+(await import("./named.js")).fn();
+(await import("./default.js")).default();
+
+```
+
+## named.js
+
+```js
+// named.js
+const fn = (0, () => console.log("named"));
+
+export { fn };
+```

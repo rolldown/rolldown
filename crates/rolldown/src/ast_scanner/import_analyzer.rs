@@ -7,7 +7,7 @@ use oxc::{
   span::Span,
   str::JSStr,
 };
-use rolldown_common::{MemberExprWriteKind, Specifier, SymbolRef};
+use rolldown_common::{DeferredNamespaceWrite, MemberExprWriteKind, Specifier, SymbolRef};
 use rolldown_error::BuildDiagnostic;
 
 use super::AstScanner;
@@ -52,6 +52,19 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         if let Some((span, name)) = self.get_span_if_namespace_specifier_updated() {
           // For namespace imports, get the actual imported name (the namespace identifier)
           let imported_name = self.result.symbol_ref_db.symbol_name(symbol_id);
+          let is_deferred = named_import
+            .is_some_and(|import| self.result.import_records[import.record_idx].is_defer_phase());
+          if is_deferred {
+            // A build that keeps the deferral keeps the write. See `EcmaView::import_defer_scan`.
+            let write = DeferredNamespaceWrite {
+              span,
+              name: name.display().to_string().into(),
+              import_decl_span,
+              imported_name: imported_name.into(),
+            };
+            self.result.import_defer_scan.get_or_insert_default().namespace_writes.push(write);
+            return;
+          }
           self.result.errors.push(BuildDiagnostic::assign_to_import(
             self.immutable_ctx.id.as_arc_str().clone(),
             self.immutable_ctx.source.clone(),
@@ -96,6 +109,23 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       // delete namespace?.module
       || matches!(parent_kind, AstKind::ChainExpression(_) if ancestor(2).is_some_and(is_unary_expression_with_delete_operator));
     is_deleted.then_some(MemberExprWriteKind::Delete)
+  }
+
+  /// Whether the member expression at `visit_path[member_idx]` is the callee of a call, an optional
+  /// call or a tagged template, so it passes its object as `this`.
+  pub fn member_expr_is_called(&self, member_idx: usize) -> bool {
+    let mut callee_id = self.visit_path[member_idx].node_id();
+    for ancestor in self.visit_path[..member_idx].iter().rev() {
+      match ancestor {
+        AstKind::ParenthesizedExpression(_) | AstKind::ChainExpression(_) => {
+          callee_id = ancestor.node_id();
+        }
+        AstKind::CallExpression(call) => return call.callee.node_id() == callee_id,
+        AstKind::TaggedTemplateExpression(tagged) => return tagged.tag.node_id() == callee_id,
+        _ => return false,
+      }
+    }
+    false
   }
 
   pub fn get_span_if_namespace_specifier_updated(&self) -> Option<(Span, JSStr<'ast>)> {

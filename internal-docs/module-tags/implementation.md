@@ -22,8 +22,8 @@ All three are solved by tagging modules with metadata about their loading contex
 
 Built-in tags use a `$` prefix to distinguish them from user-defined tags. Names starting with `$` are reserved — user-defined tags must not use the `$` prefix.
 
-- **`$initial`** — the module is statically imported by at least one user-defined entry point, or is part of its static dependency chain. These modules are render-blocking: the browser must fetch and execute them all before the entry can run. A module that is both statically and dynamically imported still gets `$initial`, since it's already a dependency of an initial entry regardless of the dynamic `import()`.
-- **`$lazy`** — the module is reachable only via `import()` and is NOT in any entry's static import chain. `$initial` and `$lazy` are mutually exclusive.
+- **`$initial`** — the module is loaded when at least one user-defined entry starts, before the entry's own code runs. These modules are render-blocking: the browser must fetch and execute them all before the entry can run. Being in an entry's static import graph is not enough: an icon that a `"sideEffects": false` barrel re-exports only for a lazy route is not `$initial`. A module that is both statically and dynamically imported still gets `$initial`, since it's already a dependency of an initial entry regardless of the dynamic `import()`. Tags are assigned when chunks are planned, so a module stays `$initial` even if a later step, such as inlining a constant, removes the entry's import of it and only an `import()` loads it.
+- **`$lazy`** — the module is loaded only through `import()`, not when an entry starts. `$initial` and `$lazy` are mutually exclusive.
 
 ### Using tags in manual code splitting
 
@@ -52,7 +52,7 @@ Tag names are mapped to bit indices at build time via a registry (`$initial` →
 
 ### Incremental build
 
-Built-in tags like `$initial` are computed from the module graph structure (which modules are statically reachable from which entries). When a file changes during incremental/watch rebuilds, the module graph may change — an `import` statement added or removed can shift a module between `$initial` and `$lazy`. Tags must be recomputed from scratch on each rebuild during the code splitting stage. This is acceptable because tag computation piggybacks on the existing entry reachability BFS (no separate pass), and the bitset operations are negligible compared to the rest of code splitting.
+Built-in tags like `$initial` are computed from the module graph structure (which modules each entry loads when it starts). When a file changes during incremental/watch rebuilds, the module graph may change — an `import` statement added or removed can shift a module between `$initial` and `$lazy`. Tags must be recomputed from scratch on each rebuild during the code splitting stage. This is acceptable because tag computation piggybacks on the existing entry reachability BFS (no separate pass), and the bitset operations are negligible compared to the rest of code splitting.
 
 ### Implementation priority
 

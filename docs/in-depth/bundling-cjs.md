@@ -90,6 +90,10 @@ Each generated CommonJS wrapper receives its own mutable bindings, matching Node
 
 The generated output requires a Node version that supports `import.meta.dirname` and `import.meta.filename`. These properties are available from Node 20.11.0 and are only present for local `file:` modules.
 
+### UMD compatibility
+
+When Rolldown wraps a CommonJS module that references an undeclared `define`, it adds `var define;` to the wrapper. The local binding starts as `undefined` and shadows any global `define` provided by an AMD loader such as RequireJS. This lets bundled UMD dependencies take their CommonJS branch and set `module.exports`.
+
 ## Caveats
 
 ### `require` external modules
@@ -203,6 +207,40 @@ This code will print `foo` in both interpretations. Note that TypeScript may sho
 If you find an issue that seems to be caused by this incompatibility, try using [publint](https://publint.dev/) to check the package. It has [a rule that detects the incompatibility](https://publint.dev/rules#cjs_with_esmodule_default_export) (note that it only checks some of the files in the package, not all of them).
 
 If the heuristic is not working for you, you can use the code in the section above that handles both interpretations. If the import is in a dependency, we recommend to raise an issue to the dependency. In the meantime, you can use [`patch-package`](https://github.com/ds300/patch-package) or [`pnpm patch`](https://pnpm.io/cli/patch) or alternatives as an escape hatch.
+
+### Named imports from CJS modules
+
+A named import from a CommonJS module reads the property of the same name on `module.exports` at run time. If the module never sets that property, the import is `undefined`. If `module.exports` is `null` or `undefined`, reading the import can throw a `TypeError` instead. It throws when the module is only imported by name; if any file also imports its default export or namespace, the import is `undefined`. Rolldown reports no error or warning.
+
+```js
+// index.mjs
+import { bad, name } from './x.cjs';
+console.log({ bad, name });
+
+// x.cjs
+exports.name = 'ok';
+```
+
+The bundle prints `{ bad: undefined, name: 'ok' }`. Node.js fails on the same files with `SyntaxError: Named export 'bad' not found`.
+
+Node.js finds the named exports of a CommonJS module by [scanning its source](https://nodejs.org/api/esm.html#commonjs-namespaces) without running it. A named import fails if the scan misses the property.
+
+The scan misses some properties that do exist at run time:
+
+```js
+// x.cjs
+module.exports = { name: 'ok' };
+```
+
+Node.js rejects `import { name } from './x.cjs'`. The bundle reads `'ok'`. Some properties set with a computed key or defined with a getter are missed too.
+
+To read such a property in both Node.js and the bundle, use the default import. In an `.mjs` file, it is the whole `module.exports` object:
+
+```js
+// index.mjs
+import mod from './x.cjs';
+console.log(mod.name); // 'ok'
+```
 
 ### Strict Mode Applied to `.js` files
 

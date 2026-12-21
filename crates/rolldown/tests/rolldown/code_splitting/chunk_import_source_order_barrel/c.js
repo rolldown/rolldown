@@ -1,1 +1,1 @@
-export { value } from './read.js';
+export { value } from 'barrel';

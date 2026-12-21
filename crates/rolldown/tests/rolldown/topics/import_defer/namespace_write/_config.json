@@ -1,0 +1,44 @@
+{
+  "_comment": "Direct writes and deletes on bundled deferred namespaces throw `TypeError` across ESM, CJS, IIFE, and UMD while preserving deferred evaluation, short-circuiting, missing-key deletion, `Reflect`, and exported object mutations.",
+  "config": {
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "configVariants": [
+    {
+      "_configName": "cjs",
+      "format": "cjs"
+    },
+    {
+      "_configName": "cjs-strict",
+      "format": "cjs",
+      "strict": "always",
+      "_snapshot": false
+    },
+    {
+      "_configName": "cjs-strict-order",
+      "format": "cjs",
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    },
+    {
+      "_configName": "cjs-minify",
+      "format": "cjs",
+      "minify": true,
+      "_snapshot": false
+    },
+    {
+      "_configName": "iife",
+      "format": "iife",
+      "name": "bundle",
+      "_snapshot": false
+    },
+    {
+      "_configName": "umd",
+      "format": "umd",
+      "name": "bundle",
+      "_snapshot": false
+    }
+  ]
+}

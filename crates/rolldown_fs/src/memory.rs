@@ -7,7 +7,7 @@ use std::{
 use oxc_resolver::{FileMetadata, FileSystem as OxcResolverFileSystem, ResolveError};
 use vfs::{FileSystem as _, MemoryFS};
 
-use crate::file_system::FileSystem;
+use crate::file_system::{FileStat, FileSystem};
 
 pub type FsPath = String;
 pub type FsFileContent = String;
@@ -91,6 +91,15 @@ impl FileSystem for MemoryFileSystem {
 
   fn remove_file(&self, path: &Path) -> io::Result<()> {
     self.fs.remove_file(&path.to_string_lossy()).map_err(io::Error::other)
+  }
+
+  fn stat(&self, path: &Path) -> io::Result<Option<FileStat>> {
+    Ok(self.fs.metadata(path.to_string_lossy().as_ref()).ok().map(|metadata| FileStat {
+      modified: metadata.modified,
+      changed: None,
+      len: metadata.len,
+      inode: None,
+    }))
   }
 }
 

@@ -38,6 +38,7 @@ OPTIONS
   --checks.eval               Whether to emit warnings when detecting uses of direct \`eval\`s.
   --checks.filenameConflict   Whether to emit warnings when files generated have the same name with different contents.
   --checks.importIsUndefined  Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
   --checks.ineffectiveDynamicImport Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
   --checks.invalidAnnotation  Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
   --checks.invalidImportAttribute Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
@@ -98,6 +99,7 @@ OPTIONS
   --preserveModulesRoot <preserveModulesRoot>Put preserved modules under this path at root level.
   --sanitizeFileName          Sanitize file name.
   --shimMissingExports        Create shim variables for missing exports.
+  --silent                    Don't print warnings, logs or build summaries.
   --sourcemapBaseUrl <sourcemapBaseUrl>Base URL used to prefix sourcemap paths.
   --sourcemapDebugIds         Inject sourcemap debug IDs.
   --sourcemapExcludeSources   Exclude source content from sourcemaps.
@@ -119,7 +121,6 @@ OPTIONS
   --transform.inject <transform.inject>Inject import statements on demand.
   --transform.jsx <transform.jsx>.
   --transform.plugins.styledComponents <transform.plugins.styledComponents>.
-  --transform.plugins.taggedTemplateEscape .
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
@@ -128,8 +129,6 @@ OPTIONS
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
-  --transform.typescript.optimizeConstEnums .
-  --transform.typescript.optimizeEnums .
   --transform.typescript.removeClassFieldsWithoutInitializer .
   --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
@@ -196,6 +195,7 @@ OPTIONS
   --checks.eval               Whether to emit warnings when detecting uses of direct \`eval\`s.
   --checks.filenameConflict   Whether to emit warnings when files generated have the same name with different contents.
   --checks.importIsUndefined  Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
   --checks.ineffectiveDynamicImport Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
   --checks.invalidAnnotation  Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
   --checks.invalidImportAttribute Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
@@ -256,6 +256,7 @@ OPTIONS
   --preserveModulesRoot <preserveModulesRoot>Put preserved modules under this path at root level.
   --sanitizeFileName          Sanitize file name.
   --shimMissingExports        Create shim variables for missing exports.
+  --silent                    Don't print warnings, logs or build summaries.
   --sourcemapBaseUrl <sourcemapBaseUrl>Base URL used to prefix sourcemap paths.
   --sourcemapDebugIds         Inject sourcemap debug IDs.
   --sourcemapExcludeSources   Exclude source content from sourcemaps.
@@ -277,7 +278,6 @@ OPTIONS
   --transform.inject <transform.inject>Inject import statements on demand.
   --transform.jsx <transform.jsx>.
   --transform.plugins.styledComponents <transform.plugins.styledComponents>.
-  --transform.plugins.taggedTemplateEscape .
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
@@ -286,8 +286,6 @@ OPTIONS
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
-  --transform.typescript.optimizeConstEnums .
-  --transform.typescript.optimizeEnums .
   --transform.typescript.removeClassFieldsWithoutInitializer .
   --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
@@ -354,6 +352,7 @@ OPTIONS
   --checks.eval               Whether to emit warnings when detecting uses of direct \`eval\`s.
   --checks.filenameConflict   Whether to emit warnings when files generated have the same name with different contents.
   --checks.importIsUndefined  Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
   --checks.ineffectiveDynamicImport Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
   --checks.invalidAnnotation  Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
   --checks.invalidImportAttribute Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
@@ -414,6 +413,7 @@ OPTIONS
   --preserveModulesRoot <preserveModulesRoot>Put preserved modules under this path at root level.
   --sanitizeFileName          Sanitize file name.
   --shimMissingExports        Create shim variables for missing exports.
+  --silent                    Don't print warnings, logs or build summaries.
   --sourcemapBaseUrl <sourcemapBaseUrl>Base URL used to prefix sourcemap paths.
   --sourcemapDebugIds         Inject sourcemap debug IDs.
   --sourcemapExcludeSources   Exclude source content from sourcemaps.
@@ -435,7 +435,6 @@ OPTIONS
   --transform.inject <transform.inject>Inject import statements on demand.
   --transform.jsx <transform.jsx>.
   --transform.plugins.styledComponents <transform.plugins.styledComponents>.
-  --transform.plugins.taggedTemplateEscape .
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
@@ -444,8 +443,6 @@ OPTIONS
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
-  --transform.typescript.optimizeConstEnums .
-  --transform.typescript.optimizeEnums .
   --transform.typescript.removeClassFieldsWithoutInitializer .
   --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
@@ -512,6 +509,7 @@ OPTIONS
   --checks.eval               Whether to emit warnings when detecting uses of direct \`eval\`s.
   --checks.filenameConflict   Whether to emit warnings when files generated have the same name with different contents.
   --checks.importIsUndefined  Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
   --checks.ineffectiveDynamicImport Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
   --checks.invalidAnnotation  Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
   --checks.invalidImportAttribute Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
@@ -572,6 +570,7 @@ OPTIONS
   --preserveModulesRoot <preserveModulesRoot>Put preserved modules under this path at root level.
   --sanitizeFileName          Sanitize file name.
   --shimMissingExports        Create shim variables for missing exports.
+  --silent                    Don't print warnings, logs or build summaries.
   --sourcemapBaseUrl <sourcemapBaseUrl>Base URL used to prefix sourcemap paths.
   --sourcemapDebugIds         Inject sourcemap debug IDs.
   --sourcemapExcludeSources   Exclude source content from sourcemaps.
@@ -593,7 +592,6 @@ OPTIONS
   --transform.inject <transform.inject>Inject import statements on demand.
   --transform.jsx <transform.jsx>.
   --transform.plugins.styledComponents <transform.plugins.styledComponents>.
-  --transform.plugins.taggedTemplateEscape .
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
@@ -602,8 +600,6 @@ OPTIONS
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
-  --transform.typescript.optimizeConstEnums .
-  --transform.typescript.optimizeEnums .
   --transform.typescript.removeClassFieldsWithoutInitializer .
   --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.

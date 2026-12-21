@@ -1,6 +1,6 @@
 // Runs as its own integration-test binary (own process) because
-// `try_init_tracing` reads env vars and guards itself with a global
-// `IS_INITIALIZED` flag, so scenarios must not share a process.
+// `try_init_tracing` reads env vars and installs the global subscriber once
+// per process, so scenarios must not share a process.
 
 #[test]
 fn json_output_mode_falls_back_to_readable_instead_of_panicking() {

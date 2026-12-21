@@ -1,13 +1,8 @@
 use arcstr::ArcStr;
 use async_lock::Mutex as TokioMutex;
 use rolldown::{Bundler, BundlerBuilder, BundlerConfig};
-use rolldown_common::{
-  BundleMode, Log, LogLevel, NormalizedBundlerOptions, ScanMode, WatcherChangeKind,
-};
-use rolldown_error::{
-  BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, Diagnostic, DiagnosticOptions,
-  filter_out_disabled_diagnostics,
-};
+use rolldown_common::{BundleMode, NormalizedBundlerOptions, ScanMode, WatcherChangeKind};
+use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult};
 use rolldown_fs_watcher::{FsWatcher, FsWatcherConfig};
 use rolldown_utils::pattern_filter;
 use std::path::Path;
@@ -106,7 +101,7 @@ impl WatchTask {
 
       // Clear stale plugin driver state from previous build.
       if let Some(last_bundle_handle) = &bundler.last_bundle_handle {
-        last_bundle_handle.plugin_driver().clear();
+        last_bundle_handle.clear_for_next_build();
       }
 
       // Always clear the resolver and tsconfig caches before each rebuild in
@@ -124,8 +119,7 @@ impl WatchTask {
 
           // Register watch files discovered during scan BEFORE checking scan errors
           // (so files are watched even on error — enables recovery when user fixes the issue)
-          let watch_files: Vec<ArcStr> =
-            bundle.get_watch_files().iter().map(|f| f.clone()).collect();
+          let watch_files: Vec<ArcStr> = bundle.get_watch_files().files();
           Self::update_watch_files_from(fs_watcher_ref, options_ref, &watch_files)?;
 
           let scan_output = scan_result?;
@@ -149,8 +143,7 @@ impl WatchTask {
         bundler.last_bundle_handle.clone().expect("bundle handle should exist after build");
 
       // Collect watch files while we have the lock (may include render-phase files)
-      let new_watch_files: Vec<ArcStr> =
-        bundle_handle.watch_files().iter().map(|f| f.clone()).collect();
+      let new_watch_files: Vec<ArcStr> = bundle_handle.watch_files().files();
 
       (result, new_watch_files, bundle_handle)
     };
@@ -168,7 +161,7 @@ impl WatchTask {
       Ok(Some(output)) => {
         // Emit build warnings (e.g. CIRCULAR_DEPENDENCY) via the on_log callback,
         // matching the behavior of the non-watch build path.
-        if let Err(err) = Self::emit_warnings(&self.options, output.warnings).await {
+        if let Err(err) = rolldown::emit_warnings(&output.warnings, &self.options).await {
           return Ok(BuildOutcome::Error(WatchErrorEventData {
             task_index,
             diagnostics: Arc::from(BatchedBuildDiagnostic::from(err).into_vec()),
@@ -196,43 +189,6 @@ impl WatchTask {
         bundle_handle,
       })),
     }
-  }
-
-  /// Emit build warnings via the `on_log` callback.
-  /// This mirrors the warning-handling logic in the non-watch build path so that
-  /// diagnostics such as CIRCULAR_DEPENDENCY are surfaced during watch rebuilds.
-  async fn emit_warnings(
-    options: &NormalizedBundlerOptions,
-    warnings: Vec<BuildDiagnostic>,
-  ) -> anyhow::Result<()> {
-    if warnings.is_empty() || options.log_level == Some(LogLevel::Silent) {
-      return Ok(());
-    }
-    let Some(on_log) = options.on_log.as_ref() else {
-      return Ok(());
-    };
-
-    let warnings: Vec<BuildDiagnostic> =
-      filter_out_disabled_diagnostics(warnings, &options.checks).collect();
-    if warnings.is_empty() {
-      return Ok(());
-    }
-
-    // Render all warnings through the batch API so the per-source line index /
-    // ariadne `Source` is built once and shared, rather than rebuilt for every
-    // warning (O(N^2) for many warnings in one large file, see #9748).
-    let diagnostic_options = DiagnosticOptions { cwd: options.cwd.clone() };
-    let diagnostics: Vec<Diagnostic> =
-      warnings.iter().map(|warning| warning.to_diagnostic_with(&diagnostic_options)).collect();
-    let rendered = Diagnostic::render_batch(&diagnostics, rolldown_error::stderr_supports_color());
-
-    // Dispatch sequentially, awaiting each callback before the next, so a handler
-    // that throws to abort the build stops at the first failure without invoking
-    // later handlers. Mirrors `handle_warnings` in the binding. See #9748.
-    for (warning, rendered) in warnings.into_iter().zip(rendered) {
-      on_log.call(LogLevel::Warn, Log::from_rendered(&warning, rendered)).await?;
-    }
-    Ok(())
   }
 
   /// Start event data for this task
@@ -312,11 +268,14 @@ impl WatchTask {
     }
   }
 
-  /// Close the bundler (calls `closeBundle` plugin hook for the last built bundle, if any).
   #[tracing::instrument(level = "debug", skip_all)]
   pub(crate) async fn close(&self) -> anyhow::Result<()> {
     let mut bundler = self.bundler.lock().await;
-    bundler.close().await.map_err(Into::into)
+    let result = bundler.close().await;
+    if let Some(handle) = &bundler.last_bundle_handle {
+      handle.plugin_driver().clear();
+    }
+    result.map_err(Into::into)
   }
 
   fn is_watched_file(&self, path: &str) -> bool {

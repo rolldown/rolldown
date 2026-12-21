@@ -240,7 +240,7 @@ Now, the libraries are split into separate chunks, and the browser can download 
 
 ## Limitations
 
-### Why there's always a `runtime.js` chunk?
+### Why is there a `runtime.js` chunk?
 
 ```dot
 digraph {
@@ -293,9 +293,9 @@ digraph {
 }
 ```
 
-tl;dr: If you used manual code splitting with groups, rolldown will forcefully generate a `runtime.js` chunk to ensure that the runtime code is always executed before any other chunks.
+tl;dr: Rolldown puts its runtime code in a `runtime.js` chunk when it can't safely put it into another chunk.
 
-The `runtime.js` chunk is a special chunk that **only** contains the runtime code necessary for loading and executing your application. It is generated forcefully by the bundler to ensure that the runtime code is always executed before any other chunks.
+The `runtime.js` chunk is a special chunk that **only** contains the runtime code necessary for loading and executing your application. When it is safe, Rolldown puts this code into another chunk instead, and the output has no `runtime.js`.
 
 Since manual code splitting allows you to move modules between chunks, it's easily to create a circular import in the output code. This can lead to a situation where the runtime code is not executed before the other chunks, causing errors in your application.
 
@@ -316,8 +316,8 @@ var init_first = __esm({
 export { first_exports, init_first, value$1 as value };
 
 // main.js
-import { first_exports, init_first } from './first.js';
 import { __esm, init_second, second_exports } from './second.js';
+import { first_exports, init_first } from './first.js';
 
 var init_main = __esm({
   'main.js'() {
@@ -347,11 +347,13 @@ var init_second = __esm({
 export { __esm, __export, init_second, second_exports, value$1 };
 ```
 
-When we run `node ./main.js`, the traversal order of the modules would be `main.js` -> `first.js` -> `second.js`. The module execution order would be `second.js` -> `first.js` -> `main.js`.
+When we run `node ./main.js`, the traversal order of the modules would be `main.js` -> `second.js` -> `first.js`. The module execution order would be `first.js` -> `second.js` -> `main.js`.
 
-`second.js` tries to call `__esm` function before it gets initialized. This will lead to a runtime error which is trying to call `undefined` as a function.
+`first.js` tries to call `__export` before `second.js` defines it. This will lead to a runtime error which is trying to call `undefined` as a function.
 
-With forcefully generated `runtime.js`, the bundler ensures any chunk that depends on runtime code would first load `runtime.js` before executing itself. This guarantees that the runtime code is always executed before any other chunks, preventing circular import issues.
+With `runtime.js`, every chunk that uses runtime code loads `runtime.js` before it runs.
+
+This only covers chunks that use runtime code themselves. When two chunks import each other, one of them runs first. If it calls a function of the other chunk, and that function uses runtime code, the runtime code may not have run yet. This fails with an error like `__require is not a function`. Without `strictExecutionOrder`, Rolldown doesn't promise an execution order between chunks that import each other. Enable [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder) if your chunks import each other.
 
 ### Why does the group contain modules that don't satisfy the constraints?
 
@@ -407,9 +409,9 @@ If you don't want this behavior, you could use [`codeSplitting.includeDependenci
 
 :::warning Caveats
 
-With `includeDependenciesRecursively: false`, depended modules of a group might be left in the entry chunks. It's invalid to export non-entry module from an entry chunk. To avoid this, Rolldown will implicitly set `preserveEntrySignatures: 'allow-extension'` if you didn't set it explicitly.
+With `includeDependenciesRecursively: false`, a group's dependencies can stay in an entry chunk. If you omit [`preserveEntrySignatures`](/reference/InputOptions.preserveEntrySignatures), Rolldown warns and uses `'allow-extension'`.
 
-- [`InputOptions.preserveEntrySignatures: false | 'allow-extension'`](/reference/InputOptions.preserveEntrySignatures)
+Non-recursive groups support `preserveEntrySignatures: false` and `'allow-extension'`. To use `'strict'`, enable [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder). Rolldown rejects `'exports-only'` with non-recursive groups.
 
 `includeDependenciesRecursively: false` increases the chance of generating invalid output code. If you encounter issues due to execution order or circular dependencies, consider enabling:
 
@@ -423,3 +425,49 @@ With `includeDependenciesRecursively: false`, depended modules of a group might 
 
 - If a single module is larger than `maxSize`, the resulting chunk will exceed the limit. Rolldown does not currently support splitting a single module into multiple chunks.
 - Rolldown prioritizes the `minSize` configuration. If splitting a large chunk would result in new chunks that fall below the `minSize` threshold, Rolldown will keep the original chunk undivided to avoid generating excessively small files.
+
+### Why does a top-level `await import()` inside a group never finish?
+
+A circular wait can happen when a group contains a module with a top-level `await import()`.
+This occurs when the dynamically imported module stays outside the group, yet needs code from the group chunk.
+The two chunks wait on each other, and the program never finishes.
+
+For example:
+
+```js
+// main.js
+import { dep } from './dep.js';
+const { lazy } = await import('./lazy.js');
+console.log('main', dep.name, lazy);
+
+// dep.js
+export const dep = { name: 'dep' };
+
+// lazy.js
+import { dep } from './dep.js';
+export const lazy = 'lazy:' + dep.name;
+```
+
+With this group configuration:
+
+```js [rolldown.config.js]
+export default {
+  input: 'main.js',
+  output: {
+    format: 'esm',
+    codeSplitting: {
+      groups: [{ name: 'app', test: /main\.js|dep\.js/ }],
+    },
+  },
+};
+```
+
+Rolldown puts `main.js` and `dep.js` into the `app` chunk, while `lazy.js` stays in its own chunk.
+Because `lazy.js` needs `dep`, its chunk statically imports the `app` chunk.
+At runtime, the `app` chunk pauses at its top-level `await import()`.
+Meanwhile, the `lazy` chunk waits for the `app` chunk to finish evaluating.
+Neither chunk finishes.
+In Node.js, the process exits with code 13 and prints `Detected unsettled top-level await`.
+
+Set [`strictExecutionOrder: true`](/reference/OutputOptions.strictExecutionOrder) to fix this.
+With `strictExecutionOrder: true`, the group chunk finishes evaluating before the dynamic import runs, so both chunks complete.

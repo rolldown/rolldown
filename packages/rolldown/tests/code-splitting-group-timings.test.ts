@@ -42,7 +42,6 @@ function runName(group: BindingMatchGroup): void {
     throw new Error('Expected a code-splitting name callback');
   }
   const context: BindingChunkingContext = {
-    dropInner: () => ({ freed: true }),
     getModuleInfo: () => null,
     getModuleSideEffects: () => null,
     setModuleSideEffects: () => false,
@@ -241,8 +240,11 @@ describe('code-splitting group timings', () => {
 
     runName(getBindingGroups(bundlerOptions)[0]);
 
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatchObject({
+    expect(warnings.map((warning) => warning.code)).toStrictEqual([
+      'DEPRECATED_FEATURE',
+      'MISSING_CODE_SPLITTING_GROUP_DEBUG_NAME',
+    ]);
+    expect(warnings[1]).toMatchObject({
       message:
         '`output.advancedChunks.groups[0].name` is a function. Set `output.advancedChunks.groups[0].debugName` so the bundler timing report can identify this group.',
     });

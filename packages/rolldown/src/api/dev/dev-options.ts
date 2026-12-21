@@ -1,4 +1,4 @@
-import type { BindingClientHmrUpdate } from '../../binding.cjs';
+import type { BindingHmrUpdate } from '../../binding.cjs';
 import type { WatcherOptions } from '../../options/input-options';
 import type { RolldownOutput } from '../../types/rolldown-output';
 
@@ -6,12 +6,22 @@ type DevOnHmrUpdates = (
   result:
     | Error
     | {
-        updates: BindingClientHmrUpdate[];
+        update: BindingHmrUpdate;
         changedFiles: string[];
       },
 ) => void | Promise<void>;
 
-type DevOnOutput = (result: Error | RolldownOutput) => void | Promise<void>;
+export interface DevOutputInfo {
+  /**
+   * The HMR generation the output is rendered at. The output code does not
+   * carry it, so that an edit and its undo give the same bytes. A page that
+   * loads this output starts at this generation: pass it to the runtime's
+   * `setOutputGeneration` before the first update arrives.
+   */
+  hmrGeneration: number;
+}
+
+type DevOnOutput = (result: Error | RolldownOutput, info?: DevOutputInfo) => void | Promise<void>;
 
 type DevOnAdditionalAssets = (output: RolldownOutput) => void | Promise<void>;
 
@@ -32,6 +42,17 @@ export interface DevWatchOptions extends Pick<
 }
 
 export interface DevOptions {
+  /**
+   * Called with each HMR update. When it returns a promise, a rebuild that
+   * follows a `Changed` update in the same task waits until the promise
+   * settles. Such a rebuild runs with `rebuildStrategy: 'always'`, and also
+   * with `'never'` in the task that recovers from a failed rebuild (see
+   * {@link rebuildStrategy}). The promise must not wait for the engine's own
+   * build (`ensureCurrentBuildFinish`, `ensureLatestBuildOutput`): that build
+   * waits for the promise, so it and every later task would wait until
+   * `close()`. A rejection of the promise is reported as an unhandled
+   * rejection, and a throw as an uncaught exception.
+   */
   onHmrUpdates?: DevOnHmrUpdates;
   onOutput?: DevOnOutput;
   /**
@@ -45,7 +66,11 @@ export interface DevOptions {
   onAdditionalAssets?: DevOnAdditionalAssets;
   /**
    * Strategy for triggering rebuilds after HMR updates.
-   * - `'always'`: Always trigger a rebuild after HMR updates
+   * - `'always'`: Always trigger a rebuild after HMR updates. After an update
+   *   that clients pull code for, the rebuild first waits until no patch or
+   *   lazy request came for 50 ms (at most 500 ms), so those requests are
+   *   served before the build. That rebuild starts at least 50 ms later, also
+   *   when no client is connected.
    * - `'never'`: Never trigger rebuild after HMR updates. The server no longer
    *   decides full reloads, so there is no `'auto'` upgrade anymore; pull fresh
    *   bundle output explicitly (e.g. `ensureLatestBuildOutput`) when needed.

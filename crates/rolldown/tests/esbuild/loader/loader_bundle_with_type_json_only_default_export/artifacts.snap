@@ -1,10 +1,17 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
 ---
-# Assets
+# Errors
 
-## entry.js
+## MISSING_EXPORT
 
-```js
+```text
+[MISSING_EXPORT] "foo" is not exported by "data.json?attributes=%7B%22type%22%3A%22json%22%7D".
+   ╭─[ entry.js:2:12 ]
+   │
+ 2 │ import y, {foo as y2} from "./data.json" with { type: 'json' }
+   │            ─┬─  
+   │             ╰─── Missing export
+───╯
 
 ```

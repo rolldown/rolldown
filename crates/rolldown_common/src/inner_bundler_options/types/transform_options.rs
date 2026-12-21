@@ -3,6 +3,7 @@ use std::{
   sync::Arc,
 };
 
+use arcstr::ArcStr;
 use dashmap::Entry;
 use oxc::transformer::{ESFeature, EngineTargets, TransformOptions as OxcTransformOptions};
 use oxc_resolver::ResolverGeneric;
@@ -57,15 +58,37 @@ impl RawTransformOptions {
     self.cache.clear();
   }
 
+  fn find_tsconfig(
+    &self,
+    file_path: &Path,
+  ) -> Result<Option<Arc<oxc_resolver::TsConfig>>, oxc_resolver::ResolveError> {
+    let found = self.resolver.find_tsconfig(file_path)?;
+    if let Some(tsconfig) = &found {
+      for path in std::iter::once(&tsconfig.path).chain(tsconfig.extended_paths()) {
+        if !self.known_tsconfig_paths.contains(path) {
+          self.known_tsconfig_paths.insert(path.clone());
+        }
+      }
+    }
+    Ok(found)
+  }
+
   pub fn get_or_create_for_tsconfig(
     &self,
     tsconfig: Option<&oxc_resolver::TsConfig>,
     warnings: &mut Vec<BuildDiagnostic>,
   ) -> BuildResult<Arc<OxcTransformOptions>> {
-    let cache_key = tsconfig.map(|t| t.path.clone()).unwrap_or_default();
+    let key_path: &Path = tsconfig.map_or(Path::new(""), |t| t.path.as_path());
+    if let Some(existing) = self.cache.get(key_path) {
+      return Ok(Arc::clone(existing.value()));
+    }
+    let cache_key = key_path.to_path_buf();
     match self.cache.entry(cache_key) {
       Entry::Occupied(entry) => Ok(Arc::clone(entry.get())),
       Entry::Vacant(vacant_entry) => {
+        if let Some(tsconfig) = tsconfig {
+          warnings.extend(BuildDiagnostic::tsconfig_warnings(tsconfig));
+        }
         let merged_options = Arc::new(merge_transform_options_with_tsconfig(
           self.base_options.as_ref().clone(),
           tsconfig,
@@ -167,6 +190,10 @@ impl TransformOptions {
     Self { inner: TransformOptionsInner::Raw(raw), target, jsx_preset, should_transform_js }
   }
 
+  pub(crate) fn inner(&self) -> &TransformOptionsInner {
+    &self.inner
+  }
+
   #[inline]
   pub fn is_jsx_disabled(&self) -> bool {
     matches!(self.jsx_preset, JsxPreset::Disable)
@@ -186,9 +213,7 @@ impl TransformOptions {
       TransformOptionsInner::Normal(opts) => Ok(Arc::clone(opts)),
       TransformOptionsInner::Raw(raw) => {
         let tsconfig = match file_path {
-          Some(path) => {
-            raw.resolver.find_tsconfig(path).map_err(BuildDiagnostic::tsconfig_error)?
-          }
+          Some(path) => raw.find_tsconfig(path).map_err(BuildDiagnostic::tsconfig_error)?,
           None => None,
         };
         raw.get_or_create_for_tsconfig(tsconfig.as_deref(), warnings)
@@ -196,16 +221,20 @@ impl TransformOptions {
     }
   }
 
-  /// Find the tsconfig governing `file_path` so callers can watch it.
-  /// Discovery errors are ignored because they surface later in
-  /// `options_for_file`.
-  pub fn discover_tsconfig_file(&self, file_path: &Path) -> Option<PathBuf> {
+  /// Find the tsconfig governing `file_path` and the files it extends, so
+  /// callers can watch them. Discovery errors are ignored because they surface
+  /// later in `options_for_file`.
+  pub fn discover_tsconfig_files(&self, file_path: &Path) -> Vec<ArcStr> {
     let TransformOptionsInner::Raw(raw) = &self.inner else {
-      return None;
+      return vec![];
     };
-    let tsconfig = raw.resolver.find_tsconfig(file_path).ok().flatten()?;
-    raw.known_tsconfig_paths.insert(tsconfig.path.clone());
-    Some(tsconfig.path.clone())
+    let Ok(Some(tsconfig)) = raw.find_tsconfig(file_path) else {
+      return vec![];
+    };
+    std::iter::once(&tsconfig.path)
+      .chain(tsconfig.extended_paths())
+      .map(|path| path.to_string_lossy().as_ref().into())
+      .collect()
   }
 
   /// Whether `path` was discovered as a tsconfig file by an earlier build.

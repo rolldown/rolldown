@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use rolldown::BundlerOptions;
+use rolldown_common::BundlerOptions;
 use rolldown_plugin::{
   HookTransformArgs, HookTransformReturn, HookUsage, Plugin, SharedTransformPluginContext,
 };

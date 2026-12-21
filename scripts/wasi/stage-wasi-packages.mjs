@@ -36,8 +36,8 @@ const napiCli = new NapiCli();
 // rebuild it upstream with source maps) and update BOTH this table and the
 // THIRD-PARTY-LICENSE inventory.
 
-// Packages embedded in dist/fs.js of @napi-rs/wasm-runtime 1.2.6.
-const wasmRuntime126FsPackages = [
+// Packages embedded in dist/fs.js of @napi-rs/wasm-runtime 1.3.0.
+const wasmRuntime130FsPackages = [
   '@jsonjoy.com/base64',
   '@jsonjoy.com/buffers',
   '@jsonjoy.com/fs-core',
@@ -66,11 +66,11 @@ const wasmRuntime126FsPackages = [
 
 const auditedRuntimeFsBundles = new Map([
   [
-    // dist/fs.js of @napi-rs/wasm-runtime 1.2.6, audited from its
-    // `//#region ../node_modules/<pkg>/...` markers. `memfs` has no marker of its
+    // dist/fs.js of @napi-rs/wasm-runtime 1.3.0, audited from its
+    // `// ../node_modules/<pkg>/...` markers. `memfs` has no marker of its
     // own but is re-exported through the @jsonjoy.com/fs-* modules, so it stays listed.
-    '7b2d1ef854bf399420693b19db849f000e4d99e9eb896433d0be93fe9dd421aa',
-    { version: '1.2.6', packages: wasmRuntime126FsPackages },
+    '9dfb8da14e337730d448659ac4af5ee81d0805e1ce1e9424827b88746ddf8cd1',
+    { version: '1.3.0', packages: wasmRuntime130FsPackages },
   ],
 ]);
 

@@ -26,6 +26,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // main.js
-/* #__NO_SIDE_EFFECTS__ */ globalThis.foo;
+globalThis.foo;
 
 ```

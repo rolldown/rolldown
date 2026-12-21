@@ -10,6 +10,7 @@ module.exports = [
     "rollup@form@inline-with-reexport: handles inlining dynamic imports when the imported module contains reexports",
     "rollup@form@nested-inlined-dynamic-import: deconflicts variables when nested dynamic imports are inlined@generates es",
     "rollup@form@handles-empty-imports-iife: handles empty imports when generating IIFE output",
+    "rollup@form@source-phase-imports-external: preserves source phase import externals", // Rolldown keeps the local names of source phase imports
     "rollup@form@handles-empty-imports-umd: handles empty imports when generating IIFE output",
     "rollup@form@slash-in-function-parameters: handles slashes in function parameters and correctly inserts missing ids@generates es",
     "rollup@form@render-named-export-declarations: renders named export declarations@generates es",
@@ -38,8 +39,6 @@ module.exports = [
     "rollup@form@export-default-import: correctly exports a default import, even in ES mode (#513)@generates es", // convert reexport to import and export
     "rollup@form@export-default: single (default) exports@generates es",
     "rollup@form@export-internal-namespace-as: supports exporting and resolving internal namespaces as names",
-    "rollup@form@duplicated-var-declarations: does not remove duplicated var declarations (#716)@generates es", // rolldown splits top-level multi-declarator statements per declarator for tree-shaking
-    "rollup@form@string-indentation-b: handles multiple var declarations inited to strings (#166)@generates es", // rolldown splits top-level multi-declarator statements per declarator for tree-shaking
     "rollup@form@export-live-bindings: exported live bindings@generates es",
     "rollup@form@export-namespace-as: supports exporting namespaces as names in entry points@generates es",
     "rollup@form@external-deshadowing: Externals aliases with deshadowing@generates es",

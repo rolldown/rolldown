@@ -16,6 +16,7 @@ use super::types::{
   binding_import_attributes::{
     BindingImportAttributes, from_binding_import_attributes, to_binding_import_attributes,
   },
+  binding_module_meta_entry::BindingModuleMetaEntry,
   binding_plugin_context_load_options::BindingPluginContextLoadOptions,
   binding_plugin_context_resolve_options::BindingPluginContextResolveOptions,
   binding_resolved_external::BindingResolvedExternal,
@@ -23,33 +24,55 @@ use super::types::{
 
 use crate::{
   types::{
+    binding_log_level::BindingLogLevel,
     binding_module_info::{
       BindingModuleInfo, BindingModuleSideEffectsOptionFn, call_module_side_effects_option,
       to_binding_module_side_effects,
     },
-    external_memory_status::{ExternalMemoryStatus, release_arc},
   },
   utils::{napi_error, spawn_boxed_future},
 };
 
 #[napi]
 pub struct BindingPluginContext {
-  inner: Option<SharedNativePluginContext>,
+  inner: SharedNativePluginContext,
 }
 
 #[napi]
 impl BindingPluginContext {
-  fn try_get_inner(&self) -> napi::Result<&SharedNativePluginContext> {
-    self.inner.as_ref().ok_or_else(|| {
-      napi::Error::from_reason(
-        "Memory has been freed: this plugin context's native data was eagerly released after its hook invocation settled. Use the context only while the hook runs.",
-      )
-    })
+  /// The module task of this hook call gets no saved result in the persistent cache. The
+  /// JavaScript side calls it for what Rust cannot see, such as a hook that returns `meta`.
+  #[napi]
+  pub fn mark_not_cacheable(&self, reason: String) {
+    self.inner.mark_not_cacheable(|| reason);
   }
 
-  #[napi(enumerable = false)]
-  pub fn drop_inner(&mut self) -> ExternalMemoryStatus {
-    release_arc(&mut self.inner)
+  /// Records a log that a JavaScript plugin sent to `onLog` during this hook call, so the
+  /// persistent cache can send it again when it reuses the result. `log` is its JSON.
+  #[napi]
+  pub fn record_log(&self, level: BindingLogLevel, log: String) {
+    self.inner.record_js_log(level.into(), log);
+  }
+
+  /// @internal Whether the persistent cache records this hook call, and its module task can
+  /// still get a saved result.
+  #[napi]
+  pub fn is_cache_recording(&self) -> bool {
+    self.inner.is_cache_recording()
+  }
+
+  /// @internal The module of the task that this hook call belongs to, when the persistent cache
+  /// records the call.
+  #[napi]
+  pub fn cache_module_id(&self) -> Option<String> {
+    self.inner.cache_module_id().map(ToString::to_string)
+  }
+
+  /// @internal Records the `meta` that a `load` or `transform` hook returned, so the persistent
+  /// cache can give it back when it reuses the result.
+  #[napi]
+  pub fn record_module_meta(&self, entries: Vec<BindingModuleMetaEntry>) {
+    self.inner.record_js_module_meta(entries.into_iter().map(Into::into).collect());
   }
 
   #[napi(
@@ -65,9 +88,9 @@ impl BindingPluginContext {
     resolve_dependencies: bool,
     options: Option<BindingPluginContextLoadOptions>,
   ) -> napi::Result<PromiseRaw<'env, ()>> {
-    let BindingPluginContextLoadOptions { package_json_path, module_options_receipt } =
+    let BindingPluginContextLoadOptions { package_json_path, module_options_receipt, source_phase } =
       options.unwrap_or_default();
-    let inner = Arc::clone(self.try_get_inner()?);
+    let inner = Arc::clone(&self.inner);
     spawn_boxed_future(env, async move {
       let package_json = package_json_path
         .as_ref()
@@ -78,6 +101,7 @@ impl BindingPluginContext {
         .load(
           &raw_id,
           from_binding_import_attributes(attributes),
+          source_phase.unwrap_or(false),
           side_effects.map(TryInto::try_into).transpose()?,
           module_def_format,
           resolve_dependencies,
@@ -96,7 +120,7 @@ impl BindingPluginContext {
     importer: Option<String>,
     extra_options: Option<BindingPluginContextResolveOptions>,
   ) -> napi::Result<PromiseRaw<'env, Option<BindingPluginContextResolvedId>>> {
-    let inner = Arc::clone(self.try_get_inner()?);
+    let inner = Arc::clone(&self.inner);
     spawn_boxed_future(env, async move {
       let ret = inner
         .resolve(
@@ -146,7 +170,7 @@ impl BindingPluginContext {
     fn_sanitized_file_name: Option<String>,
   ) -> napi::Result<napi::JsString<'env>> {
     let reference_id = self
-      .try_get_inner()?
+      .inner
       .emit_file(file.into(), asset_filename, fn_sanitized_file_name)
       .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     env.create_string(&reference_id)
@@ -160,7 +184,7 @@ impl BindingPluginContext {
     env: &'env Env,
     file: BindingEmittedChunk,
   ) -> napi::Result<napi::JsString<'env>> {
-    let arc_str = self.try_get_inner()?.emit_chunk(file.try_into()?)?;
+    let arc_str = self.inner.emit_chunk(file.try_into()?)?;
     env.create_string(arc_str)
   }
 
@@ -170,7 +194,7 @@ impl BindingPluginContext {
     env: &'env Env,
     file: BindingEmittedPrebuiltChunk,
   ) -> napi::Result<napi::JsString<'env>> {
-    let arc_str = self.try_get_inner()?.emit_prebuilt_chunk(file.try_into()?);
+    let arc_str = self.inner.emit_prebuilt_chunk(file.try_into()?);
     env.create_string(arc_str)
   }
 
@@ -180,13 +204,13 @@ impl BindingPluginContext {
     env: &'env Env,
     reference_id: String,
   ) -> napi::Result<napi::JsString<'env>> {
-    let arc_str = self.try_get_inner()?.get_file_name(reference_id.as_str())?;
+    let arc_str = self.inner.get_file_name(reference_id.as_str())?;
     env.create_string(arc_str)
   }
 
   #[napi]
-  pub fn get_module_info(&self, module_id: String) -> napi::Result<Option<BindingModuleInfo>> {
-    Ok(self.try_get_inner()?.get_module_info(&module_id).map(BindingModuleInfo::new))
+  pub fn get_module_info(&self, module_id: String) -> Option<BindingModuleInfo> {
+    self.inner.get_module_info(&module_id).map(BindingModuleInfo::new)
   }
 
   /// `getModuleInfo(moduleId)?.moduleSideEffects`, without copying the rest of the info.
@@ -202,7 +226,7 @@ impl BindingPluginContext {
     call_option: Option<BindingModuleSideEffectsOptionFn<'_>>,
   ) -> napi::Result<Option<napi::Either<bool, &'static str>>> {
     let side_effects =
-      self.try_get_inner()?.get_module_side_effects_or_call(&module_id, |raw_id, external| {
+      self.inner.get_module_side_effects_or_call(&module_id, |raw_id, external| {
         call_module_side_effects_option(call_option.as_ref(), raw_id, external)
       })?;
     Ok(side_effects.map(to_binding_module_side_effects))
@@ -222,11 +246,10 @@ impl BindingPluginContext {
     side_effects: Option<BindingHookSideEffects>,
     call_option: Option<BindingModuleSideEffectsOptionFn<'_>>,
   ) -> napi::Result<bool> {
-    let inner = self.try_get_inner()?;
     let side_effects = side_effects.map(TryInto::try_into).transpose()?;
-    let should_warn = inner.set_module_side_effects_without_warning(&module_id, side_effects);
+    let should_warn = self.inner.set_module_side_effects_without_warning(&module_id, side_effects);
     if side_effects.is_none() && call_option.is_some() {
-      inner.get_module_side_effects_or_call(&module_id, |raw_id, external| {
+      self.inner.get_module_side_effects_or_call(&module_id, |raw_id, external| {
         call_module_side_effects_option(call_option.as_ref(), raw_id, external)
       })?;
     }
@@ -235,13 +258,12 @@ impl BindingPluginContext {
 
   #[napi]
   pub fn get_module_ids<'env>(&self, env: &'env Env) -> napi::Result<Vec<napi::JsString<'env>>> {
-    self.try_get_inner()?.get_module_ids().iter().map(|id| env.create_string(id)).try_collect()
+    self.inner.get_module_ids().iter().map(|id| env.create_string(id)).try_collect()
   }
 
   #[napi]
-  pub fn add_watch_file(&self, file: String) -> napi::Result<()> {
-    self.try_get_inner()?.add_watch_file(&file);
-    Ok(())
+  pub fn add_watch_file(&self, file: String) {
+    self.inner.add_watch_file(&file);
   }
 }
 
@@ -249,7 +271,7 @@ impl From<PluginContext> for BindingPluginContext {
   fn from(ctx: PluginContext) -> Self {
     match ctx {
       PluginContext::Napi(_) => unreachable!("Js plugins don't have PluginContext::Napi"),
-      PluginContext::Native(inner) => Self { inner: Some(inner) },
+      PluginContext::Native(inner) => Self { inner },
     }
   }
 }

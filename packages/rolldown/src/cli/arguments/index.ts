@@ -168,24 +168,13 @@ export function parseCliArguments(): NormalizedCliOptions & {
     delete parsedOptions[short];
   }
 
-  // Prototype pollution guard
-  for (const key of Object.keys(parsedOptions)) {
-    if (
-      key === '__proto__' ||
-      key === 'constructor' ||
-      key === 'prototype' ||
-      key.startsWith('__proto__.') ||
-      key.startsWith('constructor.') ||
-      key.startsWith('prototype.')
-    ) {
-      delete parsedOptions[key];
-    }
-  }
+  // Like Rollup, `--silent` also drops the warnings about the CLI arguments themselves.
+  const silent = parsedOptions.silent === true;
 
   // Unknown option detection + warning
   const unknownKeys = Object.keys(parsedOptions).filter((k) => !knownKeys.has(k));
 
-  if (unknownKeys.length > 0) {
+  if (unknownKeys.length > 0 && !silent) {
     unknownKeys.sort();
     const single = unknownKeys.length === 1;
     logger.warn(
@@ -256,7 +245,7 @@ export function parseCliArguments(): NormalizedCliOptions & {
         result[k] = val;
       }
     }
-    if (usedDeprecatedSyntax) {
+    if (usedDeprecatedSyntax && !silent) {
       const optionName = camelCaseToKebabCase(schemaKey);
       logger.warn(
         `Using \`key=value\` syntax for \`--${optionName}\` is deprecated. Use \`key:value\` instead.`,

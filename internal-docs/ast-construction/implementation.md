@@ -13,6 +13,12 @@ There is no rolldown wrapper type around `AstBuilder` anymore. Rolldown holds an
 
 See also `internal-docs/ast-mutation/implementation.md` for the span/`NodeId`-as-identity contract that constrains synthesized nodes.
 
+## Arena ownership across workers
+
+An `EcmaAst` moves between workers with its allocator. Rust lifetimes ensure that a node lives long enough, but a longer-lived arena can also satisfy the lifetime. A custom builder or an edit must therefore allocate every arena-backed field in the owning AST's arena. For example, transferred imports use `clone_in` with the recipient allocator.
+
+Oxc stores semantic IDs in `Cell`s and can allocate through a shared allocator reference. Safe raw access takes an exclusive borrow of the `EcmaAst`. Parallel link passes borrow distinct AST table entries mutably. Chunk planning reads statement classifications and node IDs through shared accessors that keep Oxc references private. Inline common chunk finalization can read the same donor from several workers, but each worker edits its own clone.
+
 ## Prior state
 
 Before this convention, the same kind of node could be built four different ways, and the entry points overlapped:
@@ -54,6 +60,8 @@ let member = StaticMemberExpression::boxed(SPAN, object, property, false, builde
 The naming maps mechanically: `alloc_X` → `X::boxed`, a plain value constructor `x` → `X::new`, and an enum constructor → `Enum::new_<variant>` (e.g. `Expression::new_call_expression` builds `Expression::CallExpression`). oxc's constructors are positional; preface a verbose chunk with a comment showing the JS it produces, as oxc itself recommends.
 
 Export construction follows oxc's syntax-specific node split: use `ExportDeclaration` for `export const …` / `export function …`, `ExportNamedDeclaration` for local clauses such as `export { foo }`, and `ExportFromDeclaration` for re-exports such as `export { foo } from "mod"`. Do not recreate the former overloaded shape with optional declaration or source fields; matching the syntax-specific type keeps invalid combinations unrepresentable.
+
+Use `ObjectPropertyKind::new_object_property` for data properties, including shorthand properties. Methods and accessors use `ObjectPropertyKind::new_method_property`, which takes a function node and records whether it is a getter or setter. Both variants can have computed keys. Scans that evaluate an object literal must consider those keys while leaving method bodies unevaluated.
 
 ### Rolldown-specific patterns → `new_*` associated functions on extension traits
 

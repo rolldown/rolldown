@@ -1,0 +1,11 @@
+{
+  "config": {
+    "external": ["node:assert"],
+    "keepNames": true,
+    "transform": {
+      "target": "safari16"
+    }
+  },
+  "_comment": "Same as computed_static_name, for the `__name(...)` call in a first private static field (no class static blocks).",
+  "snapshot": false
+}

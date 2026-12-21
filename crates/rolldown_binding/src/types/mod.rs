@@ -1,5 +1,4 @@
 pub mod binding_bundler_options;
-pub mod binding_client_hmr_update;
 pub mod binding_error_stage;
 pub mod binding_hmr_update;
 pub mod binding_log;
@@ -20,7 +19,7 @@ pub mod binding_sourcemap;
 pub mod binding_string_or_regex;
 pub mod binding_watcher_event;
 pub mod error;
-pub mod external_memory_status;
 pub mod js_callback;
 pub mod js_callback_release;
+pub mod output_external_memory;
 pub mod preserve_entry_signatures;

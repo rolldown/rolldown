@@ -20,12 +20,38 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```text
 [DEPRECATED_IMPORT_ASSERTION] The legacy `assert` keyword in "main.js" is deprecated and is treated as `with`. Use `with` instead.
+    ╭─[ main.js:13:19 ]
+    │
+ 13 │   import('ext', { assert() {} }),
+    │                   ───┬──  
+    │                      ╰──── replace `assert` with `with`
+────╯
+
+```
+
+## DEPRECATED_IMPORT_ASSERTION
+
+```text
+[DEPRECATED_IMPORT_ASSERTION] The legacy `assert` keyword in "main.js" is deprecated and is treated as `with`. Use `with` instead.
    ╭─[ main.js:1:24 ]
    │
  1 │ import json from 'ext' assert { type: 'json' };
    │                        ───────────┬───────────  
    │                                   ╰───────────── replace `assert` with `with`
 ───╯
+
+```
+
+## INVALID_IMPORT_ATTRIBUTE
+
+```text
+[INVALID_IMPORT_ATTRIBUTE] Rolldown could not statically analyze an import attribute of a dynamic import in "main.js". Import attributes need to have string keys and values, so the attribute is ignored.
+    ╭─[ main.js:12:32 ]
+    │
+ 12 │   import('./dep.js', { with: { kind() {} } }),
+    │                                ────┬────  
+    │                                    ╰────── not a string key and value
+────╯
 
 ```
 
@@ -52,6 +78,45 @@ source: crates/rolldown_testing/src/integration_test.rs
    │                                                       ───┬───  
    │                                                          ╰───── not a string key and value
 ───╯
+
+```
+
+## INVALID_IMPORT_ATTRIBUTE
+
+```text
+[INVALID_IMPORT_ATTRIBUTE] Rolldown could not statically analyze the options of a dynamic import in "main.js". Dynamic import options need to be an object with a nested `with` object, so the import has no attributes.
+    ╭─[ main.js:11:28 ]
+    │
+ 11 │   import('./dep.js', { with() {} }),
+    │                            ──┬──  
+    │                              ╰──── not statically analyzable
+────╯
+
+```
+
+## INVALID_IMPORT_ATTRIBUTE
+
+```text
+[INVALID_IMPORT_ATTRIBUTE] Rolldown could not statically analyze the options of a dynamic import in "main.js". Dynamic import options need to be an object with a nested `with` object, so the import has no attributes.
+    ╭─[ main.js:13:25 ]
+    │
+ 13 │   import('ext', { assert() {} }),
+    │                         ──┬──  
+    │                           ╰──── not statically analyzable
+────╯
+
+```
+
+## INVALID_IMPORT_ATTRIBUTE
+
+```text
+[INVALID_IMPORT_ATTRIBUTE] Rolldown could not statically analyze the options of a dynamic import in "main.js". Dynamic import options need to be an object with a nested `with` object, so the import has no attributes.
+    ╭─[ main.js:14:49 ]
+    │
+ 14 │   import('ext', { assert: { type: 'json' }, with() {} }),
+    │                                                 ──┬──  
+    │                                                   ╰──── not statically analyzable
+────╯
 
 ```
 
@@ -109,7 +174,14 @@ const imports = [
 	import("./dep.js"),
 	import("./dep.js"),
 	import("./dep2.js"),
-	import("./dep2.js")
+	import("./dep2.js"),
+	import("./dep.js"),
+	import("./dep.js"),
+	import("ext", { with() {} }),
+	import("ext", {
+		assert: { type: "json" },
+		with() {}
+	})
 ];
 export { imports, json };
 

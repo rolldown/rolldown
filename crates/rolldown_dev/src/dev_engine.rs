@@ -72,14 +72,17 @@ impl DevEngine {
       .with_plugins(config.plugins)
       .build()?;
     bundler.set_hmr_epoch(random_epoch());
-    bundler.stamp_watch_files();
+
+    let normalized_options = normalize_dev_options(options);
+    // The stamps find edits that the watcher missed, so without a watcher they are not needed.
+    if !normalized_options.disable_watcher {
+      bundler.stamp_watch_files();
+    }
 
     let module_infos = bundler.module_infos();
     let module_side_effects_overrides = bundler.module_side_effects_overrides();
     let cwd = bundler.options().cwd.clone();
     let bundler = Arc::new(Mutex::new(bundler));
-
-    let normalized_options = normalize_dev_options(options);
 
     let (coordinator_tx, coordinator_rx) = unbounded::<CoordinatorMsg>();
 
@@ -1103,6 +1106,99 @@ mod tests {
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(seen, "no update for the edit: {:?}", pushes.lock().unwrap());
+  }
+
+  /// Its `load` reads `main.js` once, then writes a new version of it before it returns the old
+  /// code: a save that lands while the hook runs.
+  #[cfg(feature = "testing")]
+  #[derive(Debug, Default)]
+  struct EditDuringLoadPlugin {
+    done: std::sync::atomic::AtomicBool,
+  }
+
+  #[cfg(feature = "testing")]
+  impl rolldown::plugin::Plugin for EditDuringLoadPlugin {
+    fn name(&self) -> std::borrow::Cow<'static, str> {
+      "edit-during-load".into()
+    }
+
+    fn register_hook_usage(&self) -> rolldown::plugin::HookUsage {
+      rolldown::plugin::HookUsage::Load
+    }
+
+    async fn load(
+      &self,
+      _ctx: rolldown::plugin::SharedLoadPluginContext,
+      args: &rolldown::plugin::HookLoadArgs<'_>,
+    ) -> rolldown::plugin::HookLoadReturn {
+      if !args.id.ends_with("main.js") || self.done.swap(true, std::sync::atomic::Ordering::SeqCst)
+      {
+        return Ok(None);
+      }
+      let code = std::fs::read_to_string(args.id).unwrap();
+      std::fs::write(args.id, "export const value = 'v1-edited';\n").unwrap();
+      Ok(Some(rolldown::plugin::HookLoadOutput { code: code.into(), ..Default::default() }))
+    }
+  }
+
+  /// A `load` hook reads the file, and the user saves before the hook returns. The module has
+  /// the old code, so the save must still reach the engine.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn an_edit_inside_a_load_hook_is_seen() {
+    let plugin = rolldown::plugin::Plugin::new_shared(EditDuringLoadPlugin::default());
+    let (on_hmr_updates, pushes) = record_changed_files(|_| {});
+    let (dir, engine) = polling_watch_fixture(
+      "edit-inside-load",
+      &[("main.js", "export const value = 'v0';\n")],
+      vec![plugin],
+      on_hmr_updates,
+    );
+    let main = dir.join("main.js").to_string_lossy().into_owned();
+    engine.run().await.unwrap();
+
+    let seen = wait_for_push_of(&pushes, &main).await;
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(seen, "no update for the edit: {:?}", pushes.lock().unwrap());
+  }
+
+  /// With the watcher off, no build stamps its watch files: nothing compares the stamps.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn watch_files_keep_stamps_only_with_the_watcher_on() {
+    let changes_after_an_edit = |engine: super::DevEngine, dir: std::path::PathBuf| async move {
+      engine.run().await.unwrap();
+      let main = dir.join("main.js");
+      std::fs::write(&main, "export const main = 'edited';\n").unwrap();
+      let change = Arc::clone(engine.bundler().lock().await.watch_files())
+        .change_since_added(&main.to_string_lossy());
+      engine.close().await.unwrap();
+      std::fs::remove_dir_all(&dir).unwrap();
+      change
+    };
+
+    let (dir, engine) = rebuild_fixture_with_files(
+      "stamps-watcher-off",
+      &[("main.js", "export const main = 1;\n")],
+      None,
+      None,
+      crate::RebuildStrategy::Never,
+      false,
+    );
+    assert_eq!(changes_after_an_edit(engine, dir).await, None);
+
+    let (on_hmr_updates, _pushes) = record_changed_files(|_| {});
+    let (dir, engine) = polling_watch_fixture(
+      "stamps-watcher-on",
+      &[("main.js", "export const main = 1;\n")],
+      vec![],
+      on_hmr_updates,
+    );
+    assert_eq!(
+      changes_after_an_edit(engine, dir).await,
+      Some(rolldown_common::WatcherChangeKind::Update)
+    );
   }
 
   /// A temp dir with `files` and a dev engine. With `RebuildStrategy::Always` every edit also

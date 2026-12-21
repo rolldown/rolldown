@@ -14,7 +14,7 @@ use rolldown_error::{
   ExternalModuleConflictImporter, UnloadableDependencyContext, downcast_napi_error_diagnostics,
 };
 use rolldown_plugin::{
-  ModuleCacheRecorder, RecordedAction, RecordedEffects, SharedModuleCacheRecorder,
+  FileStamp, ModuleCacheRecorder, RecordedAction, RecordedEffects, SharedModuleCacheRecorder,
   TransformDependencyObserver,
 };
 use rolldown_utils::ecmascript::legitimize_identifier_name;
@@ -152,6 +152,10 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
   async fn run_inner(&self) -> BuildResult<()> {
     let id = self.resolved_id.id.clone();
 
+    // Before anything reads the file: the persistent cache reads it for the module key, and a
+    // `load` hook can read it long before it returns.
+    let read_stamp = self.stamp_module_file();
+
     let cache = self.ctx.persistent_cache.clone();
     let CacheLookup { key: cache_key, contents: preloaded, saved: saved_result } =
       self.lookup_saved_result(cache.as_deref()).await;
@@ -195,6 +199,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
           &mut sourcemap_chain,
           &mut hook_side_effects,
           &mut declared_module_size,
+          read_stamp,
         )
         .await?
     } else {
@@ -206,6 +211,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
           self.magic_string_tx.clone(),
           cache_recorder.as_ref(),
           preloaded,
+          read_stamp,
         )
         .await?
     };
@@ -455,18 +461,22 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
   /// `transform` hooks, which a restart with the persistent cache skips. This is done also
   /// without the cache, so that a build with the cache watches the same files as one without it.
   /// `records` is true when the task records its hooks to save a result. `has_module_key` is true
-  /// when the persistent cache made a module key, which it does only for a file.
+  /// when the persistent cache made a module key, which it does only for a file. `read_stamp` is
+  /// the stamp `stamp_module_file` took before the file was read.
   /// See internal-docs/watch-mode/implementation.md.
-  fn watch_module_files(&self, is_read_from_disk: bool, records: bool, has_module_key: bool) {
+  fn watch_module_files(
+    &self,
+    is_read_from_disk: bool,
+    records: bool,
+    has_module_key: bool,
+    read_stamp: Option<FileStamp>,
+  ) {
     if is_read_from_disk || self.is_file_path_id() {
-      let raw_id = self.resolved_id.id.raw_id();
-      let watch_id = if raw_id.len() == self.resolved_id.id.as_str().len() {
-        self.resolved_id.id.as_arc_str().clone()
-      } else {
-        raw_id.into()
-      };
+      let watch_id = self.module_file_watch_id();
       let watch_files = &self.ctx.plugin_driver.watch_files;
-      if is_read_from_disk || has_module_key {
+      if let Some(stamp @ FileStamp::File { .. }) = read_stamp {
+        watch_files.insert_with_stamp(watch_id, stamp);
+      } else if is_read_from_disk || has_module_key {
         watch_files.insert(watch_id);
       } else {
         // Checked when the watch files are read, so a build that nothing watches makes no stat.
@@ -485,6 +495,25 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         WatchPath::new(tsconfig_path.as_str(), &self.ctx.options.cwd),
       );
     }
+  }
+
+  /// The module id without import attributes.
+  fn module_file_watch_id(&self) -> ArcStr {
+    let raw_id = self.resolved_id.id.raw_id();
+    if raw_id.len() == self.resolved_id.id.as_str().len() {
+      self.resolved_id.id.as_arc_str().clone()
+    } else {
+      raw_id.into()
+    }
+  }
+
+  /// The stamp of the module file before the task reads it, if the watch files keep stamps and
+  /// the id names a file. See `WatchFiles::stamp`.
+  fn stamp_module_file(&self) -> Option<FileStamp> {
+    if !self.is_file_path_id() {
+      return None;
+    }
+    self.ctx.plugin_driver.watch_files.stamp(self.module_file_watch_id().as_str())
   }
 
   /// Whether the module id, without import attributes, is an absolute path, so it may name a file.
@@ -526,6 +555,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     sourcemap_chain: &mut Vec<SourcemapChainElement>,
     hook_side_effects: &mut Option<HookSideEffects>,
     declared_module_size: &mut Option<usize>,
+    read_stamp: Option<FileStamp>,
   ) -> BuildResult<(StrOrBytes, ModuleType, bool)> {
     self.ctx.plugin_driver.replay_cache_actions(self.module_idx, saved.actions).await?;
     if let Some(v) = saved.hook_side_effects {
@@ -534,7 +564,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     }
     *sourcemap_chain = saved.sourcemap_chain;
     *declared_module_size = saved.declared_module_size;
-    self.watch_module_files(saved.is_read_from_disk, false, true);
+    self.watch_module_files(saved.is_read_from_disk, false, true, read_stamp);
     Ok((saved.source, saved.module_type, saved.is_read_from_disk))
   }
 
@@ -606,6 +636,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
   }
 
   #[tracing::instrument(level = "debug", skip_all)]
+  #[expect(clippy::too_many_arguments)]
   async fn load_source(
     &self,
     sourcemap_chain: &mut Vec<SourcemapChainElement>,
@@ -614,6 +645,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     magic_string_tx: Option<std::sync::mpsc::Sender<SourceMapGenMsg>>,
     cache_recorder: Option<&SharedModuleCacheRecorder>,
     preloaded: Option<Vec<u8>>,
+    read_stamp: Option<FileStamp>,
   ) -> BuildResult<(StrOrBytes, ModuleType, bool)> {
     let mut is_read_from_disk = true;
     let result = load_source(
@@ -633,7 +665,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     // Add watch files as early as possible, so that a rebuild can recover from build errors.
     // Without a saved result, the task records exactly when the cache made a module key.
     let records = cache_recorder.is_some();
-    self.watch_module_files(is_read_from_disk, records, records);
+    self.watch_module_files(is_read_from_disk, records, records, read_stamp);
     let (source, mut module_type) = result.map_err(|err| {
       downcast_napi_error_diagnostics(err).unwrap_or_else(|e| {
         // The builtin source phase loader rejects a strategy that cannot work in the output.

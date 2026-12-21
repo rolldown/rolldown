@@ -18,10 +18,11 @@ use rolldown_utils::{
 /// That check runs when the files are read, so a build whose watch files nothing reads makes no
 /// file system call for it.
 ///
-/// With stamps (the dev engine), each path also keeps the size and modification time it had when
-/// the build added it, which is right after the build read it. The watcher starts to watch a path
-/// only after the build, so it does not see an edit made in between; `change_since_added` finds
-/// it. With stamps, `insert_if_file` checks the path when it is added, not when the files are read.
+/// With stamps (the dev engine), each path also keeps its size and modification time from before
+/// the build read it: a module task takes the stamp of its file first (`stamp`), and other paths
+/// are stamped when they are added. The watcher starts to watch a path only after the build, so
+/// it does not see an edit made in between; `change_since_added` finds it. With stamps,
+/// `insert_if_file` checks the path when it is added, not when the files are read.
 /// See internal-docs/watch-mode/implementation.md ("Edits between the read and the watch").
 #[derive(Debug)]
 pub struct WatchFiles {
@@ -35,7 +36,7 @@ pub struct WatchFiles {
 
 /// A file's size and modification time, or that the path is missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FileStamp {
+pub enum FileStamp {
   Missing,
   File { len: u64, modified: Option<SystemTime> },
 }
@@ -67,6 +68,19 @@ impl WatchFiles {
   /// A list that stamps each path when it is added. See `change_since_added`.
   pub fn with_stamps(fs: OsFileSystem) -> Self {
     Self { stamps: true, ..Self::new(fs) }
+  }
+
+  /// The stamp of the path now, to pass to `insert_with_stamp` after the path is read. `None`
+  /// without stamps, and for a path that is not a file or a missing path.
+  pub fn stamp(&self, path: &str) -> Option<FileStamp> {
+    if self.stamps { FileStamp::of(path) } else { None }
+  }
+
+  /// Like `insert`, with a stamp taken before the path was read.
+  pub fn insert_with_stamp(&self, path: ArcStr, stamp: FileStamp) {
+    if !self.files.contains_key(&path) {
+      self.files.entry(path).or_insert(Some(stamp));
+    }
   }
 
   pub fn insert(&self, path: ArcStr) {

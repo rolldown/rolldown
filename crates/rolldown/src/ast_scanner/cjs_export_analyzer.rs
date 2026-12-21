@@ -2,10 +2,12 @@ use oxc::ast::{
   AstKind, MemberExpressionKind,
   ast::{self, AssignmentExpression, Expression, IdentifierReference, PropertyKey},
 };
-use oxc::semantic::{NodeId, SymbolId};
+use oxc::semantic::{NodeId, Scoping, SymbolId};
+use oxc::span::Span;
 use oxc_str::{CompactStr, JSStr};
-use rolldown_common::{AstScopes, EcmaModuleAstUsage, SymbolRefFlags};
+use rolldown_common::{AstScopes, EcmaModuleAstUsage, StmtInfoIdx, SymbolRef, SymbolRefFlags};
 use rolldown_ecmascript_utils::ExpressionExt;
+use rustc_hash::FxHashMap;
 
 use crate::ast_scanner::IdentifierReferenceKind;
 
@@ -49,14 +51,55 @@ pub(super) enum CjsFunction {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum CjsBinding {
+enum CjsBinding {
   NonCallable,
   Function(NodeId),
 }
 
-pub(super) enum CjsThisUsage<'ast> {
+enum CjsThisUsage<'ast> {
   Assign(&'ast str),
   Unknown,
+}
+
+/// CommonJS analysis state used only while scanning one module.
+pub(super) struct CjsScanState<'ast> {
+  /// First uses of `exports` and `module` in assignment targets for `commonjs_variable_in_esm`.
+  pub(super) exports_ident: Option<Span>,
+  pub(super) module_ident: Option<Span>,
+  pub(super) named_exports_usage: FxHashMap<CompactStr, CommonjsExportSymbolUsage>,
+  /// Only unconditional exports can also enable the named import call optimization.
+  pub(super) function_exports: Vec<(Option<SymbolRef>, StmtInfoIdx, CjsFunction)>,
+  /// Keyed by the ordinary function that owns each `this`, including uses in nested arrows.
+  this_usage: FxHashMap<NodeId, Vec<CjsThisUsage<'ast>>>,
+  /// Number of references to the global `exports`, including reads and writes.
+  pub(super) global_exports_ref_count: usize,
+  /// Stable top-level bindings used to resolve `exports.f = f` after scanning.
+  bindings: FxHashMap<SymbolId, CjsBinding>,
+  /// Root bindings that a block function can overwrite in a non-strict CommonJS wrapper.
+  pub(super) annex_b_writes: Vec<SymbolId>,
+  /// The exports object can be replaced or its properties written through `this`.
+  pub(super) has_unknown_writes: bool,
+}
+
+impl CjsScanState<'_> {
+  pub(super) fn new(scoping: &Scoping) -> Self {
+    let global_exports_ref_count =
+      scoping.root_unresolved_references().get("exports").map_or(0, |refs| refs.len());
+    Self {
+      exports_ident: None,
+      module_ident: None,
+      named_exports_usage: FxHashMap::from_iter([(
+        "__esModule".into(),
+        CommonjsExportSymbolUsage { write: 0, bailout: true },
+      )]),
+      function_exports: Vec::new(),
+      this_usage: FxHashMap::default(),
+      global_exports_ref_count,
+      bindings: FxHashMap::default(),
+      annex_b_writes: Vec::new(),
+      has_unknown_writes: false,
+    }
+  }
 }
 
 impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
@@ -110,7 +153,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     } else {
       CjsThisUsage::Unknown
     };
-    self.cjs_this_usage.entry(function.node_id()).or_default().push(access);
+    self.cjs.this_usage.entry(function.node_id()).or_default().push(access);
   }
 
   /// Record only stable top-level declarations. A class requires `new` and cannot
@@ -139,7 +182,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     if let Some(id) = id
       && self.is_stable_binding(id.symbol_id())
     {
-      self.cjs_bindings.insert(id.symbol_id(), value);
+      self.cjs.bindings.insert(id.symbol_id(), value);
     }
   }
 
@@ -147,7 +190,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   /// See internal-docs/linking/commonjs-import-calls/implementation.md.
   pub(super) fn reference_cjs_exports(&mut self) {
     self.add_referenced_symbol(self.result.namespace_object_ref);
-    self.has_unknown_cjs_export_writes = true;
+    self.cjs.has_unknown_writes = true;
   }
 
   /// A named import can call a CommonJS function as a method only if the property keeps
@@ -174,29 +217,29 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       && self.top_level_this_expr_set.is_empty()
       && !has_direct_eval
       && !may_have_setters
-      && self.global_exports_ref_count
+      && self.cjs.global_exports_ref_count
         == self.result.commonjs_exports.values().map(Vec::len).sum::<usize>();
 
     // A hoisted root declaration can follow the block that overwrites it.
-    for id in &self.annex_b_writes {
+    for id in &self.cjs.annex_b_writes {
       if let Some(flags) = self.result.symbol_ref_db.flags.get_mut(id) {
         flags.remove(SymbolRefFlags::NeverReadsThis);
       }
-      self.cjs_bindings.remove(id);
+      self.cjs.bindings.remove(id);
     }
 
     // Attach dependencies to the assignment. React keeps some declarations
     // alive through prototype writes even when their exports are unused.
     let namespace = self.result.namespace_object_ref;
-    for &(export, stmt, target) in &self.cjs_function_exports {
+    for &(export, stmt, target) in &self.cjs.function_exports {
       let binding = match target {
         CjsFunction::Inline(id) => Some(CjsBinding::Function(id)),
-        CjsFunction::Local(id) => self.cjs_bindings.get(&id).copied(),
+        CjsFunction::Local(id) => self.cjs.bindings.get(&id).copied(),
       };
       let accesses: &[CjsThisUsage] = match binding {
         _ if has_direct_eval => &[CjsThisUsage::Unknown],
         Some(CjsBinding::NonCallable) => continue,
-        Some(CjsBinding::Function(id)) => self.cjs_this_usage.get(&id).map_or(&[], Vec::as_slice),
+        Some(CjsBinding::Function(id)) => self.cjs.this_usage.get(&id).map_or(&[], Vec::as_slice),
         None => &[CjsThisUsage::Unknown],
       };
       if accesses.is_empty() {
@@ -215,7 +258,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       }) {
         continue;
       }
-      self.has_unknown_cjs_export_writes = true;
+      self.cjs.has_unknown_writes = true;
       let stmts = &mut self.result.stmt_infos;
       if only_assigns && only_static_writes {
         stmts.cjs_receiver_writes.get_or_insert_default().push((stmt, namespace));

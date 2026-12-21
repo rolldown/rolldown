@@ -814,6 +814,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               reference_id: ident_ref.reference_id.get(),
               is_write: false,
               write_target: None,
+              is_callee: false,
             });
           } else if let Some((node_id, span, props)) =
             // Record the whole chain for every import kind: a default or named import can resolve
@@ -858,6 +859,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 // oxc does not flag `delete ns.a?.b` (oxc-project/oxc#27419).
                 is_write: is_member_write || write_target.is_some(),
                 write_target,
+                is_callee: self.member_expr_is_called(chain_idx),
               });
             }
           } else {

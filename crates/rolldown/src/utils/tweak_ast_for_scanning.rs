@@ -48,12 +48,13 @@ pub enum DeferPhaseRemoval {
 impl<'ast, 'a> PreProcessor<'ast, 'a> {
   pub fn new(
     alloc: &'ast Allocator,
+    program: &ast::Program<'ast>,
     keep_names: bool,
     drop_labels: Option<&'a FxHashSet<String>>,
     import_defer: bool,
   ) -> Self {
     Self {
-      ast_builder: AstBuilder::new(alloc),
+      ast_builder: AstBuilder::from_program(alloc, program),
       top_level_stmt_temp_storage: vec![],
       keep_names,
       drop_labels: drop_labels.filter(|set| !set.is_empty()),

@@ -25,5 +25,10 @@ console.log(`
 (0:0) "console." --> (1:0) "console."
 (0:8) "log(" --> (1:8) "log("
 (0:12) "`\n" --> (1:12) "`\n"
+(0:12) "`\n" --> (2:0) "  replaced\n"
+(0:12) "`\n" --> (3:0) "  (replaced)\n"
+(0:12) "`\n" --> (4:0) "  specially\n"
+(0:12) "`\n" --> (5:0) "  especial\n"
+(0:12) "`\n" --> (6:0) "  replaced.doSomething()\n"
 (6:1) ");\n" --> (7:1) ");\n"
 ```

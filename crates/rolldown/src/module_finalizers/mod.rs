@@ -1,7 +1,7 @@
 use bitflags::bitflags;
 use oxc::allocator::GetAllocator;
 use oxc::ast::ast::{BindingIdentifier, CallExpression, IdentifierName, ObjectPropertyKind};
-use oxc::ast::builder::{AstBuilder, GetAstBuilder};
+use oxc::ast::builder::{AstBuilder, DummyAstBuilder, GetAstBuilder};
 use oxc::semantic::{NodeId, ReferenceId, ScopeFlags, SymbolId};
 use oxc::{
   allocator::{self, Allocator, CloneIn, Dummy, IntoIn, ReplaceWith, TakeIn},
@@ -122,7 +122,7 @@ fn transferred_import_ast(stmt: &Statement<'_>) -> EcmaAst {
         None,
         [],
         [stmt],
-        &AstBuilder::new(allocator),
+        &DummyAstBuilder::new(allocator),
       )
     })
   }
@@ -1344,7 +1344,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     // construction from the borrow without the throwaway heap `Vec` the previous `.collect()`
     // needed: the common 0/1 cases now allocate nothing, and only the rare sequence case
     // allocates — straight in the arena.
-    let ast_builder = AstBuilder::new(self.allocator());
+    let ast_builder = AstBuilder::from_counter(self.allocator(), self.ast_builder.counter());
     let targets = collect_wrapped_esm_init_targets_for_import_record(
       &WrappedEsmInitTargetContext {
         importer: self.ctx.module,

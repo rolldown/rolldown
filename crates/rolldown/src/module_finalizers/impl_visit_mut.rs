@@ -224,7 +224,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     let carrier_keys =
       self.ctx.order_wrap_state.order_cjs_carriers_for_importee(self.ctx.idx).to_vec();
     for key in carrier_keys {
-      let ast_builder = AstBuilder::new(self.ast_builder.allocator());
+      let ast_builder =
+        AstBuilder::from_counter(self.ast_builder.allocator(), self.ast_builder.counter());
       let carrier =
         self.ctx.order_wrap_state.order_cjs_carrier(key).expect("order CJS carrier should exist");
       let wrapper_ref = carrier.wrapper_ref;

@@ -2,7 +2,7 @@ use oxc::allocator::Box;
 use oxc::ast::ast::{
   Expression, JSXIdentifier, JSXMemberExpression, JSXMemberExpressionObject, StaticMemberExpression,
 };
-use oxc::ast::builder::AstBuilder;
+use oxc::ast::builder::DummyAstBuilder;
 
 pub trait JsxExt<'ast> {
   type AstKind;
@@ -67,7 +67,7 @@ impl<'ast> JsxExt<'ast> for JSXMemberExpression<'ast> {
   where
     Self: Sized,
   {
-    let builder = AstBuilder::new(allocator);
+    let builder = DummyAstBuilder::new(allocator);
     Some(JSXMemberExpression::new(
       member_expr.span,
       JSXMemberExpressionObject::from_ast(member_expr.object, allocator)?,

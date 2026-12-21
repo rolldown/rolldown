@@ -1,4 +1,5 @@
 import type {
+  CodegenOptions as BindingCodegenOptions,
   ManglePropertiesOptions as BindingManglePropertiesOptions,
   MinifyOptions as BindingMinifyOptions,
   PreRenderedChunk,
@@ -114,7 +115,17 @@ export interface ManglePropertiesOptions extends Omit<BindingManglePropertiesOpt
   cache?: Record<string, string | false>;
 }
 
-export type MinifyOptions = Omit<BindingMinifyOptions, 'module' | 'sourcemap' | 'mangleProps'> & {
+/**
+ * Codegen options for `output.minify`. Rolldown's minifier does not preserve annotation or JSDoc
+ * comments yet, so `comments` is left out.
+ */
+export type MinifyCodegenOptions = Omit<BindingCodegenOptions, 'comments'>;
+
+export type MinifyOptions = Omit<
+  BindingMinifyOptions,
+  'module' | 'sourcemap' | 'mangleProps' | 'codegen'
+> & {
+  codegen?: boolean | MinifyCodegenOptions;
   /**
    * Mangle matching property names. This currently requires a single JavaScript output chunk.
    * Rolldown throws an error when this option is used with multiple JavaScript chunks.

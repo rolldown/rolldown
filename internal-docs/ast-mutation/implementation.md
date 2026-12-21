@@ -2,7 +2,7 @@
 
 ## Summary
 
-Rolldown threads per-AST-node metadata between compiler passes via side tables. The cross-pass identity key is now oxc's post-semantic `NodeId`, while `Span` remains source-location metadata for diagnostics, comments, source maps, and generated replacement spans.
+Rolldown threads per-AST-node metadata between compiler passes via side tables. The cross-pass identity key is now oxc's post-semantic `NodeId`, while `Span` remains source-location metadata for diagnostics, comment text, source maps, and generated replacement spans.
 
 The public oxc type is `oxc::semantic::NodeId`. It is the implementation behind the `node_id()` / `set_node_id()` accessors on AST nodes after semantic analysis; there is not a separate public `AstNodeId` type in the version Rolldown currently uses.
 
@@ -15,6 +15,12 @@ Rolldown's bundling pipeline has three stages that interact with the AST:
 - **Generate / Finalize** - `ScopeHoistingFinalizer`, driven from `GenerateStage::generate`, is the main stage that mutates the AST in place. It visits interesting nodes, calls `node_id()`, and queries the side tables to decide what to rewrite.
 
 Between passes, Rolldown does not hold direct references to AST nodes. Lifetimes and parallel cross-module work make that impractical. The durable identity for a node within one module AST is therefore its `NodeId`.
+
+Oxc uses the owner's `NodeId` to print comments. When the finalizer unwraps an export, lowers a class, or hoists a used binding, it records the replacement statement. After the walk it redirects comments through any chain of replacements. This keeps the inner declaration's identity intact.
+
+When the finalizer replaces an identifier reference with a newly built expression, the outer expression inherits the reference's `NodeId`. This keeps directives such as `import(/* @vite-ignore */ name)` attached to the specifier even when linking changes its shape.
+
+Leading comments on removed directives and imports move to the program root. Coverage directives such as `/* c8 ignore next */` follow a replacement statement but never move to the root, where they could suppress coverage on unrelated code. Purity annotations stay with the node whose flags control their emission.
 
 ## Statement inclusion
 

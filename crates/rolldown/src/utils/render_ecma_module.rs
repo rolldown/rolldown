@@ -3,9 +3,10 @@ use std::sync::Arc;
 use oxc::{
   allocator::{Allocator, Vec as ArenaVec},
   ast::{
-    ast::{Comment, Program},
+    ast::{Comment, CommentPlacement, Program},
     builder::AstBuilder,
   },
+  semantic::NodeId,
   span::GetSpan,
 };
 use rolldown_common::{
@@ -113,15 +114,10 @@ fn render_program(
   ModuleRenderOutput { code: printed.code, map, warnings, group_body: None }
 }
 
-/// Takes from `program` the comments that a print of the whole program puts in its statements
-/// from `body_start` on (the body of a root or a member of a deferred group). `program` keeps
-/// the other comments. A comment goes to the declarations (the statements before `body_start`):
-/// - at position 0: the print puts these at the start of the program.
-/// - in a declaration: its anchor is there. A declaration is a hoisted function, a module
-///   declaration, or a statement that the finalizer made, which has an empty span and no
-///   comments in it.
-/// - a legal comment before the start of a declaration: the print puts a legal comment before
-///   the first statement that starts after it, also if its anchor is gone.
+/// Keep program headers and comments inside hoisted declarations with the declarations.
+/// A later hoisted function can follow an assignment in source order, so its position
+/// alone cannot tell us where the assignment's legal comments belong.
+/// See internal-docs/import-defer/implementation.md.
 fn take_group_body_comments<'a>(
   program: &mut Program<'a>,
   body_start: usize,
@@ -133,14 +129,16 @@ fn take_group_body_comments<'a>(
     .filter(|span| !span.is_empty())
     .collect::<Vec<_>>();
   declaration_spans.sort_unstable_by_key(|span| span.start);
-  let last_declaration_start = declaration_spans.last().map(|span| span.start);
   let in_declarations = |comment: &Comment| {
+    if comment.is_coverage_ignore_file() {
+      return true;
+    }
+    if comment.node_id.get() == Some(NodeId::ROOT) {
+      return comment.placement != CommentPlacement::Trailing;
+    }
     let position = comment.attached_to;
     let idx = declaration_spans.partition_point(|span| span.start <= position);
-    position == 0
-      || (idx > 0 && position < declaration_spans[idx - 1].end)
-      || ((comment.is_legal() || comment.is_coverage_ignore_file())
-        && last_declaration_start.is_some_and(|start| start > position))
+    idx > 0 && position < declaration_spans[idx - 1].end
   };
   let mut declaration_comments = ArenaVec::new_in(&allocator);
   let mut body_comments = ArenaVec::new_in(&allocator);

@@ -145,6 +145,7 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         ctx: self,
         scope: ast_scope,
         ast_builder: AstBuilder::from_program(alloc, oxc_program),
+        comment_moves: (!oxc_program.comments.is_empty()).then(FxHashMap::default),
         prepared_through: None,
         generated_init_esm_importee_ids: FxHashSet::default(),
         generated_order_cjs_carriers: FxHashSet::default(),
@@ -173,6 +174,9 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
       };
       // Hashbangs and directives belong to the chunk.
       oxc_program.hashbang.take();
+      for directive in &oxc_program.directives {
+        finalizer.move_comments(directive.node_id(), NodeId::ROOT);
+      }
       oxc_program.directives.clear();
       let lookup = finalizer.ctx.linking_info.shared_deferred_deps;
       if finalizer.ctx.linking_info.is_synthetic_deferred_only() {

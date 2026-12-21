@@ -108,25 +108,6 @@ impl PreProcessEcmaAst {
     let resolved_id = module_id.as_str();
     let source = ast.source().clone();
 
-    // Step 0: Move directive comments attached to 0 so that it's not removed when the directives are removed
-    if !ast.program().directives.is_empty() && !ast.program().comments.is_empty() {
-      // SAFETY: Only comment offsets are changed.
-      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, .. }| {
-        let mut i = 0;
-        for directive in &program.directives {
-          while i < program.comments.len() {
-            let comment = &mut program.comments[i];
-            if comment.attached_to == directive.span.start {
-              comment.attached_to = 0;
-            } else if comment.attached_to > directive.span.start {
-              break;
-            }
-            i += 1;
-          }
-        }
-      });
-    }
-
     // Step 1: Build initial semantic data and check for semantic errors.
     let cell = ast.program_cell();
     let semantic_ret = cell.with_dependent(|_owner, dep| {

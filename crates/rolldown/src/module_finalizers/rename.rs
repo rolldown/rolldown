@@ -35,6 +35,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
 
     let symbol_ref: SymbolRef = (self.ctx.idx, symbol_id).into();
     let (mut expr, _) = self.finalized_expr_for_symbol_ref(symbol_ref, is_callee, false);
+    // Keep comments on the whole replacement. See internal-docs/ast-mutation/implementation.md.
+    expr.set_node_id(id_ref.node_id());
 
     // See https://github.com/oxc-project/oxc/issues/4606
 

@@ -11,5 +11,12 @@ await import(
 	/* @vite-ignore */
 	"./hyper-cube.js"
 );
+function load(name) {
+	return import(
+		/* @vite-ignore */
+		name
+);
+}
+export { load };
 
 ```

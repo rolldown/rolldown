@@ -190,9 +190,9 @@ pub struct AstScanner<'me, 'ast> {
   cjs_function_exports: Vec<(SymbolRef, Option<SymbolId>)>,
   /// Root bindings that a block function can overwrite in a non-strict CommonJS wrapper.
   annex_b_writes: Vec<SymbolId>,
-  /// Set when `exports` is reassigned or `module.exports` is replaced. In either
-  /// case, `exports.xxx` writes may no longer target the exported object.
-  has_cjs_exports_reassignment: bool,
+  /// Set when code reassigns `exports`, replaces `module.exports`, or writes to `this` with an unknown key.
+  /// None of the module's CommonJS exports are inlined then.
+  bailout_cjs_const_inlining: bool,
   /// Whether the current position is at the top level (all parent scopes are block or top-level).
   is_top_level: bool,
   current_comment_idx: usize,
@@ -348,11 +348,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       last_nested_this_stmt_idx: None,
       cjs_named_exports_usage: FxHashMap::from_iter([(
         "__esModule".into(),
-        CommonjsExportSymbolUsage { write: 0, bailout: true },
+        CommonjsExportSymbolUsage { bailout: true, ..Default::default() },
       )]),
       cjs_function_exports: Vec::new(),
       annex_b_writes: Vec::new(),
-      has_cjs_exports_reassignment: false,
+      bailout_cjs_const_inlining: false,
       is_top_level: false,
       current_comment_idx: 0,
       untranspiled_syntax: UntranspiledSyntax::empty(),
@@ -529,9 +529,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       self.result.ast_usage.insert(EcmaModuleAstUsage::ModuleRef);
     }
 
-    // Reassigning `exports` or `module.exports` breaks their aliasing, so values
-    // assigned to `exports.xxx` cannot be assumed to be exported constants.
-    if self.has_cjs_exports_reassignment {
+    if self.bailout_cjs_const_inlining {
       for exports in self.result.commonjs_exports.values() {
         for local_export in exports {
           bailout_inlined_cjs_exports_symbol_ids.insert(local_export.referenced.symbol);

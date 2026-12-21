@@ -15,6 +15,7 @@ use super::AstScanner;
 pub struct CommonjsExportSymbolUsage {
   pub write: u32,
   pub bailout: bool,
+  pub written_through_this: bool,
 }
 
 impl CommonjsExportSymbolUsage {
@@ -26,7 +27,7 @@ impl CommonjsExportSymbolUsage {
   }
 
   pub fn can_be_inlined(&self) -> bool {
-    !self.bailout && self.write == 1
+    !self.bailout && self.write == 1 && !self.written_through_this
   }
 }
 
@@ -91,6 +92,19 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         export
           .flags_mut(&mut self.result.symbol_ref_db)
           .insert(SymbolRefFlags::CjsFunctionNeverReadsThis);
+      }
+    }
+  }
+
+  pub(super) fn record_cjs_this_write(&mut self, this: &ast::ThisExpression) {
+    if let Some(member) = self.visit_path.last().and_then(AstKind::as_member_expression_kind)
+      && member.object().node_id() == this.node_id()
+      && self.member_expr_write_kind(self.visit_path.len() - 1).is_some()
+    {
+      if let Some(name) = member.static_property_name().and_then(JSStr::as_str) {
+        self.cjs_named_exports_usage.entry(name.into()).or_default().written_through_this = true;
+      } else {
+        self.bailout_cjs_const_inlining = true;
       }
     }
   }

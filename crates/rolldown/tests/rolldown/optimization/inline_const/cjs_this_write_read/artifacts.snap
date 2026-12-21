@@ -1,0 +1,28 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+// HIDDEN [\0rolldown/runtime.js]
+// main.js
+var import_lib = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
+	exports.n = 1;
+	exports.helper = this$1 && this$1.__importDefault;
+	var self = this$1;
+	exports.readAlias = function() {
+		return self.n;
+	};
+	exports.read = function() {
+		return this.n;
+	};
+})))());
+assert.equal(import_lib.read.call(import_lib.default), 1);
+assert.equal(import_lib.helper, void 0);
+assert.equal(import_lib.readAlias(), 1);
+assert.equal(1, 1);
+
+```

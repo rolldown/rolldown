@@ -53,7 +53,7 @@ var init_m2 = __esmMin((() => {
 	globalThis.__entryInteropOrder.push("m2");
 	value = 2;
 }));
-export { m2_exports as n, value as r, init_m2 as t };
+export { init_m2 as t, m2_exports as n, value as r };
 
 ```
 
@@ -92,7 +92,7 @@ var __exportAll = (all, flags) => {
 	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
 	return flags & 2 ? target : Object.preventExtensions(target);
 };
-export { __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r };
 
 ```
 
@@ -150,7 +150,7 @@ var init_m2 = __esmMin((() => {
 	globalThis.__entryInteropOrder.push("m2");
 	value = 2;
 }));
-export { m2_exports as n, value as r, init_m2 as t };
+export { init_m2 as t, m2_exports as n, value as r };
 
 ```
 
@@ -189,6 +189,6 @@ var __exportAll = (all, flags) => {
 	if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: "Module" });
 	return flags & 2 ? target : Object.preventExtensions(target);
 };
-export { __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r };
 
 ```

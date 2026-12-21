@@ -52,7 +52,7 @@ function init_target() {
 		(globalThis.log ??= []).push("target");
 	})))();
 }
-export { value as a, unrelated as i, target_exports as n, aTargetPromise as o, setValue as r, init_a as s, init_target as t };
+export { init_target as t, target_exports as n, setValue as r, unrelated as i, value as a, aTargetPromise as o, init_a as s };
 
 ```
 
@@ -122,7 +122,7 @@ function init_target() {
 		(globalThis.log ??= []).push("target");
 	})))();
 }
-export { unrelated as a, init_a as c, setValue as i, target_exports as n, value as o, init_leaf as r, aTargetPromise as s, init_target as t };
+export { init_target as t, target_exports as n, init_leaf as r, setValue as i, unrelated as a, value as o, aTargetPromise as s, init_a as c };
 
 ```
 
@@ -130,6 +130,6 @@ export { unrelated as a, init_a as c, setValue as i, target_exports as n, value 
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```

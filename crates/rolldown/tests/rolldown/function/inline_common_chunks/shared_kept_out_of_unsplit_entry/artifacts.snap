@@ -90,7 +90,7 @@ export { version };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as i, __share as n, __share_export as r, __esmMin as t };
+export { __esmMin as t, __share as n, __share_export as r, __share_require as i };
 
 ```
 

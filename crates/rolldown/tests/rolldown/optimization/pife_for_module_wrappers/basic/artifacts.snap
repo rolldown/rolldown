@@ -24,6 +24,6 @@ export { t as b } from "./common.js";
 const a = "a";
 // b.js
 const b = "a";
-export { a as n, b as t };
+export { b as t, a as n };
 
 ```

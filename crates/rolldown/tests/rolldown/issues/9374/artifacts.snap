@@ -104,12 +104,12 @@ function init_entry_b() {
 	})))();
 }
 
-export { init_entry_b as n, b as t };
+export { b as t, init_entry_b as n };
 ```
 
 ### rolldown-runtime.js
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __reExport as r, __esmMin as t };
+export { __esmMin as t, __exportAll as n, __reExport as r };
 ```

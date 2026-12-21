@@ -35,7 +35,7 @@ function init_other() {
 		value = "other";
 	})))();
 }
-export { value as n, init_other as t };
+export { init_other as t, value as n };
 
 ```
 
@@ -82,7 +82,7 @@ function init_other() {
 		value = "other";
 	})))();
 }
-export { value as n, init_other as t };
+export { init_other as t, value as n };
 
 ```
 
@@ -90,6 +90,6 @@ export { value as n, init_other as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmSync as n, __esmMin as t };
+export { __esmMin as t, __esmSync as n };
 
 ```

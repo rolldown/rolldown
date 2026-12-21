@@ -62,7 +62,7 @@ var node_exports = /* @__PURE__ */ __exportAll({
 const loadFlag = () => Promise.resolve().then(() => flag_exports);
 const loadLazy = () => import("./lazy.js");
 const loadCjs = () => import("./vendor.js").then((n) => /* @__PURE__ */ __toESM(n.t()));
-export { flag_default as a, node_exports as i, loadFlag as n, loadLazy as r, loadCjs as t };
+export { loadCjs as t, loadFlag as n, loadLazy as r, node_exports as i, flag_default as a };
 
 ```
 
@@ -70,7 +70,7 @@ export { flag_default as a, node_exports as i, loadFlag as n, loadLazy as r, loa
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __toESM as r, __commonJSMin as t };
+export { __commonJSMin as t, __exportAll as n, __toESM as r };
 
 ```
 
@@ -84,6 +84,6 @@ const a = "a";
 var require_b = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = { b: "b" };
 }));
-export { a as n, require_b as t };
+export { require_b as t, a as n };
 
 ```

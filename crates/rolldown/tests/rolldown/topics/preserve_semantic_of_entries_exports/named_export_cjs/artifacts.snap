@@ -13,7 +13,7 @@ Object.defineProperties(exports, {
 // main.js
 const foo = "foo";
 var main_default = "main";
-exports.default = main_default;
 exports.foo = foo;
+exports.default = main_default;
 
 ```

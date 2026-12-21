@@ -66,6 +66,6 @@ function bump() {
 globalThis.__event("leaf0");
 // route2.mjs
 var route2_exports = /* @__PURE__ */ __exportAll({ leafNamespace: () => leaf0_exports });
-export { leaf0_exports as leafNamespace, n, route2_exports as t };
+export { leaf0_exports as leafNamespace, route2_exports as t, n };
 
 ```

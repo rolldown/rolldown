@@ -18,8 +18,8 @@ __share("s1-PNXlmu-8", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		n: () => s1,
-		t: () => init_s1
+		t: () => init_s1,
+		n: () => s1
 	});
 }));
 var share_s1 = __share_require("s1-PNXlmu-8");
@@ -52,8 +52,8 @@ __share("s1-PNXlmu-8", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		n: () => s1,
-		t: () => init_s1
+		t: () => init_s1,
+		n: () => s1
 	});
 }));
 var share_s1 = __share_require("s1-PNXlmu-8");
@@ -88,7 +88,7 @@ function init_c() {
 		globalThis.events.push("C body");
 	})))();
 }
-export { init_c as n, helper as t };
+export { helper as t, init_c as n };
 
 ```
 
@@ -96,7 +96,7 @@ export { init_c as n, helper as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as i, __share as n, __share_export as r, __esmMin as t };
+export { __esmMin as t, __share as n, __share_export as r, __share_require as i };
 
 ```
 
@@ -159,7 +159,7 @@ function init_c() {
 		globalThis.events.push("C body");
 	})))();
 }
-export { init_c as n, helper as t };
+export { helper as t, init_c as n };
 
 ```
 
@@ -184,6 +184,6 @@ function init_s1() {
 		s1 = helper + "!";
 	})))();
 }
-export { s1 as n, init_s1 as t };
+export { init_s1 as t, s1 as n };
 
 ```

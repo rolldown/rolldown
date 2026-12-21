@@ -29,7 +29,7 @@ const routeName = location.hash.slice(1) || "r0";
 if (routes[routeName]) routes[routeName]().then((m) => {
 	document.body.textContent = m.render();
 });
-export { svc0 as n, svc1 as t };
+export { svc1 as t, svc0 as n };
 
 ```
 

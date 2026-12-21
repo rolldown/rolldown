@@ -62,6 +62,6 @@ function init_foo() {
 		foo = "foo bar";
 	})))();
 }
-export { init_foo as n, foo as t };
+export { foo as t, init_foo as n };
 
 ```

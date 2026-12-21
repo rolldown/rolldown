@@ -20,7 +20,7 @@ export { foo };
 var a_exports = /* @__PURE__ */ __exportAll({ foo: () => foo });
 var foo;
 var init_a = __esmMin((() => {}));
-export { __requireESM as i, foo as n, init_a as r, a_exports as t };
+export { a_exports as t, foo as n, init_a as r, __requireESM as i };
 
 ```
 

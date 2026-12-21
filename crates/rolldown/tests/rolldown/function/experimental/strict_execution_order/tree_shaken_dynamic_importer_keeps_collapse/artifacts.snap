@@ -102,7 +102,7 @@ function init_target() {
 		(globalThis.log ??= []).push("target");
 	})))();
 }
-export { load as n, init_loader as t };
+export { init_loader as t, load as n };
 
 ```
 
@@ -110,6 +110,6 @@ export { load as n, init_loader as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```

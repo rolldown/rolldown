@@ -59,7 +59,7 @@ function init_facade() {
 		getPref = makePref();
 	})))();
 }
-export { init_facade as n, getPref as t };
+export { getPref as t, init_facade as n };
 
 ```
 
@@ -126,7 +126,7 @@ function init_facade() {
 		getPref = makePref();
 	})))();
 }
-export { init_facade as n, getPref as t };
+export { getPref as t, init_facade as n };
 
 ```
 

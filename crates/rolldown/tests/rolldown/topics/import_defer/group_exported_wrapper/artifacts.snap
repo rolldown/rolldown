@@ -40,7 +40,7 @@ var barrel_exports = /* @__PURE__ */ __exportAll({ f: () => f });
 function init_barrel() {
 	return (init_barrel = __esmState((() => {}), () => []))(arguments[0]);
 }
-export { __esmState as a, __esmDefer as i, f as n, __exportAll as o, init_leaf as r, init_barrel as t };
+export { init_barrel as t, f as n, init_leaf as r, __esmDefer as i, __esmState as a, __exportAll as o };
 
 ```
 

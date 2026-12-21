@@ -117,6 +117,6 @@ import("@prettier/plugin-oxc");
 import("@prettier/plugin-hermes");
 import("prettier-plugin-astro");
 import("prettier-plugin-marko");
-export { Ks as n, ra as r, _l as t };
+export { _l as t, Ks as n, ra as r };
 
 ```

@@ -25,7 +25,7 @@ var require_b = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.__events?.push("b");
 	module.exports = { b: true };
 }));
-export { require_a as n, require_b as t };
+export { require_b as t, require_a as n };
 
 ```
 
@@ -45,7 +45,7 @@ export default require_c();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __toESM as n, __commonJSMin as t };
+export { __commonJSMin as t, __toESM as n };
 
 ```
 
@@ -75,7 +75,7 @@ var require_b = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.__events?.push("b");
 	module.exports = { b: true };
 }));
-export { require_a as n, require_b as t };
+export { require_b as t, require_a as n };
 
 ```
 
@@ -95,6 +95,6 @@ export default require_c();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __toESM as n, __commonJSMin as t };
+export { __commonJSMin as t, __toESM as n };
 
 ```

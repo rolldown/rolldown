@@ -21,7 +21,7 @@ function read(node_https$1) {
 }
 // non-node.js
 const value = typeof node_https.default.request;
-exports.read = read;
 exports.value = value;
+exports.read = read;
 
 ```

@@ -14,12 +14,12 @@ var entry_exports = /* @__PURE__ */ __exportAll({
 	ns: () => entry_exports
 });
 const foo = 123;
-exports.foo = foo;
 Object.defineProperty(exports, "ns", {
 	enumerable: true,
 	get: function() {
 		return entry_exports;
 	}
 });
+exports.foo = foo;
 
 ```

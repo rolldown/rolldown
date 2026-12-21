@@ -20,11 +20,18 @@ export { bar, lib_default as default, foo };
 ```js
 import assert from "assert";
 // main.js
-import("./lib.js").then((exports) => assert.deepStrictEqual({ ...exports }, {
-	foo: "foo",
-	bar: "bar",
-	default: "default"
-}));
+import("./lib.js").then((exports) => {
+	assert.deepStrictEqual(Object.keys(exports), [
+		"bar",
+		"default",
+		"foo"
+	]);
+	assert.deepStrictEqual({ ...exports }, {
+		foo: "foo",
+		bar: "bar",
+		default: "default"
+	});
+});
 export {};
 
 ```
@@ -59,10 +66,17 @@ exports.foo = foo;
 let assert = require("assert");
 assert = __toESM(assert);
 // main.js
-Promise.resolve().then(() => require("./lib.js")).then((exports) => assert.default.deepStrictEqual({ ...exports }, {
-	foo: "foo",
-	bar: "bar",
-	default: "default"
-}));
+Promise.resolve().then(() => require("./lib.js")).then((exports) => {
+	assert.default.deepStrictEqual(Object.keys(exports), [
+		"bar",
+		"default",
+		"foo"
+	]);
+	assert.default.deepStrictEqual({ ...exports }, {
+		foo: "foo",
+		bar: "bar",
+		default: "default"
+	});
+});
 
 ```

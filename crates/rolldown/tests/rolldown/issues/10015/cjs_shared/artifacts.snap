@@ -45,7 +45,7 @@ const POST = async () => {
 		value: import_shared.default.tag + ":" + dynamic.run()
 	};
 };
-export { POST, __commonJSMin, require_shared };
+export { POST, require_shared, __commonJSMin };
 
 ```
 
@@ -107,16 +107,16 @@ Object.defineProperty(exports, "POST", {
 		return POST;
 	}
 });
-Object.defineProperty(exports, "__commonJSMin", {
-	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
-});
 Object.defineProperty(exports, "require_shared", {
 	enumerable: true,
 	get: function() {
 		return require_shared;
+	}
+});
+Object.defineProperty(exports, "__commonJSMin", {
+	enumerable: true,
+	get: function() {
+		return __commonJSMin;
 	}
 });
 

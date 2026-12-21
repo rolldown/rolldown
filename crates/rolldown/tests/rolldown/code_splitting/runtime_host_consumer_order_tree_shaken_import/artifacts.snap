@@ -47,7 +47,7 @@ const snapshot = globalThis.ready ?? data[globalThis.key ?? "fallback"];
 function getData() {
 	return data;
 }
-export { snapshot as n, getData as t };
+export { getData as t, snapshot as n };
 
 ```
 
@@ -72,7 +72,7 @@ var logger_exports = /* @__PURE__ */ __exportAll({ log: () => log });
 function log(value) {
 	return `${value} ${snapshot}`;
 }
-export { logger_exports as n, log as t };
+export { log as t, logger_exports as n };
 
 ```
 

@@ -20,9 +20,9 @@ __share("s3-0a7yBFCx", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
+		t: () => base,
 		n: () => init_s3,
-		r: () => tag,
-		t: () => base
+		r: () => tag
 	});
 }));
 __share("s1-PNXlmu-8", ((exports) => {
@@ -43,10 +43,10 @@ __share("s1-PNXlmu-8", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		i: () => tagged,
+		t: () => C,
 		n: () => init_s1,
 		r: () => one,
-		t: () => C
+		i: () => tagged
 	});
 }));
 var share_s3 = __share_require("s3-0a7yBFCx");
@@ -80,9 +80,9 @@ __share("s3-0a7yBFCx", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
+		t: () => base,
 		n: () => init_s3,
-		r: () => tag,
-		t: () => base
+		r: () => tag
 	});
 }));
 __share("s1-PNXlmu-8", ((exports) => {
@@ -103,10 +103,10 @@ __share("s1-PNXlmu-8", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		i: () => tagged,
+		t: () => C,
 		n: () => init_s1,
 		r: () => one,
-		t: () => C
+		i: () => tagged
 	});
 }));
 var share_s3 = __share_require("s3-0a7yBFCx");
@@ -140,9 +140,9 @@ __share("s3-0a7yBFCx", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
+		t: () => base,
 		n: () => init_s3,
-		r: () => tag,
-		t: () => base
+		r: () => tag
 	});
 }));
 var share_s3 = __share_require("s3-0a7yBFCx");
@@ -161,7 +161,7 @@ init_c();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as i, __share as n, __share_export as r, __esmMin as t };
+export { __esmMin as t, __share as n, __share_export as r, __share_require as i };
 
 ```
 
@@ -249,7 +249,7 @@ function init_s1() {
 		};
 	})))();
 }
-export { tagged as i, init_s1 as n, one as r, C as t };
+export { C as t, init_s1 as n, one as r, tagged as i };
 
 ```
 
@@ -268,6 +268,6 @@ function init_s3() {
 		base = { n: 3 };
 	})))();
 }
-export { init_s3 as n, tag as r, base as t };
+export { base as t, init_s3 as n, tag as r };
 
 ```

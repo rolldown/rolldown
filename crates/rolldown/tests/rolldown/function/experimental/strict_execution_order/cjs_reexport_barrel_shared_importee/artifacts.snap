@@ -25,7 +25,7 @@ export { loadA, loadB };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __toESM as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __toESM as r };
 
 ```
 
@@ -88,7 +88,7 @@ function init_barrel_b_cjs_1() {
 		import_shared$1 = /* @__PURE__ */ __toESM(require_shared(), 1);
 	})))();
 }
-export { init_barrel_a_cjs_0 as i, init_barrel_b_cjs_1 as n, import_shared as r, import_shared$1 as t };
+export { import_shared$1 as t, init_barrel_b_cjs_1 as n, import_shared as r, init_barrel_a_cjs_0 as i };
 
 ```
 
@@ -111,7 +111,7 @@ export { loadA, loadB };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __toESM as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __toESM as r };
 
 ```
 
@@ -174,6 +174,6 @@ function init_barrel_b_cjs_1() {
 		import_shared$1 = /* @__PURE__ */ __toESM(require_shared(), 1);
 	})))();
 }
-export { init_barrel_a_cjs_0 as i, init_barrel_b_cjs_1 as n, import_shared as r, import_shared$1 as t };
+export { import_shared$1 as t, init_barrel_b_cjs_1 as n, import_shared as r, init_barrel_a_cjs_0 as i };
 
 ```

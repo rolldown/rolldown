@@ -1,6 +1,5 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
-assertion_line: 777
 ---
 # warnings
 
@@ -38,7 +37,7 @@ function init_inner_effectful_barrel_cjs_0() {
 function init_inner_effectful_barrel() {
 	return (init_inner_effectful_barrel = __esmMin((() => {})))();
 }
-export { init_inner_effectful_barrel as n, init_inner_effectful_barrel_cjs_0 as r, import_nested_effectful_clone as t };
+export { import_nested_effectful_clone as t, init_inner_effectful_barrel as n, init_inner_effectful_barrel_cjs_0 as r };
 
 ```
 
@@ -87,7 +86,7 @@ export { loadRoute };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __toESM as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __toESM as r };
 
 ```
 
@@ -159,7 +158,7 @@ function init_inner_effectful_barrel_cjs_0() {
 function init_inner_effectful_barrel() {
 	return (init_inner_effectful_barrel = __esmMin((() => {})))();
 }
-export { init_inner_effectful_barrel as n, init_inner_effectful_barrel_cjs_0 as r, import_nested_effectful_clone as t };
+export { import_nested_effectful_clone as t, init_inner_effectful_barrel as n, init_inner_effectful_barrel_cjs_0 as r };
 
 ```
 
@@ -202,7 +201,7 @@ export { loadRoute };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __toESM as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __toESM as r };
 
 ```
 
@@ -274,7 +273,7 @@ export { loadRoute };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __toESM as n, __commonJSMin as t };
+export { __commonJSMin as t, __toESM as n };
 
 ```
 

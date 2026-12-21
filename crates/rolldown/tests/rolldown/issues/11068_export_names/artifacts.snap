@@ -16,7 +16,7 @@ var barrel_exports = /* @__PURE__ */ __exportAll({
 	again: () => NAME,
 	default: () => NAME
 });
-export { NAME as n, barrel_exports as t };
+export { barrel_exports as t, NAME as n };
 
 ```
 

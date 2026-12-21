@@ -46,7 +46,7 @@ var barrel_exports = /* @__PURE__ */ __exportAll({
 	wDef: () => wDef
 });
 (globalThis.__events ??= []).push("barrel");
-export { vDef as n, barrel_exports as t };
+export { barrel_exports as t, vDef as n };
 
 ```
 
@@ -129,7 +129,7 @@ function init_barrel() {
 		(globalThis.__events ??= []).push("barrel");
 	})))();
 }
-export { vDef as i, init_barrel as n, init_definer1 as r, barrel_exports as t };
+export { barrel_exports as t, init_barrel as n, init_definer1 as r, vDef as i };
 
 ```
 
@@ -137,6 +137,6 @@ export { vDef as i, init_barrel as n, init_definer1 as r, barrel_exports as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```

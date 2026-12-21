@@ -489,6 +489,20 @@ Runtime used to be placed by normal bitset grouping and later peeled out when a 
 
 These fixtures assert structural invariants in `_test.mjs`, so runtime-placement regressions fail immediately rather than only showing up as snapshot drift.
 
+## Internal Export Order
+
+`deconflict_exported_names` orders the export map in place before assigning names, grouping aliases of each symbol together. ESM imports use the first alias. Chunk metadata and rendering reuse this map without a global alphabetical sort, which would scatter nearby mangled names that often compress well together. Merged emitted modules contribute preserved names in execution order. With stable export names, internal symbols follow the hash input order described in [Stable Export Names](../chunk-hash/implementation.md#stable-export-names).
+
+When a CommonJS chunk's `require()` result doubles as an ESM namespace, `Object.keys()` exposes property creation order. This happens for lowered `import()` and for static namespace imports and re-exports that reuse the chunk object under `preserveModules` (`native_chunk_namespace`). Sort the flattened names by UTF-16 code units on these paths so aliases of the same binding can interleave with other namespace keys.
+
+CommonJS property reads can run getters that mutate later reads. Preserve the old renderer's evaluation order: group reads by symbol, sort each symbol's aliases, then order groups by their smallest alias. For `export { a, b, a as z }`, read `a, a, b`, not `a, b, a`. In ESM output only the `var` initializers need this ordering; the export specifiers stay in assignment order.
+
+In CJS, IIFE and UMD entries, the export assignments themselves can read CommonJS properties eagerly, for example with tree shaking disabled. Apply the same grouping when multiple such reads occur. If a CJS namespace needs a different key order, create the necessary prefix of keys in UTF-16 order before evaluating the assignments. Live getters defer reads and need no grouping.
+
+Reserved keys are configurable so that a later definition can replace them. When installing a getter or defining `__proto__` by value, explicitly reset `configurable` to `false` only for keys before the first unreserved name in UTF-16 order. `Object.defineProperty` preserves omitted attributes on existing properties.
+
+Node's CommonJS lexer detects unreserved getters only without the extra `configurable` field. It detects reserved keys by their placeholder assignments. For `__proto__`, assignment could invoke the inherited setter, so use `Object.defineProperty` with `value: void 0` first to make the placeholder visible to the lexer.
+
 ## Chunk Import Order
 
 A chunk loads its importee chunks with `import` statements (ESM) or `require()` calls (CJS) at the top of the chunk. These run before the body of the chunk, in the order in which they appear. `commit_cross_chunk_links` sets this order in `imports_from_other_chunks` and `cross_chunk_imports`. Both lists get the same order, because `inline_common_chunks` builds its import order from `cross_chunk_imports`.

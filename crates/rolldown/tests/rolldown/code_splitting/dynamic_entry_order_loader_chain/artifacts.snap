@@ -39,7 +39,7 @@ var wrap = () => value || "ok";
 // z.js
 var value = wrap();
 const later = () => import("./y.js");
-export { value as n, wrap as r, later as t };
+export { later as t, value as n, wrap as r };
 
 ```
 

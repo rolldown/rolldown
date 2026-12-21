@@ -48,6 +48,6 @@ globalThis.ready = "ready";
 const data = { name: "data" };
 // read.js
 const value = globalThis.ready ?? "unset";
-export { data as n, value as t };
+export { value as t, data as n };
 
 ```

@@ -19,8 +19,8 @@ function inc() {
 	count += 1;
 }
 var main_default = count;
-exports.default = main_default;
 exports.inc = inc;
+exports.default = main_default;
 exports.reset = reset;
 
 ```

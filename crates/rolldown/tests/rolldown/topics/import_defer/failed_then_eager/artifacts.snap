@@ -42,6 +42,6 @@ function init_x() {
 		throw new Error("X failed");
 	}), () => []))(arguments[0]);
 }
-export { __esmDefer as n, init_x as t };
+export { init_x as t, __esmDefer as n };
 
 ```

@@ -21,7 +21,7 @@ const then = "not-a-function";
 const done = import("./lazy.js").then(({ fn }) => {
 	fn();
 });
-export { done, f0 as n, then as ready, app_exports as t };
+export { done, then as ready, app_exports as t, f0 as n };
 
 ```
 
@@ -69,7 +69,7 @@ const then = "not-a-function";
 const done = import("./lazy.js").then(({ fn }) => {
 	fn();
 });
-export { app_exports, done, f0, then as ready };
+export { app_exports, done, then as ready, f0 };
 
 ```
 

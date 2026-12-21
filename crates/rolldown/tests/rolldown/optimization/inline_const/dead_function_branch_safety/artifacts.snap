@@ -105,7 +105,7 @@ const object = { method() {
 	return this;
 } };
 
-export { enable as a, object as i, live as n, mutable as o, mutableHelper as r, dead as t };
+export { dead as t, live as n, mutableHelper as r, object as i, enable as a, mutable as o };
 ```
 
 # Variant: [minify: true]
@@ -127,7 +127,7 @@ import{n as e}from"./internal.js";function t(){return e()}export{t as b};
 ### internal.js
 
 ```js
-let e=!1;function t(){e=!0}function n(){throw Error(`dead helper retained`)}function r(){return`live`}function i(){return`mutable`}const a={method(){return this}};export{t as a,a as i,r as n,e as o,i as r,n as t};
+let e=!1;function t(){e=!0}function n(){throw Error(`dead helper retained`)}function r(){return`live`}function i(){return`mutable`}const a={method(){return this}};export{n as t,r as n,i as r,a as i,t as a,e as o};
 ```
 
 # Variant: [inline_const: Config(InlineConstConfig { mode: Some(All), pass: 1 })]
@@ -236,5 +236,5 @@ const object = { method() {
 	return this;
 } };
 
-export { enable as a, object as i, live as n, mutable as o, mutableHelper as r, dead as t };
+export { dead as t, live as n, mutableHelper as r, object as i, enable as a, mutable as o };
 ```

@@ -27,7 +27,7 @@ function init_m() {
 		init_impl();
 	})))();
 }
-export { m_exports as n, init_m as t };
+export { init_m as t, m_exports as n };
 
 ```
 
@@ -35,7 +35,7 @@ export { m_exports as n, init_m as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```
 

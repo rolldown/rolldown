@@ -34,7 +34,7 @@ export { loadA, loadB };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __toESM as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __toESM as r };
 
 ```
 
@@ -145,7 +145,7 @@ export { loadA, loadB };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __toESM as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __toESM as r };
 
 ```
 

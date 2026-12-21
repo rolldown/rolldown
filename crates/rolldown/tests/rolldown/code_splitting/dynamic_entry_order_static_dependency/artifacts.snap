@@ -24,7 +24,7 @@ const Q = () => P;
 // p.js
 console.log("eval p");
 const P = "P" + qv;
-export { Q as n, P as t };
+export { P as t, Q as n };
 
 ```
 

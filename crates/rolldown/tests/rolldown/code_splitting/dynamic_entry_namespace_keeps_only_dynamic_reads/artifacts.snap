@@ -1,6 +1,5 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
-assertion_line: 777
 ---
 # warnings
 
@@ -26,7 +25,7 @@ var X = class {
 };
 // lib/index.js
 var lib_exports = /* @__PURE__ */ __exportAll({ X: () => X });
-export { X as n, lib_exports as t };
+export { lib_exports as t, X as n };
 
 ```
 

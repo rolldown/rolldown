@@ -55,6 +55,6 @@ function compareVersions(a, b) {
 function htmlEscape(str) {
 	return str.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 }
-export { SafeHtml as n, htmlEscape as t };
+export { htmlEscape as t, SafeHtml as n };
 
 ```

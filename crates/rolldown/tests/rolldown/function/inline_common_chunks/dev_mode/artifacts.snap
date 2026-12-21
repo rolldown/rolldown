@@ -40,8 +40,8 @@ __share("shared-NCqPxS0n", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		n: () => shared,
-		t: () => init_shared
+		t: () => init_shared,
+		n: () => shared
 	});
 }));
 var share_shared = __share_require("shared-NCqPxS0n");
@@ -113,8 +113,8 @@ __share("shared-NCqPxS0n", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		n: () => shared,
-		t: () => init_shared
+		t: () => init_shared,
+		n: () => shared
 	});
 }));
 var share_shared = __share_require("shared-NCqPxS0n");
@@ -146,7 +146,7 @@ init_other();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as a, __share_export as i, __exportAll as n, __share as r, __esmMin as t };
+export { __esmMin as t, __exportAll as n, __share as r, __share_export as i, __share_require as a };
 
 ```
 

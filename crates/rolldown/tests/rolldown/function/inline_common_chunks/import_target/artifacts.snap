@@ -24,10 +24,10 @@ __share("m-JUauIEEf", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		i: () => m_exports,
+		t: () => count,
 		n: () => inc,
 		r: () => init_m,
-		t: () => count
+		i: () => m_exports
 	});
 }));
 
@@ -37,7 +37,7 @@ __share("m-JUauIEEf", ((exports) => {
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as a, __share_export as i, __exportAll as n, __share as r, __esmMin as t };
+export { __esmMin as t, __exportAll as n, __share as r, __share_export as i, __share_require as a };
 
 ```
 
@@ -62,10 +62,10 @@ __share("m-JUauIEEf", ((exports) => {
 		})))();
 	}
 	__share_export(exports, {
-		i: () => m_exports,
+		t: () => count,
 		n: () => inc,
 		r: () => init_m,
-		t: () => count
+		i: () => m_exports
 	});
 }));
 var share_m = __share_require("m-JUauIEEf");
@@ -117,7 +117,7 @@ let count = 0;
 function inc() {
 	return ++count;
 }
-export { inc as n, m_exports as r, count as t };
+export { count as t, inc as n, m_exports as r };
 
 ```
 

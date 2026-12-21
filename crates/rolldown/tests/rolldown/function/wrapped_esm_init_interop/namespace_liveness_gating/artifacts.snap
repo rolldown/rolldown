@@ -26,7 +26,7 @@ var init_leaf_b = __esmMin((() => {
 // barrel.js
 init_leaf_a();
 init_leaf_b();
-export { leaf_a_exports as a, init_leaf_a as i, leaf_b_exports as n, a as r, init_leaf_b as t };
+export { init_leaf_b as t, leaf_b_exports as n, a as r, init_leaf_a as i, leaf_a_exports as a };
 
 ```
 

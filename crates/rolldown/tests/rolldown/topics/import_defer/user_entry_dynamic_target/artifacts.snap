@@ -36,6 +36,6 @@ function init_other() {
 		value = "other";
 	})))();
 }
-export { value as i, other_deferred as n, other_exports as r, init_other as t };
+export { init_other as t, other_deferred as n, other_exports as r, value as i };
 
 ```

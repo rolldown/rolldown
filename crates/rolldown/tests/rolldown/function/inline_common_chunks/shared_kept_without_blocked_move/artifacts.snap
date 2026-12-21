@@ -55,7 +55,7 @@ function init_c() {
 		globalThis.loads.push(import("./main.js"));
 	})))();
 }
-export { a_exports as a, init_d as i, init_c as n, init_a as o, d_exports as r, c_exports as t };
+export { c_exports as t, init_c as n, d_exports as r, init_d as i, a_exports as a, init_a as o };
 
 ```
 
@@ -107,7 +107,7 @@ function init_main() {
 		globalThis.loads.push(import("./c.js").then((n) => (n.o(), n.a)).then((ns) => ns.a()));
 	})))();
 }
-export { init_table as n, init_main as t };
+export { init_main as t, init_table as n };
 
 ```
 
@@ -144,7 +144,7 @@ init_page();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __share_require as a, __share_export as i, __exportAll as n, __share as r, __esmMin as t };
+export { __esmMin as t, __exportAll as n, __share as r, __share_export as i, __share_require as a };
 
 ```
 

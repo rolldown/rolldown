@@ -51,12 +51,6 @@ var require_main = /* @__PURE__ */ __commonJSMin(((exports) => {
 	const shared = require_shared();
 	exports.POST = async () => (await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./dynamic.js").default, 1))).default === shared;
 }));
-Object.defineProperty(exports, "__commonJSMin", {
-	enumerable: true,
-	get: function() {
-		return __commonJSMin;
-	}
-});
 Object.defineProperty(exports, "require_main", {
 	enumerable: true,
 	get: function() {
@@ -67,6 +61,12 @@ Object.defineProperty(exports, "require_shared", {
 	enumerable: true,
 	get: function() {
 		return require_shared;
+	}
+});
+Object.defineProperty(exports, "__commonJSMin", {
+	enumerable: true,
+	get: function() {
+		return __commonJSMin;
 	}
 });
 

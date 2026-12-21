@@ -17,7 +17,7 @@ var require_fake_esmodule = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return "AWAITER";
 	};
 }));
-export { __toESM as n, require_fake_esmodule as t };
+export { require_fake_esmodule as t, __toESM as n };
 
 ```
 

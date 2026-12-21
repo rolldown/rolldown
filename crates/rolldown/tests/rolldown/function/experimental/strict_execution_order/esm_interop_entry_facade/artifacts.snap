@@ -47,7 +47,7 @@ var init_e = __esmMin((() => {
 	v = "v";
 	console.log("E");
 }));
-export { init_e as n, v as r, e_exports as t };
+export { e_exports as t, init_e as n, v as r };
 
 ```
 
@@ -55,7 +55,7 @@ export { init_e as n, v as r, e_exports as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r };
 
 ```
 
@@ -113,7 +113,7 @@ var init_e = __esmMin((() => {
 	v = "v";
 	console.log("E");
 }));
-export { init_e as n, v as r, e_exports as t };
+export { e_exports as t, init_e as n, v as r };
 
 ```
 
@@ -121,6 +121,6 @@ export { init_e as n, v as r, e_exports as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __exportAll as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __exportAll as r };
 
 ```

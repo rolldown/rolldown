@@ -11,5 +11,6 @@
       }
     ],
     "minifyInternalExports": true
-  }
+  },
+  "configVariants": [{ "_configName": "mangled", "minify": true }]
 }

@@ -16,7 +16,7 @@ var imp3_exports = /* @__PURE__ */ __exportAll({
 	imp3: () => 3,
 	imp33: () => 33
 });
-export { imp2_exports as n, imp1_exports as r, imp3_exports as t };
+export { imp3_exports as t, imp2_exports as n, imp1_exports as r };
 
 ```
 
@@ -58,7 +58,7 @@ const imp2 = 2;
 // imp3.js
 const imp3 = 3;
 const imp33 = 33;
-export { imp1 as i, imp33 as n, imp2 as r, imp3 as t };
+export { imp3 as t, imp33 as n, imp2 as r, imp1 as i };
 
 ```
 
@@ -124,10 +124,10 @@ var imp3_exports = /* @__PURE__ */ require_main.__exportAll({
 	imp3: () => 3,
 	imp33: () => 33
 });
-Object.defineProperty(exports, "imp1_exports", {
+Object.defineProperty(exports, "imp3_exports", {
 	enumerable: true,
 	get: function() {
-		return imp1_exports;
+		return imp3_exports;
 	}
 });
 Object.defineProperty(exports, "imp2_exports", {
@@ -136,10 +136,10 @@ Object.defineProperty(exports, "imp2_exports", {
 		return imp2_exports;
 	}
 });
-Object.defineProperty(exports, "imp3_exports", {
+Object.defineProperty(exports, "imp1_exports", {
 	enumerable: true,
 	get: function() {
-		return imp3_exports;
+		return imp1_exports;
 	}
 });
 

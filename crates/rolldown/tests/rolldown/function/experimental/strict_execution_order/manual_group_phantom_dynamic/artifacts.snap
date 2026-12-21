@@ -23,7 +23,7 @@ function init_main() {
 		console.log("A");
 	})))();
 }
-export { init_y as n, init_main as t };
+export { init_main as t, init_y as n };
 
 ```
 
@@ -63,7 +63,7 @@ init_main();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```
 
@@ -107,7 +107,7 @@ function init_main() {
 		console.log("A");
 	})))();
 }
-export { init_y as n, init_main as t };
+export { init_main as t, init_y as n };
 
 ```
 
@@ -147,7 +147,7 @@ init_main();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```
 

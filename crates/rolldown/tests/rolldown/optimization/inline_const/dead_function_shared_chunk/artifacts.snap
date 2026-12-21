@@ -233,7 +233,7 @@ function throw_error(code, message) {
 	throw error;
 }
 
-export { throw_error as n, bold as t };
+export { bold as t, throw_error as n };
 ```
 
 # Variant: no-inline: [inline_const: Bool(false)]
@@ -302,5 +302,5 @@ function throw_error(code, message) {
 	throw error;
 }
 
-export { throw_error as n, DEV as r, bold as t };
+export { bold as t, throw_error as n, DEV as r };
 ```

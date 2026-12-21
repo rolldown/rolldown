@@ -41,7 +41,7 @@ init_b();
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as n, __toESM as r, __commonJSMin as t };
+export { __commonJSMin as t, __esmMin as n, __toESM as r };
 
 ```
 
@@ -61,6 +61,6 @@ function init_shared() {
 		url = import_logo.default;
 	})))();
 }
-export { url as n, init_shared as t };
+export { init_shared as t, url as n };
 
 ```

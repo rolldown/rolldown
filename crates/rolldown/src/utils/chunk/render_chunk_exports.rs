@@ -61,6 +61,7 @@ pub fn render_wrapped_entry_chunk(
               &concat_string!(wrapper_ref_name, "()"),
               ctx.options.charset.is_ascii(),
               ctx.options.format,
+              false,
             ))
           } else {
             // module.exports = require_xxx();
@@ -74,6 +75,7 @@ pub fn render_wrapped_entry_chunk(
               &concat_string!(wrapper_ref_name, "()"),
               ctx.options.charset.is_ascii(),
               ctx.options.format,
+              false,
             ))
           } else {
             // return require_xxx();
@@ -213,14 +215,7 @@ pub fn render_chunk_exports(
 ) -> Option<String> {
   let GenerateContext { chunk, link_output, options, .. } = ctx;
   let ascii_only = options.charset.is_ascii();
-  let mut export_items: Vec<(CompactStr, SymbolRef)> = ctx.render_export_items_index_vec
-    [ctx.chunk_idx]
-    .iter()
-    .flat_map(|(symbol_ref, names)| {
-      let symbol_ref = *symbol_ref;
-      names.iter().map(move |name| (name.clone(), symbol_ref))
-    })
-    .collect();
+  let mut export_items = get_export_items(chunk);
 
   match options.format {
     OutputFormat::Esm => {
@@ -236,7 +231,7 @@ pub fn render_chunk_exports(
       if export_items.is_empty() && !matches!(ctx.options.platform, Platform::Node) {
         return None;
       }
-      let mut s = String::new();
+      let mut namespace_reads = Vec::new();
       let rendered_items = export_items
         .into_iter()
         .map(|(exported_name, export_ref)| {
@@ -268,32 +263,36 @@ pub fn render_chunk_exports(
           if let Some(ns_alias) = &symbol.namespace_alias
             && !declared_by_finalizer()
           {
-            let canonical_ns_name = link_output
-              .symbol_db
-              .canonical_name_for_or_original(ns_alias.namespace_ref, &chunk.canonical_names);
-            let property_name = &ns_alias.property_name;
-            s.push_str("var ");
-            s.push_str(&rendered_canonical_name);
-            s.push_str(" = ");
-            s.push_str(&property_access_str_with_ascii(
-              &escape_non_ascii(canonical_ns_name, ascii_only),
-              property_name,
-              ascii_only,
-            ));
-            s.push_str(";\n");
+            namespace_reads.push((exported_name.as_str(), export_ref, canonical_name, ns_alias));
           }
 
-          if canonical_name == exported_name {
+          if canonical_name == exported_name.as_str() {
             rendered_canonical_name
           } else {
             Cow::Owned(concat_string!(
               rendered_canonical_name,
               " as ",
-              to_module_import_export_name_with_ascii(&exported_name, ascii_only)
+              to_module_import_export_name_with_ascii(exported_name, ascii_only)
             ))
           }
         })
         .collect::<Vec<_>>();
+      let mut s = String::new();
+      sort_snapshot_reads(&mut namespace_reads, |read| (read.0, read.1));
+      for (_, _, canonical_name, ns_alias) in namespace_reads {
+        let canonical_ns_name = link_output
+          .symbol_db
+          .canonical_name_for_or_original(ns_alias.namespace_ref, &chunk.canonical_names);
+        s.push_str("var ");
+        s.push_str(&escape_non_ascii(canonical_name, ascii_only));
+        s.push_str(" = ");
+        s.push_str(&property_access_str_with_ascii(
+          &escape_non_ascii(canonical_ns_name, ascii_only),
+          &ns_alias.property_name,
+          ascii_only,
+        ));
+        s.push_str(";\n");
+      }
       s.push_str("export { ");
       for (i, item) in rendered_items.iter().enumerate() {
         if i > 0 {
@@ -328,6 +327,22 @@ pub fn render_chunk_exports(
             ctx.chunk_graph.lazy_dynamic_defer_host(module.idx, &link_output.metas[module.idx])
               == Some(ctx.chunk_idx);
           if !wrapper_exports_default && !export_items.is_empty() {
+            let is_namespace = matches!(options.format, OutputFormat::Cjs)
+              && matches!(module.exports_kind, ExportsKind::Esm)
+              && (chunk.is_async_entry() || link_output.metas[module.idx].native_chunk_namespace);
+            let mut first_unreserved = None;
+            if !is_lazy_defer_host
+              && matches!(export_mode, Some(OutputExports::Named))
+              && has_multiple_eager_namespace_reads(ctx, &export_items)
+            {
+              sort_snapshot_reads(&mut export_items, |item| (item.0.as_str(), item.1));
+              if is_namespace {
+                first_unreserved = reserve_namespace_keys(&mut s, &export_items, ascii_only);
+              }
+            } else if is_namespace {
+              export_items
+                .sort_unstable_by(|left, right| left.0.encode_utf16().cmp(right.0.encode_utf16()));
+            }
             let rendered_items = export_items
               .into_iter()
               .map(|(exported_name, export_ref)| {
@@ -353,7 +368,7 @@ pub fn render_chunk_exports(
                     let is_order_wrapper_ref =
                       ctx.order_wrap_state.is_execution_order_wrapper_ref(canonical_ref);
                     let keep_live_binding = must_keep_live_binding(
-                      export_ref,
+                      canonical_ref,
                       &link_output.symbol_db,
                       options,
                       &link_output.module_table.modules,
@@ -369,21 +384,27 @@ pub fn render_chunk_exports(
                        export branch (`exports.{exported_name} = {exported_value}`): it would \
                        freeze the pre-rebind function and re-run the module body",
                     );
+                    let was_reserved = || {
+                      first_unreserved
+                        .is_some_and(|end| exported_name.encode_utf16().lt(end.encode_utf16()))
+                    };
                     if is_order_wrapper_ref || keep_live_binding || is_lazy_defer_host {
                       render_object_define_property(
-                        &exported_name,
+                        exported_name,
                         &exported_value,
                         ascii_only,
                         options.format,
+                        was_reserved(),
                       )
                     } else if exported_name.as_str() == "__proto__" {
                       // `__proto__` has special semantics - assigning to it sets the prototype
                       // instead of creating a property. We must use Object.defineProperty to
                       // set an actual property named "__proto__".
                       render_object_define_property_value(
-                        &exported_name,
+                        exported_name,
                         &exported_value,
                         ascii_only,
+                        was_reserved(),
                       )
                     } else {
                       concat_string!(
@@ -514,10 +535,11 @@ pub fn render_chunk_exports(
                 &chunk.canonical_names,
               );
               render_object_define_property(
-                &exported_name,
+                exported_name,
                 &escape_non_ascii(&exported_value, ascii_only),
                 ascii_only,
                 options.format,
+                false,
               )
             })
             .collect::<Vec<_>>();
@@ -539,6 +561,7 @@ pub fn render_object_define_property(
   value: &str,
   ascii_only: bool,
   format: OutputFormat,
+  was_reserved: bool,
 ) -> String {
   let key = to_ecma_string_literal(key, ascii_only);
   // Keep the function-expression getter syntax supported by Node's CommonJS lexer.
@@ -550,7 +573,9 @@ pub fn render_object_define_property(
   concat_string!(
     "Object.defineProperty(exports, ",
     key,
-    ", {
+    ", {",
+    if was_reserved { "\n  configurable: false," } else { "" },
+    "
   enumerable: true,
   get: ",
     getter_start,
@@ -562,12 +587,19 @@ pub fn render_object_define_property(
 }
 
 #[inline]
-pub fn render_object_define_property_value(key: &str, value: &str, ascii_only: bool) -> String {
+pub fn render_object_define_property_value(
+  key: &str,
+  value: &str,
+  ascii_only: bool,
+  was_reserved: bool,
+) -> String {
   let key = to_ecma_string_literal(key, ascii_only);
   concat_string!(
     "Object.defineProperty(exports, ",
     key,
-    ", {
+    ", {",
+    if was_reserved { "\n  configurable: false," } else { "" },
+    "
   enumerable: true,
   value: ",
     value,
@@ -576,18 +608,12 @@ pub fn render_object_define_property_value(key: &str, value: &str, ascii_only: b
   )
 }
 
-pub fn get_export_items(chunk: &Chunk) -> Vec<(CompactStr, SymbolRef)> {
-  let mut export_items = chunk
+pub fn get_export_items(chunk: &Chunk) -> Vec<(&CompactStr, SymbolRef)> {
+  chunk
     .exports_to_other_chunks
     .iter()
-    .flat_map(|(export_ref, alias_list)| {
-      alias_list.iter().map(|alias| (alias.clone(), *export_ref))
-    })
-    .collect::<Vec<_>>();
-
-  export_items.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
-
-  export_items
+    .flat_map(|(&symbol, aliases)| aliases.iter().map(move |alias| (alias, symbol)))
+    .collect()
 }
 
 pub fn get_chunk_export_names(chunk: &Chunk, graph: &LinkStageOutput) -> Vec<CompactStr> {
@@ -598,28 +624,82 @@ pub fn get_chunk_export_names(chunk: &Chunk, graph: &LinkStageOutput) -> Vec<Com
     }
   }
 
-  get_export_items(chunk).into_iter().map(|(exported_name, _)| exported_name).collect::<Vec<_>>()
+  chunk.exports_to_other_chunks.values().flatten().cloned().collect()
 }
 
-pub fn get_chunk_export_names_with_ctx(ctx: &GenerateContext<'_>) -> Vec<CompactStr> {
-  let GenerateContext { chunk, link_output, render_export_items_index_vec, .. } = ctx;
-  if let ChunkKind::EntryPoint { module: entry_id, .. } = &chunk.kind {
-    let entry_meta = &link_output.metas[*entry_id];
-    if matches!(entry_meta.wrap_kind(), WrapKind::Cjs) {
-      return vec![CompactStr::new("default")];
+fn sort_snapshot_reads<'a, T: Copy>(items: &mut Vec<T>, key: impl Fn(&T) -> (&'a str, SymbolRef)) {
+  if !items.windows(2).any(|pair| key(&pair[0]).1 == key(&pair[1]).1) {
+    items.sort_unstable_by_key(|item| key(item).0);
+    return;
+  }
+  let mut groups =
+    items.chunk_by_mut(|left, right| key(left).1 == key(right).1).collect::<Vec<_>>();
+  for group in &mut groups {
+    group.sort_unstable_by_key(|item| key(item).0);
+  }
+  groups.sort_unstable_by_key(|group| key(&group[0]).0);
+  *items = groups.concat();
+}
+
+fn reserve_namespace_keys<'a>(
+  s: &mut String,
+  items: &[(&'a CompactStr, SymbolRef)],
+  ascii_only: bool,
+) -> Option<&'a str> {
+  if items.is_sorted_by(|left, right| left.0.encode_utf16().le(right.0.encode_utf16())) {
+    return None;
+  }
+  let mut names = items.iter().map(|item| item.0.as_str()).collect::<Vec<_>>();
+  names.sort_unstable_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
+  let last_mismatch = names
+    .iter()
+    .zip(items)
+    .rposition(|(name, (actual, _))| *name != actual.as_str())
+    .expect("unsorted namespace keys");
+  for &name in &names[..last_mismatch] {
+    if name == "__proto__" {
+      s.push_str(
+        "Object.defineProperty(exports, \"__proto__\", { value: void 0, configurable: true });\n",
+      );
+    } else {
+      s.push_str(&property_access_str_with_ascii("exports", name, ascii_only));
+      s.push_str(" = void 0;\n");
     }
   }
-  render_export_items_index_vec[ctx.chunk_idx].values().flatten().cloned().collect::<Vec<_>>()
+  Some(names[last_mismatch])
+}
+
+fn has_multiple_eager_namespace_reads(
+  ctx: &GenerateContext<'_>,
+  export_items: &[(&CompactStr, SymbolRef)],
+) -> bool {
+  let symbol_db = &ctx.link_output.symbol_db;
+  let mut found_read = false;
+  for &(_, export_ref) in export_items {
+    let canonical_ref = symbol_db.canonical_ref_for(export_ref);
+    if symbol_db.get(canonical_ref).namespace_alias.is_some()
+      && !must_keep_live_binding(
+        canonical_ref,
+        symbol_db,
+        ctx.options,
+        &ctx.link_output.module_table.modules,
+      )
+    {
+      if found_read {
+        return true;
+      }
+      found_read = true;
+    }
+  }
+  false
 }
 
 fn must_keep_live_binding(
-  export_ref: SymbolRef,
+  canonical_ref: SymbolRef,
   symbol_db: &SymbolRefDb,
   options: &NormalizedBundlerOptions,
   modules: &IndexModules,
 ) -> bool {
-  let canonical_ref = symbol_db.canonical_ref_for(export_ref);
-
   // Local write analysis cannot prove an external export is immutable.
   if canonical_ref.is_created_by_import_stmt_that_target_external(symbol_db, modules) {
     return options.external_live_bindings;

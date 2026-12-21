@@ -10,7 +10,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 // imp.js
 var imp_exports = /* @__PURE__ */ __exportAll({ imp22: () => 22 });
 const imp22 = 22;
-export { imp_exports as n, imp22 as t };
+export { imp22 as t, imp_exports as n };
 
 ```
 

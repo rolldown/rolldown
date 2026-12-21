@@ -44,6 +44,6 @@ function eager() {
 function load() {
 	return import("./a.js");
 }
-export { load as n, eager as t };
+export { eager as t, load as n };
 
 ```

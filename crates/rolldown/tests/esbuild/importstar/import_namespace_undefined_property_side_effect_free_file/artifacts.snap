@@ -85,6 +85,6 @@ console.log(void 0, void 0, import_no_side_effects.nope);
 var require_no_side_effects = /* @__PURE__ */ __commonJSMin((() => {
 	console.log("cjs");
 }));
-export { __toESM as n, require_no_side_effects as t };
+export { require_no_side_effects as t, __toESM as n };
 
 ```

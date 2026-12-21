@@ -38,7 +38,7 @@ function loadB(b_default) {
 	return [b_default, Promise.resolve().then(() => b_exports).then((m) => m.default)];
 }
 const loadOther = () => import("./other.js");
-export { b_exports as a, b_default as i, loadOther as n, add_default$1 as o, loadShadowed as r, early as s, loadB as t };
+export { loadB as t, loadOther as n, loadShadowed as r, b_default as i, b_exports as a, add_default$1 as o, early as s };
 
 ```
 

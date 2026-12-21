@@ -54,7 +54,7 @@ var log_exports = /* @__PURE__ */ __exportAll({ log: () => log });
 function log(message) {
 	return `log: ${message}`;
 }
-export { log_exports as n, log as t };
+export { log as t, log_exports as n };
 
 ```
 

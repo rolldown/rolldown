@@ -16,7 +16,7 @@ let count = 0;
 function increment() {
 	count++;
 }
-export { counter_exports as n, increment as r, count as t };
+export { count as t, counter_exports as n, increment as r };
 
 ```
 

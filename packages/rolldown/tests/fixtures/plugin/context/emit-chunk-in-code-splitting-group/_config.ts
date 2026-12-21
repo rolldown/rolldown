@@ -46,7 +46,7 @@ export default defineTest({
           // The chunk optimizer therefore removes both facades.
           // The `group` chunk provides the exports of both entries.
           const group = findChunk('group');
-          expect(group.exports).toEqual(['a', 'b']);
+          expect(group.exports.toSorted()).toEqual(['a', 'b']);
           expect(referenceIds.map((referenceId) => this.getFileName(referenceId))).toEqual([
             group.fileName,
             group.fileName,

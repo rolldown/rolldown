@@ -30,7 +30,7 @@ let marker = 1;
 function setMarker(value) {
 	marker = value;
 }
-export { setMarker as n, marker as t };
+export { marker as t, setMarker as n };
 
 ```
 

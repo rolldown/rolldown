@@ -39,6 +39,12 @@ var require_shared = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	globalThis.sharedInitializations = (globalThis.sharedInitializations ?? 0) + 1;
 	module.exports = { tag: "shared" };
 }));
+Object.defineProperty(exports, "require_shared", {
+	enumerable: true,
+	get: function() {
+		return require_shared;
+	}
+});
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
 	get: function() {
@@ -49,12 +55,6 @@ Object.defineProperty(exports, "__toESM", {
 	enumerable: true,
 	get: function() {
 		return __toESM;
-	}
-});
-Object.defineProperty(exports, "require_shared", {
-	enumerable: true,
-	get: function() {
-		return require_shared;
 	}
 });
 

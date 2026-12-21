@@ -54,6 +54,6 @@ function init_shared() {
 		hot = import.meta.hot;
 	})))();
 }
-export { init_shared as n, hot as t };
+export { hot as t, init_shared as n };
 
 ```

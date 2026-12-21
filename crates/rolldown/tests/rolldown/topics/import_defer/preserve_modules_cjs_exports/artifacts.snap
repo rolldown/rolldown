@@ -109,7 +109,7 @@ const values = [
 	(require_runtime.__esmDefer(require_a.init_a), require_a.read)()
 ];
 exports.before = before;
-exports.log = require_log.log;
 exports.values = values;
+exports.log = require_log.log;
 
 ```

@@ -39,7 +39,7 @@ var init_barrel = __esmMin((() => {
 	init_foo();
 	init_bar();
 }));
-export { init_foo as a, Foo as i, bar as n, init_bar as r, init_barrel as t };
+export { init_barrel as t, bar as n, init_bar as r, Foo as i, init_foo as a };
 
 ```
 
@@ -86,6 +86,6 @@ export { Foo };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __requireESM as r, __esmMin as t };
+export { __esmMin as t, __exportAll as n, __requireESM as r };
 
 ```

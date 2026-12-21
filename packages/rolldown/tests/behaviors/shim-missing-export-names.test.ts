@@ -33,7 +33,7 @@ test.each(['es', 'cjs'] as const)(
         const chunks = getOutputChunk(await bundle.generate({ format, minifyInternalExports }));
         expect(chunks).toHaveLength(2);
         const dep = chunks.find((chunk) => chunk.facadeModuleId === 'dep')!;
-        expect(dep.exports).toEqual([...exportNames, 'value'].sort());
+        expect(dep.exports.toSorted()).toEqual([...exportNames, 'value'].sort());
         let namespace: Record<string, unknown>;
         if (format === 'es') {
           namespace = await import(`data:text/javascript,${encodeURIComponent(dep.code)}`);

@@ -55,7 +55,7 @@ function init_target() {
 		console.log("target eval");
 	})))();
 }
-export { target_exports as n, init_observer as r, init_target as t };
+export { init_target as t, target_exports as n, init_observer as r };
 
 ```
 
@@ -64,7 +64,7 @@ export { target_exports as n, init_observer as r, init_target as t };
 ```js
 if (import.meta.url.endsWith("/dyn.js")) queueMicrotask(() => (globalThis.events ??= []).push("checkpoint:" + Boolean(globalThis.ready)));
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```
 
@@ -131,7 +131,7 @@ function init_target() {
 		console.log("target eval");
 	})))();
 }
-export { target_exports as n, init_observer as r, init_target as t };
+export { init_target as t, target_exports as n, init_observer as r };
 
 ```
 
@@ -140,6 +140,6 @@ export { target_exports as n, init_observer as r, init_target as t };
 ```js
 if (import.meta.url.endsWith("/dyn.js")) queueMicrotask(() => (globalThis.events ??= []).push("checkpoint:" + Boolean(globalThis.ready)));
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t, __exportAll as n };
 
 ```

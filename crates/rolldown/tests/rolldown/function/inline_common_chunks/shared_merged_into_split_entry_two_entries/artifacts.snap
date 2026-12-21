@@ -35,7 +35,7 @@ function init_big2() {
 		words = "orchid pepper quartz raven saffron thistle umber violet willow zephyr acorn birch cedar dogwood elm fir ginkgo hazel ironwood juniper larch maple nutmeg oak pine quince redwood spruce teak walnut arctic boreal coastal desert estuary forest glacier highland inland jungle karst lowland mesa nival oasis prairie quagmire ravine savanna tundra atoll bayou canyon esker fen gorge heath inlet jetty knoll ledge marsh notch outcrop plateau quarry reef shoal tor upland".split(" ");
 	})))();
 }
-export { lib2 as n, init_big2 as t };
+export { init_big2 as t, lib2 as n };
 
 ```
 
@@ -104,7 +104,7 @@ function init_main() {
 		globalThis.loadRoute = () => import("./route.js");
 	})))();
 }
-export { init_simple as a, lib as c, lib3 as i, init_editor as n, simple as o, init_big3 as r, init_big as s, init_main as t };
+export { init_main as t, init_editor as n, init_big3 as r, lib3 as i, init_simple as a, simple as o, init_big as s, lib as c };
 
 ```
 

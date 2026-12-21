@@ -57,7 +57,7 @@ function getEnvString(key) {
 function getEnvInt(key) {
 	return Number(getEnvString(key) || 3e5);
 }
-export { getEnvString as n, getEnvInt as t };
+export { getEnvInt as t, getEnvString as n };
 
 ```
 

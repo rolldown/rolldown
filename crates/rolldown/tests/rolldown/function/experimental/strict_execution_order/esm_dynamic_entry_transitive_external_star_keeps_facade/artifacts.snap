@@ -35,7 +35,7 @@ function init_reader() {
 		init_target();
 	})))();
 }
-export { read as n, init_reader as t };
+export { init_reader as t, read as n };
 
 ```
 
@@ -78,7 +78,7 @@ var __copyProps = (to, from, except, desc) => {
 	return to;
 };
 var __reExport = (target, mod, secondTarget) => (__copyProps(target, mod, "default"), secondTarget && __copyProps(secondTarget, mod, "default"));
-export { __exportAll as n, __reExport as r, __esmMin as t };
+export { __esmMin as t, __exportAll as n, __reExport as r };
 
 ```
 
@@ -104,7 +104,7 @@ function init_target() {
 		read();
 	})))();
 }
-export { x as n, init_target as t };
+export { init_target as t, x as n };
 
 ```
 

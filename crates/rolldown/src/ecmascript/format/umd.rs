@@ -14,7 +14,7 @@ use crate::{
   utils::chunk::{
     namespace_marker::render_namespace_markers,
     render_chunk_exports::{
-      get_chunk_export_names_with_ctx, render_chunk_exports, render_wrapped_entry_chunk,
+      get_chunk_export_names, render_chunk_exports, render_wrapped_entry_chunk,
     },
   },
 };
@@ -48,7 +48,7 @@ pub async fn render_umd<'code>(
   // Use pre-computed output_exports from the chunk
   let export_mode = ctx.chunk.output_exports;
 
-  let export_names = get_chunk_export_names_with_ctx(ctx);
+  let export_names = get_chunk_export_names(ctx.chunk, ctx.link_output);
   let has_exports = !export_names.is_empty();
   let has_default_export = export_names.iter().any(|name| name.as_str() == "default");
 

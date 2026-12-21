@@ -28,7 +28,7 @@ var import_lodash = (/* @__PURE__ */ __commonJSMin(((exports) => {
 assert(typeof import_lodash.debounce === "function");
 assert(typeof import_lodash.noop === "function");
 import("./lazy-a.js");
-export { import_lodash as n, import_lodash as t };
+export { import_lodash as t, import_lodash as n };
 
 ```
 
@@ -64,7 +64,6 @@ var import_lodash = (/* @__PURE__ */ __commonJSMin(((exports) => {
 (0, node_assert.default)(typeof import_lodash.debounce === "function");
 (0, node_assert.default)(typeof import_lodash.noop === "function");
 Promise.resolve().then(() => require("./lazy-a.js"));
-exports.__toESM = __toESM;
 Object.defineProperty(exports, "import_lodash", {
 	enumerable: true,
 	get: function() {
@@ -77,5 +76,6 @@ Object.defineProperty(exports, "import_lodash$1", {
 		return import_lodash;
 	}
 });
+exports.__toESM = __toESM;
 
 ```

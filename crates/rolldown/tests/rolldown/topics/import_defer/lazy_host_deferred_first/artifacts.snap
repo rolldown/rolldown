@@ -17,7 +17,7 @@ function init_d() {
 		throw new Error("d failed");
 	}), () => [init_log]))(arguments[0]);
 }
-export { d_exports as n, init_d as r, d_deferred as t };
+export { d_deferred as t, d_exports as n, init_d as r };
 
 ```
 
@@ -39,7 +39,7 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-export { __esmState as a, __esmDefer as i, log as n, __exportAll as o, __deferNs as r, init_log as t };
+export { init_log as t, log as n, __deferNs as r, __esmDefer as i, __esmState as a, __exportAll as o };
 
 ```
 
@@ -86,7 +86,7 @@ function init_d() {
 		throw new Error("d failed");
 	}), () => [init_log]))(arguments[0]);
 }
-export { d_exports as n, init_d as r, d_deferred as t };
+export { d_deferred as t, d_exports as n, init_d as r };
 
 ```
 
@@ -114,7 +114,7 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-export { log as n, init_log as t };
+export { init_log as t, log as n };
 
 ```
 
@@ -153,6 +153,6 @@ export { log, result };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as a, __esmState as i, __esmDefer as n, __esmMin as r, __deferNs as t };
+export { __deferNs as t, __esmDefer as n, __esmMin as r, __esmState as i, __exportAll as a };
 
 ```

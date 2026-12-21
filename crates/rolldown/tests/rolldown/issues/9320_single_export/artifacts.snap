@@ -15,7 +15,7 @@ function bImpl() {
 // a.js
 var a_exports = /* @__PURE__ */ __exportAll({});
 globalThis.__9320_single_export_ref = bImpl;
-export { b_exports as n, a_exports as t };
+export { a_exports as t, b_exports as n };
 
 ```
 

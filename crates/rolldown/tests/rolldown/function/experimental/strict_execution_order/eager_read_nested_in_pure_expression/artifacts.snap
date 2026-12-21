@@ -47,7 +47,7 @@ function init_reader() {
 		value = (() => /* @__PURE__ */ globalThis.__orderRead?.() ?? 5)();
 	})))();
 }
-export { value as n, init_reader as t };
+export { init_reader as t, value as n };
 
 ```
 
@@ -112,7 +112,7 @@ function init_reader() {
 		value = (() => /* @__PURE__ */ globalThis.__orderRead?.() ?? 5)();
 	})))();
 }
-export { value as n, init_reader as t };
+export { init_reader as t, value as n };
 
 ```
 

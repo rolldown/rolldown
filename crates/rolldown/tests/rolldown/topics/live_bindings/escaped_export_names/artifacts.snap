@@ -12,12 +12,12 @@ let value = 1;
 function update() {
 	value++;
 }
+exports.update = update;
 Object.defineProperty(exports, "\n\"\\'", {
 	enumerable: true,
 	get: function() {
 		return value;
 	}
 });
-exports.update = update;
 
 ```

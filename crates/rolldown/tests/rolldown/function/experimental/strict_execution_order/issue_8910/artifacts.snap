@@ -45,7 +45,7 @@ var require_node1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	init_node2();
 	exports.node_1 = 1;
 }));
-export { __esmMin as i, init_node2 as n, node2_exports as r, require_node1 as t };
+export { require_node1 as t, init_node2 as n, node2_exports as r, __esmMin as i };
 
 ```
 
@@ -95,6 +95,6 @@ var require_node1 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	init_node2();
 	exports.node_1 = 1;
 }));
-export { __esmMin as i, init_node2 as n, node2_exports as r, require_node1 as t };
+export { require_node1 as t, init_node2 as n, node2_exports as r, __esmMin as i };
 
 ```

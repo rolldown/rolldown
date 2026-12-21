@@ -32,7 +32,7 @@ function init_f3() {
 		globalThis.effects.push("f3");
 	}), () => []))(arguments[0]);
 }
-export { __esmDefer as a, init_f0 as i, init_f2 as n, __esmState as o, init_f1 as r, init_f3 as t };
+export { init_f3 as t, init_f2 as n, init_f1 as r, init_f0 as i, __esmDefer as a, __esmState as o };
 
 ```
 

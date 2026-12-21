@@ -29,7 +29,7 @@ var require_pkg = /* @__PURE__ */ __commonJSMin(((exports) => {
 var require_common = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.common = true;
 }));
-export { require_pkg as n, __commonJSMin as r, require_common as t };
+export { require_common as t, require_pkg as n, __commonJSMin as r };
 
 ```
 

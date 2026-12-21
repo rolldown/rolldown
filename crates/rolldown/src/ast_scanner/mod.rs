@@ -185,14 +185,17 @@ pub struct AstScanner<'me, 'ast> {
   last_nested_this_stmt_idx: Option<StmtInfoIdx>,
   /// Used in commonjs module it self
   cjs_named_exports_usage: FxHashMap<CompactStr, CommonjsExportSymbolUsage>,
-  /// `exports.f = function ...` or `exports.f = local`, with the local's symbol in the latter case.
-  /// A function declaration can follow the assignment, so check its flags after the scan.
-  cjs_function_exports: Vec<(SymbolRef, Option<SymbolId>)>,
+  /// For `exports.f = local`, keep the local and the assignment until we see its declaration.
+  /// Inline functions that never read `this` have no local to check.
+  cjs_function_exports: Vec<(SymbolRef, Option<(SymbolId, StmtInfoIdx)>)>,
+  /// Number of references to the global `exports`, including reads and writes.
+  global_exports_ref_count: usize,
+  /// Stable top-level data bindings that can be assigned to `exports.x` without exposing `this`.
+  cjs_non_callable_bindings: FxHashSet<SymbolId>,
   /// Root bindings that a block function can overwrite in a non-strict CommonJS wrapper.
   annex_b_writes: Vec<SymbolId>,
-  /// Set when `exports` is reassigned or `module.exports` is replaced. In either
-  /// case, `exports.xxx` writes may no longer target the exported object.
-  has_cjs_exports_reassignment: bool,
+  /// The exports object can be replaced or its properties written through `this`.
+  has_unknown_cjs_export_writes: bool,
   /// Whether the current position is at the top level (all parent scopes are block or top-level).
   is_top_level: bool,
   current_comment_idx: usize,
@@ -267,6 +270,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     flat_options: FlatOptions,
   ) -> Self {
     let root_scope_id = scoping.root_scope_id();
+    let global_exports_ref_count =
+      scoping.root_unresolved_references().get("exports").map_or(0, |refs| refs.len());
     let mut symbol_ref_db =
       SymbolRefDbForModule::new(scoping, idx, root_scope_id, facade_symbol_reserve);
     // This is used for converting "export default foo;" => "var default_symbol = foo;"
@@ -351,8 +356,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         CommonjsExportSymbolUsage { write: 0, bailout: true },
       )]),
       cjs_function_exports: Vec::new(),
+      global_exports_ref_count,
+      cjs_non_callable_bindings: FxHashSet::default(),
       annex_b_writes: Vec::new(),
-      has_cjs_exports_reassignment: false,
+      has_unknown_cjs_export_writes: false,
       is_top_level: false,
       current_comment_idx: 0,
       untranspiled_syntax: UntranspiledSyntax::empty(),
@@ -529,16 +536,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       self.result.ast_usage.insert(EcmaModuleAstUsage::ModuleRef);
     }
 
-    // Reassigning `exports` or `module.exports` breaks their aliasing, so values
-    // assigned to `exports.xxx` cannot be assumed to be exported constants.
-    if self.has_cjs_exports_reassignment {
-      for exports in self.result.commonjs_exports.values() {
-        for local_export in exports {
-          bailout_inlined_cjs_exports_symbol_ids.insert(local_export.referenced.symbol);
-        }
-      }
-    }
-
     // A `var` read before its declarator runs holds `undefined` there and its initializer later.
     if let Some(early_var_reads) = self.early_var_reads.take() {
       let read_early = early_var_reads.finish(self.result.symbol_ref_db.scoping());
@@ -554,7 +551,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
 
     self.result.constant_export_map.retain(|symbol_id, constant_meta| {
-      (constant_meta.commonjs_export && !bailout_inlined_cjs_exports_symbol_ids.contains(symbol_id))
+      // Inlining precedes tree shaking. Replacing the exports object or writing
+      // `this.x` in a method can invalidate a single literal assignment to `exports.x`.
+      // See internal-docs/inline-const/design.md.
+      (constant_meta.commonjs_export
+        && !self.has_unknown_cjs_export_writes
+        && !bailout_inlined_cjs_exports_symbol_ids.contains(symbol_id))
         || self.result.symbol_ref_db.flags.get(symbol_id).is_some_and(|flag| {
           flag.contains(SymbolRefFlags::IsNotReassigned)
             && !flag.contains(SymbolRefFlags::ReadBeforeAssigned)
@@ -788,12 +790,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
-  fn mark_never_reads_this(&mut self, symbol_id: SymbolId) {
+  fn is_stable_binding(&self, symbol_id: SymbolId) -> bool {
     let scoping = self.result.symbol_ref_db.scoping();
     // A repeated `var` declaration assigns without a write reference.
-    if scoping.symbol_redeclarations(symbol_id).is_empty()
+    scoping.symbol_redeclarations(symbol_id).is_empty()
       && !scoping.get_resolved_references(symbol_id).any(Reference::is_write)
-    {
+  }
+
+  fn mark_never_reads_this(&mut self, symbol_id: SymbolId) {
+    if self.is_stable_binding(symbol_id) {
       let symbol_ref: SymbolRef = (self.immutable_ctx.idx, symbol_id).into();
       symbol_ref.flags_mut(&mut self.result.symbol_ref_db).insert(SymbolRefFlags::NeverReadsThis);
     }

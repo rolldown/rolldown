@@ -1,4 +1,5 @@
 exports.getConfig = function () {
+  this.version++;
   return this._cfg;
 };
 exports._cfg = { port: 3000 };

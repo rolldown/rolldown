@@ -43,6 +43,43 @@ pub enum CommonJsAstType {
 }
 
 impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
+  /// Values that cannot be called with the exports object as their receiver.
+  pub(super) fn is_non_callable_cjs_value(&self, value: &Expression<'ast>) -> bool {
+    match value {
+      Expression::ArrayExpression(_)
+      | Expression::ObjectExpression(_)
+      | Expression::TemplateLiteral(_)
+      | Expression::UnaryExpression(_) => true,
+      Expression::AssignmentExpression(assign)
+        if assign.operator == ast::AssignmentOperator::Assign =>
+      {
+        self.is_non_callable_cjs_value(&assign.right)
+      }
+      // React's Fragment and other tags are bound to Symbol.for(...) results.
+      Expression::CallExpression(call) => {
+        call.callee.as_member_expression().is_some_and(|member| {
+          member.is_specific_member_access("Symbol", "for")
+            && member
+              .object()
+              .get_identifier_reference()
+              .is_some_and(|id| self.is_global_identifier_reference(id))
+        })
+      }
+      Expression::NewExpression(new) => {
+        matches!(&new.callee, Expression::Identifier(id)
+          if matches!(id.name.as_str(), "Map" | "Set" | "WeakMap" | "WeakSet") && self.is_global_identifier_reference(id))
+      }
+      _ => value.is_literal(),
+    }
+  }
+
+  /// A live method can read or write sibling exports through `this` (#12429).
+  /// See internal-docs/linking/commonjs-import-calls/implementation.md.
+  pub(super) fn reference_cjs_exports(&mut self) {
+    self.add_referenced_symbol(self.result.namespace_object_ref);
+    self.has_unknown_cjs_export_writes = true;
+  }
+
   /// A named import can call a CommonJS function as a method only if the property keeps
   /// that function. Check local writes here and access from other modules during linking.
   pub(super) fn record_cjs_function_exports(&mut self, program: &ast::Program<'ast>) {
@@ -62,7 +99,30 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       if let Some(flags) = self.result.symbol_ref_db.flags.get_mut(id) {
         flags.remove(SymbolRefFlags::NeverReadsThis);
       }
+      self.cjs_non_callable_bindings.remove(id);
     }
+
+    // Attach the namespace to the export assignment. The declaration itself can
+    // stay live for other reasons, such as writes to Component.prototype in React.
+    self.cjs_function_exports.retain(|&(_, local)| {
+      let Some((id, stmt)) = local else { return true };
+      if self
+        .result
+        .symbol_ref_db
+        .flags
+        .get(&id)
+        .is_some_and(|flags| flags.contains(SymbolRefFlags::NeverReadsThis))
+      {
+        return true;
+      }
+      if !self.cjs_non_callable_bindings.contains(&id) {
+        self.result.stmt_infos[stmt]
+          .referenced_symbols
+          .push(self.result.namespace_object_ref.into());
+        self.has_unknown_cjs_export_writes = true;
+      }
+      false
+    });
 
     if self.cjs_function_exports.is_empty() {
       return;
@@ -74,24 +134,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       || !self.top_level_this_expr_set.is_empty()
       || scope.root_scope_flags().contains_direct_eval()
       || self.result.commonjs_exports.contains_key("__proto__")
-      || scope.root_unresolved_references().get("exports").map_or(0, |refs| refs.len())
+      || self.global_exports_ref_count
         != self.result.commonjs_exports.values().map(Vec::len).sum::<usize>()
     {
       return;
     }
-    for &(export, local) in &self.cjs_function_exports {
-      if local.is_none_or(|id| {
-        self
-          .result
-          .symbol_ref_db
-          .flags
-          .get(&id)
-          .is_some_and(|flags| flags.contains(SymbolRefFlags::NeverReadsThis))
-      }) {
-        export
-          .flags_mut(&mut self.result.symbol_ref_db)
-          .insert(SymbolRefFlags::CjsFunctionNeverReadsThis);
-      }
+    for &(export, _) in &self.cjs_function_exports {
+      export
+        .flags_mut(&mut self.result.symbol_ref_db)
+        .insert(SymbolRefFlags::CjsFunctionNeverReadsThis);
     }
   }
 

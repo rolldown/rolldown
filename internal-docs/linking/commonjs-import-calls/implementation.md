@@ -11,6 +11,12 @@ In a non-strict CommonJS wrapper, an Annex B block function can overwrite a same
 
 On an export symbol, `CjsFunctionNeverReadsThis` records the scanner's proof that the assigned function never reads its receiver. On a named import, the same flag permits a member call. The linker marks the import after both general checks or when the React rule below applies. The finalizer reads the flag before following the namespace alias. Ordinary calls, optional calls and tagged templates use the same rule. [Inline common chunk bridges](../../inline-common-chunks/implementation.md) retain their own guard.
 
+## Tree shaking methods on the exports object
+
+In `exports.get = get`, calling `service.get()` can read a sibling export through `this` even when the importer never names that sibling. The scanner adds a reference to the CommonJS namespace to the **assignment** if the function can use `this` or the value is unknown. Tree shaking follows that reference only when the assignment survives. Attaching it to the declaration would keep all of React when an unused `exports.Component = Component` is removed but prototype writes keep `Component` alive.
+
+Inline functions and stable local functions use the same `this` check as named calls. A known non-callable value such as a `Symbol.for(...)` result needs no receiver. An arrow that captures the CommonJS wrapper's `this` references the namespace where the capture occurs. Writes through a receiver also affect [constant inlining](../../inline-const/design.md). See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
+
 ## React package calls
 
 In regular bundling, the linker allows member calls on named imports of bundled CommonJS modules whose resolved package manifest, package-relative entry path, and original imported name match an audited public API of `react`, `react-dom` or `react-compiler-runtime`. Checking the original imported name prevents aliases from bypassing the allowlist. Both preserved modules and Rolldown's dev and HMR mode keep the original call form. See the [linker rule](../../../crates/rolldown/src/stages/link_stage/bind_imports_and_exports.rs) and the [React fixture](../../../crates/rolldown/tests/rolldown/issues/12296_react/).

@@ -371,14 +371,10 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
             self.cjs_module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
             // `module.exports = <value>` replaces the entire exports object,
             // so all prior `exports.xxx` constants are stale.
-            self.has_cjs_exports_reassignment = true;
+            self.has_unknown_cjs_export_writes = true;
           }
           if id.name == "exports" && self.is_global_identifier_reference(id) {
             self.cjs_exports_ident.get_or_insert(Span::new(id.span.start, id.span.start + 7));
-            // A non-literal can be a method that reads other exports through `this` (#12429).
-            if !node.right.is_literal() {
-              self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
-            }
             // Rolldown stores export names as UTF-8, so a name with a lone surrogate is treated
             // like a computed one.
             if let Some((span, export_name)) = member_expr
@@ -409,13 +405,18 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
                   Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => {
                     function_export = Some(exported_symbol);
                   }
-                  Expression::Identifier(id) => {
-                    if let Some(local) = self.resolve_symbol_from_reference(id) {
-                      self.cjs_function_exports.push((exported_symbol, Some(local)));
-                    }
+                  Expression::Identifier(id)
+                    if let Some(local) = self.resolve_symbol_from_reference(id) =>
+                  {
+                    self
+                      .cjs_function_exports
+                      .push((exported_symbol, Some((local, self.current_stmt_idx))));
                   }
-                  _ => {}
+                  value if self.is_non_callable_cjs_value(value) => {}
+                  _ => self.reference_cjs_exports(),
                 }
+              } else if !self.is_non_callable_cjs_value(&node.right) {
+                self.reference_cjs_exports();
               }
 
               self
@@ -450,10 +451,12 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     }
 
     walk_js::walk_assignment_expression(self, node);
-    if let Some(symbol) = function_export
-      && self.last_nested_this_stmt_idx != Some(self.current_stmt_idx)
-    {
-      self.cjs_function_exports.push((symbol, None));
+    if let Some(symbol) = function_export {
+      if self.last_nested_this_stmt_idx == Some(self.current_stmt_idx) {
+        self.reference_cjs_exports();
+      } else {
+        self.cjs_function_exports.push((symbol, None));
+      }
     }
   }
 
@@ -492,6 +495,10 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       self.last_nested_this_stmt_idx = Some(self.current_stmt_idx);
     } else {
       self.top_level_this_expr_set.insert(it.node_id());
+      // An arrow can close over the CommonJS wrapper's `this` (the exports object).
+      if !self.is_top_level && self.global_exports_ref_count != 0 {
+        self.reference_cjs_exports();
+      }
     }
     walk_js::walk_this_expression(self, it);
   }
@@ -530,9 +537,17 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
         }
         if let (BindingPattern::BindingIdentifier(binding), Some(init)) =
           (&declarator.id, &declarator.init)
-          && let Some(value) = self.extract_constant_value_from_expr(Some(init))
         {
-          self.add_constant_symbol(binding.symbol_id(), ConstExportMeta::new(value, false));
+          if let Some(value) = self.extract_constant_value_from_expr(Some(init)) {
+            self.add_constant_symbol(binding.symbol_id(), ConstExportMeta::new(value, false));
+          }
+          if self.global_exports_ref_count != 0
+            && self.is_non_callable_cjs_value(init)
+            && !self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval()
+            && self.is_stable_binding(binding.symbol_id())
+          {
+            self.cjs_non_callable_bindings.insert(binding.symbol_id());
+          }
         }
       }
     }
@@ -730,7 +745,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               .get_reference(ident_ref.reference_id())
               .is_write()
             {
-              self.has_cjs_exports_reassignment = true;
+              self.has_unknown_cjs_export_writes = true;
             }
             let v =
               self.commonjs_export_analyzer(ident_ref, CjsGlobalAssignmentType::ExportsAssignment);

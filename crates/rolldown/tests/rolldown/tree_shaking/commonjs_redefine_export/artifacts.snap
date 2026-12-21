@@ -11,12 +11,8 @@ import assert from "node:assert";
 // main.js
 var import_scope = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	Object.defineProperty(exports, "__esModule", { value: true });
-	exports.clearScope = clearScope;
 	exports.scope = exports.path = void 0;
 	exports.scope = /* @__PURE__ */ new WeakMap();
-	function clearScope() {
-		exports.scope = scope = /* @__PURE__ */ new WeakMap();
-	}
 })))();
 assert.ok(import_scope.scope instanceof WeakMap);
 

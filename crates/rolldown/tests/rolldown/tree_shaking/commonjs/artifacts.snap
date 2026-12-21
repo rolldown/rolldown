@@ -17,20 +17,25 @@ var require_basic_ns = /* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 }));
 // src/basic_ref_with_named_default/index.js
-var require_basic_ref_with_named_default = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
-	this$1 && this$1.__assign;
+var require_basic_ref_with_named_default = /* @__PURE__ */ __commonJSMin(((exports, module, this$2) => {
+	var __assign = this$2 && this$2.__assign || function() {
+		__assign = Object.assign;
+		return __assign.apply(this, arguments);
+	};
+	this$2 && this$2.__generator;
 	exports.a = "basic-ref-with-named-default-a";
 	exports.getConfig = function() {
-		return this._cfg;
+		return __assign({}, this._cfg);
 	};
 	exports._cfg = { port: 3e3 };
 }));
 // src/dynamic_this.cjs
-var require_dynamic_this = /* @__PURE__ */ __commonJSMin(((exports) => {
-	function get(key) {
-		return this[key];
-	}
-	exports.get = get;
+var require_dynamic_this = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
+	exports.get = (this$1 && this$1.makeGet || function() {
+		return function get(key) {
+			return this[key];
+		};
+	})();
 	exports.answer = 42;
 }));
 // src/export_star_from_cjs/cjs.js

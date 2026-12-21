@@ -789,6 +789,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         self.process_global_identifier_ref_by_ancestor(ident_ref);
       }
       super::IdentifierReferenceKind::Root(root_symbol_id) => {
+        self.record_helper_call(root_symbol_id.symbol, ident_ref);
         let is_member_write = self.is_member_write_target(ident_ref);
 
         // if the identifier_reference is a NamedImport MemberExpr access, we store it as a `MemberExpr`

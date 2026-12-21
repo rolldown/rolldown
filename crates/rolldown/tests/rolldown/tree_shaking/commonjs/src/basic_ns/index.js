@@ -6,3 +6,6 @@ exports.Parser = function Parser(port) {
 };
 exports.port = 'unused-port';
 exports.iterator = typeof Symbol === 'function' ? Symbol.iterator : '@@iterator';
+exports.tag = Symbol.toStringTag || Symbol.for('tag');
+exports.key = Symbol('key');
+exports.dispose = Symbol.dispose || Symbol.asyncDispose;

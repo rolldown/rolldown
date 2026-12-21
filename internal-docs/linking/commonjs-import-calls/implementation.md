@@ -19,7 +19,9 @@ An inline function or stable local function that only writes fields like `this.p
 
 When a write matches an export, `new Server(1)` writes `this.port` on the instance, while `ns.Server(1)` can write it on the namespace. If the module only writes to static export names locally, the scanner marks the assignment with `CjsWritesExportViaThis`. Tree shaking keeps the namespace for that assignment unless the linker proves that consumers only use named imports. A matching write still prevents [constant inlining](../../inline-const/design.md). Reads, dynamic keys and escaping `this` keep the namespace regardless of the importer.
 
-A stable, undecorated class declaration requires `new`, so its constructor cannot receive the exports object. A conditional assignment of an inline function that never uses `this` also permits tree shaking, but the condition prevents the named-call optimization.
+An undecorated class requires `new`, so its constructor cannot receive the exports object. This applies to a class expression exported directly and to a class declaration or expression exported through a stable local binding. At class definition time, `extends this.Base` and computed keys like `[this.key]()` can still read the wrapper's `this`, so the scanner references the namespace there.
+
+A conditional assignment of an inline function that never uses `this` also permits tree shaking, but the condition prevents the named-call optimization.
 
 A known non-callable value such as a `Symbol.for(...)` result needs no receiver. An arrow that captures the CommonJS wrapper's `this` references the namespace where the capture occurs. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
 

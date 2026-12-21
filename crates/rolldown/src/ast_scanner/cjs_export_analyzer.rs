@@ -57,6 +57,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       | Expression::ObjectExpression(_)
       | Expression::TemplateLiteral(_)
       | Expression::UnaryExpression(_) => true,
+      Expression::ClassExpression(class) => class.decorators.is_empty(),
       Expression::AssignmentExpression(assign)
         if assign.operator == ast::AssignmentOperator::Assign =>
       {

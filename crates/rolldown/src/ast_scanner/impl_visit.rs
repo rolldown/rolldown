@@ -432,8 +432,10 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       }
     } else {
       self.top_level_this_expr_set.insert(it.node_id());
-      // An arrow can close over the CommonJS wrapper's `this` (the exports object).
-      if !self.is_top_level && self.global_exports_ref_count != 0 {
+      // Arrows, class heritage and computed class keys can use the wrapper's `this`.
+      if self.global_exports_ref_count != 0
+        && self.visit_path.iter().rev().copied().any(is_function_or_class)
+      {
         self.reference_cjs_exports();
       }
     }

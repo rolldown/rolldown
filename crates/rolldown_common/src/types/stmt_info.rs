@@ -27,6 +27,10 @@ pub struct StmtInfos {
   /// Only multi-declarator statements change the correspondence between body and info indices.
   #[expect(clippy::box_collection, reason = "keep the common case to one pointer per module")]
   multi_declarations: Option<Box<Vec<MultiDeclaration>>>,
+  /// A simple `this.x = value` only needs the corresponding export if a caller can
+  /// use the exports object as the receiver. The linker knows the importers.
+  #[expect(clippy::box_collection, reason = "keep the common case to one pointer per module")]
+  pub cjs_receiver_writes: Option<Box<Vec<(StmtInfoIdx, SymbolRef)>>>,
   // Top-level symbols usually have only one declaration.
   symbol_ref_to_declared_stmt_idx: FxHashMap<SymbolRef, SmallVec<[StmtInfoIdx; 2]>>,
   /// When `PropertyWriteSideEffects` is `false`, property write access stmt should be included
@@ -49,6 +53,7 @@ impl StmtInfos {
     Self {
       infos: IndexVec::from_iter([StmtInfo::default()]),
       multi_declarations: None,
+      cjs_receiver_writes: None,
       symbol_ref_to_declared_stmt_idx: FxHashMap::default(),
       symbol_ref_to_referenced_stmt_idx: None,
     }
@@ -203,8 +208,6 @@ bitflags! {
         const TopLevelAwait = 1 << 5;
         /// An eager lexical read can throw even when link-time analysis proves a call pure.
         const MayReadUninitializedBinding = 1 << 6;
-        /// An exported function only writes static fields on `this`, including an export name.
-        const CjsWritesExportViaThis = 1 << 7;
     }
 }
 

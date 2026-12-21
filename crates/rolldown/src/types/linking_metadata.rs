@@ -212,8 +212,6 @@ pub struct LinkingMetadata {
   /// included reexport symbol from commonjs module
   pub named_import_to_cjs_module: FxHashMap<SymbolRef, ModuleIdx>,
   pub import_record_ns_to_cjs_module: FxHashMap<SymbolRef, ModuleIdx>,
-  /// No importer can use the CommonJS exports object as a method receiver.
-  pub cjs_named_imports_only: bool,
   /// Currently our symbol link system could only link one symbol to another one, but for commonjs
   /// tree shaking, when one symbol was linked it may not only link the namespace ref symbol, and
   /// also need to link the exported facade symbol.

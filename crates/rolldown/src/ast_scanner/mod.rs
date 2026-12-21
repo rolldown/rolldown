@@ -190,10 +190,10 @@ pub struct AstScanner<'me, 'ast> {
   last_nested_this_stmt_idx: Option<StmtInfoIdx>,
   /// Used in commonjs module it self
   cjs_named_exports_usage: FxHashMap<CompactStr, CommonjsExportSymbolUsage>,
-  /// Export, assignment statement and the function whose receiver matters.
-  cjs_function_exports: Vec<(SymbolRef, StmtInfoIdx, CjsFunction)>,
+  /// Only unconditional exports can also enable the named import call optimization.
+  cjs_function_exports: Vec<(Option<SymbolRef>, StmtInfoIdx, CjsFunction)>,
   /// Keyed by the ordinary function that owns each `this`, including uses in nested arrows.
-  cjs_this_usage: FxHashMap<NodeId, CjsThisUsage<'ast>>,
+  cjs_this_usage: FxHashMap<NodeId, Vec<CjsThisUsage<'ast>>>,
   /// Number of references to the global `exports`, including reads and writes.
   global_exports_ref_count: usize,
   /// Stable top-level bindings used to resolve `exports.f = f` after scanning.
@@ -799,14 +799,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
-  fn is_stable_binding(scoping: &Scoping, symbol_id: SymbolId) -> bool {
+  fn is_stable_binding(&self, symbol_id: SymbolId) -> bool {
+    let scoping = self.result.symbol_ref_db.scoping();
     // A repeated `var` declaration assigns without a write reference.
     scoping.symbol_redeclarations(symbol_id).is_empty()
       && !scoping.get_resolved_references(symbol_id).any(Reference::is_write)
   }
 
   fn mark_never_reads_this(&mut self, symbol_id: SymbolId) {
-    if Self::is_stable_binding(self.result.symbol_ref_db.scoping(), symbol_id) {
+    if self.is_stable_binding(symbol_id) {
       let symbol_ref: SymbolRef = (self.immutable_ctx.idx, symbol_id).into();
       symbol_ref.flags_mut(&mut self.result.symbol_ref_db).insert(SymbolRefFlags::NeverReadsThis);
     }
@@ -967,16 +968,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   fn visit_class_decl(&mut self, it: &ast::Class<'ast>) {
     let previous_class_decl_id = self.cur_class_decl.take();
     self.cur_class_decl = self.get_class_id(it);
-    // A native class requires `new`, so its constructor never receives `exports` as `this`.
-    if self.global_exports_ref_count != 0
-      && it.decorators.is_empty()
-      && let Some(id) = self.cur_class_decl
-      && self.is_root_symbol(id)
-      && !self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval()
-      && Self::is_stable_binding(self.result.symbol_ref_db.scoping(), id)
-    {
-      self.cjs_bindings.insert(id, CjsBinding::NonCallable);
-    }
     self.current_stmt_info.meta.insert(StmtInfoMeta::KeepNamesType);
     walk_js::walk_class(self, it);
     self.cur_class_decl = previous_class_decl_id;

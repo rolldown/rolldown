@@ -28,7 +28,7 @@ use crate::{ast_scanner::cjs_export_analyzer::CommonJsAstType, utils};
 
 use super::{
   AstScanner, StmtInfoSource, UntranspiledSyntax,
-  cjs_export_analyzer::{CjsBinding, CjsFunction, CjsGlobalAssignmentType},
+  cjs_export_analyzer::{CjsFunction, CjsGlobalAssignmentType},
   early_var_reads::EarlyVarReads,
   stmt_eval_analyzer::StmtEvalAnalyzer,
   top_level_import_read::TopLevelReads,
@@ -288,7 +288,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
   }
 
   fn visit_assignment_expression(&mut self, node: &ast::AssignmentExpression<'ast>) {
-    let mut conditional_function = None;
     if let Some(member_expr) = node.left.as_member_expression() {
       match member_expr.object() {
         Expression::Identifier(id) => {
@@ -320,44 +319,28 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
 
               self.declare_link_only_symbol_ref(exported_symbol.symbol);
 
+              let assign = node.operator == ast::AssignmentOperator::Assign;
+              let unconditional = assign && self.is_unconditional_module_level_expr();
+              if unconditional
+                && let Some(value) = self.extract_constant_value_from_expr(Some(&node.right))
+              {
+                self.add_constant_symbol(exported_symbol.symbol, ConstExportMeta::new(value, true));
+              }
+              // A conditional function can keep siblings alive, but cannot prove
+              // that a named import always calls this particular function.
+              let export = unconditional.then_some(exported_symbol);
+              let stmt = self.current_stmt_idx;
               let value = super::indirect_value(&node.right);
-              // Only an unconditional `=` assigns the RHS value to `exports.test`.
-              // Compound and logical assignments also depend on its previous value.
-              if node.operator == ast::AssignmentOperator::Assign
-                && self.is_unconditional_module_level_expr()
+              let rhs = if unconditional { value } else { &node.right };
+              if assign && self.is_top_level && value.is_function() {
+                let target = CjsFunction::Inline(value.node_id());
+                self.cjs_function_exports.push((export, stmt, target));
+              } else if unconditional
+                && let Expression::Identifier(id) = value
+                && let Some(local) = self.resolve_symbol_from_reference(id)
               {
-                if let Some(value) = self.extract_constant_value_from_expr(Some(&node.right)) {
-                  self
-                    .add_constant_symbol(exported_symbol.symbol, ConstExportMeta::new(value, true));
-                }
-                match value {
-                  value if value.is_function() => {
-                    self.cjs_function_exports.push((
-                      exported_symbol,
-                      self.current_stmt_idx,
-                      CjsFunction::Inline(value.node_id()),
-                    ));
-                  }
-                  Expression::Identifier(id)
-                    if let Some(local) = self.resolve_symbol_from_reference(id) =>
-                  {
-                    self.cjs_function_exports.push((
-                      exported_symbol,
-                      self.current_stmt_idx,
-                      CjsFunction::Local(local),
-                    ));
-                  }
-                  value if self.is_non_callable_cjs_value(value) => {}
-                  _ => self.reference_cjs_exports(),
-                }
-              } else if node.operator == ast::AssignmentOperator::Assign
-                && self.is_top_level
-                && value.is_function()
-              {
-                // A conditional assignment can be safe for tree shaking without proving
-                // that the property always holds this function at a named call site.
-                conditional_function = Some(value.node_id());
-              } else if !self.is_non_callable_cjs_value(&node.right) {
+                self.cjs_function_exports.push((export, stmt, CjsFunction::Local(local)));
+              } else if !self.is_non_callable_cjs_value(rhs) {
                 self.reference_cjs_exports();
               }
 
@@ -393,12 +376,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     }
 
     walk_js::walk_assignment_expression(self, node);
-    if let Some(function) = conditional_function
-      && (self.cjs_this_usage.contains_key(&function)
-        || self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval())
-    {
-      self.reference_cjs_exports();
-    }
   }
 
   fn visit_new_expression(&mut self, it: &ast::NewExpression<'ast>) {
@@ -496,13 +473,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       }
       if let Some(value) = self.extract_constant_value_from_expr(decl.init.as_ref()) {
         self.add_constant_symbol(binding.symbol_id(), ConstExportMeta::new(value, false));
-      }
-      if self.global_exports_ref_count != 0
-        && decl.init.as_ref().is_some_and(|init| self.is_non_callable_cjs_value(init))
-        && !self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval()
-        && Self::is_stable_binding(self.result.symbol_ref_db.scoping(), binding.symbol_id())
-      {
-        self.cjs_bindings.insert(binding.symbol_id(), CjsBinding::NonCallable);
       }
     }
     walk_js::walk_variable_declarator(self, decl);
@@ -669,8 +639,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     stmt.visit(self);
     if self.last_nested_this_stmt_idx != Some(self.current_stmt_idx) {
       self.mark_functions_never_reading_this(stmt);
-    } else if self.global_exports_ref_count != 0 {
-      self.record_cjs_function_binding(stmt);
+    }
+    if self.global_exports_ref_count != 0 {
+      self.record_cjs_binding(stmt);
     }
 
     let strict = self.immutable_ctx.options.is_strict_execution_order_enabled();

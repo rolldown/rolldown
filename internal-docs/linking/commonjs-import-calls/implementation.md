@@ -4,7 +4,7 @@ When `import { f } from './lib.cjs'` becomes a property read, `f()` normally bec
 
 The general CommonJS rule requires two checks before the finalizer can drop the comma.
 
-1. **The assigned function cannot observe the receiver.** The scanner recognizes unconditional `exports.f = function …`, arrow functions and references to local functions. It checks local bindings after the scan so a hoisted declaration can follow the assignment. It reuses the [`NeverReadsThis` analysis](../../code-splitting/implementation.md) for locals. Direct `eval`, top-level `this`, a reference to `module`, a prototype change or any reference to `exports` outside the recorded static writes prevents the optimization. The module view retains only names assigned once.
+1. **The assigned function cannot observe the receiver.** The scanner recognizes unconditional `exports.f = function …`, arrow functions and references to local functions. It checks local bindings after the scan so a hoisted declaration can follow the assignment. It checks stable local functions and inline functions by the same rules. Direct `eval`, top-level `this`, a reference to `module`, a prototype change or any reference to `exports` outside the recorded static writes prevents the optimization. The module view retains only names assigned once.
 2. **No other module can replace that property.** In `update_cjs_module_meta`, entry points, default and namespace imports, star exports, dynamic imports and ordinary `require()` calls expose the object. A file consisting solely of `module.exports = require('./impl')` forwards the same object. Exposure follows these links to the defining module, including when one path imports the implementation directly. This is why the linker checks the owner of the resolved export. Conditional or modified re-exports use the ordinary `require()` rule. Preserved modules and HMR keep the guard.
 
 In a non-strict CommonJS wrapper, an Annex B block function can overwrite a same-named top-level `var` or function. The block has its own symbol, so the outer binding has no write reference for that assignment. The scanner invalidates `NeverReadsThis` for these bindings after visiting all declarations, even when the source has a `'use strict'` directive that the wrapper may omit.
@@ -13,19 +13,15 @@ On an export symbol, `CjsFunctionNeverReadsThis` records the scanner's proof tha
 
 ## Tree shaking methods on the exports object
 
-In `exports.get = get`, calling `service.get()` can read a sibling export through `this` even when the importer never names that sibling. The scanner adds a reference to the CommonJS namespace to the **assignment** if the function may access sibling exports or the value is unknown. Tree shaking follows that reference only when the assignment survives. Attaching it to the declaration would keep unrelated exports when prototype writes keep a function alive but its export is unused.
+A live `exports.get = get` can read sibling exports through `this`. Attach this dependency to the assignment. A prototype write can keep the declaration alive even if the export is unused.
 
-The scanner attributes each `this` to the nearest ordinary function. Arrows inherit the surrounding receiver. A method on an object returned by a factory has its own receiver, so its `this` does not keep the factory's sibling exports alive. The scanner checks the assigned function even when several assignments share an `if` block or comma expression.
+Each `this` belongs to the nearest ordinary function. Arrows inherit the receiver. Nested methods have their own receiver, even in a shared statement. A conditional assignment does not prove which function a named import calls.
 
-An inline function or stable local function that only writes fields like `this.props = props` can still be tree-shaken by export. The scanner checks the field names against **all** exports after scanning the module, since `exports.props` might appear later. This keeps React's `Component` and `PureComponent` constructors small. They still need their original receiver when called.
+A native class requires `new`. Only its definition can capture the outer receiver, for example in `extends this.Base` or a computed key. The scanner also recognizes stable non-callable values such as `Symbol.for(...)`.
 
-When a write matches an export, `new Server(1)` writes `this.port` on the instance, while `ns.Server(1)` can write it on the namespace. If the module only writes to static export names locally, the scanner marks the assignment with `CjsWritesExportViaThis`. Tree shaking keeps the namespace for that assignment unless the linker proves that consumers only use named imports. A matching write still prevents [constant inlining](../../inline-const/design.md). Reads, dynamic keys and escaping `this` keep the namespace regardless of the importer.
+The scanner checks field writes against all exports. This lets React's constructors write instance fields like `this.props` without retaining unrelated exports. A write to an exported field prevents [constant inlining](../../inline-const/design.md). In modules with only static export assignments, the linker skips the namespace dependency for simple writes if all consumers use named imports. For example, `new Server(1)` writes to the instance while `ns.Server(1)` can write to the namespace.
 
-An undecorated class requires `new`, so its constructor cannot receive the exports object. This applies to a class expression exported directly and to a class declaration or expression exported through a stable local binding. At class definition time, `extends this.Base` and computed keys like `[this.key]()` can still read the wrapper's `this`, so the scanner references the namespace there.
-
-A conditional assignment of an inline function that never uses `this` also permits tree shaking, but the condition prevents the named-call optimization.
-
-A known non-callable value such as a `Symbol.for(...)` result needs no receiver. An arrow that captures the CommonJS wrapper's `this` references the namespace where the capture occurs. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
+Reads, unknown values and escaping receivers keep the namespace. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
 
 ## React package calls
 

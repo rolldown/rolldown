@@ -99,13 +99,18 @@ impl ResolvedId {
   /// The [`Self::debug_id`] that the output shows. A file in a `node_modules` outside the cwd
   /// shows its path from the last `node_modules`, since a package manager can install packages
   /// in a store outside the project, like the global virtual store of pnpm, and the path to that
-  /// store differs between machines.
+  /// store differs between machines. A `node_modules` in a parent directory of the cwd, like the
+  /// root of a monorepo, keeps the full path, since that path is the same on every machine.
   pub fn output_debug_id(&self, cwd: impl AsRef<Path>) -> String {
     self.format_debug_id(|path| {
       let mut id = stabilize_id(path, cwd.as_ref());
       // An absolute result is a path on another drive or share.
       let outside_cwd = id.starts_with("../") || Path::new(&id).is_absolute();
-      if outside_cwd && let Some(idx) = id.rfind("/node_modules/") {
+      let in_parent_node_modules = id.trim_start_matches("../").starts_with("node_modules/");
+      if outside_cwd
+        && !in_parent_node_modules
+        && let Some(idx) = id.rfind("/node_modules/")
+      {
         id.drain(..=idx);
       }
       id
@@ -183,7 +188,7 @@ fn output_debug_id_leaves_out_install_paths_outside_cwd() {
   // Joins segment by segment, so the id has native separators like a resolved id.
   let join = |base: &Path, path: &str| path.split('/').fold(base.to_path_buf(), |p, s| p.join(s));
   let root = std::env::current_dir().unwrap();
-  let cwd = root.join("app");
+  let cwd = join(&root, "apps/web");
   let store = join(&root, "store/v11/links/@scope/pkg/1.0.0/hash/node_modules/@scope/pkg/index.js");
   for (id, debug_id, output_debug_id) in [
     (
@@ -195,18 +200,25 @@ fn output_debug_id_leaves_out_install_paths_outside_cwd() {
     ),
     (
       ModuleId::new(store.expect_to_str()),
-      "../store/v11/links/@scope/pkg/1.0.0/hash/node_modules/@scope/pkg/index.js",
+      "../../store/v11/links/@scope/pkg/1.0.0/hash/node_modules/@scope/pkg/index.js",
       "node_modules/@scope/pkg/index.js",
     ),
     (
       ModuleId::new_empty(store.expect_to_str()),
-      "(ignored) ../store/v11/links/@scope/pkg/1.0.0/hash/node_modules/@scope/pkg/index.js",
+      "(ignored) ../../store/v11/links/@scope/pkg/1.0.0/hash/node_modules/@scope/pkg/index.js",
       "(ignored) node_modules/@scope/pkg/index.js",
     ),
     (
+      ModuleId::new(
+        join(&root, "node_modules/.pnpm/b@1.0.0/node_modules/b/index.js").expect_to_str(),
+      ),
+      "../../node_modules/.pnpm/b@1.0.0/node_modules/b/index.js",
+      "../../node_modules/.pnpm/b@1.0.0/node_modules/b/index.js",
+    ),
+    (
       ModuleId::new(join(&root, "shared/index.js").expect_to_str()),
-      "../shared/index.js",
-      "../shared/index.js",
+      "../../shared/index.js",
+      "../../shared/index.js",
     ),
   ] {
     let resolved = ResolvedId { id, ..Default::default() };

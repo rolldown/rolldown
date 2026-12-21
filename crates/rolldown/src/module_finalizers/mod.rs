@@ -1215,10 +1215,30 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     self.ctx.chunk_graph.lazy_host_inits.moved_calls.contains(&(self.ctx.idx, importee_idx))
   }
 
+  /// Whether this module keeps the init statement of `rec_idx`, and another module of the chunk
+  /// also gets the bare init call (`Chunk::copy_map`).
+  fn is_copied_import(&self, rec_idx: ImportRecordIdx) -> bool {
+    self.ctx.chunk.copy_map.get(&self.ctx.idx).is_some_and(|recs| recs.contains(&rec_idx))
+  }
+
   /// Captures the finalized `stmt` when its record is transferred, and returns whether it should
   /// be removed here. `finalize_modules` prepends it to the recipient after every finalizer ran.
+  /// A copied record keeps `stmt`, and the recipient gets only the init call.
   /// See internal-docs/ast-mutation/implementation.md ("Transferred Finalized Imports").
   fn transfer_import_stmt(&mut self, rec_idx: ImportRecordIdx, stmt: &Statement<'ast>) -> bool {
+    if self.is_copied_import(rec_idx) {
+      let fragment = match self.ctx.module.import_records[rec_idx].resolved_module {
+        // The importer keeps `var import_foo = __toESM(require_foo())`. The recipient gets
+        // `require_foo()`.
+        Some(importee) if matches!(self.ctx.linking_infos[importee].wrap_kind(), WrapKind::Cjs) => {
+          let init_call = self.cjs_import_init_expr(importee, false);
+          transferred_import_ast(&Statement::new_expression_statement(SPAN, init_call, self))
+        }
+        _ => transferred_import_ast(stmt),
+      };
+      self.transferred_import_record.push((rec_idx, fragment));
+      return false;
+    }
     if !self.is_transferred_import(rec_idx) {
       return false;
     }
@@ -1770,7 +1790,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       WrapKind::Cjs => {
         let carrier_key = OrderCjsCarrierKey { importer: self.ctx.idx, record: rec_idx };
         if self.ctx.order_wrap_state.has_order_cjs_carrier(carrier_key) {
-          debug_assert!(!self.is_transferred_import(rec_idx));
+          debug_assert!(!self.is_transferred_import(rec_idx) && !self.is_copied_import(rec_idx));
           return true;
         }
         // Check if this CJS module's namespace can be merged with other imports

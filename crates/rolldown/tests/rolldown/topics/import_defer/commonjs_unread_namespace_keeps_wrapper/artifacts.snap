@@ -13,6 +13,7 @@ var require_x = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return "x";
 	}
 	globalThis.__events.push(snapshot());
+	exports.foo = snapshot;
 }));
 
 // y.cjs
@@ -21,6 +22,7 @@ var require_y = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return "y";
 	}
 	globalThis.__events.push(snapshot());
+	exports.foo = snapshot;
 }));
 
 // main.js

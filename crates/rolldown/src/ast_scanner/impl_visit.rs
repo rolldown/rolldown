@@ -375,6 +375,10 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
           }
           if id.name == "exports" && self.is_global_identifier_reference(id) {
             self.cjs_exports_ident.get_or_insert(Span::new(id.span.start, id.span.start + 7));
+            // A non-literal can be a method that reads other exports through `this` (#12429).
+            if !node.right.is_literal() {
+              self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
+            }
             // Rolldown stores export names as UTF-8, so a name with a lone surrogate is treated
             // like a computed one.
             if let Some((span, export_name)) = member_expr
@@ -488,11 +492,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       self.last_nested_this_stmt_idx = Some(self.current_stmt_idx);
     } else {
       self.top_level_this_expr_set.insert(it.node_id());
-    }
-    if !self.is_nested_this_inside_class
-      && self.result.symbol_ref_db.scoping().root_unresolved_references().contains_key("exports")
-    {
-      self.record_cjs_this_read(it);
     }
     walk_js::walk_this_expression(self, it);
   }
@@ -760,7 +759,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               },
             }
           }
-          "Symbol" => self.record_global_symbol_reference(ident_ref),
           "require" => {
             let is_dummy_record = match self.visit_path.last() {
               Some(AstKind::CallExpression(call_expr))
@@ -789,7 +787,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         self.process_global_identifier_ref_by_ancestor(ident_ref);
       }
       super::IdentifierReferenceKind::Root(root_symbol_id) => {
-        self.record_helper_call(root_symbol_id.symbol, ident_ref);
         let is_member_write = self.is_member_write_target(ident_ref);
 
         // if the identifier_reference is a NamedImport MemberExpr access, we store it as a `MemberExpr`

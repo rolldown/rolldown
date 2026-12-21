@@ -58,7 +58,7 @@ use sugar_path::SugarPath;
 use bitflags::bitflags;
 
 use crate::SharedOptions;
-use crate::ast_scanner::cjs_export_analyzer::{CjsThisUsage, CommonjsExportSymbolUsage};
+use crate::ast_scanner::cjs_export_analyzer::CommonjsExportSymbolUsage;
 use crate::ast_scanner::early_var_reads::{EarlyVarReads, RunsAt};
 
 bitflags! {
@@ -185,8 +185,6 @@ pub struct AstScanner<'me, 'ast> {
   last_nested_this_stmt_idx: Option<StmtInfoIdx>,
   /// Used in commonjs module it self
   cjs_named_exports_usage: FxHashMap<CompactStr, CommonjsExportSymbolUsage>,
-  /// Potential reads of `exports` through `this`, resolved once all export assignments are known.
-  cjs_this_usage: CjsThisUsage<'ast>,
   /// `exports.f = function ...` or `exports.f = local`, with the local's symbol in the latter case.
   /// A function declaration can follow the assignment, so check its flags after the scan.
   cjs_function_exports: Vec<(SymbolRef, Option<SymbolId>)>,
@@ -352,7 +350,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         "__esModule".into(),
         CommonjsExportSymbolUsage { read: 0, write: 0, bailout: true },
       )]),
-      cjs_this_usage: CjsThisUsage::default(),
       cjs_function_exports: Vec::new(),
       annex_b_writes: Vec::new(),
       has_cjs_exports_reassignment: false,
@@ -495,9 +492,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
     if exports_kind.is_commonjs() {
       self.record_cjs_function_exports(program);
-      if self.result.ast_usage.contains(EcmaModuleAstUsage::AllStaticExportPropertyAccess) {
-        self.resolve_cjs_this_reads();
-      }
     }
 
     // If some commonjs module facade exports was used locally, we need to explicitly mark them as

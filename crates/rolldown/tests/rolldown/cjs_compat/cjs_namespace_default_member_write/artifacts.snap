@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 var import_lib = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = { b: 1 };
 	exports.default = "own";
+	exports.unused = "unused";
 })))());
 import_lib.default.a.b = 2;
 assert.equal(import_lib.a.b, 2);

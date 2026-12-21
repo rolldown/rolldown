@@ -97,7 +97,7 @@ pub async fn render_chunks(
         Some(spawn_on_rayon(move || job.run(&minifier)))
       }
       _ => {
-        asset.content = code.into();
+        asset.content = Arc::unwrap_or_clone(code).into();
         asset.map = chain_chunk_sourcemaps(asset.map.take(), sourcemaps);
         None
       }
@@ -114,7 +114,7 @@ pub async fn render_chunks(
       .iter_mut()
       .map(|rendered| RenderBundleChunk {
         chunk: Arc::clone(&rendered.asset.ecma_meta.rendered_chunk),
-        code: Arc::new(std::mem::take(&mut rendered.code)),
+        code: std::mem::take(&mut rendered.code),
         sourcemaps: std::mem::take(&mut rendered.sourcemaps),
       })
       .collect();
@@ -124,7 +124,7 @@ pub async fn render_chunks(
       .into_iter()
       .zip(bundle)
       .map(|(mut rendered, edited)| {
-        rendered.code = Arc::unwrap_or_clone(edited.code);
+        rendered.code = edited.code;
         rendered.sourcemaps = edited.sourcemaps;
         finish(rendered)
       })
@@ -156,7 +156,8 @@ pub async fn render_chunks(
 struct RenderedChunk<'a> {
   index: usize,
   asset: &'a mut InstantiatedChunk,
-  code: String,
+  #[expect(clippy::rc_buffer, reason = "Arc<String> lets the renderer recover owned code")]
+  code: Arc<String>,
   sourcemaps: Vec<SourceMap>,
   warnings: Vec<BuildDiagnostic>,
 }
@@ -204,7 +205,8 @@ fn has_external_phase_import(
 
 /// One chunk after its render hooks: its code, its map, and the hooks' maps.
 struct MinifyJob {
-  code: String,
+  #[expect(clippy::rc_buffer, reason = "Share the code with unread renderBundle getters")]
+  code: Arc<String>,
   map: Option<SourceMap>,
   sourcemaps: Vec<SourceMap>,
   filename: String,

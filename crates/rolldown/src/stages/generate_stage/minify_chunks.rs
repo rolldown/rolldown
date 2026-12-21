@@ -1,4 +1,8 @@
-use std::{borrow::Cow, collections::BTreeMap, sync::OnceLock};
+use std::{
+  borrow::Cow,
+  collections::BTreeMap,
+  sync::{Arc, OnceLock},
+};
 
 use oxc::{
   codegen::{CodegenOptions, CommentOptions, LegalComment},
@@ -90,9 +94,10 @@ impl ChunkMinifier {
   /// Minifies one chunk's code, returning the new code and its map chained onto `map`. With
   /// `keep_imports`, no import declaration loses a binding, even an unused one.
   #[tracing::instrument(level = "debug", skip_all)]
+  #[expect(clippy::rc_buffer, reason = "Share the code with unread renderBundle getters")]
   pub fn minify(
     &self,
-    content: String,
+    content: Arc<String>,
     map: Option<SourceMap>,
     filename: &str,
     keep_imports: bool,

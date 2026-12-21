@@ -497,10 +497,7 @@ impl Plugin for JsPlugin {
       .chunks()
       .iter_enumerated()
       .filter(|(index, chunk)| chunk_indexes[chunk.chunk.filename.as_str()] == *index)
-      .map(|(_, chunk)| BindingRenderBundleChunk {
-        chunk: BindingRenderedChunk::new(Arc::clone(&chunk.chunk)),
-        code: BindingSharedString::from(Arc::clone(&chunk.code)),
-      })
+      .map(|(_, chunk)| BindingRenderBundleChunk::new(chunk))
       .collect();
     let edits = cb
       .await_call(

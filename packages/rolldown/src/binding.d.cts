@@ -2182,6 +2182,11 @@ export declare class BindingPluginContext {
   addWatchFile(file: string): void
 }
 
+export declare class BindingRenderBundleChunk {
+  get chunk(): BindingRenderedChunk
+  takeCode(): string
+}
+
 export declare class BindingRenderedChunk {
   get name(): string
   get isEntry(): boolean
@@ -3327,11 +3332,6 @@ export declare enum BindingPropertyWriteSideEffects {
 export declare enum BindingRebuildStrategy {
   Always = 0,
   Never = 1,
-}
-
-export interface BindingRenderBundleChunk {
-  chunk: BindingRenderedChunk
-  code: string
 }
 
 export interface BindingRenderBundleEdit {

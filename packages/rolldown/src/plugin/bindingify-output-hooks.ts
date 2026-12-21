@@ -22,7 +22,7 @@ import {
 import { bindingifyRenderChunkFilter } from './bindingify-hook-filter';
 import type { BindingifyPluginArgs } from './bindingify-plugin';
 import { bindingifyHook, type PluginHookWithBindingExt } from './bindingify-plugin-hook-meta';
-import type { FunctionPluginHooks, RenderedChunkMeta } from './index';
+import type { FunctionPluginHooks, RenderedBundle, RenderedChunkMeta } from './index';
 import { createPluginContext } from './plugin-context';
 
 export function bindingifyRenderStart(
@@ -169,11 +169,28 @@ export function bindingifyRenderBundle(
   return bindingifyHook(args.plugin.renderBundle, ({ handler }) => ({
     plugin: (ctx, opts, chunks) => {
       const outputOptions = args.pluginContextData.getOutputOptions(opts);
-      const bundle = Object.fromEntries(
-        chunks.map(({ chunk, code }) => [
-          chunk.fileName,
-          Object.assign(transformRenderedChunk(chunk), { code }),
-        ]),
+      const bundle: RenderedBundle = Object.fromEntries(
+        chunks.map((bindingChunk) => {
+          const chunk = transformRenderedChunk(bindingChunk.chunk);
+          let code: string;
+          let hasCode = false;
+          Object.defineProperty(chunk, 'code', {
+            enumerable: true,
+            configurable: true,
+            get() {
+              if (!hasCode) {
+                code = bindingChunk.takeCode();
+                hasCode = true;
+              }
+              return code;
+            },
+            set(value: string) {
+              code = value;
+              hasCode = true;
+            },
+          });
+          return [chunk.fileName, chunk as RenderedBundle[string]] as const;
+        }),
       );
       const ret = handler.call(createPluginContext(args, ctx), outputOptions, bundle);
       const bindingifyEdits = (

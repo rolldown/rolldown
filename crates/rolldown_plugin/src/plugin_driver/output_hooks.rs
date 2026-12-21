@@ -152,7 +152,7 @@ impl PluginDriver {
   pub async fn render_chunk(
     &self,
     mut args: HookRenderChunkArgs<'_>,
-  ) -> Result<(String, Vec<SourceMap>, Vec<BuildDiagnostic>)> {
+  ) -> Result<(Arc<String>, Vec<SourceMap>, Vec<BuildDiagnostic>)> {
     let mut sourcemap_chain = vec![];
     let mut warnings = vec![];
     let sourcemap_enabled = args.options.is_sourcemap_enabled();
@@ -214,7 +214,7 @@ impl PluginDriver {
       ))
       .await?;
     }
-    Ok((args.into_code(), sourcemap_chain, warnings))
+    Ok((args.code, sourcemap_chain, warnings))
   }
 
   pub fn has_render_bundle_hooks(&self) -> bool {

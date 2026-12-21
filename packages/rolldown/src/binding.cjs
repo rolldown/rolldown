@@ -880,6 +880,7 @@ module.exports.BindingNormalizedOptions = nativeBinding.BindingNormalizedOptions
 module.exports.BindingOutputAsset = nativeBinding.BindingOutputAsset
 module.exports.BindingOutputChunk = nativeBinding.BindingOutputChunk
 module.exports.BindingPluginContext = nativeBinding.BindingPluginContext
+module.exports.BindingRenderBundleChunk = nativeBinding.BindingRenderBundleChunk
 module.exports.BindingRenderedChunk = nativeBinding.BindingRenderedChunk
 module.exports.BindingRenderedChunkMeta = nativeBinding.BindingRenderedChunkMeta
 module.exports.BindingRenderedModule = nativeBinding.BindingRenderedModule

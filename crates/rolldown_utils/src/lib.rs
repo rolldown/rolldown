@@ -19,6 +19,8 @@ pub mod time;
 pub mod xxhash;
 pub use bitset::BitSet;
 pub use index_bitset::IndexBitSet;
+mod tarjan_scc;
+pub use tarjan_scc::tarjan_scc;
 pub mod commondir;
 pub mod concat_string;
 pub mod filter_expression;

@@ -4,8 +4,8 @@ use anyhow::Result;
 use arcstr::ArcStr;
 use futures::future::try_join_all;
 use rolldown_common::{
-  Chunk, ChunkTable, InsChunkIdx, InstantiatedChunk, ModuleTable, RollupRenderedChunk,
-  SharedNormalizedBundlerOptions,
+  Chunk, ChunkTable, EcmaViewMeta, InsChunkIdx, InstantiatedChunk, ModuleTable,
+  RollupRenderedChunk, SharedNormalizedBundlerOptions,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult};
 use rolldown_plugin::{HookRenderChunkArgs, SharedPluginDriver};
@@ -83,6 +83,11 @@ pub async fn render_chunks(
             map: asset.map.take(),
             sourcemaps,
             filename: asset.preliminary_filename.to_string(),
+            preserve_tdz: chunk_table[asset.originate_from].modules.iter().any(|&idx| {
+              module_table[idx].as_normal().is_some_and(|module| {
+                module.meta.contains(EcmaViewMeta::MayReadUninitializedBinding)
+              })
+            }),
             keep_imports: has_external_phase_import(
               &chunk_table[asset.originate_from],
               module_table,
@@ -167,17 +172,18 @@ struct MinifyJob {
   filename: String,
   /// Keep each import as written. See `has_external_phase_import`.
   keep_imports: bool,
+  preserve_tdz: bool,
 }
 
 impl MinifyJob {
   fn run(self, minifier: &ChunkMinifier) -> BuildResult<(String, Option<SourceMap>)> {
-    let Self { code, map, sourcemaps, filename, keep_imports } = self;
+    let Self { code, map, sourcemaps, filename, keep_imports, preserve_tdz } = self;
     let map = match chain_render_chunk_sourcemaps(map.as_ref(), &sourcemaps) {
       Some(chained) => Some(chained),
       None => map,
     };
     drop(sourcemaps);
-    minifier.minify(code, map, &filename, keep_imports)
+    minifier.minify(code, map, &filename, keep_imports, preserve_tdz)
   }
 }
 

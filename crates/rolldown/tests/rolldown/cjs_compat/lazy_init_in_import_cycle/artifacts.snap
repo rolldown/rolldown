@@ -1,0 +1,53 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// lib1.cjs
+var require_lib1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = { value: "lib1" };
+}));
+// lib2.cjs
+var require_lib2 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	globalThis.lib2Ran = true;
+	module.exports = { value: "lib2" };
+}));
+// w1.js
+var w1_exports = /* @__PURE__ */ __exportAll({ value: () => value$1 });
+var import_lib1$1, value$1;
+var init_w1 = __esmMin((() => {
+	import_lib1$1 = /* @__PURE__ */ __toESM(require_lib1());
+	value$1 = import_lib1$1.default.value;
+}));
+// w2.js
+var w2_exports = /* @__PURE__ */ __exportAll({ value: () => value });
+var import_lib2$1, value;
+var init_w2 = __esmMin((() => {
+	import_lib2$1 = /* @__PURE__ */ __toESM(require_lib2());
+	value = import_lib2$1.default.value;
+}));
+// d.js
+assert.strictEqual(g(), "lib1");
+// e.js
+require_lib1();
+require_lib2();
+assert.strictEqual(globalThis.lib2Ran, true);
+require_lib1();
+require_lib2();
+init_w1();
+init_w2();
+function g() {
+	return (init_w1(), __requireESM(w1_exports)).value;
+}
+function k() {
+	return init_w2(), __requireESM(w2_exports);
+}
+// main.js
+k();
+
+```

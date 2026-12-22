@@ -3,7 +3,7 @@
 ```js [rolldown.config.js]
 export default {
   transform: {
-    jsx: 'preserve',
+    jsx: 'react',
   },
 };
 ```
@@ -11,7 +11,7 @@ export default {
 ```json [tsconfig.json]
 {
   "compilerOptions": {
-    "jsx": "react"
+    "jsx": "preserve"
   }
 }
 ```

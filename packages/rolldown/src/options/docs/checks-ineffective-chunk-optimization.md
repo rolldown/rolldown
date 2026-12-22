@@ -1,5 +1,12 @@
 ::: code-group
 
+```js [rolldown.config.js]
+export default {
+  input: 'main.js',
+  preserveEntrySignatures: 'allow-extension',
+};
+```
+
 ```js [main.js]
 import { service } from './barrel.js';
 

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use rolldown_common::{
   ChunkIdx, ConcatenateWrappedModuleKind, ModuleIdx, ModuleRenderOutput, NormalModule,
   OutputFormat, UsedSymbolRefs,
@@ -18,6 +20,7 @@ use crate::{
 use super::{
   FinalEsmInitMetadata, GenerateStage, Sealed,
   inline_common_chunks::{BridgeCallees, bare_bridge_callee},
+  order_wrap_state::OrderWrapState,
   resolve_file_urls::ResolvedFileUrls,
 };
 
@@ -28,7 +31,7 @@ impl GenerateStage<'_> {
   fn printed_module_filter<'a>(
     &'a self,
     chunk_graph: &'a ChunkGraph,
-    order_state: &super::order_wrap_state::OrderWrapState,
+    order_state: &OrderWrapState,
   ) -> impl Fn(ModuleIdx) -> bool + Sync + 'a {
     let has_required_order_runtime = !order_state.required_runtime_helpers().is_empty();
     // Strict order lowering can leave assigned modules in removed chunks.
@@ -50,7 +53,7 @@ impl GenerateStage<'_> {
     &self,
     ast_table: &mut IndexEcmaAst,
     chunk_graph: &ChunkGraph,
-    order_state: &super::order_wrap_state::OrderWrapState,
+    order_state: &OrderWrapState,
   ) {
     let is_printed = self.printed_module_filter(chunk_graph, order_state);
     for (idx, slot) in ast_table.iter_mut_enumerated() {
@@ -69,7 +72,7 @@ impl GenerateStage<'_> {
     mut ast_table: IndexEcmaAst,
     resolved_file_urls: &ResolvedFileUrls,
     used_symbol_refs: &UsedSymbolRefs,
-    order_state: &super::order_wrap_state::OrderWrapState,
+    order_state: &OrderWrapState,
     final_esm_init_metadata: &Sealed<FinalEsmInitMetadata>,
   ) -> BuildResult<IndexModuleRenderOutput> {
     let has_enum_inlining = self.link_output.has_enum_inlining;
@@ -163,7 +166,7 @@ impl GenerateStage<'_> {
           }
 
           let printed = if transfer_recipients.contains_key(&idx) {
-            *ast_slot = Some(std::sync::Arc::new(ast));
+            *ast_slot = Some(Arc::new(ast));
             None
           } else {
             let body_start = rendered_concatenated_wrapped_module_parts.body_start;

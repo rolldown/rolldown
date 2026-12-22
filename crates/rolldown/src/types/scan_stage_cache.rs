@@ -9,10 +9,7 @@ use rolldown_common::{
 };
 use rolldown_error::BuildResult;
 use rolldown_plugin::PluginDriver;
-use rolldown_utils::{
-  IndexBitSet,
-  rayon::{IntoParallelRefIterator, ParallelIterator},
-};
+use rolldown_utils::IndexBitSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sugar_path::SugarPath;
 
@@ -553,7 +550,7 @@ impl ScanStageCache {
 
     NormalizedScanStageOutput {
       module_table: cache.module_table.clone(),
-      index_ecma_ast: IndexVec::from_vec(cache.index_ecma_ast.raw.par_iter().cloned().collect()),
+      index_ecma_ast: cache.index_ecma_ast.clone(),
       stmt_infos: cache.stmt_infos.clone(),
 
       // Since `AstScope` is immutable in following phase, move it to avoid clone

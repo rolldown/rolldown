@@ -470,33 +470,29 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // in. Dep identity is part of the compared code (internal imports print as
     // `loadExports("<dep stable id>")`), so a resolution shift under an unchanged
     // source is still pushed.
-    let recheck_inputs = changed_modules
+    let recheck_module_idxs = changed_modules
       .iter()
       .filter(|module_idx| pre_rebuild.renders.contains_key(*module_idx))
       .filter_map(|module_idx| {
         self.module_table().modules[*module_idx].as_normal()?;
-        let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
-        Some(ModuleRenderInput {
-          idx: *module_idx,
-          ecma_ast: ecma_ast.clone_without_semantic_ids(),
-        })
+        self.index_ecma_ast()[*module_idx].is_some().then_some(*module_idx)
       })
       .collect::<Vec<_>>();
-    let cache_renders = recheck_inputs.len() <= MAX_CACHED_RECHECK_RENDERS;
-    let (output_unchanged_modules, rerendered_factories): (FxHashSet<_>, Vec<_>) = recheck_inputs
-      .into_par_iter()
-      .map(|render_input| {
-        let module_idx = render_input.idx;
-        let (code, map) = self.render_module_code(render_input, cache_renders);
-        if pre_rebuild.renders[&module_idx] == code {
-          Either::Left(module_idx)
-        } else {
-          Either::Right(cache_renders.then_some((module_idx, RenderedFactory { code, map })))
-        }
-      })
-      .collect::<Vec<_>>()
-      .into_iter()
-      .partition_map(|rendered| rendered);
+    let cache_renders = recheck_module_idxs.len() <= MAX_CACHED_RECHECK_RENDERS;
+    let (output_unchanged_modules, rerendered_factories): (FxHashSet<_>, Vec<_>) =
+      recheck_module_idxs
+        .into_par_iter()
+        .map(|module_idx| {
+          let (code, map) = self.render_module_code(module_idx, cache_renders);
+          if pre_rebuild.renders[&module_idx] == code {
+            Either::Left(module_idx)
+          } else {
+            Either::Right(cache_renders.then_some((module_idx, RenderedFactory { code, map })))
+          }
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .partition_map(|rendered| rendered);
     if !output_unchanged_modules.is_empty() {
       tracing::debug!(
         target: "hmr",
@@ -967,20 +963,15 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       })
       .collect::<Vec<_>>();
 
-    let index_ecma_ast = self.index_ecma_ast();
-    let render_input = |module_idx: ModuleIdx| {
-      let ecma_ast = index_ecma_ast[module_idx].as_ref().expect("Normal module should have an AST");
-      ModuleRenderInput { idx: module_idx, ecma_ast: ecma_ast.clone_without_semantic_ids() }
-    };
     let fresh = plans
       .iter()
       .zip(&cached)
       .filter(|(_, cached)| cached.is_none())
-      .map(|(plan, _)| render_input(plan.idx))
+      .map(|(plan, _)| plan.idx)
       .collect::<Vec<_>>()
       .into_par_iter()
-      .map(|input| {
-        let (code, map) = self.render_module_code(input, true);
+      .map(|module_idx| {
+        let (code, map) = self.render_module_code(module_idx, true);
         Arc::new(RenderedFactory { code, map })
       })
       .collect::<Vec<_>>();
@@ -989,7 +980,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     #[cfg(debug_assertions)]
     for (plan, cached) in plans.iter().zip(&cached) {
       let Some(cached) = cached else { continue };
-      let (code, map) = self.render_module_code(render_input(plan.idx), true);
+      let (code, map) = self.render_module_code(plan.idx, true);
       debug_assert_eq!(cached.code, code, "a cached HMR factory differs from a fresh render");
       debug_assert_eq!(
         cached.map.as_ref().map(SourceMap::to_json_string),
@@ -1076,11 +1067,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
   /// code is the same either way.
   fn render_module_code(
     &self,
-    render_input: ModuleRenderInput,
+    module_idx: ModuleIdx,
     with_sourcemap: bool,
   ) -> (String, Option<SourceMap>) {
-    let ModuleRenderInput { idx: module_idx, ecma_ast: mut ast } = render_input;
-
     let Module::Normal(module) = &self.module_table().modules[module_idx] else {
       unreachable!("HMR only supports normal module");
     };
@@ -1091,6 +1080,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       self.options.optimization.is_pife_for_module_wrappers_enabled();
     let modules = &self.module_table().modules;
 
+    let mut ast = self.index_ecma_ast()[module_idx]
+      .as_ref()
+      .expect("Normal module should have an AST")
+      .clone_without_semantic_ids();
     // SAFETY: The finalizer builds replacement nodes with the program allocator.
     unsafe { ast.program_cell_mut() }.with_mut(|fields| {
       // The working tree was copied with `clone_in`, so every NodeId starts as dummy.
@@ -1176,7 +1169,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // removes it. The modules in `resend_modules` skip the render too: no update made the content
     // that the graph holds stale.
     if !last_build_errored {
-      let render_inputs = module_idxs
+      let render_module_idxs = module_idxs
         .iter()
         .filter(|module_idx| !hook_selected_modules.contains(*module_idx))
         .filter_map(|module_idx| {
@@ -1184,19 +1177,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
           if self.resend_modules.contains_key(&module.id) {
             return None;
           }
-          let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
-          Some(ModuleRenderInput {
-            idx: *module_idx,
-            ecma_ast: ecma_ast.clone_without_semantic_ids(),
-          })
+          self.index_ecma_ast()[*module_idx].is_some().then_some(*module_idx)
         })
         .collect::<Vec<_>>();
-      let renders = render_inputs
+      let renders = render_module_idxs
         .into_par_iter()
-        .map(|render_input| {
-          let module_idx = render_input.idx;
-          (module_idx, self.render_module_code(render_input, false).0)
-        })
+        .map(|module_idx| (module_idx, self.render_module_code(module_idx, false).0))
         .collect::<Vec<_>>();
       capture.renders.extend(renders);
     }
@@ -1220,31 +1206,21 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     before: &FxHashMap<ModuleIdx, String>,
   ) -> bool {
     let modules = &self.module_table().modules;
-    let render_inputs = module_idxs
+    let render_module_idxs = module_idxs
       .iter()
       .filter_map(|module_idx| {
         let module = modules[*module_idx].as_normal()?;
         if lazy_proxy_target(module.stable_id.as_str()).is_some() {
           return None;
         }
-        let ecma_ast = self.index_ecma_ast()[*module_idx].as_ref()?;
-        Some(ModuleRenderInput {
-          idx: *module_idx,
-          ecma_ast: ecma_ast.clone_without_semantic_ids(),
-        })
+        self.index_ecma_ast()[*module_idx].is_some().then_some(*module_idx)
       })
       .collect::<Vec<_>>();
-    render_inputs.into_par_iter().any(|render_input| {
-      let module_idx = render_input.idx;
-      let (code, _) = self.render_module_code(render_input, false);
+    render_module_idxs.into_par_iter().any(|module_idx| {
+      let (code, _) = self.render_module_code(module_idx, false);
       before.get(&module_idx) != Some(&code)
     })
   }
-}
-
-struct ModuleRenderInput {
-  pub idx: ModuleIdx,
-  pub ecma_ast: EcmaAst,
 }
 
 /// The graph's copy of the modules that a refetch replaces. See

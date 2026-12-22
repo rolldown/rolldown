@@ -10,7 +10,7 @@ use rolldown_common::{
   ConstExportMeta, ConstantValue, ExportsKind, GetLocalDb, IndexModules, ModuleIdx, Specifier,
   StmtEvalFlags, StmtInfoIdx, StmtInfoMeta, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
 };
-use rolldown_utils::{IndexBitSet, index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
+use rolldown_utils::{IndexBitSet, index_vec_ext::IndexVecRefExt as _, rayon::ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -191,7 +191,7 @@ impl LinkStage<'_> {
 
     let refined_flags: Vec<(ModuleIdx, Vec<(StmtInfoIdx, StmtEvalFlags)>)> = self
       .ast_table
-      .par_iter_mut_enumerated()
+      .par_iter_enumerated()
       .filter_map(|(module_idx, ast)| {
         let module = self.module_table[module_idx].as_normal()?;
         let lookup_for_stmt = |stmt_idx| LinkedConstantLookup {

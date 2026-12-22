@@ -21,7 +21,7 @@ use rolldown_common::{
   StmtInfoIdx, StmtInfoMeta, SymbolRef, SymbolRefDb, SymbolRefFlags,
 };
 use rolldown_ecmascript_utils::ExpressionExt;
-use rolldown_utils::{index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
+use rolldown_utils::{index_vec_ext::IndexVecRefExt as _, rayon::ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -240,7 +240,7 @@ impl LinkStage<'_> {
     // The merge below can therefore consume results in AST table order.
     let mutation_result: Vec<MutationResult> = self
       .ast_table
-      .par_iter_mut_enumerated()
+      .par_iter_enumerated()
       .filter_map(|(module_idx, ast)| {
         if modules_to_process.is_some_and(|filter| !filter.contains(&module_idx)) {
           return None;
@@ -250,7 +250,7 @@ impl LinkStage<'_> {
         if module.exec_order == u32::MAX {
           return None;
         }
-        let ast = ast.as_mut().expect("ast should be set in a normal module");
+        let ast = ast.as_ref().expect("ast should be set in a normal module");
         let constant_map = FxHashMap::default();
         // SAFETY: This pass only reads semantic IDs. Passes that write them own the AST exclusively.
         let program = unsafe { ast.program_shared() };

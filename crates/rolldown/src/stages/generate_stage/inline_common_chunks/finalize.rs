@@ -1,10 +1,9 @@
-use rolldown_common::{Chunk, ChunkIdx, ModuleIdx, ModuleRenderOutput, SymbolRef, UsedSymbolRefs};
-use rolldown_ecmascript::EcmaAst;
+use rolldown_common::{ChunkIdx, ModuleRenderOutput, SymbolRef, UsedSymbolRefs};
 use rolldown_error::{BuildDiagnostic, BuildResult, Severity};
 use rolldown_utils::rayon::{IntoParallelIterator, ParallelIterator};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
-use super::callee_guard::{BridgeCallees, bare_bridge_callee};
+use super::callee_guard::bare_bridge_callee;
 use crate::{
   chunk_graph::ChunkGraph,
   module_finalizers::ScopeHoistingFinalizerContext,
@@ -60,26 +59,46 @@ impl GenerateStage<'_> {
     if carriers.is_empty() {
       return Ok(());
     }
-    // The finalizer's warnings are the same in every copy of a module, so only the first
-    // carrier's are kept; the errors, the guards' included, are kept from every copy.
-    let mut first_carrier_of = FxHashMap::default();
-    let mut last_carrier_of = FxHashMap::default();
-    for &file in &carriers {
-      for &record in self.inline_state.carried_by(file) {
-        first_carrier_of.entry(record).or_insert(file);
-        last_carrier_of.insert(record, file);
-      }
-    }
     let has_enum_inlining = self.link_output.has_enum_inlining;
     let wrapper_refs = self.wrapper_refs(order_state);
 
-    let render_module = |module_idx: ModuleIdx,
-                         mut ast: EcmaAst,
-                         chunk: &Chunk,
-                         record: ChunkIdx,
-                         file: ChunkIdx,
-                         callees: &BridgeCallees,
-                         diagnostics: &mut Vec<BuildDiagnostic>| {
+    let mut carried_records = FxHashSet::default();
+    let mut jobs = Vec::new();
+    for &file in &carriers {
+      for &record in self.inline_state.carried_by(file) {
+        let is_first_carrier = carried_records.insert(record);
+        let asts = chunk_graph.chunk_table[record]
+          .modules
+          .iter()
+          .map(|&module_idx| ast_table[module_idx].clone().expect("should have ast"))
+          .collect::<Vec<_>>();
+        jobs.push((file, record, is_first_carrier, asts));
+      }
+    }
+    // Only the jobs need the ASTs now. A reference left in the table would force a copy.
+    for record in carried_records {
+      for &module_idx in &chunk_graph.chunk_table[record].modules {
+        ast_table[module_idx] = None;
+      }
+    }
+
+    let rendered: Vec<(ChunkIdx, CarriedRender, Vec<BuildDiagnostic>)> = jobs
+      .into_par_iter()
+      .map(|(file, record, is_first_carrier, asts)| {
+        let chunk = &chunk_graph.chunk_table[file];
+        let mut diagnostics = vec![];
+        let callees = self.inline_state.bridge_callees(
+          file,
+          chunk_graph,
+          &wrapper_refs,
+          &self.link_output.symbol_db,
+        );
+        let modules = chunk_graph.chunk_table[record]
+          .modules
+          .iter()
+          .zip(asts)
+          .map(|(&module_idx, ast)| {
+            let mut ast = writable_ecma_ast(ast);
       let module = self.link_output.module_table[module_idx]
         .as_normal()
         .expect("a record holds only normal modules");
@@ -123,66 +142,25 @@ impl GenerateStage<'_> {
           module.stable_id
         )));
       }
-      diagnostics.extend(bare_bridge_callee(ast.program(), callees, &module.stable_id));
+      diagnostics.extend(bare_bridge_callee(ast.program(), &callees, &module.stable_id));
       // A factory body sits one level inside the `__share` arrow function.
       crate::utils::render_ecma_module::render_normal_module(module, self.options, &mut ast, 1)
-    };
-
-    let mut jobs = Vec::new();
-    for &file in &carriers {
-      for &record in self.inline_state.carried_by(file) {
-        // The table gives up its reference to the last carrier, so that it does not force a copy.
-        let is_last = last_carrier_of.get(&record) == Some(&file);
-        let asts = chunk_graph.chunk_table[record]
-          .modules
-          .iter()
-          .map(|&module_idx| {
-            let slot = &mut ast_table[module_idx];
-            if is_last { slot.take() } else { slot.clone() }.expect("should have ast")
-          })
-          .collect::<Vec<_>>();
-        jobs.push((file, record, asts));
-      }
-    }
-
-    let rendered: Vec<(ChunkIdx, CarriedRender, Vec<BuildDiagnostic>)> = jobs
-      .into_par_iter()
-      .map(|(file, record, asts)| {
-        let chunk = &chunk_graph.chunk_table[file];
-        let mut diagnostics = vec![];
-        let callees = self.inline_state.bridge_callees(
-          file,
-          chunk_graph,
-          &wrapper_refs,
-          &self.link_output.symbol_db,
-        );
-        let modules = chunk_graph.chunk_table[record]
-          .modules
-          .iter()
-          .copied()
-          .zip(asts)
-          .map(|(module_idx, ast)| {
-            let ast = writable_ecma_ast(ast);
-            render_module(module_idx, ast, chunk, record, file, &callees, &mut diagnostics)
           })
           .collect();
-        let first = first_carrier_of.get(&record) == Some(&file);
+        // The finalizer's warnings are the same in every copy of a module, so only the first
+        // carrier's are kept; the errors, the guards' included, are kept from every copy.
         let diagnostics = diagnostics
           .into_iter()
-          .filter(|diagnostic| first || diagnostic.severity() == Severity::Error)
+          .filter(|diagnostic| is_first_carrier || diagnostic.severity() == Severity::Error)
           .collect();
         (file, CarriedRender { record, modules }, diagnostics)
       })
       .collect();
 
     let mut diagnostics = vec![];
-    let mut renders_by_file: FxHashMap<ChunkIdx, Vec<CarriedRender>> = FxHashMap::default();
     for (file, render, file_diagnostics) in rendered {
       diagnostics.extend(file_diagnostics);
-      renders_by_file.entry(file).or_default().push(render);
-    }
-    for (file, renders) in renders_by_file {
-      self.inline_renders.insert(file, renders);
+      self.inline_renders.entry(file).or_default().push(render);
     }
     let has_error = diagnostics.iter().any(|diagnostic| diagnostic.severity() == Severity::Error);
     self.link_output.diagnostics.extend(diagnostics);

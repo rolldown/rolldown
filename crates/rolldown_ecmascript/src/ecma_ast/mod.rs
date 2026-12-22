@@ -94,6 +94,11 @@ impl EcmaAst {
     &mut self.program
   }
 
+  /// The bytes the AST uses in its arena.
+  pub fn arena_used_bytes(&self) -> usize {
+    self.program.borrow_owner().allocator.used_bytes()
+  }
+
   /// Clones each statement into the destination arena as the caller consumes it.
   pub fn clone_body_in<'a>(
     &self,
@@ -111,7 +116,7 @@ impl EcmaAst {
     let options = CloneInOptions::new(CloneInSemanticIds::With);
     let size = program.clone_in_size(&options.share_source_uncloned(&source));
     let program = ProgramCell::new(
-      ProgramCellOwner { source, allocator: Allocator::with_capacity(size) },
+      ProgramCellOwner { source, allocator: crate::ast_arena::ast_allocator(size) },
       |owner| {
         let options = options.share_source_uncloned(&owner.source);
         ProgramCellDependent { program: program.clone_in_with_options(&options, &owner.allocator) }

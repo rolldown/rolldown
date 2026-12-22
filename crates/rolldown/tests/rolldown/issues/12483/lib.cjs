@@ -1,1 +1,1 @@
-exports.greet = () => "hi";
+exports.greet = () => 'hi';

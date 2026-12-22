@@ -204,7 +204,8 @@ export type ConfigLoader = 'bundle' | 'native';
 export interface LoadConfigOptions {
   /**
    * How to load the config file.
-   * - `'bundle'` (default): bundle the config with Rolldown, then import it.
+   * - `'bundle'` (default): import a JavaScript config directly; bundle a TypeScript config
+   *   with Rolldown, then import it.
    * - `'native'`: import the config directly, delegating TypeScript/loader
    *   handling to the runtime. Faster, but requires runtime support.
    *

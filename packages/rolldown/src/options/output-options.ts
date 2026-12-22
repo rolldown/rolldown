@@ -296,8 +296,8 @@ export interface OutputOptions {
    *   output: {
    *     sourcemap: true,
    *     sourcemapPathTransform: (source, sourcemapPath) => {
-   *       // Remove 'src/' prefix from all source paths
-   *       return source.replace(/^src\//, '');
+   *       // Remove '../src/' prefix from all source paths
+   *       return source.replace(/^\.\.\/src\//, '');
    *     },
    *   },
    * });
@@ -436,7 +436,7 @@ export interface OutputOptions {
    */
   chunkFileNames?: string | ChunkFileNamesFunction;
   /**
-   * Whether to enable chunk name sanitization (removal of non-URL-safe characters like `\0`, `?` and `*`).
+   * Whether to enable chunk name sanitization (replacement of non-URL-safe characters like `\0`, `?` and `*` with `_`).
    *
    * Set `false` to disable the sanitization. You can also provide a custom sanitization function.
    *

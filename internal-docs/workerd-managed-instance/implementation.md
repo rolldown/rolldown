@@ -51,22 +51,20 @@ an emnapi context and a linear memory.
   `release-wasi`'s `"s"` made builds 2-4% slower. The binding then has no Wasm
   exception instructions at all (the prebuilt std kept 264 unused legacy `try`
   blocks under `panic=abort`).
-- The crates that this target needs and that are not released yet (`napi` of
-  napi-rs/napi-rs#3781 and `oxc-browserslist` of
-  oxc-project/oxc-browserslist#921) are patched in `.cargo/emscripten.toml`,
-  which only `build-binding.ts` loads for this target. The native and WASI
-  builds, which a release publishes, keep the released crates of `Cargo.lock`.
-  The patched build resolves into its own lock file under the target directory,
-  made from `Cargo.lock` with the patched crates updated: a patch is not used
-  while the lock file has a newer version of its crate. A dependency moves only
-  when a patch needs a newer version of it, and then to its newest release. The
-  lock is kept per hash of `Cargo.lock` and the patches, so a later build reuses
-  it, and `build-binding.ts` fails when Cargo lists a patch as unused. The
-  resolve of std (`-Zbuild-std`) also gets the patches (and warns that they are
-  not used there), and it reads this lock instead of rust-src's
-  `library/Cargo.lock`: std's dependencies that `Cargo.lock` also has (`libc`,
-  `memchr`) take its versions, and the others (`gimli`, `object`) resolve to
-  their newest release.
+- The napi crates that this target needs and that are not released yet
+  (napi-rs/napi-rs#3781) are patched in `.cargo/emscripten.toml`, which only
+  `build-binding.ts` loads for this target. The native and WASI builds keep the
+  released crates of `Cargo.lock`. The patched build resolves into its own lock
+  file under the target directory, made from `Cargo.lock` with the patched
+  crates updated: a patch is not used while the lock file has a newer version of
+  its crate. A dependency moves only when a patch needs a newer version of it,
+  and then to its newest release. The lock is kept per hash of `Cargo.lock` and
+  the patches, so a later build reuses it, and `build-binding.ts` fails when
+  Cargo lists a patch as unused. The resolve of std (`-Zbuild-std`) also gets
+  the patches (and warns that they are not used there), and it reads this lock
+  instead of rust-src's `library/Cargo.lock`: std's dependencies that
+  `Cargo.lock` also has (`libc`, `memchr`) take its versions, and the others
+  (`gimli`, `object`) resolve to their newest release.
 - `bundleWorkerdEntries()` in `packages/rolldown/build.ts` bundles the entries
   of `workerdEntries` (`[name].mjs`, the `default` condition) with shared chunks,
   so they share one binding proxy and one default instance. The loader, the glue

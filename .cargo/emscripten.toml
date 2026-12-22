@@ -8,5 +8,3 @@ napi-build = { git = "https://github.com/napi-rs/napi-rs", rev = "36843cfcf4a65b
 # the real one.
 napi-derive = { git = "https://github.com/napi-rs/napi-rs", rev = "36843cfcf4a65be85567f78d8c21dd8d00a6a1b5", version = "=3.8.0" }
 napi-sys = { git = "https://github.com/napi-rs/napi-rs", rev = "36843cfcf4a65be85567f78d8c21dd8d00a6a1b5" }
-# js-sys only on wasm32 targets other than emscripten (oxc-project/oxc-browserslist#921, not merged yet).
-oxc-browserslist = { git = "https://github.com/shulaoda/oxc-browserslist", rev = "f9565a855a9a7bcfc4971c8223172c3ea479442c" }

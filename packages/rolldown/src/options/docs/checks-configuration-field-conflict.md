@@ -2,6 +2,7 @@
 
 ```js [rolldown.config.js]
 export default {
+  tsconfig: './tsconfig.json',
   transform: {
     jsx: 'react',
   },

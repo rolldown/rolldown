@@ -357,7 +357,6 @@ export interface InputOptions {
      *
      * One use case for this feature is replacing a node-only package with a browser-friendly package in third-party code that you don't control.
      *
-     * A relative replacement path is resolved from the directory of the importing file.
      * A replacement can also be an array of paths, where the first one that resolves is used, or `false`, which ignores the module: the values imported from it are `undefined`.
      *
      * @example

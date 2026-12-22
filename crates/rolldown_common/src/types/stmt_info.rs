@@ -27,10 +27,10 @@ pub struct StmtInfos {
   /// Only multi-declarator statements change the correspondence between body and info indices.
   #[expect(clippy::box_collection, reason = "keep the common case to one pointer per module")]
   multi_declarations: Option<Box<Vec<MultiDeclaration>>>,
-  /// A simple `this.x = value` only needs the corresponding export if a caller can
-  /// use the exports object as the receiver. The linker knows the importers.
+  /// Dependencies through `this` that only apply if an importer can call a method
+  /// with the CommonJS exports object as its receiver.
   #[expect(clippy::box_collection, reason = "keep the common case to one pointer per module")]
-  pub cjs_receiver_writes: Option<Box<Vec<(StmtInfoIdx, SymbolRef)>>>,
+  pub cjs_receiver_refs: Option<Box<Vec<(StmtInfoIdx, SymbolRef)>>>,
   // Top-level symbols usually have only one declaration.
   symbol_ref_to_declared_stmt_idx: FxHashMap<SymbolRef, SmallVec<[StmtInfoIdx; 2]>>,
   /// When `PropertyWriteSideEffects` is `false`, property write access stmt should be included
@@ -53,7 +53,7 @@ impl StmtInfos {
     Self {
       infos: IndexVec::from_iter([StmtInfo::default()]),
       multi_declarations: None,
-      cjs_receiver_writes: None,
+      cjs_receiver_refs: None,
       symbol_ref_to_declared_stmt_idx: FxHashMap::default(),
       symbol_ref_to_referenced_stmt_idx: None,
     }

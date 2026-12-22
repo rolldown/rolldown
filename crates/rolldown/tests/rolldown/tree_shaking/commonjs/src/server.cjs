@@ -6,6 +6,9 @@ function Server(port) {
 }
 exports.Server = Server;
 exports.port = 'unused port';
+exports.read = function () {
+  return this.port;
+};
 
 if (typeof process === 'object') {
   const context = function () {

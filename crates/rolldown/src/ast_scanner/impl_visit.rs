@@ -341,7 +341,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
               {
                 self.cjs.function_exports.push((export, stmt, CjsFunction::Local(local)));
               } else if !self.is_non_callable_cjs_value(rhs) {
-                self.reference_cjs_exports();
+                self.cjs.function_exports.push((export, stmt, CjsFunction::Unknown));
               }
 
               self
@@ -771,7 +771,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               Some(CommonJsAstType::ExportsPropWrite(prop)) => {
                 self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
               }
-              Some(CommonJsAstType::EsModuleFlag) => {}
+              Some(CommonJsAstType::EsModuleFlag) => {
+                // Object.defineProperty returns its target. Only a discarded result
+                // rules out passing the exports object to a local caller.
+                if let Some(AstKind::CallExpression(call)) = self.visit_path.last()
+                  && self.call_result_is_unused(call.node_id())
+                {
+                  self.cjs.global_exports_ref_count -= 1;
+                }
+              }
               Some(CommonJsAstType::Reexport(_)) => {
                 // This is only usd for `module.exports = require('mod')`
                 // should only reached when `ident_ref` is `module`
@@ -1011,6 +1019,39 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     None
   }
 
+  /// The call itself is the last node on the path. Follow its value until an
+  /// ancestor either consumes it or discards it.
+  fn call_result_is_unused(&self, mut child: NodeId) -> bool {
+    for parent in self.visit_path.iter().rev().skip(1) {
+      match parent {
+        AstKind::ParenthesizedExpression(_) => {}
+        AstKind::UnaryExpression(unary) if unary.operator == ast::UnaryOperator::Void => {
+          return true;
+        }
+        AstKind::SequenceExpression(seq) => {
+          if seq.expressions.last().is_some_and(|last| last.node_id() != child) {
+            return true;
+          }
+        }
+        AstKind::LogicalExpression(expr) if expr.right.node_id() == child => {}
+        AstKind::ConditionalExpression(expr)
+          if expr.consequent.node_id() == child || expr.alternate.node_id() == child => {}
+        AstKind::ForStatement(stmt) => {
+          return stmt
+            .init
+            .as_ref()
+            .and_then(ast::ForStatementInit::as_expression)
+            .is_some_and(|init| init.node_id() == child)
+            || stmt.update.as_ref().is_some_and(|update| update.node_id() == child);
+        }
+        AstKind::ExpressionStatement(_) => return true,
+        _ => return false,
+      }
+      child = parent.node_id();
+    }
+    false
+  }
+
   /// return `bool` represent if it is a global require call
   fn process_global_require_call(&mut self, expr: &ast::CallExpression<'ast>) -> bool {
     let (value, span) = match expr.arguments.first() {
@@ -1023,56 +1064,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     };
     let mut init_meta = if span.is_empty() {
       ImportRecordMeta::IsUnspannedImport
+    } else if self.call_result_is_unused(expr.node_id()) {
+      ImportRecordMeta::IsRequireUnused
     } else {
-      let mut meta = ImportRecordMeta::empty();
-      // Walk up from the `require(...)` call to check whether its return value is guaranteed to be
-      // discarded. Skip the `CallExpression` itself at the top of `visit_path`.
-      let mut child_node_id = expr.node_id();
-      for ancestor in self.visit_path.iter().rev().skip(1) {
-        match ancestor {
-          AstKind::ParenthesizedExpression(_) => {
-            child_node_id = ancestor.node_id();
-          }
-          AstKind::UnaryExpression(unary) if unary.operator == ast::UnaryOperator::Void => {
-            meta.insert(ImportRecordMeta::IsRequireUnused);
-            break;
-          }
-          AstKind::SequenceExpression(seq_expr) => {
-            if seq_expr.expressions.last().is_some_and(|last| last.node_id() != child_node_id) {
-              meta.insert(ImportRecordMeta::IsRequireUnused);
-              break;
-            }
-            child_node_id = ancestor.node_id();
-          }
-          AstKind::LogicalExpression(logical) if logical.right.node_id() == child_node_id => {
-            child_node_id = ancestor.node_id();
-          }
-          AstKind::ConditionalExpression(cond)
-            if cond.consequent.node_id() == child_node_id
-              || cond.alternate.node_id() == child_node_id =>
-          {
-            child_node_id = ancestor.node_id();
-          }
-          AstKind::ForStatement(for_stmt) => {
-            let is_discarded_slot = for_stmt
-              .init
-              .as_ref()
-              .and_then(ast::ForStatementInit::as_expression)
-              .is_some_and(|init| init.node_id() == child_node_id)
-              || for_stmt.update.as_ref().is_some_and(|update| update.node_id() == child_node_id);
-            if is_discarded_slot {
-              meta.insert(ImportRecordMeta::IsRequireUnused);
-            }
-            break;
-          }
-          AstKind::ExpressionStatement(_) => {
-            meta.insert(ImportRecordMeta::IsRequireUnused);
-            break;
-          }
-          _ => break,
-        }
-      }
-      meta
+      ImportRecordMeta::empty()
     };
     let in_side_try_catch_block = self.in_side_try_catch_block();
     init_meta.set(ImportRecordMeta::InTryCatchBlock, in_side_try_catch_block);

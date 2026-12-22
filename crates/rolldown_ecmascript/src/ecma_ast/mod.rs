@@ -15,6 +15,8 @@ use program_cell::{ProgramCellDependent, ProgramCellOwner};
 use self::program_cell::ProgramCell;
 
 mod r#gen;
+#[cfg(debug_assertions)]
+mod held_lock;
 mod helpers;
 pub mod program_cell;
 pub use r#gen::ToSourceString;
@@ -48,7 +50,8 @@ unsafe impl Send for OwnedProgram {}
 
 /// Read access to the program of a shared [`EcmaAst`].
 ///
-/// Do not lock the same AST again or start rayon work while this is alive. Both can deadlock.
+/// Do not lock the same AST again or start rayon work while this is alive. Both can deadlock. In
+/// debug builds, a thread that locks an AST it already holds panics instead.
 ///
 /// ```compile_fail,E0515
 /// use oxc::ast::ast::Program;
@@ -56,12 +59,16 @@ unsafe impl Send for OwnedProgram {}
 ///   ast.lock_program().program()
 /// }
 /// ```
-pub struct ProgramGuard<'a>(MutexGuard<'a, OwnedProgram>);
+pub struct ProgramGuard<'a> {
+  program: MutexGuard<'a, OwnedProgram>,
+  #[cfg(debug_assertions)]
+  _held: held_lock::HeldLock,
+}
 
 impl ProgramGuard<'_> {
   #[inline]
   pub fn program(&self) -> &Program<'_> {
-    self.0.0.program()
+    self.program.0.program()
   }
 }
 
@@ -126,14 +133,21 @@ impl EcmaAst {
   /// Prefer a narrow accessor in `helpers.rs` where one is enough.
   #[inline]
   pub fn lock_program(&self) -> ProgramGuard<'_> {
-    // Readers do not edit the tree, so a panic in one leaves it intact.
-    ProgramGuard(self.program.lock().unwrap_or_else(PoisonError::into_inner))
+    // This must run before the lock call, which would hang.
+    #[cfg(debug_assertions)]
+    let held = held_lock::HeldLock::new(std::ptr::from_ref(&self.program).addr());
+    ProgramGuard {
+      // Readers do not edit the tree, so a panic in one leaves it intact.
+      program: self.program.lock().unwrap_or_else(PoisonError::into_inner),
+      #[cfg(debug_assertions)]
+      _held: held,
+    }
   }
 
   /// Bytes in use in the owned arena.
   #[inline]
   pub fn arena_used_bytes(&self) -> usize {
-    self.lock_program().0.0.borrow_owner().allocator.used_bytes()
+    self.lock_program().program.0.borrow_owner().allocator.used_bytes()
   }
 
   /// Borrows the program cell for an in-place edit.

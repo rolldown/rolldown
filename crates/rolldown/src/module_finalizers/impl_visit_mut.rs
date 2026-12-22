@@ -1381,6 +1381,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// The body of `visit_expression`. It has one call site. `inline(always)` keeps it in
   /// `visit_expression`, so that an expression does not cost a second call.
   #[expect(clippy::inline_always, reason = "the finalizer calls this for each expression")]
+  #[expect(clippy::too_many_lines)]
   #[inline(always)]
   fn visit_expression_body(&mut self, expr: &mut ast::Expression<'ast>) {
     if self.try_finalize_constant_expression(expr) {
@@ -1450,6 +1451,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       }
     }
 
+    let mut rewritten_member = None;
     match expr {
       ast::Expression::CallExpression(call_expr) => {
         self.rewrite_hot_accept_call_deps(call_expr);
@@ -1552,11 +1554,13 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           }
         }
         let chain_span = chain_expr.span;
+        let chain_id = chain_expr.node_id();
         if let Some(new_expr) = chain_expr
           .expression
           .as_member_expression_mut()
           .and_then(|expr| self.try_rewrite_member_expr(expr))
         {
+          rewritten_member = Some(chain_id);
           // If the rewritten expression contains optional member accesses (?.),
           // it must remain wrapped in a ChainExpression for valid JavaScript output.
           if has_optional_member_access(&new_expr) {
@@ -1597,6 +1601,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         if let Some(new_expr) =
           expr.as_member_expression().and_then(|expr| self.try_rewrite_member_expr(expr))
         {
+          rewritten_member = Some(expr.node_id());
           *expr = new_expr;
           // After namespace rewriting (e.g., `ns.c` → `c`), the result may be
           // an enum member access that can be inlined.
@@ -1611,6 +1616,11 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     self.rewrite_import_meta_hot(expr);
 
     walk_js_mut::walk_expression(self, expr);
+    // After the walk, so it cannot resolve the replacement as the original access again.
+    // See internal-docs/ast-mutation/implementation.md.
+    if let Some(id) = rewritten_member {
+      expr.set_node_id(id);
+    }
   }
 
   /// The access evaluates the deferred module `x` first. When source member accesses survive

@@ -18,7 +18,7 @@ Between passes, Rolldown does not hold direct references to AST nodes. Lifetimes
 
 Oxc uses the owner's `NodeId` to print comments. When the finalizer unwraps an export, lowers a class, or hoists a used binding, it records the replacement statement. After the walk it redirects comments through any chain of replacements. This keeps the inner declaration's identity intact.
 
-When the finalizer replaces an identifier reference with a newly built expression, the outer expression inherits the reference's `NodeId`. This keeps directives such as `import(/* @vite-ignore */ name)` attached to the specifier even when linking changes its shape.
+When the finalizer replaces an identifier reference with a newly built expression, the outer expression inherits the reference's `NodeId`. A rewritten member access (`ns.url`, `ns?.url`, or `import.meta.url` in CommonJS output) inherits the access's `NodeId` after its replacement has been walked, so that the walk does not find the original access's record again. This keeps directives such as `import(/* @vite-ignore */ name)` attached to the specifier even when linking changes its shape.
 
 Leading comments on removed directives and imports move to the program root. Coverage directives such as `/* c8 ignore next */` follow a replacement statement but never move to the root, where they could suppress coverage on unrelated code. Purity annotations stay with the node whose flags control their emission.
 

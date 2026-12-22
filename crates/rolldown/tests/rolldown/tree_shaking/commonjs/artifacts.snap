@@ -167,6 +167,9 @@ var require_server = /* @__PURE__ */ __commonJSMin(((exports) => {
 		};
 	}
 	exports.Server = Server;
+	exports.read = function() {
+		return this.port;
+	};
 	if (typeof process === "object") {
 		const context = function() {
 			return this;
@@ -227,10 +230,41 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_lib();
 })))();
+// src/getter.cjs
+var require_getter = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.value = 42;
+	exports.get = function() {
+		return this.value;
+	};
+}));
+// src/config.cjs
+var require_config = /* @__PURE__ */ __commonJSMin(((exports) => {
+	Object.defineProperty(exports, "__esModule", { value: true });
+	exports.config = Object.freeze({ port: 8080 });
+}));
 // src/dead-calls.js
+var import_getter = require_getter();
+var import_config = require_config();
 const value = 10;
+// src/named-barrel.js
+var import_logger = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	Object.defineProperty(exports, "__esModule", { value: true });
+	exports.log = function() {};
+	exports.setLogger = function(fn) {
+		this.log = fn;
+	};
+})))();
+// src/receiver.cjs
+var require_receiver = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.receiver = Object.defineProperty(exports, "__esModule", { value: true });
+	exports.value = 23;
+	exports.get = function() {
+		return this.value;
+	};
+}));
 // main.js
 var import_alias = /* @__PURE__ */ __toESM(require_alias());
+var import_receiver = require_receiver();
 assert.equal("basic-a", "basic-a");
 assert.equal(import_basic_ns.tag, Symbol.for("tag"));
 assert.equal(import_basic_ns.read(), 42);
@@ -271,6 +305,13 @@ assert.ok(new import_heritage.Derived() instanceof import_heritage.Derived);
 assert.equal(new import_computed.Computed().get(), 3);
 assert.equal(import_reassigned.default.Foo(), 7);
 assert.equal(new import_server.Server(1234).getPort(), 1234);
+assert.equal(import_server.read.call(import_config.config), 8080);
+assert.equal(import_receiver.get.call(import_receiver.receiver), 23);
+assert.equal(import_getter.get(), 42);
+import_logger.setLogger(function() {
+	return this;
+});
+assert.equal((0, import_logger.log)(), void 0);
 assert.equal((0, import_server.warn)("x"), "w:x");
 assert.equal(import_server.create().get(), 1);
 assert.equal(import_server.f(), 2);

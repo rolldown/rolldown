@@ -507,8 +507,8 @@ impl LinkStage<'_> {
       self.detect_namespace_conflicts();
     }
     self.record_namespace_consumed_star_reexport_paths();
-    self.update_cjs_module_meta();
-    self.resolve_member_expr_refs(&side_effects_modules, &normal_symbol_exports_chain_map);
+    let exposed = self.update_cjs_module_meta();
+    self.resolve_member_expr_refs(&side_effects_modules, &normal_symbol_exports_chain_map, exposed);
     self.normal_symbol_exports_chain_map = normal_symbol_exports_chain_map;
   }
 
@@ -650,7 +650,7 @@ impl LinkStage<'_> {
   /// // mod.js
   /// exports.something = 1
   /// ```
-  fn update_cjs_module_meta(&mut self) {
+  fn update_cjs_module_meta(&mut self) -> Option<IndexBitSet<ModuleIdx>> {
     let relation_with_commonjs_map = self
       .module_table
       .modules
@@ -695,29 +695,14 @@ impl LinkStage<'_> {
       && !self.options.is_dev_mode_enabled()
       && !idx_to_symbol_ref_to_module_idx_map.is_empty())
     .then(|| self.exposed_cjs_exports(idx_to_symbol_ref_to_module_idx_map.keys().copied()));
-    // A named import used as `new Server(port)` writes to the instance. A call
-    // through `ns.Server(port)` can write the export with the same name.
-    for &idx in relation_with_commonjs_map.keys() {
-      let stmts = &mut self.stmt_infos[idx];
-      if let Some(writes) = stmts.cjs_receiver_writes.take()
-        && exposed.as_ref().is_none_or(|set| set.has_bit(idx))
-      {
-        for (stmt, symbol) in *writes {
-          stmts[stmt].referenced_symbols.push(symbol.into());
-        }
-      }
-    }
     for (k, (named_import_to_cjs_module, import_record_ns_to_cjs_module)) in
       idx_to_symbol_ref_to_module_idx_map
     {
       let meta = &mut self.metas[k];
       meta.named_import_to_cjs_module = named_import_to_cjs_module;
       meta.import_record_ns_to_cjs_module = import_record_ns_to_cjs_module;
-
-      if let Some(exposed) = &exposed {
-        self.mark_cjs_functions_never_reading_this(k, exposed);
-      }
     }
+    exposed
   }
 
   /// Check once per binding, even if a JSX transform emits thousands of calls to it.
@@ -1109,9 +1094,11 @@ impl LinkStage<'_> {
     &mut self,
     side_effects_modules: &FxHashSet<ModuleIdx>,
     normal_symbol_exports_chain_map: &FxHashMap<SymbolRef, Vec<SymbolRef>>,
+    mut exposed: Option<IndexBitSet<ModuleIdx>>,
   ) {
     let diagnostics = append_only_vec::AppendOnlyVec::new();
     let unknown_receivers = append_only_vec::AppendOnlyVec::new();
+    let reexported_receivers = append_only_vec::AppendOnlyVec::new();
     // A JSON default object whose `data.key` accesses get rewritten to the statically split
     // per-key exports must stay un-split once it is mutated or escapes (see
     // `collect_non_splittable_json_defaults`). Such a mutation/escape in one module invalidates
@@ -1463,6 +1450,17 @@ impl LinkStage<'_> {
                   is_namespace_ref = canonical_ref_owner.namespace_object_ref == canonical_ref;
                 }
                 if cursor > 0 {
+                  // `barrel.get()` can become `import_lib.get()`. Follow the namespace
+                  // alias to the original CommonJS import, even across several barrels.
+                  if member_expr_ref.is_callee
+                    && cursor == member_expr_ref.prop_and_span_list.len()
+                    && let Some(alias) = &self.symbols.get(canonical_ref).namespace_alias
+                    && let Some(&target) = self.metas[alias.namespace_ref.owner]
+                      .import_record_ns_to_cjs_module
+                      .get(&alias.namespace_ref)
+                  {
+                    reexported_receivers.push(target);
+                  }
                   record_deferred_write(member_expr_ref, cursor, Some(canonical_ref));
                 }
                 let mut target_commonjs_exported_symbol = None;
@@ -1727,13 +1725,36 @@ impl LinkStage<'_> {
 
     debug_assert_eq!(self.metas.len(), resolved_meta_data.len());
     self.diagnostics.extend(diagnostics);
-    // Inlining runs before tree shaking. A computed write or an unknown method
-    // can change any property, even if the statement later drops out.
+    if let Some(exposed) = &mut exposed {
+      for idx in reexported_receivers {
+        self.expose_cjs_reexport_chain(exposed, idx);
+      }
+    }
     let mut receivers = unknown_receivers.into_iter().collect::<FxHashSet<_>>();
-    for (meta, (_, _, _, writes, _, _, _)) in self.metas.iter().zip(&resolved_meta_data) {
+    for (idx, (_, _, _, writes, _, _, _)) in self.metas.indices().zip(&resolved_meta_data) {
+      // A barrel call can replace a sibling before a named import calls it.
+      // Decide whether to bind the receiver only after resolving those calls.
+      if let Some(exposed) = &exposed
+        && !self.metas[idx].named_import_to_cjs_module.is_empty()
+      {
+        self.mark_cjs_functions_never_reading_this(idx, exposed);
+      }
+      // A named call is unbound. Only callers that can supply the exports object
+      // as `this` need the dependencies recorded by the scanner.
+      let stmts = &mut self.stmt_infos[idx];
+      if let Some(refs) = stmts.cjs_receiver_refs.take()
+        && exposed.as_ref().is_none_or(|set| set.has_bit(idx))
+      {
+        for (stmt, symbol) in *refs {
+          stmts[stmt].referenced_symbols.push(symbol.into());
+        }
+      }
+      // Inlining runs before tree shaking. A computed write or an unknown method
+      // can change any property, even if the statement later drops out.
       for symbol in writes {
         self.global_constant_symbol_map.remove(symbol);
       }
+      let meta = &self.metas[idx];
       for (symbol, idx) in
         meta.named_import_to_cjs_module.iter().chain(&meta.import_record_ns_to_cjs_module)
       {

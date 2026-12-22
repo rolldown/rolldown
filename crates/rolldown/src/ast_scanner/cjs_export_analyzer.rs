@@ -48,6 +48,7 @@ pub enum CommonJsAstType {
 pub(super) enum CjsFunction {
   Inline(NodeId),
   Local(SymbolId),
+  Unknown,
 }
 
 #[derive(Clone, Copy)]
@@ -60,8 +61,7 @@ enum CjsBinding {
 enum CjsThisUsage<'ast> {
   Read(&'ast str),
   Call(&'ast str),
-  Assign(&'ast str),
-  Update(&'ast str),
+  Write(&'ast str),
   DynamicRead,
   Unknown,
 }
@@ -76,7 +76,7 @@ pub(super) struct CjsScanState<'ast> {
   pub(super) function_exports: Vec<(Option<SymbolRef>, StmtInfoIdx, CjsFunction)>,
   /// Keyed by the ordinary function that owns each `this`, including uses in nested arrows.
   this_usage: FxHashMap<NodeId, Vec<CjsThisUsage<'ast>>>,
-  /// Number of references to the global `exports`, including reads and writes.
+  /// Global `exports` references, excluding discarded `__esModule` marker calls.
   pub(super) global_exports_ref_count: usize,
   /// Stable top-level bindings used to resolve `exports.f = f` after scanning.
   bindings: FxHashMap<SymbolId, CjsBinding>,
@@ -157,7 +157,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   }
 
   fn cjs_this_access(&self, this: &ast::ThisExpression) -> CjsThisUsage<'ast> {
-    let [.., parent, member] = self.visit_path.as_slice() else { return CjsThisUsage::Unknown };
+    let Some(member) = self.visit_path.last() else { return CjsThisUsage::Unknown };
     let Some(member) = member.as_member_expression_kind() else { return CjsThisUsage::Unknown };
     if member.object().node_id() != this.node_id() {
       return CjsThisUsage::Unknown;
@@ -171,13 +171,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     if name == "__proto__" {
       CjsThisUsage::Unknown
     } else if write {
-      if let AstKind::AssignmentExpression(assign) = parent
-        && assign.operator == ast::AssignmentOperator::Assign
-      {
-        CjsThisUsage::Assign(name)
-      } else {
-        CjsThisUsage::Update(name)
-      }
+      CjsThisUsage::Write(name)
     } else if call {
       CjsThisUsage::Call(name)
     } else {
@@ -215,15 +209,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
-  /// A live method can read or write sibling exports through `this` (#12429).
-  /// See internal-docs/linking/commonjs-import-calls/implementation.md.
-  pub(super) fn reference_cjs_exports(&mut self) {
-    self.add_referenced_symbol(self.result.namespace_object_ref);
-    self.cjs.has_unknown_writes = true;
-  }
-
   /// A named import can call a CommonJS function as a method only if the property keeps
   /// that function. Check local writes here and access from other modules during linking.
+  /// See internal-docs/linking/commonjs-import-calls/implementation.md.
   pub(super) fn record_cjs_function_exports(&mut self, program: &ast::Program<'ast>) {
     // A file consisting solely of `module.exports = require(...)` passes the object on
     // unchanged. IsCjsReexport alone also covers conditional and partial re-exports.
@@ -262,10 +250,18 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let namespace = self.result.namespace_object_ref;
     let mut calls = Vec::new();
     let stmts = &mut self.result.stmt_infos;
+    let mut reference = |stmt: StmtInfoIdx, symbol: SymbolRef| {
+      if only_static_writes {
+        stmts.cjs_receiver_refs.get_or_insert_default().push((stmt, symbol));
+      } else {
+        stmts[stmt].referenced_symbols.push(symbol.into());
+      }
+    };
     for &(export, stmt, target) in &self.cjs.function_exports {
       let binding = match target {
         CjsFunction::Inline(id) => Some(CjsBinding::Function(id)),
         CjsFunction::Local(id) => self.cjs.bindings.get(&id).copied(),
+        CjsFunction::Unknown => None,
       };
       let accesses: &[CjsThisUsage] = match binding {
         _ if has_direct_eval || may_have_setters => &[CjsThisUsage::Unknown],
@@ -281,8 +277,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         }
         continue;
       }
-      let only_assigns = only_static_writes
-        && accesses.iter().all(|access| matches!(access, CjsThisUsage::Assign(_)));
       let mut keep_all = false;
       for &access in accesses {
         let name = match access {
@@ -299,9 +293,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             calls.push((stmt, name));
             continue;
           }
-          CjsThisUsage::Read(name) | CjsThisUsage::Assign(name) | CjsThisUsage::Update(name) => {
-            name
-          }
+          CjsThisUsage::Read(name) | CjsThisUsage::Write(name) => name,
         };
         let Some(exports) = self.result.commonjs_exports.get(name) else { continue };
         for export in exports {
@@ -312,15 +304,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               .flags_mut(&mut self.result.symbol_ref_db)
               .insert(SymbolRefFlags::CjsWrittenViaThis);
           }
-          if only_assigns {
-            stmts.cjs_receiver_writes.get_or_insert_default().push((stmt, symbol));
-          } else {
-            stmts[stmt].referenced_symbols.push(symbol.into());
-          }
+          reference(stmt, symbol);
         }
       }
       if keep_all {
-        stmts[stmt].referenced_symbols.push(namespace.into());
+        reference(stmt, namespace);
       }
     }
 
@@ -337,7 +325,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         self.cjs.has_unknown_writes = true;
         namespace
       };
-      stmts[stmt].referenced_symbols.push(target.into());
+      reference(stmt, target);
     }
   }
 

@@ -7,3 +7,5 @@ export function dead() {
 }
 
 export const value = barrel.used;
+export { get } from './getter.cjs';
+export { config } from './config.cjs';

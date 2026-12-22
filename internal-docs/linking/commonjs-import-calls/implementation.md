@@ -9,7 +9,7 @@ The general CommonJS rule requires two checks before the finalizer can drop the 
 
 In a non-strict CommonJS wrapper, an Annex B block function can overwrite a same-named top-level `var` or function. The block has its own symbol, so the outer binding has no write reference for that assignment. The scanner invalidates `NeverReadsThis` for these bindings after visiting all declarations, even when the source has a `'use strict'` directive that the wrapper may omit.
 
-On an export symbol, `CjsFunctionNeverReadsThis` records the scanner's proof that the assigned function never reads its receiver. On a named import, the same flag permits a member call. The linker marks the import after both general checks or when the React rule below applies. The finalizer reads the flag before following the namespace alias. Ordinary calls, optional calls and tagged templates use the same rule. [Inline common chunk bridges](../../inline-common-chunks/implementation.md) retain their own guard.
+On an export symbol, `CjsFunctionNeverReadsThis` records the scanner's proof that the assigned function never reads its receiver. On a named import, the same flag permits a member call. The linker waits until it resolves namespace calls through barrels before marking imports. For example, `api.setLogger(fn)` can replace `this.log` on the exports object. A later named call to `log()` must stay unbound even if the original function ignores `this`. The finalizer reads the flag before following the namespace alias. Ordinary calls, optional calls and tagged templates use the same rule. [Inline common chunk bridges](../../inline-common-chunks/implementation.md) retain their own guard.
 
 ## Tree shaking methods on the exports object
 
@@ -19,9 +19,11 @@ Each `this` belongs to the nearest ordinary function. Arrows inherit the receive
 
 A native class requires `new`. Only its definition can capture the outer receiver, for example in `extends this.Base` or a computed key. The scanner also recognizes stable non-callable values such as `Symbol.for(...)`.
 
-The scanner checks field writes against all exports. This lets React's constructors write instance fields like `this.props` without retaining unrelated exports. A write to an exported field prevents [constant inlining](../../inline-const/design.md) for that property. In modules with only static export assignments, the linker skips the property dependency for simple writes if all consumers use named imports. For example, `new Server(1)` writes to the instance while `ns.Server(1)` can write to the namespace.
+If a module only assigns to static export names, the scanner defers dependencies through `this` until the linker knows the callers. This includes unknown export values that might be functions. A discarded `Object.defineProperty(exports, '__esModule', { value: true })` counts as a static write. Using the result can expose the exports object because `Object.defineProperty` returns its target.
 
-A dynamic read keeps all exports but allows inlining. Dynamic writes, escaping receivers, unknown values and calls to missing or replaced methods also invalidate constants. Inlining runs before tree shaking, but only live calls keep the namespace. This avoids retaining a whole `export *` barrel for a dead call. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
+With only named imports, `get()` is unbound and `new Server(1)` writes to the instance. Neither needs sibling exports. The linker checks namespace calls after it resolves re-exports. If a barrel contains `export { get } from './lib.cjs'`, then `barrel.get()` can become `import_lib.get()`. That call still needs the exports that `get` reads through `this`. See [#12484](https://github.com/rolldown/rolldown/issues/12484).
+
+When the exports object can be the receiver, a dynamic read keeps all exports but allows inlining. A write to a known field prevents [constant inlining](../../inline-const/design.md) for that property. Dynamic writes, escaping receivers, unknown values and calls to missing or replaced methods invalidate all constants. Inlining runs before tree shaking, but only live calls keep the namespace. This avoids retaining a whole `export *` barrel for a dead call. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
 
 ## React package calls
 

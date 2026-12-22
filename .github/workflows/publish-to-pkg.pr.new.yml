@@ -13,7 +13,6 @@ on:
     paths:
       - 'crates/**'
       - 'packages/**'
-      - '.cargo/emscripten.toml'
       - 'scripts/wasi/bare-runtime-imports.mjs'
       - 'scripts/wasi/stage-wasi-packages.mjs'
       - 'Cargo.lock'

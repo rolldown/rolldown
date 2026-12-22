@@ -32,9 +32,8 @@ an emnapi context and a linear memory.
 - `pnpm --filter rolldown build-workerd-pkg:release` builds the native binding
   (`packages/rolldown/build.ts` runs on Rolldown itself), then
   `build-binding --target wasm32-unknown-emscripten`, then `build.ts` with
-  `TARGET=workerd`. It needs emsdk, the `rust-src` component and the CLI of
-  napi-rs/napi-rs#3781; `.github/workflows/reusable-emscripten.yml` has the
-  exact steps.
+  `TARGET=workerd`. It needs emsdk and the `rust-src` component;
+  `.github/workflows/reusable-emscripten.yml` has the exact steps.
 - The Emscripten binding is linked only for web pages and workers: the package's
   napi config sets `wasm.emscripten.environment` to `web,worker`. Node.js keeps
   the WASI fallback. `build-binding.ts` writes it into `src/emscripten-web`
@@ -51,20 +50,6 @@ an emnapi context and a linear memory.
   `release-wasi`'s `"s"` made builds 2-4% slower. The binding then has no Wasm
   exception instructions at all (the prebuilt std kept 264 unused legacy `try`
   blocks under `panic=abort`).
-- The napi crates that this target needs and that are not released yet
-  (napi-rs/napi-rs#3781) are patched in `.cargo/emscripten.toml`, which only
-  `build-binding.ts` loads for this target. The native and WASI builds keep the
-  released crates of `Cargo.lock`. The patched build resolves into its own lock
-  file under the target directory, made from `Cargo.lock` with the patched
-  crates updated: a patch is not used while the lock file has a newer version of
-  its crate. A dependency moves only when a patch needs a newer version of it,
-  and then to its newest release. The lock is kept per hash of `Cargo.lock` and
-  the patches, so a later build reuses it, and `build-binding.ts` fails when
-  Cargo lists a patch as unused. The resolve of std (`-Zbuild-std`) also gets
-  the patches (and warns that they are not used there), and it reads this lock
-  instead of rust-src's `library/Cargo.lock`: std's dependencies that
-  `Cargo.lock` also has (`libc`, `memchr`) take its versions, and the others
-  (`gimli`, `object`) resolve to their newest release.
 - `bundleWorkerdEntries()` in `packages/rolldown/build.ts` bundles the entries
   of `workerdEntries` (`[name].mjs`, the `default` condition) with shared chunks,
   so they share one binding proxy and one default instance. The loader, the glue
@@ -240,11 +225,9 @@ cross-origin isolation. Both compare the output with native Rolldown, so the
 native package must be built too (`just build-rolldown`).
 
 The `Emscripten` CI job (`.github/workflows/reusable-emscripten.yml`) builds
-the package and runs both; it builds the CLI of napi-rs/napi-rs#3781 at the
-revision `.cargo/emscripten.toml` pins until that CLI is released.
-`publish-workerd.yml` and `publish-to-pkg.pr.new.yml` run the same job without
-caches and publish the `dist` it tested (`upload-dist`). See `MAINTENANCE.md`
-for the release steps.
+the package and runs both. `publish-workerd.yml` and
+`publish-to-pkg.pr.new.yml` run the same job without caches and publish the
+`dist` it tested (`upload-dist`). See `MAINTENANCE.md` for the release steps.
 
 ## Related
 

@@ -59,9 +59,7 @@ calls on it with `withInstance()`.
   run outside any `withInstance()`, so nothing else would end them.
 - **Its own `0.x` versions for now.** A release is cut whenever a build is worth
   testing, not with `rolldown`, so that testing moves faster than Rolldown's
-  releases. The package has no dependencies, so it can be published while the
-  build still pins unreleased crates in `.cargo/emscripten.toml`: the pins are
-  compiled in and never reach its users.
+  releases.
 
 ## Rejected alternatives
 
@@ -104,5 +102,4 @@ calls on it with `withInstance()`.
 - A memory cap for the default instance, and a default instance for web pages.
 - How the platform counts the memory of an isolate with a large grown Wasm
   memory, beyond the local workerd measurements.
-- When the package moves to Rolldown's version and release. The pins of
-  `.cargo/emscripten.toml` have to be gone by then.
+- When the package moves to Rolldown's version and release.

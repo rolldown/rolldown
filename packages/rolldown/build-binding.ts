@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createBuildCommand, NapiCli } from '@napi-rs/cli';
@@ -9,7 +8,6 @@ import { globSync } from 'glob';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SOURCE_DIR = join(__dirname, 'src');
-const ROOT_DIR = join(__dirname, '../..');
 const WASI_THREADS_TARGET = 'wasm32-wasip1-threads';
 const WASI_BINARY_NAME = 'rolldown-binding.wasm32-wasi';
 const EMSCRIPTEN_TARGET = 'wasm32-unknown-emscripten';
@@ -22,12 +20,10 @@ configureWasiRustc(argsOptions.target);
 // The Emscripten binding is linked for web pages and workers (`@rolldown/workerd`), into its own
 // directory, so its generated `binding.cjs` does not replace the native one.
 const outputDir = argsOptions.target === EMSCRIPTEN_TARGET ? './src/emscripten-web' : './src';
-const emscriptenStdOptions = configureEmscriptenStd(argsOptions);
-const emscriptenPatchOptions = configureEmscriptenPatches(argsOptions);
 
 const napiArgs = {
   ...argsOptions,
-  cargoOptions: [...emscriptenStdOptions, ...emscriptenPatchOptions],
+  cargoOptions: configureEmscriptenStd(argsOptions),
   outputDir,
   manifestPath: '../../crates/rolldown_binding/Cargo.toml',
   platform: true,
@@ -82,59 +78,6 @@ function configureEmscriptenStd(options: {
     '--config',
     `profile.${profile}.package.${name}.opt-level=3`,
   ]);
-}
-
-// Resolves the patches of `.cargo/emscripten.toml` into a lock file under the target directory, so
-// `Cargo.lock` stays unchanged. See internal-docs/workerd-managed-instance/implementation.md.
-function configureEmscriptenPatches(options: { target?: string }): string[] {
-  if (options.target !== EMSCRIPTEN_TARGET) return [];
-  const config = join(ROOT_DIR, '.cargo/emscripten.toml');
-  const patches = readFileSync(config, 'utf8');
-  const rootLock = readFileSync(join(ROOT_DIR, 'Cargo.lock'), 'utf8');
-  const patched = Array.from(patches.matchAll(/^([\w-]+) = \{ git = /gm), ([, name]) => name);
-  const napiRevs = new Set(
-    Array.from(
-      patches.matchAll(/git = "https:\/\/github\.com\/napi-rs\/napi-rs", rev = "(\w+)"/g),
-      ([, rev]) => rev,
-    ),
-  );
-  if (patched.length === 0 || napiRevs.size !== 1) {
-    throw new Error(`${config} must patch the napi crates at one revision, one crate per line`);
-  }
-  const inputs = createHash('sha256').update(rootLock).update(patches).digest('hex').slice(0, 16);
-  const targetDir = resolve(process.env.CARGO_TARGET_DIR ?? join(ROOT_DIR, 'target'));
-  const lockDir = join(targetDir, EMSCRIPTEN_TARGET, 'lock', inputs);
-  const lockfile = join(lockDir, 'Cargo.lock');
-  const optionsFor = (path: string) => [
-    '--config',
-    `resolver.lockfile-path=${JSON.stringify(path)}`,
-    '--config',
-    config,
-  ];
-  if (existsSync(lockfile)) return optionsFor(lockfile);
-  // Made in a directory of its own, so a build that runs at the same time never reads it half done.
-  const draftDir = `${lockDir}.${process.pid}`;
-  const draft = join(draftDir, 'Cargo.lock');
-  mkdirSync(draftDir, { recursive: true });
-  try {
-    writeFileSync(draft, rootLock);
-    execFileSync('cargo', ['update', ...optionsFor(draft), ...patched], {
-      cwd: ROOT_DIR,
-      stdio: 'inherit',
-    });
-    // Cargo only warns about a patch it does not use, and lists it in the lock file.
-    const unused = Array.from(
-      readFileSync(draft, 'utf8').matchAll(/^\[\[patch\.unused\]\]\nname = "([^"]+)"/gm),
-      ([, name]) => name,
-    );
-    if (unused.length > 0) {
-      throw new Error(`Cargo did not use the patches in ${config} for: ${unused.join(', ')}`);
-    }
-    if (!existsSync(lockfile)) renameSync(draftDir, lockDir);
-  } finally {
-    rmSync(draftDir, { force: true, recursive: true });
-  }
-  return optionsFor(lockfile);
 }
 
 function configureWasiRustc(target: unknown): void {

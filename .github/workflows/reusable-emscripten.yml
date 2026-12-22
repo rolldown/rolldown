@@ -24,20 +24,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The Emscripten target needs the CLI of napi-rs/napi-rs#3781, which is merged but not released
-      # yet. Build it at the revision that `.cargo/emscripten.toml` pins for the napi crates.
-      - name: Build the napi-rs CLI
-        run: |
-          rev="$(sed -n 's|^napi = { git = "https://github.com/napi-rs/napi-rs", rev = "\([0-9a-f]*\)" }$|\1|p' .cargo/emscripten.toml)"
-          test -n "$rev"
-          git init --quiet "$RUNNER_TEMP/napi-rs"
-          cd "$RUNNER_TEMP/napi-rs"
-          git fetch --quiet --depth=1 https://github.com/napi-rs/napi-rs "$rev"
-          git checkout --quiet FETCH_HEAD
-          corepack enable
-          yarn workspaces focus @napi-rs/cli
-          yarn workspace @napi-rs/cli build
-
       - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           version: '1.11.1'
@@ -65,14 +51,9 @@ jobs:
       - name: Build Rolldown
         run: just build-rolldown
 
-      # `pnpm run` checks the installed dependencies first (`verifyDepsBeforeRun`) and would put the
-      # released CLI back, so that check is off here.
       - name: Build `@rolldown/workerd`
         working-directory: packages/rolldown
-        env:
-          pnpm_config_verify_deps_before_run: 'false'
         run: |
-          ln -sfn "$RUNNER_TEMP/napi-rs/cli" node_modules/@napi-rs/cli
           pnpm build-binding:emscripten:release
           TARGET=workerd pnpm build-node
 

@@ -1,14 +1,18 @@
 use std::sync::Arc;
 
+use rustc_hash::FxHashSet;
+
 use oxc::{
   allocator::{Allocator, Vec as ArenaVec},
   ast::{
+    AstKind,
     ast::{Comment, CommentPlacement, Program},
     builder::AstBuilder,
   },
+  ast_visit::VisitJs,
   semantic::NodeId,
-  span::GetSpan,
 };
+
 use rolldown_common::{
   AttachDebugInfo, ModuleRenderOutput, NormalModule, NormalizedBundlerOptions, RenderedModuleCode,
   SourcemapChainElement,
@@ -114,42 +118,55 @@ fn render_program(
   ModuleRenderOutput { code: printed.code, map, warnings, group_body: None }
 }
 
-/// Keep program headers and comments inside hoisted declarations with the declarations.
-/// A later hoisted function can follow an assignment in source order, so its position
-/// alone cannot tell us where the assignment's legal comments belong.
+/// Start with all comment owners and remove those visited in the hoisted declarations.
+/// This bounds the set by the number of comments even for large functions.
+struct BodyCommentOwners(FxHashSet<NodeId>);
+
+impl<'ast> VisitJs<'ast> for BodyCommentOwners {
+  fn enter_node(&mut self, kind: AstKind<'ast>) {
+    self.0.remove(&kind.node_id());
+  }
+}
+
+/// Keep program headers and comments owned by hoisted declarations with the declarations.
 /// See internal-docs/import-defer/implementation.md.
 fn take_group_body_comments<'a>(
   program: &mut Program<'a>,
   body_start: usize,
   allocator: &'a Allocator,
 ) -> ArenaVec<'a, Comment> {
-  let mut declaration_spans = program.body[..body_start]
-    .iter()
-    .map(GetSpan::span)
-    .filter(|span| !span.is_empty())
-    .collect::<Vec<_>>();
-  declaration_spans.sort_unstable_by_key(|span| span.start);
+  let mut body_owners = BodyCommentOwners(
+    program
+      .comments
+      .iter()
+      .filter_map(|comment| comment.node_id.get())
+      .filter(|&id| id != NodeId::ROOT)
+      .collect(),
+  );
+  for stmt in &program.body[..body_start] {
+    if body_owners.0.is_empty() {
+      break;
+    }
+    body_owners.visit_statement(stmt);
+  }
   let in_declarations = |comment: &Comment| {
     if comment.is_coverage_ignore_file() {
       return true;
     }
-    if comment.node_id.get() == Some(NodeId::ROOT) {
-      return comment.placement != CommentPlacement::Trailing;
+    match comment.node_id.get() {
+      Some(NodeId::ROOT) => comment.placement != CommentPlacement::Trailing,
+      Some(id) => !body_owners.0.contains(&id),
+      None => false,
     }
-    let position = comment.attached_to;
-    let idx = declaration_spans.partition_point(|span| span.start <= position);
-    idx > 0 && position < declaration_spans[idx - 1].end
   };
-  let mut declaration_comments = ArenaVec::new_in(&allocator);
   let mut body_comments = ArenaVec::new_in(&allocator);
-  for comment in &program.comments {
-    if in_declarations(comment) {
-      declaration_comments.push(comment.clone());
-    } else {
+  program.comments.retain(|comment| {
+    let keep = in_declarations(comment);
+    if !keep {
       body_comments.push(comment.clone());
     }
-  }
-  program.comments = declaration_comments;
+    keep
+  });
   body_comments
 }
 

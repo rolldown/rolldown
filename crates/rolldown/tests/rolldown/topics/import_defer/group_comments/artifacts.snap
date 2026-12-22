@@ -16,6 +16,7 @@ function helper(name) {
 /*! legal before a removed import */
 /*! legal before a hoisted function */
 function describe() {
+	/*! legal inside a hoisted function */
 	return helper("m");
 }
 function make() {

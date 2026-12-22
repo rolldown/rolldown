@@ -1,0 +1,74 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## first.js
+
+```js
+import { t as value } from "./read2.js";
+import { t as name } from "./page2.js";
+// first.js
+const load = () => import("./read.js");
+export { load, name, value };
+
+```
+
+## init.js
+
+```js
+// init.js
+globalThis.ready = "ready";
+
+```
+
+## main.js
+
+```js
+// main.js
+const { value } = await import("./page.js");
+export { value };
+
+```
+
+## other.js
+
+```js
+import "./init.js";
+
+```
+
+## page.js
+
+```js
+import "./page2.js";
+export { t as value } from "./read2.js";
+
+```
+
+## page2.js
+
+```js
+import "./init.js";
+import "./read2.js";
+// page.js
+const name = "page";
+export { name as t };
+
+```
+
+## read.js
+
+```js
+export { t as value } from "./read2.js";
+
+```
+
+## read2.js
+
+```js
+// read.js
+const value = globalThis.ready ?? "unset";
+export { value as t };
+
+```

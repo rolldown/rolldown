@@ -1,0 +1,18 @@
+{
+  "config": {
+    "input": [
+      { "name": "first", "import": "first.js" },
+      { "name": "entry", "import": "entry.js" },
+      { "name": "barrel-entry", "import": "barrel-entry.js" },
+      { "name": "other", "import": "other.js" }
+    ],
+    "codeSplitting": {
+      "groups": [
+        { "name": "init", "test": "/init\\.js", "priority": 1 },
+        { "name": "read", "test": "/read\\.js", "priority": 1 },
+        { "name": "entry-group", "test": "/(entry|shared)\\.js" },
+        { "name": "barrel-group", "test": "/(barrel-entry|barrel)\\.js" }
+      ]
+    }
+  }
+}

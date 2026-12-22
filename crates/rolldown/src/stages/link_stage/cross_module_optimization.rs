@@ -254,8 +254,7 @@ impl LinkStage<'_> {
         let constant_map = FxHashMap::default();
         let guard = ast.lock_program();
         let program = guard.program();
-        // The incremental cache may own this AST too. Folded values go to a scratch arena, or
-        // every rebuild would add them to the cached one.
+        // Folded values would pile up in the arena of a cached AST.
         // See internal-docs/ast-construction/implementation.md ("Arena ownership across workers").
         let scratch = Allocator::default();
         let module_symbol_table = self.symbols.local_db(module_idx);

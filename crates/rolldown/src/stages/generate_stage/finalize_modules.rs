@@ -37,13 +37,12 @@ impl GenerateStage<'_> {
     // Strict order lowering can leave assigned modules in removed chunks.
     let strict = self.options.is_strict_execution_order_enabled();
     move |idx| {
-      self.link_output.module_table[idx].as_normal().is_some_and(|module| {
-        let is_required_order_runtime =
-          module.idx == self.link_output.runtime.id() && has_required_order_runtime;
-        (self.link_output.metas[module.idx].is_included || is_required_order_runtime)
-          && chunk_graph.module_to_chunk[idx]
-            .is_some_and(|chunk_idx| !strict || chunk_graph.chunk_is_live(chunk_idx))
-      })
+      let is_required_order_runtime =
+        has_required_order_runtime && idx == self.link_output.runtime.id();
+      self.link_output.module_table[idx].as_normal().is_some()
+        && (self.link_output.metas[idx].is_included || is_required_order_runtime)
+        && chunk_graph.module_to_chunk[idx]
+          .is_some_and(|chunk_idx| !strict || chunk_graph.chunk_is_live(chunk_idx))
     }
   }
 

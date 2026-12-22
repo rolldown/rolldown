@@ -180,7 +180,7 @@ impl EcmaAst {
   /// Strings from the source text are not copied, both programs borrow the same source.
   #[must_use]
   pub fn clone_with_another_arena(&self) -> EcmaAst {
-    self.clone_program_into_new_arena(CloneInSemanticIds::With, 0)
+    self.clone_with_extra_capacity(0)
   }
 
   /// Like [`Self::clone_with_another_arena`], with room for an edit that allocates `extra_bytes`.
@@ -189,27 +189,10 @@ impl EcmaAst {
   /// size of the copy.
   #[must_use]
   pub fn clone_with_extra_capacity(&self, extra_bytes: usize) -> EcmaAst {
-    self.clone_program_into_new_arena(CloneInSemanticIds::With, extra_bytes)
-  }
-
-  /// Copies the program into a new arena and drops semantic IDs.
-  ///
-  /// The caller must rebuild semantic analysis before any `NodeId` lookup. HMR uses this because
-  /// it re-runs semantic on the working tree and must leave the shared scanned AST unchanged.
-  #[must_use]
-  pub fn clone_without_semantic_ids(&self) -> EcmaAst {
-    self.clone_program_into_new_arena(CloneInSemanticIds::Without, 0)
-  }
-
-  fn clone_program_into_new_arena(
-    &self,
-    semantic_ids: CloneInSemanticIds,
-    extra_bytes: usize,
-  ) -> EcmaAst {
     let guard = self.lock_program();
     let program = guard.program();
     let source = self.source.clone();
-    let options = CloneInOptions::new(semantic_ids);
+    let options = CloneInOptions::new(CloneInSemanticIds::With);
     let size = program.clone_in_size(&options.share_source_uncloned(&source));
     let program = ProgramCell::new(
       ProgramCellOwner { source, allocator: crate::ast_arena::ast_allocator(size + extra_bytes) },

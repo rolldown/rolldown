@@ -24,7 +24,7 @@ use rolldown_sourcemap::{SourceJoiner, SourceMap};
 use rolldown_utils::{
   concat_string,
   indexmap::{FxIndexMap, FxIndexSet},
-  rayon::{IntoParallelIterator, ParallelIterator},
+  rayon::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use sugar_path::SugarPath;
@@ -472,10 +472,11 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // source is still pushed.
     let recheck_module_idxs = changed_modules
       .iter()
-      .filter(|module_idx| pre_rebuild.renders.contains_key(*module_idx))
-      .filter_map(|module_idx| {
-        self.module_table().modules[*module_idx].as_normal()?;
-        self.index_ecma_ast()[*module_idx].is_some().then_some(*module_idx)
+      .copied()
+      .filter(|module_idx| {
+        pre_rebuild.renders.contains_key(module_idx)
+          && self.module_table().modules[*module_idx].as_normal().is_some()
+          && self.index_ecma_ast()[*module_idx].is_some()
       })
       .collect::<Vec<_>>();
     let cache_renders = recheck_module_idxs.len() <= MAX_CACHED_RECHECK_RENDERS;
@@ -1083,13 +1084,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     let mut ast = self.index_ecma_ast()[module_idx]
       .as_ref()
       .expect("Normal module should have an AST")
-      .clone_without_semantic_ids();
+      .clone_with_another_arena();
     // SAFETY: The finalizer builds replacement nodes with the program allocator.
     unsafe { ast.program_cell_mut() }.with_mut(|fields| {
-      // The working tree was copied with `clone_in`, so every NodeId starts as dummy.
-      // Re-running semantic stamps ids from tree shape alone. Lookups still hit because the
-      // clone is unmutated at this point and numbering is a pure function of that shape
-      // (see internal-docs/ast-mutation/implementation.md).
+      // Re-running semantic re-stamps every NodeId. The NodeId-keyed side-table lookups
+      // below still hit only because the clone is unmutated at this point: identical tree
+      // shape re-derives exactly the scan-time ids (see internal-docs/ast-mutation/implementation.md).
       let scoping = EcmaAst::make_semantic(fields.program).into_scoping();
 
       let mut finalizer = HmrAstFinalizer {
@@ -1169,19 +1169,16 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // removes it. The modules in `resend_modules` skip the render too: no update made the content
     // that the graph holds stale.
     if !last_build_errored {
-      let render_module_idxs = module_idxs
-        .iter()
-        .filter(|module_idx| !hook_selected_modules.contains(*module_idx))
-        .filter_map(|module_idx| {
-          let module = modules[*module_idx].as_normal()?;
-          if self.resend_modules.contains_key(&module.id) {
-            return None;
-          }
-          self.index_ecma_ast()[*module_idx].is_some().then_some(*module_idx)
+      let renders = module_idxs
+        .par_iter()
+        .copied()
+        .filter(|module_idx| {
+          !hook_selected_modules.contains(module_idx)
+            && modules[*module_idx]
+              .as_normal()
+              .is_some_and(|module| !self.resend_modules.contains_key(&module.id))
+            && self.index_ecma_ast()[*module_idx].is_some()
         })
-        .collect::<Vec<_>>();
-      let renders = render_module_idxs
-        .into_par_iter()
         .map(|module_idx| (module_idx, self.render_module_code(module_idx, false).0))
         .collect::<Vec<_>>();
       capture.renders.extend(renders);
@@ -1206,20 +1203,19 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     before: &FxHashMap<ModuleIdx, String>,
   ) -> bool {
     let modules = &self.module_table().modules;
-    let render_module_idxs = module_idxs
-      .iter()
-      .filter_map(|module_idx| {
-        let module = modules[*module_idx].as_normal()?;
-        if lazy_proxy_target(module.stable_id.as_str()).is_some() {
-          return None;
-        }
-        self.index_ecma_ast()[*module_idx].is_some().then_some(*module_idx)
+    module_idxs
+      .par_iter()
+      .copied()
+      .filter(|module_idx| {
+        modules[*module_idx]
+          .as_normal()
+          .is_some_and(|module| lazy_proxy_target(module.stable_id.as_str()).is_none())
+          && self.index_ecma_ast()[*module_idx].is_some()
       })
-      .collect::<Vec<_>>();
-    render_module_idxs.into_par_iter().any(|module_idx| {
-      let (code, _) = self.render_module_code(module_idx, false);
-      before.get(&module_idx) != Some(&code)
-    })
+      .any(|module_idx| {
+        let (code, _) = self.render_module_code(module_idx, false);
+        before.get(&module_idx) != Some(&code)
+      })
   }
 }
 

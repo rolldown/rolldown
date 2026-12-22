@@ -2,14 +2,13 @@ use std::{path::Path, sync::Arc};
 
 use arcstr::ArcStr;
 use oxc::allocator::Allocator;
-use oxc::ast::ast::CommentContent;
-use oxc::ast::ast::Program;
 use oxc::ast::ast::{
-  BindingPattern, Declaration, ExportDefaultDeclarationKind, ExportSpecifier, Expression, Function,
-  ImportOrExportKind, ModuleExportName, Statement, VariableDeclarator,
+  BindingPattern, CommentContent, CommentPlacement, Declaration, ExportDefaultDeclarationKind,
+  ExportSpecifier, Expression, Function, ImportExpression, ImportOrExportKind, ModuleExportName,
+  NewExpression, Program, Statement, VariableDeclarator,
 };
 use oxc::ast::builder::AstBuilder;
-use oxc::ast_visit::{VisitJs, VisitJsMut, walk_js, walk_js_mut};
+use oxc::ast_visit::{Visit, VisitJs, VisitJsMut, walk, walk_js, walk_js_mut};
 use oxc::diagnostics::{LabeledSpan, Severity as OxcSeverity};
 use oxc::minifier::{CompressOptions, Compressor, TreeShakeOptions};
 use oxc::semantic::{NodeId, Reference, ReferenceFlags, ScopeFlags, Scoping, Stats, SymbolId};
@@ -201,6 +200,8 @@ impl PreProcessEcmaAst {
       FxHashMap::default()
     };
 
+    let ignored_arguments = ViteIgnoreArguments::capture(ast.program());
+
     // Step 2: Run define plugin.
     if let Some(replace_global_define_config) = replace_global_define_config {
       // SAFETY: ReplaceGlobalDefines builds replacement expressions in the program's arena.
@@ -282,6 +283,8 @@ impl PreProcessEcmaAst {
         run_module_dce(allocator, program, scoping, bundle_options);
       });
     }
+
+    ignored_arguments.restore(ast.program());
 
     // Step 6: Modify AST for Rolldown.
     // SAFETY: PreProcessor builds new nodes in the program's arena.
@@ -379,6 +382,82 @@ impl PreProcessEcmaAst {
       .semantic;
     self.stats = ret.stats();
     ret.into_scoping()
+  }
+}
+
+/// Type stripping and constant folding can replace the argument that owns a directive.
+/// Remember its enclosing call, whose ID survives the transforms before scanning.
+/// See internal-docs/ast-mutation/implementation.md.
+struct ViteIgnoreArguments {
+  original_by_call: FxHashMap<NodeId, NodeId>,
+}
+
+impl ViteIgnoreArguments {
+  fn capture(program: &Program<'_>) -> Self {
+    let mut owners = FxHashSet::default();
+    for comment in &program.comments {
+      if comment.is_vite()
+        && comment.placement == CommentPlacement::Leading
+        && let Some(owner) = comment.node_id.get()
+      {
+        owners.insert(owner);
+      }
+    }
+    let mut original_by_call = FxHashMap::default();
+    if !owners.is_empty() {
+      VisitViteArguments(|call, argument| {
+        if owners.contains(&argument) {
+          original_by_call.insert(call, argument);
+        }
+      })
+      .visit_program(program);
+    }
+    Self { original_by_call }
+  }
+
+  fn restore(self, program: &Program<'_>) {
+    if self.original_by_call.is_empty() {
+      return;
+    }
+    let mut replacements = FxHashMap::default();
+    VisitViteArguments(|call, argument| {
+      if let Some(&original) = self.original_by_call.get(&call)
+        && original != argument
+      {
+        replacements.insert(original, argument);
+      }
+    })
+    .visit_program(program);
+    if replacements.is_empty() {
+      return;
+    }
+    for comment in &program.comments {
+      if comment.is_vite()
+        && comment.placement == CommentPlacement::Leading
+        && let Some(owner) = comment.node_id.get()
+        && let Some(&argument) = replacements.get(&owner)
+      {
+        comment.node_id.set(Some(argument));
+      }
+    }
+  }
+}
+
+struct VisitViteArguments<F>(F);
+
+impl<'ast, F: FnMut(NodeId, NodeId)> Visit<'ast> for VisitViteArguments<F> {
+  fn visit_import_expression(&mut self, expr: &ImportExpression<'ast>) {
+    (self.0)(expr.node_id(), expr.source.node_id());
+    walk::walk_import_expression(self, expr);
+  }
+
+  fn visit_new_expression(&mut self, expr: &NewExpression<'ast>) {
+    if expr.callee.is_specific_id("URL")
+      && let Some(first) = expr.arguments.first()
+    {
+      (self.0)(expr.node_id(), first.node_id());
+    }
+    walk::walk_new_expression(self, expr);
   }
 }
 

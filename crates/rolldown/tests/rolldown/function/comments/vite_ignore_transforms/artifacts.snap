@@ -1,0 +1,25 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.ts
+const load = () => import(
+	/* @vite-ignore */
+	"./runtime.js"
+);
+const folded = () => import(
+	/* @vite-ignore */
+	"./a.js"
+);
+const asset = new URL(
+	/* @vite-ignore */
+	"./runtime.bin",
+	import.meta.url
+);
+export { asset, folded, load };
+
+```

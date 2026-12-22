@@ -1,0 +1,6 @@
+{
+  "config": {
+    "input": [{ "name": "main", "import": "./main.ts" }],
+    "experimental": { "resolveNewUrlToAsset": true }
+  }
+}

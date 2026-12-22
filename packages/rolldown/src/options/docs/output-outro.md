@@ -2,7 +2,7 @@ This means `outro` code has access to the bundle's internal scope and can refere
 
 ```js
 // banner is placed here
-var MyBundle = (function () {
+var MyBundle = (function (exports) {
   // intro is placed here
   var privateVar = 'internal'; // Only accessible inside IIFE
 
@@ -10,7 +10,8 @@ var MyBundle = (function () {
 
   // outro is placed here - can access privateVar
   console.log(privateVar); // Works!
-})();
+  return exports;
+})({});
 // footer is placed here (global scope) - cannot access privateVar
 ```
 

@@ -78,6 +78,7 @@ impl Plugin for ViteBuildImportAnalysisPlugin {
         self.is_relative_base,
         ctx.options().format.is_esm(),
         ctx.options().experimental.is_import_attributes_enabled(),
+        ctx.options().experimental.is_import_defer_enabled(),
         preload_marker_module_id,
       );
       visitor.visit_program(fields.program);

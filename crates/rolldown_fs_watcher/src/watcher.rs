@@ -31,12 +31,12 @@ impl FsWatcher {
 
   /// Paths must be absolute and normalized (`WatchPath` in `rolldown_common`). A directory is
   /// watched with everything below it. A path notify cannot watch is skipped and tried again
-  /// next time.
+  /// next time. Returns the paths that were not watched before.
   pub fn watch_paths<P: AsRef<Path>>(
     &mut self,
     paths: impl IntoIterator<Item = P>,
     mut is_wanted: impl FnMut(&Path) -> bool,
-  ) -> BuildResult<()> {
+  ) -> BuildResult<Vec<PathBuf>> {
     let mut new_paths = FxHashSet::default();
     for path in paths {
       let path = path.as_ref();
@@ -52,7 +52,7 @@ impl FsWatcher {
     // Even an empty notify batch restarts the FSEvents stream and loses edits made meanwhile.
     // See internal-docs/watch-mode/implementation.md.
     if new_paths.is_empty() {
-      return Ok(());
+      return Ok(Vec::new());
     }
 
     let mut paths_mut = self.backend.paths_mut();
@@ -67,8 +67,8 @@ impl FsWatcher {
       }
     });
     paths_mut.commit()?;
-    self.watched_paths.extend(new_paths);
-    Ok(())
+    self.watched_paths.extend(new_paths.iter().cloned());
+    Ok(new_paths.into_iter().collect())
   }
 
   pub fn is_watched(&self, path: &Path) -> bool {
@@ -185,7 +185,7 @@ mod tests {
     let mut watcher = FsWatcher::new(NoopHandler, &config).unwrap();
 
     let mut asked = Vec::new();
-    watcher
+    let mut added = watcher
       .watch_paths(
         ["/project/src/index.js", "/project/lib", "/project/src/index.js", "/project/skipped.js"],
         |path| {
@@ -206,6 +206,10 @@ mod tests {
     let mut watched: Vec<_> = watcher.watched_paths().collect();
     watched.sort();
     assert_eq!(watched, [Path::new("/project/lib"), Path::new("/project/src/index.js")]);
+    added.sort();
+    assert_eq!(added, watched);
+    let added_again = watcher.watch_paths(["/project/lib", "/project/new.js"], |_| true).unwrap();
+    assert_eq!(added_again, [PathBuf::from("/project/new.js")]);
 
     assert!(watcher.is_watched(Path::new("/project/src/index.js")));
     assert!(watcher.is_watched(Path::new("/project/lib/nested/index.js")));

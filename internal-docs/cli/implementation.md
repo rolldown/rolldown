@@ -130,7 +130,8 @@ cli.parse(process.argv, { run: true });
 - **Prototype pollution guard** — cac's `setDotProp` doesn't guard against `__proto__`, `constructor`, `prototype`.
 - **Input/output splitting** — rolldown-specific logic in `normalize.ts` that splits flat options into `InputOptions` and `OutputOptions`.
 - **Custom help text** — don't use `cli.help()`; keep our custom generator with sorting, padding, examples, notes.
-- **Duplicate option filtering** — take last value for non-array types; keep arrays for `external` and `input`.
+- **Duplicate option filtering** — take last value for non-array types; keep arrays for `external`, `input`, and `environment`.
+- **Comma-separated `external`** — split each value on commas, like Rollup (`-e a,b`).
 - **rawArgs assembly** — snapshot of all parsed args (including unknown) for config function passthrough.
 - **Short-alias key cleanup** — mri duplicates both short and long names (e.g. `{ s: true, sourcemap: true }`); we delete the short keys.
 

@@ -303,8 +303,8 @@ export interface OutputOptions {
    *   output: {
    *     sourcemap: true,
    *     sourcemapPathTransform: (source, sourcemapPath) => {
-   *       // Remove 'src/' prefix from all source paths
-   *       return source.replace(/^src\//, '');
+   *       // Remove '../src/' prefix from all source paths
+   *       return source.replace(/^\.\.\/src\//, '');
    *     },
    *   },
    * });
@@ -443,7 +443,7 @@ export interface OutputOptions {
    */
   chunkFileNames?: string | ChunkFileNamesFunction;
   /**
-   * Whether to enable chunk name sanitization (removal of non-URL-safe characters like `\0`, `?` and `*`).
+   * Whether to enable chunk name sanitization (replacement of non-URL-safe characters like `\0`, `?` and `*` with `_`).
    *
    * Set `false` to disable the sanitization. You can also provide a custom sanitization function.
    *
@@ -477,9 +477,10 @@ export interface OutputOptions {
    * ```
    * ```js
    * // output
-   * var MyBundle = (function () {
+   * var MyBundle = (function (exports) {
    *   // ...
-   * })();
+   *   return exports;
+   * })({});
    * ```
    *
    * {@include ./docs/output-name.md}
@@ -505,10 +506,11 @@ export interface OutputOptions {
    * ```js
    * // input
    * import $ from 'jquery';
+   * $('body');
    * ```
    * ```js
    * // output
-   * var MyBundle = (function ($) {
+   * (function (jquery) {
    *   // ...
    * })($);
    * ```
@@ -1002,8 +1004,8 @@ export type CodeSplittingGroup = {
    * - `moduleX` is used by A, B, C
    * - `moduleY` is used by A, B only
    *
-   * With `entriesAware: false` → one `vendor.js` chunk with both modules; C loads `moduleY` unnecessarily.
-   * With `entriesAware: true`  → `vendor.js` (moduleX, loaded by all) + `vendor2.js` (moduleY, loaded by A and B only).
+   * With `entriesAware: false` → one `vendor` chunk with both modules; C loads `moduleY` unnecessarily.
+   * With `entriesAware: true`  → `vendor~A~B~C` (moduleX, loaded by all) + `vendor~A~B` (moduleY, loaded by A and B only).
    *
    * @default false
    * @since 1.0.0-rc.5

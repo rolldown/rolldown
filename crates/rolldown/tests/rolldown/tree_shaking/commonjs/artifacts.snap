@@ -11,17 +11,143 @@ import assert from "node:assert";
 // src/basic_ns/index.js
 var require_basic_ns = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = "basic-a";
+	exports.tag = Symbol.for("tag");
+	exports.read = function() {
+		return 42;
+	};
+	exports.Component = Component;
+	function Component(props) {
+		this.props = props;
+		this.refs = {};
+	}
+	dead.prototype.method = () => 42;
+	function dead() {
+		return this.b;
+	}
 }));
 // src/basic_ref_with_named_default/index.js
 var require_basic_ref_with_named_default = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = "basic-ref-with-named-default-a";
+	exports.read = read;
+	function read() {
+		return 42;
+	}
+	exports.Box = function(value) {
+		this.value = value;
+	};
+}));
+// src/service.cjs
+var require_service = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.getConfig = function() {
+		this.version++;
+		return this._cfg;
+	};
+	exports._cfg = { port: 3e3 };
+	exports.version = 1;
+}));
+// src/alias.cjs
+var require_alias = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.getPort = getPort;
+	exports.port = 8080;
+	function getPort() {
+		return () => this.port;
+	}
+}));
+// src/settings.cjs
+var require_settings = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.setPort = setPort;
+	function setPort(port) {
+		this.port = port;
+	}
+	exports.port = 80;
+}));
+// src/agent.cjs
+var require_agent = /* @__PURE__ */ __commonJSMin(((exports) => {
+	var Agent = class {};
+	exports.Agent = Agent;
+	exports.Direct = class {
+		get() {
+			return 1;
+		}
+	};
+	var Local = class {
+		get() {
+			return 2;
+		}
+	};
+	exports.Local = Local;
+	exports.LIMIT = 10;
+}));
+// src/heritage.cjs
+var require_heritage = /* @__PURE__ */ __commonJSMin(((exports, module, this$2) => {
+	exports.Base = class {};
+	exports.Derived = class extends this$2.Base {};
+}));
+// src/computed.cjs
+var require_computed = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
+	exports.key = "get";
+	var Computed = class {
+		[this$1.key]() {
+			return 3;
+		}
+	};
+	exports.Computed = Computed;
+}));
+// src/reassigned.cjs
+var require_reassigned = /* @__PURE__ */ __commonJSMin(((exports) => {
+	var Foo = class {};
+	Foo = function() {
+		return this.value;
+	};
+	exports.Foo = Foo;
+	exports.value = 7;
+}));
+// src/server.cjs
+var require_server = /* @__PURE__ */ __commonJSMin(((exports) => {
+	function Server(port) {
+		this.port = port;
+		this.getPort = function() {
+			return this.port;
+		};
+	}
+	exports.Server = Server;
+	if (typeof process === "object") {
+		const context = function() {
+			return this;
+		};
+		exports.warn = function(message) {
+			return context.call({ prefix: "w:" }).prefix + message;
+		};
+	}
+	exports.create = function() {
+		return {
+			value: 1,
+			get() {
+				return this.value;
+			}
+		};
+	};
+	exports.f = function() {
+		return 2;
+	}, exports.obj = { get() {
+		return this.v;
+	} };
 }));
 // src/export_star_from_cjs/cjs.js
 var require_cjs$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = "export-star-from-cjs-a";
 }));
-require_basic_ns();
-require_basic_ref_with_named_default();
+// src/export_star_from_cjs/index.js
+var import_basic_ns = /* @__PURE__ */ __toESM(require_basic_ns());
+var import_basic_ref_with_named_default = /* @__PURE__ */ __toESM(require_basic_ref_with_named_default());
+var import_service = /* @__PURE__ */ __toESM(require_service());
+var import_alias = /* @__PURE__ */ __toESM(require_alias());
+var import_settings = /* @__PURE__ */ __toESM(require_settings());
+var import_agent = /* @__PURE__ */ __toESM(require_agent());
+var import_heritage = require_heritage();
+var import_computed = require_computed();
+var import_reassigned = /* @__PURE__ */ __toESM(require_reassigned());
+var import_server = require_server();
 __reExport(/* @__PURE__ */ __exportAll({}, 2), /* @__PURE__ */ __toESM(require_cjs$2()));
 __reExport(/* @__PURE__ */ __exportAll({}, 2), /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = "nested-export-star-from-cjs-a";
@@ -40,8 +166,29 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_lib();
 })))();
-assert.equal("basic-a", "basic-a");
-assert.equal("basic-ref-with-named-default-a", "basic-ref-with-named-default-a");
+assert.equal(import_basic_ns.a, "basic-a");
+assert.equal(import_basic_ns.tag, Symbol.for("tag"));
+assert.equal(import_basic_ns.read(), 42);
+assert.equal(new import_basic_ns.Component(42).props, 42);
+assert.equal(import_basic_ref_with_named_default.a, "basic-ref-with-named-default-a");
+assert.equal(import_basic_ref_with_named_default.default.read(), 42);
+assert.equal(new import_basic_ref_with_named_default.Box(42).value, 42);
+assert.equal(import_service.default.getConfig().port, 3e3);
+assert.equal(import_service.version, 2);
+assert.equal(import_alias.default.getPort()(), 8080);
+import_settings.default.setPort(443);
+assert.equal(import_settings.port, 443);
+assert.ok(new import_agent.Agent() instanceof import_agent.Agent);
+assert.equal(new import_agent.Direct().get(), 1);
+assert.equal(new import_agent.Local().get(), 2);
+assert.equal(10, 10);
+assert.ok(new import_heritage.Derived() instanceof import_heritage.Derived);
+assert.equal(new import_computed.Computed().get(), 3);
+assert.equal(import_reassigned.default.Foo(), 7);
+assert.equal(new import_server.Server(1234).getPort(), 1234);
+assert.equal((0, import_server.warn)("x"), "w:x");
+assert.equal(import_server.create().get(), 1);
+assert.equal(import_server.f(), 2);
 assert.equal("export-star-from-cjs-a", "export-star-from-cjs-a");
 assert.equal(named_import_export_star_from_cjs_exports.a, "named-import-export-star-from-cjs-a");
 assert.equal("nested-export-star-from-cjs-a", "nested-export-star-from-cjs-a");

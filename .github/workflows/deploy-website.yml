@@ -100,10 +100,6 @@ jobs:
       - name: Connect to Void
         run: vp exec --filter rolldown-docs void connect "$VOID_API_URL" --no-login
 
-      # Void refuses the `previews` key, which `wrangler preview` needs for PR previews.
-      - name: Remove the Cloudflare preview config
-        run: rm docs/wrangler.jsonc
-
       - name: Deploy to Void
         run: vp run docs:void
         env:

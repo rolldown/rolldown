@@ -68,6 +68,18 @@ pub struct JsChangedOutputs {
 }
 
 impl JsChangedOutputs {
+  /// The original names of the files that a plugin deleted or renamed.
+  pub fn removed_filenames(&self) -> impl Iterator<Item = &str> {
+    let renamed = self.changes.iter().filter_map(|(filename, change)| {
+      let new_filename = match change {
+        Either::A(chunk) => &chunk.filename,
+        Either::B(asset) => &asset.filename,
+      };
+      (new_filename != filename).then_some(filename)
+    });
+    self.deleted.iter().chain(renamed).map(String::as_str)
+  }
+
   pub fn apply_changes(
     &mut self,
     outputs: &mut Vec<rolldown_common::Output>,

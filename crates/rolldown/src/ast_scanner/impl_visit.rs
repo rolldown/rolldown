@@ -420,7 +420,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       if self.cjs.global_exports_ref_count != 0
         && self.visit_path.iter().rev().copied().any(is_function_or_class)
       {
-        self.reference_cjs_exports();
+        self.record_cjs_this_usage(it);
       }
     }
     walk_js::walk_this_expression(self, it);
@@ -860,19 +860,18 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             if !span.is_unspanned() {
               is_inserted_before = true;
 
+              // The chain holds the nearest ancestors, so its last prop is at this index.
+              let chain_idx = self.visit_path.len() - props.len();
               if matches!(ty, MemberExprObjectReferencedType::Namespace)
-                && is_member_write
                 && props[0].name == "default"
+                && (is_member_write
+                  || (props.len() == 1 && self.has_computed_call(chain_idx, node_id)))
               {
-                // Write through namespace default (e.g. `ns.default.a = value`). Since
-                // `ns.default` is the raw CJS exports object, any property write on it may
-                // affect all `ns.xxx` reads. Mark the symbol so all CJS exports of the target
-                // module are bailed out from constant inlining.
+                // `ns.default.a = value` and `ns.default[key]()` can both mutate the
+                // raw exports object, invalidating subsequent `ns.xxx` reads.
                 let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
                 *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
               }
-              // The chain holds the nearest ancestors, so its last prop is at this index.
-              let chain_idx = self.visit_path.len() - props.len();
               let write_target = self.member_expr_write_kind(chain_idx);
               if let Some(parent_idx) = chain_idx.checked_sub(1)
                 && let Some(computed_write) = self.parent_computed_member_write(parent_idx, node_id)
@@ -898,14 +897,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               });
             }
           } else {
-            if is_member_write
-              && matches!(
-                ty,
-                MemberExprObjectReferencedType::Default | MemberExprObjectReferencedType::Namespace
-              )
+            if matches!(
+              ty,
+              MemberExprObjectReferencedType::Default | MemberExprObjectReferencedType::Namespace
+            ) && (is_member_write
+              || self.has_computed_call(self.visit_path.len(), ident_ref.node_id()))
             {
-              // Computed member write (e.g. `cjs[name] = value`) where the key is dynamic.
-              // Mark the import symbol so all CJS exports of the target module won't be inlined.
+              // `cjs[key]()` can call a method installed at runtime and write any export.
               let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
               *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
             }
@@ -959,6 +957,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       }
       super::IdentifierReferenceKind::Other => {}
     }
+  }
+
+  fn has_computed_call(&self, base_idx: usize, base_node_id: NodeId) -> bool {
+    base_idx.checked_sub(1).is_some_and(|idx| {
+      matches!(self.visit_path[idx], AstKind::ComputedMemberExpression(expr) if expr.object.node_id() == base_node_id)
+        && self.member_expr_is_called(idx)
+    })
   }
 
   /// Returns `(computed_node_id, write_kind)` if `visit_path[member_idx]` is a direct

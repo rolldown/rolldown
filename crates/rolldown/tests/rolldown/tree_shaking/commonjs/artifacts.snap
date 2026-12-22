@@ -38,12 +38,16 @@ var require_basic_ref_with_named_default = /* @__PURE__ */ __commonJSMin(((expor
 }));
 // src/service.cjs
 var require_service = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.read = function() {
+		return this.getConfig().port;
+	};
 	exports.getConfig = function() {
 		this.version++;
 		return this._cfg;
 	};
 	exports._cfg = { port: 3e3 };
 	exports.version = 1;
+	exports.LIMIT = 10;
 }));
 // src/alias.cjs
 var require_alias = /* @__PURE__ */ __commonJSMin(((exports) => {
@@ -60,6 +64,58 @@ var require_settings = /* @__PURE__ */ __commonJSMin(((exports) => {
 		this.port = port;
 	}
 	exports.port = 80;
+	exports.LIMIT = 20;
+}));
+// src/dynamic.cjs
+var require_dynamic = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.pick = function(key) {
+		return this[key];
+	};
+	exports.port = 3e3;
+	exports.LIMIT = 30;
+}));
+// src/dynamic-write.cjs
+var require_dynamic_write = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.set = function(key, value) {
+		this[key] = value;
+	};
+	exports.port = 80;
+}));
+// src/escape.cjs
+var require_escape = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.self = function() {
+		return this;
+	};
+	exports.version = 1;
+}));
+// src/replace.cjs
+var require_replace = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.install = function(fn) {
+		this.update = fn;
+	};
+	exports.update = function() {};
+	exports.version = 1;
+	exports.step = 1;
+}));
+// src/install.cjs
+var require_install = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.install = function() {
+		this.update = function() {
+			this.version++;
+		};
+	};
+	exports.version = 1;
+}));
+// src/computed-call.cjs
+var require_computed_call = /* @__PURE__ */ __commonJSMin(((exports) => {
+	function bump() {
+		this.version++;
+	}
+	exports.install = function() {
+		this.update = bump;
+	};
+	exports.update = null;
+	exports.version = 1;
 }));
 // src/agent.cjs
 var require_agent = /* @__PURE__ */ __commonJSMin(((exports) => {
@@ -141,8 +197,13 @@ var require_cjs$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 var import_basic_ns = /* @__PURE__ */ __toESM(require_basic_ns());
 var import_basic_ref_with_named_default = /* @__PURE__ */ __toESM(require_basic_ref_with_named_default());
 var import_service = /* @__PURE__ */ __toESM(require_service());
-var import_alias = /* @__PURE__ */ __toESM(require_alias());
 var import_settings = /* @__PURE__ */ __toESM(require_settings());
+var import_dynamic = /* @__PURE__ */ __toESM(require_dynamic());
+var import_dynamic_write = /* @__PURE__ */ __toESM(require_dynamic_write());
+var import_escape = /* @__PURE__ */ __toESM(require_escape());
+var import_replace = /* @__PURE__ */ __toESM(require_replace());
+var import_install = /* @__PURE__ */ __toESM(require_install());
+var import_computed_call = /* @__PURE__ */ __toESM(require_computed_call());
 var import_agent = /* @__PURE__ */ __toESM(require_agent());
 var import_heritage = require_heritage();
 var import_computed = require_computed();
@@ -166,18 +227,42 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_lib();
 })))();
-assert.equal(import_basic_ns.a, "basic-a");
+// src/dead-calls.js
+const value = 10;
+// main.js
+var import_alias = /* @__PURE__ */ __toESM(require_alias());
+assert.equal("basic-a", "basic-a");
 assert.equal(import_basic_ns.tag, Symbol.for("tag"));
 assert.equal(import_basic_ns.read(), 42);
 assert.equal(new import_basic_ns.Component(42).props, 42);
-assert.equal(import_basic_ref_with_named_default.a, "basic-ref-with-named-default-a");
+assert.equal("basic-ref-with-named-default-a", "basic-ref-with-named-default-a");
 assert.equal(import_basic_ref_with_named_default.default.read(), 42);
 assert.equal(new import_basic_ref_with_named_default.Box(42).value, 42);
-assert.equal(import_service.default.getConfig().port, 3e3);
+assert.equal(import_service.default.read(), 3e3);
 assert.equal(import_service.version, 2);
+assert.equal(10, 10);
 assert.equal(import_alias.default.getPort()(), 8080);
 import_settings.default.setPort(443);
 assert.equal(import_settings.port, 443);
+assert.equal(20, 20);
+assert.equal(import_dynamic.default.pick("port"), 3e3);
+assert.equal(30, 30);
+import_dynamic_write.default.set("port", 443);
+assert.equal(import_dynamic_write.port, 443);
+import_escape.default.self().version++;
+assert.equal(import_escape.version, 2);
+import_replace.default.install(function() {
+	this.version += this.step;
+});
+import_replace.default.update();
+assert.equal(import_replace.version, 2);
+import_install.default.install();
+import_install.default.update();
+assert.equal(import_install.version, 2);
+import_computed_call.default.install();
+const key = ["update"].pop();
+import_computed_call.default[key]();
+assert.equal(import_computed_call.version, 2);
 assert.ok(new import_agent.Agent() instanceof import_agent.Agent);
 assert.equal(new import_agent.Direct().get(), 1);
 assert.equal(new import_agent.Local().get(), 2);
@@ -193,5 +278,6 @@ assert.equal("export-star-from-cjs-a", "export-star-from-cjs-a");
 assert.equal(named_import_export_star_from_cjs_exports.a, "named-import-export-star-from-cjs-a");
 assert.equal("nested-export-star-from-cjs-a", "nested-export-star-from-cjs-a");
 assert.equal("react-like-a", "react-like-a");
+assert.equal(value, 10);
 
 ```

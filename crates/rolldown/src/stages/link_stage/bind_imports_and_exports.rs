@@ -1111,6 +1111,7 @@ impl LinkStage<'_> {
     normal_symbol_exports_chain_map: &FxHashMap<SymbolRef, Vec<SymbolRef>>,
   ) {
     let diagnostics = append_only_vec::AppendOnlyVec::new();
+    let unknown_receivers = append_only_vec::AppendOnlyVec::new();
     // A JSON default object whose `data.key` accesses get rewritten to the statically split
     // per-key exports must stay un-split once it is mutated or escapes (see
     // `collect_non_splittable_json_defaults`). Such a mutation/escape in one module invalidates
@@ -1625,6 +1626,31 @@ impl LinkStage<'_> {
                       written_cjs_exports.push(m.symbol_ref);
                     }
                   }
+                  // A method installed via `this.method = fn` can use any export.
+                  // Clear the specific target so only a live call retains the namespace.
+                  if member_expr_ref.is_callee
+                    && let Some(idx) = cjs_module_idx
+                  {
+                    let rest = &member_expr_ref.prop_and_span_list[cursor..];
+                    let receiver = match target_commonjs_exported_symbol {
+                      Some((target, _, offset))
+                        if rest.len() == offset + 1
+                          && target
+                            .flags(&self.symbols)
+                            .is_some_and(|f| f.contains(SymbolRefFlags::CjsWrittenViaThis)) =>
+                      {
+                        Some(target.owner)
+                      }
+                      None if rest.len() == 1 || (rest.len() == 2 && rest[0].name == "default") => {
+                        Some(idx)
+                      }
+                      _ => None,
+                    };
+                    if let Some(receiver) = receiver {
+                      unknown_receivers.push(receiver);
+                      target_commonjs_exported_symbol = None;
+                    }
+                  }
                 }
 
                 if cursor > 0 {
@@ -1701,36 +1727,28 @@ impl LinkStage<'_> {
 
     debug_assert_eq!(self.metas.len(), resolved_meta_data.len());
     self.diagnostics.extend(diagnostics);
-    // Remove CJS exported symbols that are written to by importers from the constant map
-    // to prevent incorrect inlining of mutated values.
-    // First, collect statically-known written symbols gathered during resolution above.
-    // Then, for imports flagged with `HasComputedMemberWrite` (dynamic computed writes like
-    // `cjs[name] = value`, or writes through `ns.default`), bail out all CJS exports of the
-    // target module since we can't determine which specific property is affected.
-    let mut written_cjs_export_symbols: Vec<SymbolRef> = Vec::new();
-    for (meta, (_, _, _, written_cjs_exports, _, _, _)) in
-      self.metas.iter().zip(resolved_meta_data.iter())
-    {
-      written_cjs_export_symbols.extend(written_cjs_exports);
-      for (import_symbol, cjs_module_idx) in
-        meta.named_import_to_cjs_module.iter().chain(meta.import_record_ns_to_cjs_module.iter())
+    // Inlining runs before tree shaking. A computed write or an unknown method
+    // can change any property, even if the statement later drops out.
+    let mut receivers = unknown_receivers.into_iter().collect::<FxHashSet<_>>();
+    for (meta, (_, _, _, writes, _, _, _)) in self.metas.iter().zip(&resolved_meta_data) {
+      for symbol in writes {
+        self.global_constant_symbol_map.remove(symbol);
+      }
+      for (symbol, idx) in
+        meta.named_import_to_cjs_module.iter().chain(&meta.import_record_ns_to_cjs_module)
       {
-        if import_symbol
+        if symbol
           .flags(&self.symbols)
           .is_some_and(|f| f.contains(SymbolRefFlags::HasComputedMemberWrite))
         {
-          written_cjs_export_symbols.extend(
-            self.metas[*cjs_module_idx]
-              .resolved_exports
-              .values()
-              .filter(|e| e.came_from_commonjs)
-              .map(|e| e.symbol_ref),
-          );
+          receivers.insert(*idx);
         }
       }
     }
-    for symbol_ref in &written_cjs_export_symbols {
-      self.global_constant_symbol_map.remove(symbol_ref);
+    for idx in receivers {
+      for export in self.metas[idx].resolved_exports.values().filter(|e| e.came_from_commonjs) {
+        self.global_constant_symbol_map.remove(&export.symbol_ref);
+      }
     }
     // Any non-static-ESM consumer (`require()`, `import()`, etc.) or external entry point can
     // obtain and mutate the shared CommonJS exports object without triggering static ESM member

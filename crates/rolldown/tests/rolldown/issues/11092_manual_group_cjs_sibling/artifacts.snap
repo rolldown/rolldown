@@ -6,6 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## e1.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./grp.js");
 var ext0 = require("ext0");
 Object.keys(ext0).forEach(function(k) {

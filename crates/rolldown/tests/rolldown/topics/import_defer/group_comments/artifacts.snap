@@ -12,9 +12,11 @@ function helper(name) {
 	return "helper " + name;
 }
 // m.js
+/** @fileoverview deferred member */
 /*! legal before a removed import */
 /*! legal before a hoisted function */
 function describe() {
+	/*! legal inside a hoisted function */
 	return helper("m");
 }
 function make() {
@@ -30,6 +32,7 @@ function init_r() {
 		// helper.js
 		globalThis.__helper = true;
 		// m.js
+		/*! legal before the assignment */
 		made = /* @__PURE__ */ make();
 		/*! legal in the body */
 		globalThis.__log = ["m"];

@@ -197,12 +197,17 @@ export function parseCliArguments(): NormalizedCliOptions & {
   for (const [key, value] of Object.entries(parsedOptions)) {
     const type = schemaInfo[key]?.type;
     if (Array.isArray(value)) {
-      if (type !== 'array' && type !== 'object') {
+      if (type !== 'array' && type !== 'object' && key !== 'environment') {
         parsedOptions[key] = value[value.length - 1];
       }
     } else if (type === 'array' && typeof value === 'string') {
       parsedOptions[key] = [value];
     }
+  }
+  if (Array.isArray(parsedOptions.external)) {
+    parsedOptions.external = parsedOptions.external.flatMap((id) =>
+      typeof id === 'string' ? id.split(',') : id,
+    );
   }
 
   // Object option parsing — parse "key:val,key:val" strings (Rollup-compatible)

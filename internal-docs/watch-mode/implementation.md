@@ -370,6 +370,69 @@ Configured via `WatcherOptions`, fires **immediately** on file change (before de
 - Paths are watched **recursively** (`RecursiveMode::Recursive`), so watched directories include their descendants.
 - `FsWatcher::watch_paths` filters and deduplicates new paths before opening a notify batch. If none remain, it leaves the backend untouched: on macOS, opening a batch stops the FSEvents stream, and committing even an empty batch restarts it from "now", potentially losing edits in between. A path is recorded only after registration and commit succeed, so a skipped path is tried again with the next build.
 
+### Edits between the read and the watch
+
+A build reads a file before the file is watched: the watch is added only after the build (or the
+HMR task, or the lazy compile) ends. The watcher does not report an edit made in between. In
+bundled dev this is where an edit was lost with no later recovery: during the first build, after
+the scan; or to a file that an HMR task just started to import.
+
+```mermaid
+sequenceDiagram
+  participant B as Build
+  participant F as File x.js
+  participant W as Watcher
+  B->>F: stamp (size, mtime)
+  B->>F: read
+  F-->>F: edit (no watch yet)
+  B->>W: add watch for x.js
+  W->>F: stat: stamp moved?
+  W-->>B: yes: report as a change
+```
+
+The dev engine closes the gap with stamps:
+
+- `Bundler::stamp_watch_files` makes each build's `WatchFiles` keep a stamp per path: a size and
+  modification time. `DevEngine::new` calls it only when the watcher is on; without a watcher
+  nothing compares the stamps.
+- A module task stamps its file first (`ModuleTask::stamp_module_file`), before the persistent
+  cache reads the file for the module key and before `load`. It adds the path with that stamp
+  after `load` (`WatchFiles::insert_with_stamp`). So a save while a `load` hook runs shows as a
+  moved stamp: the module has the code from before the save.
+- Every other path is stamped when it is added (`WatchFiles::insert`). With stamps,
+  `insert_if_file` checks the path at once, not when the files are read.
+- `FsWatcher::watch_paths` returns the paths it newly watches.
+- After the watch is added, `BundleCoordinator::register_watch_files` stats each new path once (in
+  parallel) and compares it with its stamp (`WatchFiles::change_since_added`). A moved stamp is an
+  `Update`; a file that is gone is a `Delete`; a path that was missing and is now a file is a
+  `Create`. The coordinator handles these like watcher events.
+- An edit after the watch was added is reported by the watcher and may also show as a moved stamp.
+  The engine then gets the same change twice, which costs at most one more update.
+
+Limits:
+
+- A path that is not a module file is stamped when it is added, which can be after its read. An
+  edit in between is missed:
+  - `addWatchFile`, and the original file of an emitted asset: the plugin read the file at a time
+    the build does not know.
+  - The tsconfig of a module: the resolver and the transform read it once and keep it, maybe
+    before the first module it governs starts.
+  - The watch files that a persistent-cache hit replays: the cache checked them when it looked up
+    the module, a moment before the replay. No plugin hook runs in between; only
+    `TaskContext::create_js_module_options` may.
+  - A `new URL()` asset is added before it is read, so it has no gap.
+- A module id with a query is stamped when it is added, as above.
+- Two writes of the same size within one tick of the file system clock leave the stamp unchanged.
+- `watch()` (`rolldown_watcher`) does not use stamps yet.
+- On macOS, adding a path restarts the FSEvents stream. In `rolldown-notify` 11.0.1 the restart
+  drops events that were still on their way for paths that were already watched. Stamps do not
+  cover this: those paths are not new. rolldown/notify#173 keeps them: the old stream runs for
+  500 ms after the new one starts.
+
+Tests in `rolldown_dev/src/dev_engine.rs`: `an_edit_during_the_first_build_after_the_scan_is_seen`,
+`an_edit_to_a_file_that_an_hmr_task_starts_to_import_is_seen`, `an_edit_inside_a_load_hook_is_seen`
+and `watch_files_keep_stamps_only_with_the_watcher_on`.
+
 ### Backend selection
 
 Each `WatchTask` builds its watcher with `FsWatcher::new(handler, &config)`.

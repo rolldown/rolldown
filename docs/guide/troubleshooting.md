@@ -64,7 +64,8 @@ Rolldown sizes its worker pool at one thread per CPU available to the process. O
 ### Memory stays high between builds {#memory-after-a-build}
 
 After 500 ms without build activity, native bindings built with mimalloc ask the allocator to return unused memory to the system.
-Set `ROLLDOWN_MEMORY_RECLAIM_DELAY` to a delay in milliseconds, or use `off` to disable reclamation.
+A build that used at least 128 MiB for its module ASTs also does this right after it drops them.
+Set `ROLLDOWN_MEMORY_RECLAIM_DELAY` to a delay in milliseconds, or use `off` to turn off both.
 
 ## A stack trace points to generated code {#warning-sourcemap-is-likely-to-be-incorrect}
 

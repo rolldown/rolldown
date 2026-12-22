@@ -236,7 +236,10 @@ impl GenerateStage<'_> {
     // rendering CJS cross-chunk references — sees exactly this pass's derivation; the what-if
     // passes (prediction, the entry-facade edge query) never write at all.
     self.commit_symbol_chunk_table(&symbol_chunk_table);
-    self.mark_namespace_star_externals_used(chunk_graph);
+    self.mark_namespace_star_externals_used(
+      chunk_graph,
+      &mut index_chunk_direct_imports_from_external_modules,
+    );
 
     #[cfg(debug_assertions)]
     self.debug_assert_module_level_static_import_prediction(
@@ -2052,7 +2055,13 @@ impl GenerateStage<'_> {
     }
   }
 
-  fn mark_namespace_star_externals_used(&mut self, chunk_graph: &ChunkGraph) {
+  /// IIFE and UMD read the externals of `export *` through wrapper parameters, so each one is a
+  /// used import of its chunk.
+  fn mark_namespace_star_externals_used(
+    &mut self,
+    chunk_graph: &ChunkGraph,
+    index_chunk_direct_imports_from_external_modules: &mut IndexChunkImportsFromExternalModules,
+  ) {
     if !matches!(self.options.format, OutputFormat::Iife | OutputFormat::Umd) {
       return;
     }
@@ -2060,6 +2069,14 @@ impl GenerateStage<'_> {
     for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
       if !chunk_graph.chunk_is_live(chunk_idx) {
         continue;
+      }
+      for &external_idx in &chunk.entry_level_external_module_idx {
+        index_chunk_direct_imports_from_external_modules[chunk_idx]
+          .entry(external_idx)
+          .or_default();
+        let external =
+          link_output.module_table[external_idx].as_external().expect("should be external module");
+        link_output.used_external_symbols.insert(external.namespace_ref);
       }
       for &module_idx in &chunk.modules {
         if let Some(module) = link_output.module_table[module_idx].as_normal() {
@@ -3172,6 +3189,7 @@ impl GenerateStage<'_> {
     chunk_graph: &ChunkGraph,
     used_symbol_refs: UsedSymbolRefsView<'_>,
     order_state: &super::order_wrap_state::OrderWrapState,
+    cyclic_modules: &FxHashSet<ModuleIdx>,
   ) {
     for meta in &mut self.link_output.metas {
       meta.native_chunk_namespace = false;
@@ -3254,18 +3272,16 @@ impl GenerateStage<'_> {
       {
         continue;
       }
-      // Namespace reuse requires a named CJS exports object. In automatic default mode,
-      // `require()` returns the default value directly.
-      if matches!(self.options.format, OutputFormat::Cjs)
-        && !matches!(
-          classify_export_mode(
-            self.options.exports,
-            meta.canonical_exports(false).map(|(name, _)| name.as_str()),
-          ),
-          OutputExports::Named
-        )
-      {
-        continue;
+      if matches!(self.options.format, OutputFormat::Cjs) {
+        let export_names = || meta.canonical_exports(false).map(|(name, _)| name.as_str());
+        match classify_export_mode(self.options.exports, export_names()) {
+          OutputExports::Named => {}
+          // Importers build the namespace from the `require()` result, which on a cycle can be the
+          // `exports` object that `module.exports = value` replaces later.
+          OutputExports::Default
+            if export_names().eq(["default"]) && !cyclic_modules.contains(&module_idx) => {}
+          _ => continue,
+        }
       }
       // Every canonical export must be live and emitted by this chunk, and must not reference
       // this module's own namespace object locally.

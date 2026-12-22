@@ -59,7 +59,7 @@ fn criterion_benchmark(c: &mut Criterion) {
 // These isolate the per-chunk sourcemap machinery — `SourceJoiner::join`
 // (chunk assembly + sourcemap merge) and `collapse_sourcemaps` (the
 // minify / transform chains) — which run on the codegen hot path of every
-// build, so a regression there surfaces as its own CodSpeed delta instead of
+// build, so a regression there surfaces as its own Seabed delta instead of
 // being diluted inside the end-to-end bundle numbers.
 //
 // Inputs are REAL sourcemaps produced by oxc codegen (irregular tokens, real

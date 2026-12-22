@@ -17,8 +17,9 @@ use rolldown_std_utils::{
   strip_path_prefix_to_slash,
 };
 use rolldown_utils::{
-  dashmap::FxDashMap, hash_placeholder::HashPlaceholderGenerator, index_vec_ext::IndexVecExt as _,
-  indexmap::FxIndexSet, node_style_absolute, rayon::ParallelIterator as _, url::clean_url,
+  concat_string, dashmap::FxDashMap, hash_placeholder::HashPlaceholderGenerator,
+  index_vec_ext::IndexVecExt as _, indexmap::FxIndexSet, node_style_absolute,
+  rayon::ParallelIterator as _, url::clean_url,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use sugar_path::SugarPath as _;
@@ -207,11 +208,18 @@ impl<'a> GenerateStage<'a> {
     self.prepare_inline_common_chunks().await?;
     let mut chunk_graph = self.generate_chunks(&mut used_symbol_refs_builder).await?;
 
+    let cyclic_modules = if self.options.preserve_modules {
+      order_wrapping::synchronous_cycle_modules(&self.link_output.module_table.modules)
+    } else {
+      FxHashSet::default()
+    };
+
     let finalize_chunk_plan::FinalizedChunkPlan {
       mut order_state,
       final_esm_init_metadata,
       mut link_state,
-    } = self.finalize_chunk_plan(&mut chunk_graph, &mut used_symbol_refs_builder)?;
+    } =
+      self.finalize_chunk_plan(&mut chunk_graph, &mut used_symbol_refs_builder, &cyclic_modules)?;
 
     // Order lowering and the unused-runtime sweep have had their last chance to update liveness.
     // Sealing consumes the builder, so nothing downstream can mutate the set.
@@ -254,6 +262,7 @@ impl<'a> GenerateStage<'a> {
       &mut warnings,
       &used_symbol_refs,
       &order_state,
+      &cyclic_modules,
     )?;
     if !warnings.is_empty() {
       self.link_output.diagnostics.extend(warnings);
@@ -316,6 +325,7 @@ impl<'a> GenerateStage<'a> {
             self.link_output,
             &order_state,
             self.options.format,
+            self.options.generated_code.symbols,
             self.options.experimental.chunk_modules_order.unwrap_or_default(),
             node_require_ref,
             &index_chunk_id_to_name,
@@ -347,6 +357,8 @@ impl<'a> GenerateStage<'a> {
     let resolved_file_urls = self.resolve_file_urls(&chunk_graph).await?;
     let placements = self.plan_declarations(&mut chunk_graph, &order_state);
     self.group_deferred_modules(&mut chunk_graph, &final_esm_init_metadata);
+    let ast_bytes =
+      ast_table.iter().flatten().map(rolldown_ecmascript::EcmaAst::arena_used_bytes).sum();
     let printed_modules = self.finalize_modules(
       &mut chunk_graph,
       ast_table,
@@ -355,6 +367,8 @@ impl<'a> GenerateStage<'a> {
       &order_state,
       &final_esm_init_metadata,
     )?;
+    // `finalize_modules` took `ast_table`, so the build's module ASTs are dropped by now.
+    crate::utils::build_activity::notify_asts_dropped(ast_bytes);
     if node_require_ref.is_some() {
       for chunk in chunk_graph.chunk_table.iter_mut() {
         if let Some((module, _)) = chunk.node_require_import() {
@@ -697,18 +711,21 @@ impl<'a> GenerateStage<'a> {
     warnings: &mut Vec<BuildDiagnostic>,
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &order_wrap_state::OrderWrapState,
+    cyclic_modules: &FxHashSet<ModuleIdx>,
   ) -> BuildResult<()> {
-    let cyclic_modules = if self.options.preserve_modules {
-      order_wrapping::synchronous_cycle_modules(&self.link_output.module_table.modules)
-    } else {
-      FxHashSet::default()
-    };
-
     // Collect all the chunk data we need first
     let mut chunk_export_data = Vec::new();
     for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
-      if let Some(entry_module) = self.export_mode_module(chunk, &cyclic_modules) {
-        let export_names = get_chunk_export_names(chunk, self.link_output);
+      if let Some(entry_module) = self.export_mode_module(chunk, cyclic_modules) {
+        let mut export_names = get_chunk_export_names(chunk, self.link_output);
+        // Like Rollup, each external that the entry re-exports with `export *` counts as an
+        // export named `*<id>`, so the chunk keeps an `exports` object for its keys.
+        export_names.extend(chunk.entry_level_external_module_idx.iter().map(|&idx| {
+          let external =
+            self.link_output.module_table[idx].as_external().expect("should be external module");
+          CompactStr::from(concat_string!("*", external.stable_id.as_str()))
+        }));
+        export_names.sort_unstable();
         chunk_export_data.push((chunk_idx, entry_module, export_names));
       }
     }
@@ -741,7 +758,7 @@ impl<'a> GenerateStage<'a> {
 
     // Set common chunks to Named
     for chunk in chunk_graph.chunk_table.iter_mut() {
-      if self.export_mode_module(chunk, &cyclic_modules).is_none() {
+      if self.export_mode_module(chunk, cyclic_modules).is_none() {
         chunk.output_exports = OutputExports::Named;
       }
     }

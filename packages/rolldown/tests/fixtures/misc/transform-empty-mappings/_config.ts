@@ -1,10 +1,8 @@
 import { defineTest } from 'rolldown-tests';
 import { getLocation } from 'rolldown-tests/utils';
 import { SourceMapConsumer } from 'source-map';
-import { expect } from 'vitest';
 
 export default defineTest({
-  sequential: true,
   config: {
     output: {
       sourcemap: 'inline',
@@ -23,7 +21,7 @@ export default defineTest({
       },
     ],
   },
-  async afterTest(output) {
+  async afterTest(output, { expect }) {
     const chunk = output.output[0];
     const code = chunk.code;
     const smc = await new SourceMapConsumer(chunk.map!.toString());

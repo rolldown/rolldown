@@ -8,9 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
 // entry.ts
-let _r;
-let _x;
-let _y;
+let _r, _x, _y;
 var Foo = class {
 	constructor() {
 		this[_r] = s;

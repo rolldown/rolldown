@@ -673,10 +673,16 @@ test.concurrent(
           o.type === 'asset' && o.fileName === 'extra.html',
       );
 
+    const filenameConflictFn = vi.fn();
     const engine = await dev(
       {
         input,
         experimental: { devMode: true },
+        onwarn(warning) {
+          if (warning.code === 'FILE_NAME_CONFLICT') {
+            filenameConflictFn();
+          }
+        },
         plugins: [
           {
             name: 'emit-asset',
@@ -711,6 +717,7 @@ test.concurrent(
     await engine.run();
     await expect.poll(() => outputs.length).toBeGreaterThan(0);
     expect(findAsset(outputs.at(-1)!)?.source).toContain('console.log(1)');
+    expect(filenameConflictFn).not.toBeCalled();
 
     outputs.length = 0;
     await editFile(input, 'console.log(2)');
@@ -721,6 +728,222 @@ test.concurrent(
         return output ? findAsset(output)?.source : undefined;
       })
       .toContain('console.log(2)');
+    expect(filenameConflictFn).not.toBeCalled();
+  },
+);
+
+test.concurrent(
+  'dev HMR re-emitted asset with changed content does not emit FILE_NAME_CONFLICT',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput('dev-hmr-reemit-asset', retryCount);
+    const outputs: RolldownOutput[] = [];
+    const additionalAssets: RolldownOutput[] = [];
+    const hmrUpdates = vi.fn();
+    const filenameConflictFn = vi.fn();
+    const engine = await dev(
+      {
+        input,
+        experimental: { devMode: true },
+        onwarn(warning) {
+          if (warning.code === 'FILE_NAME_CONFLICT') {
+            filenameConflictFn();
+          }
+        },
+        plugins: [
+          {
+            name: 'emit-asset',
+            transform(code, id) {
+              if (id === input) {
+                this.emitFile({ type: 'asset', fileName: 'extra.txt', source: code });
+              }
+            },
+          },
+        ],
+      },
+      { dir: outputDir },
+      {
+        rebuildStrategy: 'never',
+        onOutput: (result) => {
+          if (!(result instanceof Error)) {
+            outputs.push(result);
+          }
+        },
+        onHmrUpdates: hmrUpdates,
+        onAdditionalAssets: (output) => {
+          additionalAssets.push(output);
+        },
+      },
+    );
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    await expect.poll(() => outputs.length).toBeGreaterThan(0);
+    expect(filenameConflictFn).not.toBeCalled();
+
+    hmrUpdates.mockClear();
+    additionalAssets.length = 0;
+    await editFile(input, 'console.log(2)');
+    await expect
+      .poll(() =>
+        additionalAssets.some((output) =>
+          output.output.some(
+            (file) =>
+              file.type === 'asset' &&
+              file.fileName === 'extra.txt' &&
+              String(file.source).includes('console.log(2)'),
+          ),
+        ),
+      )
+      .toBe(true);
+    expect(
+      hmrUpdates.mock.calls.some(
+        ([result]) => !(result instanceof Error) && result.update.type === 'Changed',
+      ),
+    ).toBe(true);
+    expect(filenameConflictFn).not.toBeCalled();
+  },
+);
+
+test.concurrent(
+  'lazy compilation re-emits changed content without FILE_NAME_CONFLICT',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('dev-lazy-reemit-asset', retryCount, {
+      'main.js': `import('./lazy.js');\n`,
+      'lazy.js': `export const value = 1;\n`,
+      'config.json': `{"version":1}`,
+    });
+    const configPath = path.join(cwd, 'config.json');
+    const additionalAssets: RolldownOutput[] = [];
+    const filenameConflictFn = vi.fn();
+    const engine = await dev(
+      {
+        cwd,
+        input: './main.js',
+        experimental: { devMode: { lazy: true } },
+        onwarn(warning) {
+          if (warning.code === 'FILE_NAME_CONFLICT') {
+            filenameConflictFn();
+          }
+        },
+        plugins: [
+          {
+            name: 'emit-config',
+            transform(_code, id) {
+              if (id === path.join(cwd, 'main.js') || id === path.join(cwd, 'lazy.js')) {
+                this.emitFile({
+                  type: 'asset',
+                  fileName: 'config.json',
+                  source: fs.readFileSync(configPath, 'utf8'),
+                });
+              }
+            },
+          },
+        ],
+      },
+      { dir: path.join(cwd, 'dist') },
+      {
+        rebuildStrategy: 'never',
+        onAdditionalAssets(output) {
+          additionalAssets.push(output);
+        },
+      },
+    );
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    const client = await createClient(cwd);
+    fs.writeFileSync(configPath, `{"version":2}`);
+    const response = await engine.renderPatch(client.encodeHave(new Set(), new Set(['lazy.js'])));
+    expect(response.type).toBe('Patch');
+    await expect
+      .poll(
+        () =>
+          additionalAssets
+            .flatMap((output) => output.output)
+            .find(
+              (file): file is Extract<typeof file, { type: 'asset' }> =>
+                file.type === 'asset' && file.fileName === 'config.json',
+            )?.source,
+      )
+      .toBe('{"version":2}');
+    expect(filenameConflictFn).not.toBeCalled();
+  },
+);
+
+test.concurrent(
+  'dev rebuild after a failed build does not inherit FILE_NAME_CONFLICT',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput('dev-failed-reemit', retryCount);
+    fs.writeFileSync(input, 'const = ;');
+    const outputs: (RolldownOutput | Error)[] = [];
+    const filenameConflictFn = vi.fn();
+    let builds = 0;
+    const engine = await dev(
+      {
+        input,
+        experimental: { devMode: true },
+        onwarn(warning) {
+          if (warning.code === 'FILE_NAME_CONFLICT') {
+            filenameConflictFn();
+          }
+        },
+        plugins: [
+          {
+            name: 'emit-asset',
+            buildStart() {
+              builds++;
+              this.emitFile({
+                type: 'asset',
+                fileName: 'extra.txt',
+                source: builds === 1 ? 'first' : 'second',
+              });
+              if (builds === 1) {
+                this.emitFile({ type: 'asset', fileName: 'extra.txt', source: 'second' });
+              }
+            },
+          },
+        ],
+      },
+      { dir: outputDir },
+      {
+        onOutput: (result) => {
+          outputs.push(result);
+        },
+      },
+    );
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    await expect.poll(() => outputs.some((result) => result instanceof Error)).toBe(true);
+    expect(filenameConflictFn).not.toBeCalled();
+
+    outputs.length = 0;
+    filenameConflictFn.mockClear();
+    await editFile(input, 'console.log(2)');
+    await expect.poll(() => outputs.some((result) => !(result instanceof Error))).toBe(true);
+    expect(builds).toBeGreaterThan(1);
+    expect(filenameConflictFn).not.toBeCalled();
   },
 );
 

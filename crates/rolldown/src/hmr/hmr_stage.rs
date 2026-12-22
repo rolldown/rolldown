@@ -383,6 +383,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         Err(err) => {
           if let Some(msg) = module_loader.take_emit_warnings_error() {
             *scan_warnings_outcome = crate::HmrScanWarningsOutcome::Failed(msg);
+          } else {
+            *scan_warnings_outcome =
+              crate::HmrScanWarningsOutcome::FailedScan(module_loader.take_failed_scan_warnings());
           }
           return Err(err);
         }
@@ -838,9 +841,10 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     // scan does.
     let cache_session = self.start_persistent_cache_scan(true).await;
     let fs = self.fs.clone();
+    let options = Arc::clone(&self.options);
     let mut module_loader = ModuleLoader::new(
       self.fs.clone(),
-      Arc::clone(&self.options),
+      Arc::clone(&options),
       Arc::clone(&self.resolver),
       Arc::clone(&self.plugin_driver),
       self.cache,
@@ -852,7 +856,15 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     module_loader.set_scan_warnings_mode(crate::ScanWarningsMode::emit());
     let fetch_result = module_loader.fetch_modules(fetch_mode).await;
     finish_persistent_cache_scan(cache_session.as_deref(), &fs).await;
-    fetch_result
+    match fetch_result {
+      Ok(output) => Ok(output),
+      Err(err) => {
+        let warnings = module_loader.take_failed_scan_warnings();
+        // No rebuild follows a lazy pull. Keep its original error if `on_log` throws.
+        let _ = crate::emit_warnings(&warnings, &options).await;
+        Err(err)
+      }
+    }
   }
 
   /// Renders a pulled payload:
@@ -1085,7 +1097,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
 
       let mut finalizer = HmrAstFinalizer {
         modules,
-        ast_builder: AstBuilder::new(fields.allocator),
+        ast_builder: AstBuilder::from_program(fields.allocator, fields.program),
         import_bindings: FxHashMap::default(),
         module,
         exports: oxc::allocator::Vec::new_in(&fields.allocator),

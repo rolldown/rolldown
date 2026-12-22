@@ -1526,7 +1526,7 @@
           "format": "double"
         },
         "tags": {
-          "description": "Filter modules by tags. Only modules with all specified tags are captured.\nSee internal-docs/module-tags/implementation.md",
+          "description": "Filter modules by tags. Only modules with all specified tags are captured.\n\nTags only select the modules the group captures: with `includeDependenciesRecursively`\nenabled (the default), their dependencies join the group whatever their tags.\nSet it to `false` to keep only the tagged modules.\n\nSee internal-docs/module-tags/implementation.md",
           "type": [
             "array",
             "null"
@@ -2212,6 +2212,16 @@
           "type": [
             "boolean",
             "null"
+          ]
+        },
+        "generatedCode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeneratedCodeOptions"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "minify": {

@@ -246,7 +246,7 @@ export type OptimizationOptions = {
    * - `false`: Disable constant inlining
    * - `{ mode: 'smart' | 'all', pass?: number }`:
    *   - `mode: 'smart'`: Only inline constants in specific scenarios where it is likely to reduce bundle size and improve performance.
-   *     Smart mode inlines constants in these specific scenarios:
+   *     Smart mode inlines short constants (such as `true`, `null`, small integers, and strings of up to 3 bytes) wherever they are used, and other constants in these specific scenarios:
    *     1. `if (test) {} else {}` - condition expressions in if statements
    *     2. `test ? a : b` - condition expressions in ternary operators
    *     3. `test1 || test2` - logical OR expressions
@@ -357,12 +357,14 @@ export interface InputOptions {
      *
      * One use case for this feature is replacing a node-only package with a browser-friendly package in third-party code that you don't control.
      *
+     * A replacement can also be an array of paths, where the first one that resolves is used, or `false`, which ignores the module: the values imported from it are `undefined`.
+     *
      * @example
      * ```js
      * resolve: {
      *   alias: {
-     *     '@': '/src',
-     *     'utils': './src/utils',
+     *     '@': path.resolve('src'),
+     *     'utils': path.resolve('src/utils'),
      *   }
      * }
      * ```
@@ -605,7 +607,7 @@ export interface InputOptions {
      *
      * Available modes:
      * - `none`: No debug information is attached.
-     * - `simple`: Attach a `// <module id>` comment where the code of each module starts, like esbuild and Bun. These comments could be removed by the minifier.
+     * - `simple`: Attach a `// <module id>` comment where the code of each module starts, like esbuild and Bun. The id is relative to `cwd`. A file in a `node_modules` outside `cwd`, except one in a parent directory of `cwd`, shows its path from the last `node_modules`, so the comment stays the same across machines. These comments could be removed by the minifier.
      * - `full`: Same as `simple`, and also attach comments that tell why each chunk exists. These chunk comments use legal comment syntax, so they won't be removed by the minifier.
      *
      * @since 1.0.0-beta.10

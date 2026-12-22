@@ -34,7 +34,15 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     let symbol_id = self.scope.symbol_id_for(reference_id)?;
 
     let symbol_ref: SymbolRef = (self.ctx.idx, symbol_id).into();
+    // A symbol of a nested scope is always a plain identifier.
+    if !symbol_ref.is_declared_in_root_scope(self.ctx.symbol_db)
+      && id_ref.name == self.canonical_name_for(symbol_ref)
+    {
+      return None;
+    }
     let (mut expr, _) = self.finalized_expr_for_symbol_ref(symbol_ref, is_callee, false);
+    // Keep comments on the whole replacement. See internal-docs/ast-mutation/implementation.md.
+    expr.set_node_id(id_ref.node_id());
 
     // See https://github.com/oxc-project/oxc/issues/4606
 

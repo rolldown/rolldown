@@ -221,7 +221,8 @@ impl WatchTask {
           )
           .inner()
       },
-    )
+    )?;
+    Ok(())
   }
 
   /// Mark this task as needing rebuild if the changed file is in our watch list.

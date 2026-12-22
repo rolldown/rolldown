@@ -1922,6 +1922,49 @@ test.concurrent(
   },
 );
 
+// https://github.com/rolldown/rolldown/issues/12472
+test.concurrent(
+  'watch should emit the warnings of each failed and successful build once',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir } = createTestWithMultiFiles('watch-failed-build-warning', retryCount, {
+      'main.js': `'use client'\nimport { foo } from './dep.js'\nconsole.log(foo)`,
+      'dep.js': `export const bar = 1`,
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    let codes: (string | undefined)[] = [];
+    const watcher = watch({
+      input: path.join(dir, 'main.js'),
+      output: { dir: path.join(dir, 'dist') },
+      plugins: [{ name: 'node-resolve' }],
+      onLog(_level, log) {
+        codes.push(log.code);
+      },
+    });
+    onTestFinished(async () => await watcher.close());
+    watcher.on('event', (event) => {
+      if (event.code === 'START') codes = [];
+    });
+
+    await expect(waitBuildFinished(watcher)).rejects.toThrow('MISSING_EXPORT');
+    expect(codes).toStrictEqual(['MODULE_LEVEL_DIRECTIVE', 'PREFER_BUILTIN_FEATURE']);
+
+    await editFile(path.join(dir, 'dep.js'), `export const foo = 1`);
+    await waitBuildFinished(watcher);
+    expect(codes).toStrictEqual(['MODULE_LEVEL_DIRECTIVE']);
+
+    await editFile(path.join(dir, 'dep.js'), `export const bar = 2`);
+    await expect(waitBuildFinished(watcher)).rejects.toThrow('MISSING_EXPORT');
+    expect(codes).toStrictEqual(['MODULE_LEVEL_DIRECTIVE']);
+  },
+);
+
 test.concurrent(
   'watch should preserve plugin attribution in sourcemap warnings',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
@@ -2072,7 +2115,7 @@ test.concurrent(
           buildStart() {
             this.emitFile({
               type: 'asset',
-              source: 'hello',
+              source: fs.readFileSync(path.join(dir, 'main.js'), 'utf8'),
               fileName: 'extra.txt',
             });
           },
@@ -2085,11 +2128,14 @@ test.concurrent(
     await waitBuildFinished(watcher);
     expect(filenameConflictFn).not.toBeCalled();
 
-    // Rebuild should also NOT emit FILE_NAME_CONFLICT
+    // Rebuild with changed asset content should also NOT emit FILE_NAME_CONFLICT
     filenameConflictFn.mockClear();
     await editFile(path.join(dir, 'main.js'), `console.log('updated')`);
     await waitBuildFinished(watcher);
     expect(filenameConflictFn).not.toBeCalled();
+    expect(fs.readFileSync(path.join(dir, 'dist', 'extra.txt'), 'utf8')).toBe(
+      `console.log('updated')`,
+    );
   },
 );
 

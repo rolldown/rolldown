@@ -556,8 +556,9 @@ impl FileEmitter {
     });
   }
 
-  /// Treat a filename deleted from the bundle as not emitted in this build.
-  pub fn handle_deleted_output(&self, filename: &str) {
+  /// Treat a filename that a plugin removed from the bundle, by deleting or renaming the file, as
+  /// not emitted in this build.
+  pub fn release_filename(&self, filename: &str) {
     self.pending_filename_conflicts.remove(filename);
     self.emission_source_hashes.remove(filename);
   }

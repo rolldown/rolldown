@@ -184,6 +184,33 @@ test('does not warn when a later plugin emits a file deleted by an earlier plugi
   expect(assetSource(output, 'a.txt')).toBe('second');
 });
 
+test('does not warn when a later plugin emits a file renamed by an earlier plugin', async () => {
+  const { bundle, warnings } = await createBundle([
+    {
+      name: 'rename-asset',
+      buildStart() {
+        this.emitFile({ type: 'asset', fileName: 'a.txt', source: 'first' });
+      },
+      generateBundle(_, output) {
+        output['a.txt'].fileName = 'b.txt';
+      },
+    },
+    {
+      name: 'emit-replacement',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'a.txt', source: 'second' });
+      },
+    },
+  ]);
+  await using current = bundle;
+
+  const output = await current.generate({ format: 'esm' });
+
+  expect(conflicts(warnings)).toEqual([]);
+  expect(assetSource(output, 'a.txt')).toBe('second');
+  expect(assetSource(output, 'b.txt')).toBe('first');
+});
+
 test('sorts exact fileName conflict warnings by file name', async () => {
   const fileNames = ['c.txt', 'a.txt', 'b.txt', 'e.txt', 'd.txt'];
   const { bundle, warnings } = await createBundle([

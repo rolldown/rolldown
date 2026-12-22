@@ -147,6 +147,14 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       Some(_) => return,
       None => {
         // The wrapper's `this` is the initial exports object, including in nested arrows.
+        // In TypeScript's `this && this.__awaiter`, the left side only tests that
+        // object for truthiness. The right side still records the property read.
+        if let Some(AstKind::LogicalExpression(expr)) = self.visit_path.last()
+          && expr.operator == ast::LogicalOperator::And
+          && expr.left.node_id() == this.node_id()
+        {
+          return;
+        }
         let id = this.node_id();
         self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Inline(id)));
         id
@@ -164,8 +172,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       return;
     };
     for prop in &descriptor.properties {
-      // A spread, computed name or inherited descriptor can supply either accessor.
-      let Some(key) = prop.key().and_then(PropertyKey::static_name).filter(|k| k != "__proto__")
+      // A null prototype cannot supply inherited accessors.
+      let Some(key) = prop
+        .key()
+        .and_then(PropertyKey::static_name)
+        .filter(|key| key != "__proto__" || prop.as_property().is_some_and(|p| p.value.is_null()))
       else {
         self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Unknown));
         return;
@@ -179,6 +190,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         }
         ast::ObjectPropertyKind::ObjectProperty(p) if p.value.is_function() => {
           CjsFunction::Inline(p.value.node_id())
+        }
+        ast::ObjectPropertyKind::ObjectProperty(p)
+          if p.value.is_void()
+            || matches!(&p.value, Expression::Identifier(id) if id.name == "undefined" && self.is_global_identifier_reference(id)) =>
+        {
+          continue;
         }
         ast::ObjectPropertyKind::ObjectProperty(p) => p
           .value

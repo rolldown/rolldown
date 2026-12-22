@@ -27,9 +27,11 @@ import * as barrel from './src/named-barrel.js';
 import { log } from './src/logger.cjs';
 import { receiver, get } from './src/receiver.cjs';
 import hooks from './src/hooks.cjs';
+import captured from './src/captured-hook.cjs';
 import versioned from './src/top-level-this.cjs';
 import accessor from './src/accessor.cjs';
 import codec from './src/chained.cjs';
+import helper, { wrap } from './src/ts-helper.cjs';
 
 assert.equal(ns.a, 'basic-a');
 assert.equal(ns.tag, Symbol.for('tag'));
@@ -40,6 +42,8 @@ assert.equal(default_cjs.read(), 42);
 assert.equal(new default_cjs.Box(42).value, 42);
 assert.equal(service.read(), 3000);
 assert.equal(service.version, 2);
+service.getConfig = () => ({ port: 8080 });
+assert.equal(service.read(), 8080);
 assert.equal(service.LIMIT, 10);
 assert.equal(alias.getPort()(), 8080);
 settings.setPort(443);
@@ -97,8 +101,16 @@ hooks.hook = function () {
 };
 assert.equal(hooks.run().port, 3000);
 assert.equal(hooks.version, 2);
+captured.install = function () {
+  captured.hook = () => this.version++;
+};
+captured.install();
+captured.run();
+assert.equal(captured.version, 2);
 assert.equal(versioned.version, 2);
 assert.equal(versioned.read(), 2);
 assert.equal(versioned.LIMIT, 10);
 assert.equal(accessor.read(), 42);
 assert.equal(codec.parse(), 'ok');
+assert.equal(wrap('ok').default, 'ok');
+assert.equal(helper.LIMIT, 12);

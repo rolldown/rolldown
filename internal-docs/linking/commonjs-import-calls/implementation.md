@@ -17,7 +17,9 @@ In `exports.get = get`, a read of `this._cfg` makes the assignment depend on `ex
 
 In `exports.parse = exports.decode = decode`, both assignments return the same function. The scanner follows simple assignments to the final value. This lets the tree shaker drop unrelated exports even when a default import calls `lib.parse()`.
 
-Top-level `this` refers to the initial exports object. An accessor installed by `Object.defineProperty(exports, 'cfg', …)` can also receive that object. The scanner attaches the accessor's dependencies to the statement that installs it. For example, if the getter calls `this.make()`, that statement keeps `exports.make`.
+Top-level `this` refers to the initial exports object. In a TypeScript helper such as `this && this.__awaiter`, the left operand only tests the object for truthiness. The right operand still reads `__awaiter`. Passing `this` to a UMD wrapper can expose every export.
+
+An accessor installed by `Object.defineProperty(exports, 'cfg', …)` can also receive that object. The scanner attaches the accessor's dependencies to the statement that installs it. For example, if the getter calls `this.make()`, that statement keeps `exports.make`. A descriptor with `__proto__: null` cannot inherit accessors. An explicit `set: undefined` supplies no setter unless a local binding shadows `undefined`.
 
 Each `this` belongs to the nearest ordinary function. Arrows inherit the receiver. Nested methods have their own receiver, even in a shared statement. A conditional assignment does not prove which function a named import calls.
 
@@ -29,7 +31,9 @@ With only named imports, `get()` is unbound and `new Server(1)` writes to the in
 
 When the exports object can be the receiver, a dynamic read keeps all exports but allows inlining. A write to a known field prevents [constant inlining](../../inline-const/design.md) for that property. Dynamic writes, escaping receivers, unknown values and calls to missing or replaced methods invalidate all constants.
 
-The linker checks replacements in both directions. A call to `lib.hook()` can invoke a function installed by `this.hook = fn`. A write to `lib.hook` can supply the function for `this.hook()`. In either case the replacement can use any export. Inlining runs before tree shaking, but the linker keeps the namespace only if the importer's call or write survives. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
+The linker checks replacements in both directions. A call to `lib.hook()` can invoke a function installed by `this.hook = fn`. A write to `lib.hook` can supply the function for `this.hook()`. In either case the replacement can use any export. Inlining runs before tree shaking, but the linker keeps the namespace only if the importer's call or write survives.
+
+A top-level assignment such as `lib.hook = () => {}` still invalidates `hook`. The arrow ignores the call receiver, so the assignment alone does not keep sibling exports or prevent their inlining. A nested arrow can capture the exports object from an enclosing method. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
 
 ## React package calls
 

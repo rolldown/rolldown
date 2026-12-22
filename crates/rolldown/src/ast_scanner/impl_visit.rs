@@ -857,6 +857,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               reference_id: ident_ref.reference_id.get(),
               is_write: false,
               write_target: None,
+              assigns_top_level_arrow: false,
               is_callee: false,
             });
           } else if let Some((node_id, span, props)) =
@@ -880,17 +881,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
                 *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
               }
-              let write_target = self.member_expr_write_kind(chain_idx);
-              if let Some(parent_idx) = chain_idx.checked_sub(1)
-                && let Some(computed_write) = self.parent_computed_member_write(parent_idx, node_id)
-              {
-                self
-                  .result
-                  .deferred_computed_member_writes
-                  .get_or_insert_default()
-                  .on_member_chain
-                  .insert(node_id, computed_write);
-              }
+              let (write_target, assigns_top_level_arrow) =
+                self.record_member_chain_write(chain_idx, node_id);
               self.add_member_expr_reference(MemberExprRef {
                 object_ref: root_symbol_id,
                 prop_and_span_list: props,
@@ -901,6 +893,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 // oxc does not flag `delete ns.a?.b` (oxc-project/oxc#27419).
                 is_write: is_member_write || write_target.is_some(),
                 write_target,
+                assigns_top_level_arrow,
                 is_callee: self.member_expr_is_called(chain_idx),
               });
             }
@@ -965,6 +958,31 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       }
       super::IdentifierReferenceKind::Other => {}
     }
+  }
+
+  fn record_member_chain_write(
+    &mut self,
+    chain_idx: usize,
+    node_id: NodeId,
+  ) -> (Option<MemberExprWriteKind>, bool) {
+    if let Some(parent_idx) = chain_idx.checked_sub(1)
+      && let Some(computed_write) = self.parent_computed_member_write(parent_idx, node_id)
+    {
+      self
+        .result
+        .deferred_computed_member_writes
+        .get_or_insert_default()
+        .on_member_chain
+        .insert(node_id, computed_write);
+    }
+    let write_target = self.member_expr_write_kind(chain_idx);
+    // A nested arrow can capture the exports object from an enclosing method.
+    let assigns_top_level_arrow = write_target.is_some()
+      && self.is_top_level
+      && matches!(self.visit_path[..chain_idx].last(), Some(AstKind::AssignmentExpression(assign))
+        if assign.operator == ast::AssignmentOperator::Assign
+          && matches!(assign.right, Expression::ArrowFunctionExpression(_)));
+    (write_target, assigns_top_level_arrow)
   }
 
   fn has_computed_call(&self, base_idx: usize, base_node_id: NodeId) -> bool {

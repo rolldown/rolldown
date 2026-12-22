@@ -1626,7 +1626,10 @@ impl LinkStage<'_> {
                   }
                   // Either side can install a replacement that reads or writes any export:
                   // `this.hook = fn` with `lib.hook()`, or `lib.hook = fn` with `this.hook()`.
-                  if (member_expr_ref.is_callee || member_expr_ref.write_target.is_some())
+                  // An arrow ignores the receiver. The write still invalidates the property itself.
+                  if (member_expr_ref.is_callee
+                    || (member_expr_ref.write_target.is_some()
+                      && !member_expr_ref.assigns_top_level_arrow))
                     && let Some(idx) = cjs_module_idx
                   {
                     let rest = &member_expr_ref.prop_and_span_list[cursor..];

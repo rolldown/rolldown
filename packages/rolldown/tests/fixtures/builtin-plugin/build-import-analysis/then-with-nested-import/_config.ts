@@ -25,10 +25,7 @@ export default defineTest({
     output.output.forEach((item) => {
       if (item.type === 'chunk' && item.name === 'main') {
         // Should transform both the outer and inner import() calls
-        expect(item.code).to.include('__vitePreload');
-        // Count occurrences of __vitePreload - should have at least 2 (one for each import)
-        const preloadCount = (item.code.match(/__vitePreload\(/g) || []).length;
-        expect(preloadCount).to.be.greaterThanOrEqual(2);
+        expect(item.code.match(/__vitePreloadThunk\(/g)).toHaveLength(2);
       }
       if (item.type === 'chunk' && item.name === 'lib1') {
         // foo should be present since it's accessed in the then callback

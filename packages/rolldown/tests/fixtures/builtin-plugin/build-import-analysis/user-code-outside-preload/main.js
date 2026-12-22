@@ -10,6 +10,14 @@ export const throwing = () =>
     throw new Error(m.bar);
   });
 
+export const throwingWithOnRejected = () =>
+  import('./lib.js').then(
+    (m) => {
+      throw new Error(m.bar);
+    },
+    () => 'fallback',
+  );
+
 export const redeclared = () =>
   import('./other.js').then((m) => {
     var m;

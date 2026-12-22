@@ -4,9 +4,9 @@ use oxc::{
   allocator::{CloneIn as _, TakeIn as _},
   ast::ast::{
     Argument, ArrowFunctionBody, ArrowFunctionExpression, BindingPattern, BindingProperty,
-    Expression, FormalParameter, FormalParameterKind, FormalParameters, Function, FunctionBody,
-    IdentifierName, ImportPhase, ObjectPattern, PropertyKey, Statement, StaticMemberExpression,
-    VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
+    ChainElement, Expression, FormalParameter, FormalParameterKind, FormalParameters, Function,
+    FunctionBody, IdentifierName, ImportPhase, ObjectPattern, PropertyKey, Statement,
+    StaticMemberExpression, VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
   },
   ast_visit::{Visit, walk_js_mut::walk_arguments},
   semantic::ScopeFlags,
@@ -15,7 +15,7 @@ use oxc::{
 use rolldown_ecmascript_utils::{BindingPatternExt as _, ExpressionFactoryExt as _};
 use rolldown_utils::xxhash::xxhash_with_base;
 
-use super::ast_visit::BuildImportAnalysisVisitor;
+use super::ast_visit::{BuildImportAnalysisVisitor, PRELOAD_METHOD, PRELOAD_THUNK_METHOD};
 
 impl<'a> BuildImportAnalysisVisitor<'a> {
   #[expect(clippy::fn_params_excessive_bools, clippy::too_many_arguments)]
@@ -38,7 +38,7 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
       keep_import_attributes,
       import_defer_enabled,
       scope_stack: vec![],
-      need_prepend_helper: false,
+      used_helpers: vec![],
       has_inserted_helper: false,
       preload_marker_module_id,
       preload_marker_index: 0,
@@ -125,8 +125,11 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
   /// transform `import('foo').then(({foo})=>{})`
   /// to `__vitePreload(async () => { let foo; return {foo} = await import('foo'); },...).then(({foo})=>{})`
   ///
+  /// transform `import('foo').then((m) => m.prop)`
+  /// to `__vitePreloadThunk(() => import('foo').then((m) => () => m.prop), ...)`
+  ///
   /// transform `import('foo').then((m) => m.prop, onRejected)`
-  /// to `__vitePreload(() => import('foo').then((m) => () => m.prop), ...).then((f) => f(), onRejected)`
+  /// to `__vitePreload(() => import('foo').then((m) => () => m.prop), ...).then((f) => f?.(), onRejected)`
   pub fn rewrite_call_expr(&mut self, expr: &mut Expression<'a>) -> bool {
     // import(...).then(...)
     let Expression::CallExpression(call_expr) = expr else {
@@ -170,11 +173,13 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
     // The callbacks must run outside `__vitePreload`: it reports a rejected factory as a preload
     // error, and a failed CSS preload rejects before the factory runs, so `onRejected` must be
     // outside to see it. The factory keeps `(m) => () => body`, so tree shaking still sees what `m`
-    // reads, and the outer `.then((f) => f(), onRejected)` runs the body.
+    // reads. `__vitePreloadThunk` runs the body. With `onRejected`, which must not see an error of
+    // the body, `.then((f) => f?.(), onRejected)` runs it instead.
     if !call_expr.arguments.first().is_some_and(Self::is_deferrable_callback) {
       return false;
     }
     walk_arguments(self, &mut call_expr.arguments);
+    let has_on_rejected = call_expr.arguments.len() > 1;
     let mut callback = std::mem::replace(&mut call_expr.arguments[0], self.thunk_runner());
     self.defer_callback_body(&mut callback);
     let Expression::StaticMemberExpression(callee) = &mut call_expr.callee else {
@@ -194,8 +199,12 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
       false,
       self,
     );
-    callee.object =
-      self.vite_preload_call(Argument::from(Expression::new_arrow_returning(import_then, self)));
+    let factory = Argument::from(Expression::new_arrow_returning(import_then, self));
+    if has_on_rejected {
+      callee.object = self.vite_preload_call(PRELOAD_METHOD, factory);
+    } else {
+      *expr = self.vite_preload_call(PRELOAD_THUNK_METHOD, factory);
+    }
     true
   }
 
@@ -283,7 +292,8 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
     )
   }
 
-  /// `(f) => f()`
+  /// `(f) => f?.()`, because `__vitePreload` resolves to `undefined` when the page prevents a
+  /// `vite:preloadError`.
   fn thunk_runner(&self) -> Argument<'a> {
     Argument::new_arrow_function_expression(
       SPAN,
@@ -308,12 +318,16 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
         self,
       ),
       None,
-      ArrowFunctionBody::from(Expression::new_call_expression(
+      ArrowFunctionBody::from(Expression::new_chain_expression(
         SPAN,
-        Expression::new_identifier(SPAN, "f", self),
-        None,
-        [],
-        false,
+        ChainElement::new_call_expression(
+          SPAN,
+          Expression::new_identifier(SPAN, "f", self),
+          None,
+          [],
+          true,
+          self,
+        ),
         self,
       )),
       self,
@@ -326,8 +340,8 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
     if !Self::is_import_with_static_specifier(expr) {
       return false;
     }
-    *expr = self
-      .vite_preload_call(Argument::from(Expression::new_arrow_returning(expr.take_in(self), self)));
+    let factory = Argument::from(Expression::new_arrow_returning(expr.take_in(self), self));
+    *expr = self.vite_preload_call(PRELOAD_METHOD, factory);
     true
   }
 
@@ -336,7 +350,7 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
     object_pat: oxc::allocator::Box<'a, ObjectPattern<'a>>,
     await_expr: Expression<'a>,
   ) -> Expression<'a> {
-    self.vite_preload_call(Argument::new_arrow_function_expression(
+    let factory = Argument::new_arrow_function_expression(
       SPAN,
       true,
       None,
@@ -371,13 +385,21 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
         self,
       )),
       self,
-    ))
+    );
+    self.vite_preload_call(PRELOAD_METHOD, factory)
   }
 
-  pub fn vite_preload_call(&mut self, argument: Argument<'a>) -> Expression<'a> {
+  pub fn vite_preload_call(
+    &mut self,
+    helper: &'static str,
+    argument: Argument<'a>,
+  ) -> Expression<'a> {
+    if !self.used_helpers.contains(&helper) {
+      self.used_helpers.push(helper);
+    }
     Expression::new_call_expression(
       SPAN,
-      Expression::new_identifier(SPAN, "__vitePreload", self),
+      Expression::new_identifier(SPAN, helper, self),
       None,
       {
         let append_import_meta_url = self.render_built_url || self.is_relative_base;

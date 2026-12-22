@@ -122,6 +122,8 @@ export type MinifyOptions = Omit<BindingMinifyOptions, 'module' | 'sourcemap' | 
    * Reserve names accessed indirectly, through module namespace objects, or by code outside
    * Rolldown's minification.
    * Numeric spellings, `__proto__`, `constructor`, and `prototype` are never mangled.
+   * In `cjs`, `iife`, and `umd` output, export names are kept, and `mangleCache` records them as
+   * `false`.
    *
    * @since 1.2.6
    */

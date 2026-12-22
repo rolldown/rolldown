@@ -160,3 +160,32 @@ test('distinguishes disabled property mangling from an empty cache', async () =>
   expect(output.mangleCache).toEqual({});
   expect('mangleCache' in output).toBe(true);
 });
+
+test.each(['cjs', 'iife', 'umd'] as const)(
+  'keeps export names that %s writes as properties',
+  async (format) => {
+    const bundle = await rolldown({
+      input: 'entry',
+      plugins: [virtualPlugin({ entry: 'export const _x = 1; export const o = { _y: 2 };' })],
+    });
+    try {
+      const output = await bundle.generate({
+        format,
+        name: 'lib',
+        minify: {
+          compress: false,
+          mangle: false,
+          codegen: false,
+          mangleProps: { include: /^_/, cache: { _x: 'pinned' } },
+        },
+      });
+      const chunk = output.output.find((item): item is OutputChunk => item.type === 'chunk')!;
+      expect(chunk.code).toContain('exports._x = _x;');
+      expect(chunk.code).not.toContain('_y');
+      // A pin on an export is replaced with a reservation, so builds sharing the cache agree.
+      expect(output.mangleCache).toEqual({ _x: false, _y: expect.any(String) });
+    } finally {
+      await bundle.close();
+    }
+  },
+);

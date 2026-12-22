@@ -1,6 +1,6 @@
 use std::{
   path::{Path, PathBuf},
-  sync::Arc,
+  sync::{Arc, Mutex},
 };
 
 use rolldown_error::BuildResult;
@@ -16,16 +16,32 @@ pub struct FsWatcher {
   backend: Box<dyn WatcherBackend>,
   /// Shared with the backend as notify's ignore filter.
   filter: Option<Arc<IgnoreFilter>>,
-  watched_paths: FxHashSet<PathBuf>,
+  /// Shared with the backend, which checks all of them again when notify asks for a rescan.
+  watched_paths: WatchedPaths,
 }
+
+pub type WatchedPaths = Arc<Mutex<FxHashSet<PathBuf>>>;
 
 impl FsWatcher {
   pub fn new<F: FsEventHandler>(event_handler: F, config: &FsWatcherConfig) -> BuildResult<Self> {
+    Self::with_backend(config, |filter, watched_paths| {
+      create_backend(event_handler, config, filter, watched_paths)
+    })
+  }
+
+  fn with_backend(
+    config: &FsWatcherConfig,
+    backend_factory: impl FnOnce(
+      Option<Arc<IgnoreFilter>>,
+      WatchedPaths,
+    ) -> BuildResult<Box<dyn WatcherBackend>>,
+  ) -> BuildResult<Self> {
     let filter = config.ignore_filter()?.map(Arc::new);
+    let watched_paths = WatchedPaths::default();
     Ok(Self {
-      backend: create_backend(event_handler, config, filter.clone())?,
+      backend: backend_factory(filter.clone(), Arc::clone(&watched_paths))?,
       filter,
-      watched_paths: FxHashSet::default(),
+      watched_paths,
     })
   }
 
@@ -37,11 +53,15 @@ impl FsWatcher {
     paths: impl IntoIterator<Item = P>,
     mut is_wanted: impl FnMut(&Path) -> bool,
   ) -> BuildResult<()> {
+    // `is_wanted` can stat each path, so it runs after the lock a rescan waits on is released.
+    let unwatched: Vec<P> = {
+      let watched_paths = self.watched_paths.lock().expect("watched paths lock poisoned");
+      paths.into_iter().filter(|path| !watched_paths.contains(path.as_ref())).collect()
+    };
     let mut new_paths = FxHashSet::default();
-    for path in paths {
+    for path in &unwatched {
       let path = path.as_ref();
-      if self.watched_paths.contains(path)
-        || new_paths.contains(path)
+      if new_paths.contains(path)
         || !is_wanted(path)
         || self.filter.as_ref().is_some_and(|filter| filter.is_path_ignored(path))
       {
@@ -67,16 +87,21 @@ impl FsWatcher {
       }
     });
     paths_mut.commit()?;
-    self.watched_paths.extend(new_paths);
+    // Not held across the batch: a native backend's event thread takes this lock on a rescan, and
+    // `paths_mut` waits on that thread. A rescan that runs before this line misses the new paths.
+    self.watched_paths.lock().expect("watched paths lock poisoned").extend(new_paths);
     Ok(())
   }
 
   pub fn is_watched(&self, path: &Path) -> bool {
-    path.ancestors().any(|ancestor| self.watched_paths.contains(ancestor))
+    let watched_paths = self.watched_paths.lock().expect("watched paths lock poisoned");
+    path.ancestors().any(|ancestor| watched_paths.contains(ancestor))
   }
 
-  pub fn watched_paths(&self) -> impl Iterator<Item = &Path> {
-    self.watched_paths.iter().map(PathBuf::as_path)
+  /// A copy of the set, so the backend can still take its lock while the caller iterates.
+  pub fn watched_paths(&self) -> impl Iterator<Item = PathBuf> {
+    let watched_paths = self.watched_paths.lock().expect("watched paths lock poisoned");
+    watched_paths.iter().cloned().collect::<Vec<_>>().into_iter()
   }
 }
 
@@ -111,11 +136,8 @@ mod tests {
 
   #[test]
   fn empty_watch_paths_does_not_open_batch() {
-    let mut watcher = FsWatcher {
-      backend: Box::new(UnexpectedBatch),
-      filter: None,
-      watched_paths: FxHashSet::default(),
-    };
+    let mut watcher =
+      FsWatcher { backend: Box::new(UnexpectedBatch), filter: None, watched_paths: Arc::default() };
     watcher.watch_paths(std::iter::empty::<&Path>(), |_| panic!("no paths to filter")).unwrap();
   }
 
@@ -125,7 +147,7 @@ mod tests {
     let mut watcher = FsWatcher {
       backend: Box::new(UnexpectedBatch),
       filter: None,
-      watched_paths: FxHashSet::from_iter([path.clone()]),
+      watched_paths: Arc::new(Mutex::new(FxHashSet::from_iter([path.clone()]))),
     };
     watcher
       .watch_paths([&path, &path], |_| panic!("already watched paths must not be filtered again"))
@@ -141,7 +163,7 @@ mod tests {
     let mut watcher = FsWatcher {
       backend: Box::new(UnexpectedBatch),
       filter: None,
-      watched_paths: FxHashSet::from_iter([watched.clone()]),
+      watched_paths: Arc::new(Mutex::new(FxHashSet::from_iter([watched.clone()]))),
     };
     let mut asked = Vec::new();
     watcher
@@ -165,11 +187,42 @@ mod tests {
     let mut watcher = FsWatcher {
       backend: Box::new(UnexpectedBatch),
       filter: config.ignore_filter().unwrap().map(Arc::new),
-      watched_paths: FxHashSet::default(),
+      watched_paths: Arc::default(),
     };
     let ignored = root.join("debug.log");
     watcher.watch_paths([&ignored], |_| true).unwrap();
     assert!(!watcher.is_watched(&ignored));
+  }
+
+  #[test]
+  fn backend_shares_the_watched_set() {
+    struct AcceptAll;
+
+    impl WatcherBackend for AcceptAll {
+      fn paths_mut(&mut self) -> Box<dyn PathsMut + '_> {
+        Box::new(AcceptAll)
+      }
+    }
+
+    impl PathsMut for AcceptAll {
+      fn add(&mut self, _path: &Path) -> BuildResult<()> {
+        Ok(())
+      }
+
+      fn commit(self: Box<Self>) -> BuildResult<()> {
+        Ok(())
+      }
+    }
+
+    let mut backend_paths = None;
+    let mut watcher = FsWatcher::with_backend(&FsWatcherConfig::default(), |_, watched_paths| {
+      backend_paths = Some(watched_paths);
+      Ok(Box::new(AcceptAll))
+    })
+    .unwrap();
+    let path = std::env::current_dir().unwrap().join("entry.js");
+    watcher.watch_paths([&path], |_| true).unwrap();
+    assert!(backend_paths.unwrap().lock().unwrap().contains(&path));
   }
 
   #[cfg(not(windows))]

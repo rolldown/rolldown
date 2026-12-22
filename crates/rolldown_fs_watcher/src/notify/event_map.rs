@@ -54,6 +54,15 @@ pub fn map_notify_event(
   }
 }
 
+/// notify asks for a rescan after it lost events, e.g. on an inotify queue overflow. Each watched
+/// path is checked with one `stat` and no directory walk: opening a watched directory queues
+/// `IN_OPEN` events on the queue that just overflowed.
+pub fn map_rescan(watched_paths: impl IntoIterator<Item = PathBuf>, events: &mut Vec<FsEvent>) {
+  for path in watched_paths {
+    push_present(path, WatcherChangeKind::Update, None, events);
+  }
+}
+
 fn push_present(
   path: PathBuf,
   kind: WatcherChangeKind,
@@ -103,7 +112,7 @@ mod tests {
 
   use rolldown_utils::pattern_filter::StringOrRegex;
 
-  use super::map_notify_event;
+  use super::{map_notify_event, map_rescan};
   use crate::{FsEvent, filter::IgnoreFilter};
 
   struct Fixture(PathBuf);
@@ -245,5 +254,16 @@ mod tests {
       map(EventKind::Modify(ModifyKind::Name(RenameMode::From)), &[&dir]),
       [(dir, Delete)]
     );
+  }
+
+  #[test]
+  fn rescan_checks_watched_paths() {
+    let fixture = Fixture::new("rescan_checks_watched_paths");
+    let (file, missing, dir) =
+      (fixture.path("a.js"), fixture.path("gone.js"), fixture.path("nested"));
+    let mut events = Vec::new();
+    map_rescan([file.clone(), missing.clone(), dir], &mut events);
+    events.sort_by(|a, b| a.path.cmp(&b.path));
+    assert_eq!(events, [FsEvent::new(file, Update), FsEvent::new(missing, Delete)]);
   }
 }

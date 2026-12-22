@@ -15,6 +15,10 @@ On an export symbol, `CjsFunctionNeverReadsThis` records the scanner's proof tha
 
 In `exports.get = get`, a read of `this._cfg` makes the assignment depend on `exports._cfg`. Calls such as `this.getConfig()` follow the same rule transitively, including cycles. A prototype write can keep the declaration alive even if the export is unused.
 
+In `exports.parse = exports.decode = decode`, both assignments return the same function. The scanner follows simple assignments to the final value. This lets the tree shaker drop unrelated exports even when a default import calls `lib.parse()`.
+
+Top-level `this` refers to the initial exports object. An accessor installed by `Object.defineProperty(exports, 'cfg', …)` can also receive that object. The scanner attaches the accessor's dependencies to the statement that installs it. For example, if the getter calls `this.make()`, that statement keeps `exports.make`.
+
 Each `this` belongs to the nearest ordinary function. Arrows inherit the receiver. Nested methods have their own receiver, even in a shared statement. A conditional assignment does not prove which function a named import calls.
 
 A native class requires `new`. Only its definition can capture the outer receiver, for example in `extends this.Base` or a computed key. The scanner also recognizes stable non-callable values such as `Symbol.for(...)`.
@@ -23,7 +27,9 @@ If a module only assigns to static export names, the scanner defers dependencies
 
 With only named imports, `get()` is unbound and `new Server(1)` writes to the instance. Neither needs sibling exports. The linker checks namespace calls after it resolves re-exports. If a barrel contains `export { get } from './lib.cjs'`, then `barrel.get()` can become `import_lib.get()`. That call still needs the exports that `get` reads through `this`. See [#12484](https://github.com/rolldown/rolldown/issues/12484).
 
-When the exports object can be the receiver, a dynamic read keeps all exports but allows inlining. A write to a known field prevents [constant inlining](../../inline-const/design.md) for that property. Dynamic writes, escaping receivers, unknown values and calls to missing or replaced methods invalidate all constants. Inlining runs before tree shaking, but only live calls keep the namespace. This avoids retaining a whole `export *` barrel for a dead call. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
+When the exports object can be the receiver, a dynamic read keeps all exports but allows inlining. A write to a known field prevents [constant inlining](../../inline-const/design.md) for that property. Dynamic writes, escaping receivers, unknown values and calls to missing or replaced methods invalidate all constants.
+
+The linker checks replacements in both directions. A call to `lib.hook()` can invoke a function installed by `this.hook = fn`. A write to `lib.hook` can supply the function for `this.hook()`. In either case the replacement can use any export. Inlining runs before tree shaking, but the linker keeps the namespace only if the importer's call or write survives. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
 
 ## React package calls
 

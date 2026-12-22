@@ -1624,22 +1624,29 @@ impl LinkStage<'_> {
                       written_cjs_exports.push(m.symbol_ref);
                     }
                   }
-                  // A method installed via `this.method = fn` can use any export.
-                  // Clear the specific target so only a live call retains the namespace.
-                  if member_expr_ref.is_callee
+                  // Either side can install a replacement that reads or writes any export:
+                  // `this.hook = fn` with `lib.hook()`, or `lib.hook = fn` with `this.hook()`.
+                  if (member_expr_ref.is_callee || member_expr_ref.write_target.is_some())
                     && let Some(idx) = cjs_module_idx
                   {
                     let rest = &member_expr_ref.prop_and_span_list[cursor..];
+                    let flag = if member_expr_ref.is_callee {
+                      SymbolRefFlags::CjsWrittenViaThis
+                    } else {
+                      SymbolRefFlags::CjsCalledViaThis
+                    };
                     let receiver = match target_commonjs_exported_symbol {
                       Some((target, _, offset))
                         if rest.len() == offset + 1
-                          && target
-                            .flags(&self.symbols)
-                            .is_some_and(|f| f.contains(SymbolRefFlags::CjsWrittenViaThis)) =>
+                          && target.flags(&self.symbols).is_some_and(|f| f.contains(flag)) =>
                       {
                         Some(target.owner)
                       }
-                      None if rest.len() == 1 || (rest.len() == 2 && rest[0].name == "default") => {
+                      None
+                        if member_expr_ref.is_callee
+                          && (rest.len() == 1
+                            || (rest.len() == 2 && rest[0].name == "default")) =>
+                      {
                         Some(idx)
                       }
                       _ => None,

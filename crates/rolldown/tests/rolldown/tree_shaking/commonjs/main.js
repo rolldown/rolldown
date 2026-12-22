@@ -26,6 +26,10 @@ import { value, config } from './src/dead-calls.js';
 import * as barrel from './src/named-barrel.js';
 import { log } from './src/logger.cjs';
 import { receiver, get } from './src/receiver.cjs';
+import hooks from './src/hooks.cjs';
+import versioned from './src/top-level-this.cjs';
+import accessor from './src/accessor.cjs';
+import codec from './src/chained.cjs';
 
 assert.equal(ns.a, 'basic-a');
 assert.equal(ns.tag, Symbol.for('tag'));
@@ -86,3 +90,15 @@ assert.equal(another1.a, 'nested-export-star-from-cjs-a');
 
 assert.equal(react.a, 'react-like-a');
 assert.equal(value, 10);
+
+hooks.hook = function () {
+  this.version++;
+  return this._cfg;
+};
+assert.equal(hooks.run().port, 3000);
+assert.equal(hooks.version, 2);
+assert.equal(versioned.version, 2);
+assert.equal(versioned.read(), 2);
+assert.equal(versioned.LIMIT, 10);
+assert.equal(accessor.read(), 42);
+assert.equal(codec.parse(), 'ok');

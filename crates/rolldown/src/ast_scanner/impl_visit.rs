@@ -330,7 +330,13 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
               // that a named import always calls this particular function.
               let export = unconditional.then_some(exported_symbol);
               let stmt = self.current_stmt_idx;
-              let value = super::indirect_value(&node.right);
+              // Both properties receive the same value in `exports.parse = exports.decode = decode`.
+              let mut value = super::indirect_value(&node.right);
+              while let Expression::AssignmentExpression(assign) = value
+                && assign.operator == ast::AssignmentOperator::Assign
+              {
+                value = super::indirect_value(&assign.right);
+              }
               let rhs = if unconditional { value } else { &node.right };
               if assign && self.is_top_level && value.is_function() {
                 let target = CjsFunction::Inline(value.node_id());
@@ -411,17 +417,11 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
   fn visit_this_expression(&mut self, it: &ast::ThisExpression) {
     if self.is_this_nested() {
       self.last_nested_this_stmt_idx = Some(self.current_stmt_idx);
-      if self.cjs.global_exports_ref_count != 0 {
-        self.record_cjs_this_usage(it);
-      }
     } else {
       self.top_level_this_expr_set.insert(it.node_id());
-      // Arrows, class heritage and computed class keys can use the wrapper's `this`.
-      if self.cjs.global_exports_ref_count != 0
-        && self.visit_path.iter().rev().copied().any(is_function_or_class)
-      {
-        self.record_cjs_this_usage(it);
-      }
+    }
+    if self.cjs.global_exports_ref_count != 0 {
+      self.record_cjs_this_usage(it);
     }
     walk_js::walk_this_expression(self, it);
   }

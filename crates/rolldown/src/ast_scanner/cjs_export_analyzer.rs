@@ -146,7 +146,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       Some(AstKind::Function(function)) => function.node_id(),
       Some(_) => return,
       None => {
-        // A wrapper capture belongs to the statement that creates the arrow or class.
+        // The wrapper's `this` is the initial exports object, including in nested arrows.
         let id = this.node_id();
         self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Inline(id)));
         id
@@ -154,6 +154,41 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     };
     let access = self.cjs_this_access(this);
     self.cjs.this_usage.entry(id).or_default().push(access);
+  }
+
+  /// Attach accessor dependencies to the statement that installs them. A getter
+  /// called by `this.cfg` can itself read other exports through `this`.
+  fn record_cjs_accessors(&mut self, call: &ast::CallExpression<'_>) {
+    let Some(ast::Argument::ObjectExpression(descriptor)) = call.arguments.get(2) else {
+      self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Unknown));
+      return;
+    };
+    for prop in &descriptor.properties {
+      // A spread, computed name or inherited descriptor can supply either accessor.
+      let Some(key) = prop.key().and_then(PropertyKey::static_name).filter(|k| k != "__proto__")
+      else {
+        self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Unknown));
+        return;
+      };
+      if key != "get" && key != "set" {
+        continue;
+      }
+      let target = match prop {
+        ast::ObjectPropertyKind::MethodProperty(m) if m.kind == ast::ObjectMethodKind::Method => {
+          CjsFunction::Inline(m.value.node_id())
+        }
+        ast::ObjectPropertyKind::ObjectProperty(p) if p.value.is_function() => {
+          CjsFunction::Inline(p.value.node_id())
+        }
+        ast::ObjectPropertyKind::ObjectProperty(p) => p
+          .value
+          .as_identifier()
+          .and_then(|id| self.resolve_symbol_from_reference(id))
+          .map_or(CjsFunction::Unknown, CjsFunction::Local),
+        _ => CjsFunction::Unknown,
+      };
+      self.cjs.function_exports.push((None, self.current_stmt_idx, target));
+    }
   }
 
   fn cjs_this_access(&self, this: &ast::ThisExpression) -> CjsThisUsage<'ast> {
@@ -320,6 +355,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           .flags(&self.result.symbol_ref_db)
           .is_some_and(|flags| flags.contains(SymbolRefFlags::CjsWrittenViaThis))
       {
+        export
+          .referenced
+          .flags_mut(&mut self.result.symbol_ref_db)
+          .insert(SymbolRefFlags::CjsCalledViaThis);
         export.referenced
       } else {
         self.cjs.has_unknown_writes = true;
@@ -330,7 +369,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   }
 
   pub fn commonjs_export_analyzer(
-    &self,
+    &mut self,
     ident_ref: &IdentifierReference,
     ty: CjsGlobalAssignmentType,
   ) -> Option<CommonJsAstType> {
@@ -407,12 +446,17 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
-  /// Check if the argument is a valid `Object.defineProperty` call expression for `__esModule` flag.
+  /// Recognize the `__esModule` marker and property definitions on the exports object.
   fn check_object_define_property(
-    &self,
+    &mut self,
     call_expr: &ast::CallExpression<'_>,
   ) -> Option<CommonJsAstType> {
-    is_object_define_property_es_module(&self.result.symbol_ref_db.ast_scopes, call_expr)
+    let usage =
+      is_object_define_property_es_module(&self.result.symbol_ref_db.ast_scopes, call_expr)?;
+    if matches!(usage, CommonJsAstType::ExportsPropWrite(_)) {
+      self.record_cjs_accessors(call_expr);
+    }
+    Some(usage)
   }
 
   /// Check if the member expression is a valid assignment target for `__esModule` flag.

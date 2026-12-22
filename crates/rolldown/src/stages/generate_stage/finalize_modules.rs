@@ -22,6 +22,28 @@ use super::{
 };
 
 impl GenerateStage<'_> {
+  /// Tests whether a module is printed: it is included, or the runtime that order lowering needs,
+  /// and its chunk is in the output. Dropping ASTs and finalizing them must agree on this, or a
+  /// module goes missing from the output.
+  fn printed_module_filter<'a>(
+    &'a self,
+    chunk_graph: &'a ChunkGraph,
+    order_state: &super::order_wrap_state::OrderWrapState,
+  ) -> impl Fn(ModuleIdx) -> bool + Sync + 'a {
+    let has_required_order_runtime = !order_state.required_runtime_helpers().is_empty();
+    // Strict order lowering can leave assigned modules in removed chunks.
+    let strict = self.options.is_strict_execution_order_enabled();
+    move |idx| {
+      self.link_output.module_table[idx].as_normal().is_some_and(|module| {
+        let is_required_order_runtime =
+          module.idx == self.link_output.runtime.id() && has_required_order_runtime;
+        (self.link_output.metas[module.idx].is_included || is_required_order_runtime)
+          && chunk_graph.module_to_chunk[idx]
+            .is_some_and(|chunk_idx| !strict || chunk_graph.chunk_is_live(chunk_idx))
+      })
+    }
+  }
+
   /// Drops ASTs that later generate passes will not print. Chunk planning and order analysis
   /// have already read the table, so unused modules can leave memory before naming and finalize.
   pub(super) fn drop_unused_ecma_asts(
@@ -30,17 +52,9 @@ impl GenerateStage<'_> {
     chunk_graph: &ChunkGraph,
     order_state: &super::order_wrap_state::OrderWrapState,
   ) {
-    let has_required_order_runtime = !order_state.required_runtime_helpers().is_empty();
-    let strict = self.options.is_strict_execution_order_enabled();
+    let is_printed = self.printed_module_filter(chunk_graph, order_state);
     for (idx, slot) in ast_table.iter_mut_enumerated() {
-      let keep = self.link_output.module_table[idx].as_normal().is_some_and(|module| {
-        let is_required_order_runtime =
-          module.idx == self.link_output.runtime.id() && has_required_order_runtime;
-        (self.link_output.metas[module.idx].is_included || is_required_order_runtime)
-          && chunk_graph.module_to_chunk[idx]
-            .is_some_and(|chunk_idx| !strict || chunk_graph.chunk_is_live(chunk_idx))
-      });
-      if !keep {
+      if !is_printed(idx) {
         *slot = None;
       }
     }
@@ -59,7 +73,6 @@ impl GenerateStage<'_> {
     final_esm_init_metadata: &Sealed<FinalEsmInitMetadata>,
   ) -> BuildResult<IndexModuleRenderOutput> {
     let has_enum_inlining = self.link_output.has_enum_inlining;
-    let has_required_order_runtime = !order_state.required_runtime_helpers().is_empty();
     let bridge_callees: FxHashMap<ChunkIdx, BridgeCallees> =
       if self.inline_state.reading_files().is_empty() {
         FxHashMap::default()
@@ -86,24 +99,16 @@ impl GenerateStage<'_> {
       .iter_mut()
       .flat_map(|chunk| std::mem::take(&mut chunk.insert_map))
       .collect();
-    // Strict order lowering can leave assigned modules in removed chunks.
-    let strict = self.options.is_strict_execution_order_enabled();
 
     let finalized = debug_span!("finalize_modules").in_scope(|| {
+      let is_printed = self.printed_module_filter(chunk_graph, order_state);
       ast_table
         .par_iter_mut_enumerated()
         .filter(|(idx, _ast)| {
-          self.link_output.module_table[*idx].as_normal().is_some_and(|m| {
-            let is_required_order_runtime =
-              m.idx == self.link_output.runtime.id() && has_required_order_runtime;
-            (self.link_output.metas[m.idx].is_included || is_required_order_runtime)
-              // A record's modules are finalized per carrier, on clones, by
-              // `finalize_inline_copies` below.
-              && chunk_graph.module_to_chunk[*idx].is_some_and(|chunk_idx| {
-                (!strict || chunk_graph.chunk_is_live(chunk_idx))
-                  && !self.inline_state.is_record(chunk_idx)
-              })
-          })
+          // A record's modules are finalized per carrier by `finalize_inline_copies` below.
+          is_printed(*idx)
+            && chunk_graph.module_to_chunk[*idx]
+              .is_some_and(|chunk_idx| !self.inline_state.is_record(chunk_idx))
         })
         .filter_map(|(idx, ast_slot)| {
           let mut ast = writable_ecma_ast(ast_slot.take()?);

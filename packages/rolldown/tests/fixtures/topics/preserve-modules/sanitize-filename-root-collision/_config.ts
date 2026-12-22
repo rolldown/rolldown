@@ -6,7 +6,6 @@ import { expect } from 'vitest';
 // `foo+bar` and `foo%bar` both sanitize to `foo_bar`. Only the module under the raw
 // `preserveModulesRoot` gets the root stripped.
 export default defineTest({
-  sequential: true,
   config: {
     input: {
       entry: './entry.js',

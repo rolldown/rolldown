@@ -7,7 +7,6 @@ import { expect } from 'vitest';
 const seen: string[] = [];
 
 export default defineTest({
-  sequential: true,
   config: {
     output: {
       dir: 'dist',

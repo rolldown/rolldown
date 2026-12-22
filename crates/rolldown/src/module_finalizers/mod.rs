@@ -3513,7 +3513,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         && !self.ctx.options.format.keep_esm_import_export_syntax();
 
     let mut legal_comments =
-      program.comments.iter_mut().filter(|comment| comment.is_legal()).peekable();
+      program.comments.iter().filter(|comment| comment.is_legal()).peekable();
     let mut legal_comment_owner = Some(NodeId::ROOT);
 
     let old_body = program.body.take_in(self);
@@ -3650,7 +3650,6 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           let owner = legal_comment_owner.take().unwrap_or(id);
           while let Some(comment) = legal_comments.next_if(|it| it.span.start < span.end) {
             if comment.span.start < span.start && comment.node_id.get() != Some(id) {
-              comment.attached_to = span.start;
               comment.node_id.set(Some(owner));
             }
           }

@@ -33,6 +33,22 @@ use crate::{
 use super::{CarriedRender, GenerateStage, minify_chunks::ChunkMinifier};
 
 impl GenerateStage<'_> {
+  /// Once chunks own the rendered modules, output hooks and minification only need the
+  /// module table. Free the link tables before that work starts. Incremental builds
+  /// still need their symbol scopes to restore the scan cache, including on a render error.
+  /// See internal-docs/bundler-data-lifecycle/implementation.md.
+  fn release_link_tables(&mut self) {
+    std::mem::take(&mut self.link_output.metas).raw.into_par_iter().for_each(drop);
+    std::mem::take(&mut self.link_output.stmt_infos).raw.into_par_iter().for_each(drop);
+    if !self.options.experimental.is_incremental_build_enabled() {
+      std::mem::take(&mut self.link_output.symbol_db)
+        .into_inner()
+        .raw
+        .into_par_iter()
+        .for_each(drop);
+    }
+  }
+
   pub async fn render_chunk_to_assets(
     &mut self,
     chunk_graph: &ChunkGraph,
@@ -59,6 +75,7 @@ impl GenerateStage<'_> {
     let minifier =
       ChunkMinifier::new(self.options, &instantiated_chunks, &mut self.link_output.diagnostics)?
         .map(Arc::new);
+    self.release_link_tables();
     self.link_output.diagnostics.extend(
       render_chunks(
         self.plugin_driver,

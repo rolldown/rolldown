@@ -585,6 +585,9 @@ impl Plugin for JsPlugin {
         .await
         .context("generateBundle hook threw an error")?;
       changed.apply_changes(args.bundle)?;
+      for filename in &changed.deleted {
+        ctx.file_emitter().handle_deleted_output(filename);
+      }
     }
     Ok(())
   }
@@ -612,6 +615,9 @@ impl Plugin for JsPlugin {
         .await
         .context("writeBundle hook threw an error")?;
       changed.apply_changes(args.bundle)?;
+      for filename in &changed.deleted {
+        ctx.file_emitter().handle_deleted_output(filename);
+      }
     }
     Ok(())
   }

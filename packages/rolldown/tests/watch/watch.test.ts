@@ -2072,7 +2072,7 @@ test.concurrent(
           buildStart() {
             this.emitFile({
               type: 'asset',
-              source: 'hello',
+              source: fs.readFileSync(path.join(dir, 'main.js'), 'utf8'),
               fileName: 'extra.txt',
             });
           },
@@ -2085,11 +2085,14 @@ test.concurrent(
     await waitBuildFinished(watcher);
     expect(filenameConflictFn).not.toBeCalled();
 
-    // Rebuild should also NOT emit FILE_NAME_CONFLICT
+    // Rebuild with changed asset content should also NOT emit FILE_NAME_CONFLICT
     filenameConflictFn.mockClear();
     await editFile(path.join(dir, 'main.js'), `console.log('updated')`);
     await waitBuildFinished(watcher);
     expect(filenameConflictFn).not.toBeCalled();
+    expect(fs.readFileSync(path.join(dir, 'dist', 'extra.txt'), 'utf8')).toBe(
+      `console.log('updated')`,
+    );
   },
 );
 

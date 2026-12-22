@@ -116,6 +116,7 @@ export { c, second_default as default, second_exports as n, second_deferred as t
 ### first.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 // first.json
 var first_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({
@@ -229,6 +230,7 @@ Object.defineProperty(exports, "__exportAll", {
 ### second.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 // second.json
 var second_exports = /* @__PURE__ */ require_rolldown_runtime.__exportAll({

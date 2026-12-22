@@ -190,6 +190,7 @@ globalThis.__initLog.push("y");
 ### a.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // HIDDEN [\0rolldown/runtime.js]
 // a.js
 var a_exports = /* @__PURE__ */ __exportAll({ a: () => "a" });
@@ -224,6 +225,7 @@ Object.defineProperty(exports, "init_a", {
 ### b.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./x.js");
 require("./a.js").init_a();
 require("./y.js");
@@ -257,6 +259,7 @@ exports.access = access;
 ### r.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_a = require("./a.js");
 // r.js
 const read = () => (require_a.init_a(true), "a");

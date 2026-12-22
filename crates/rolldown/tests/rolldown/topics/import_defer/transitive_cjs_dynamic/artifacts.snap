@@ -6,6 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## d.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // HIDDEN [\0rolldown/runtime.js]
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({ x: () => x });

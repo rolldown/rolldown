@@ -1,0 +1,31 @@
+{
+  "_comment": "CJS dynamic entry chunks with exports get Symbol.toStringTag (without __esModule) when generatedCode.symbols is enabled, including default-only, named, Symbol-shadowing, and external export * chunks, across regular and preserveModules builds, while empty and CommonJS dynamic entries do not.",
+  "snapshot": false,
+  "config": {
+    "input": [{ "name": "main", "import": "./main.js" }],
+    "external": ["node:path"],
+    "format": "cjs",
+    "esModule": "always",
+    "entryFilenames": "[name].cjs",
+    "chunkFilenames": "[name].cjs"
+  },
+  "configVariants": [
+    {
+      "_configName": "preserve-modules",
+      "preserveModules": true
+    },
+    {
+      "_configName": "no-symbols",
+      "generatedCode": { "symbols": false }
+    },
+    {
+      "_configName": "preserve-modules-no-symbols",
+      "preserveModules": true,
+      "generatedCode": { "symbols": false }
+    },
+    {
+      "_configName": "minified",
+      "minify": true
+    }
+  ]
+}

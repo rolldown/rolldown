@@ -6,6 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## form.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // HIDDEN [\0rolldown/runtime.js]
 let node_path = require("node:path");
 // translations.js
@@ -64,6 +65,7 @@ exports.loadPage = loadPage;
 ## page.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_form = require("./form.js");
 // page.js
 function Page() {

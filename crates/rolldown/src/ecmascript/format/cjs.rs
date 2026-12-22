@@ -75,10 +75,15 @@ pub fn render_cjs<'code>(
   } else if matches!(export_mode, OutputExports::Named)
     && ctx.options.generated_code.symbols
     && let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table)
-    && ctx.link_output.metas[entry_module.idx].is_native_namespace(
+    && entry_module.exports_kind.is_esm()
+    && (ctx.link_output.metas[entry_module.idx].is_native_namespace(
       &ctx.link_output.module_table[entry_module.idx],
       entry_module.namespace_object_ref,
-    )
+    ) || (ctx.chunk.is_async_entry()
+      && (ctx.render_export_items_index_vec[ctx.chunk_idx]
+        .values()
+        .any(|names| !names.is_empty())
+        || !ctx.chunk.entry_level_external_module_idx.is_empty())))
     && let Some(marker) =
       render_namespace_markers(EsModuleFlag::Never, false, &ctx.options.generated_code)
   {

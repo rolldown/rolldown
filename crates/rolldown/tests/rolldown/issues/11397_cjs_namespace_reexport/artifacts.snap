@@ -31,6 +31,7 @@ globalThis.data = import_a.default;
 ## target.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // HIDDEN [\0rolldown/runtime.js]
 // a.cjs
 var require_a = /* @__PURE__ */ __commonJSMin(((exports) => {

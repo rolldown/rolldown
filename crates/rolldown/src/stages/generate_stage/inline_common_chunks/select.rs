@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
   LOG_TARGET,
-  place::{InlinePlacement, compute_placement},
+  place::{InlinePlacement, compute_chunk_placement},
 };
 use crate::{
   chunk_graph::ChunkGraph,
@@ -302,15 +302,11 @@ impl GenerateStage<'_> {
     let mut registered_where_loaded = FxHashSet::default();
     let (placement, loaders) = loop {
       let loaders = assign_loaders(&records, &registered_where_loaded);
-      let placement = compute_placement(
+      let placement = compute_chunk_placement(
+        chunk_graph,
+        &emitted_files,
         &static_importees,
         &link_state.index_cross_chunk_dynamic_imports,
-        is_live,
-        |chunk_idx| {
-          chunk_graph.chunk_table[chunk_idx].is_user_defined_entry()
-            || emitted_files.contains_key(&chunk_idx)
-        },
-        |chunk_idx| chunk_graph.chunk_table[chunk_idx].exec_order,
         &records,
         &loaders,
       );

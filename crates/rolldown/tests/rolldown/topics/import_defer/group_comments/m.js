@@ -4,6 +4,7 @@ import { helper } from './helper.js';
 
 /*! legal before a hoisted function */
 export function describe() {
+  /*! legal inside a hoisted function */
   return helper('m');
 }
 

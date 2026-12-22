@@ -9,19 +9,31 @@ The general CommonJS rule requires two checks before the finalizer can drop the 
 
 In a non-strict CommonJS wrapper, an Annex B block function can overwrite a same-named top-level `var` or function. The block has its own symbol, so the outer binding has no write reference for that assignment. The scanner invalidates `NeverReadsThis` for these bindings after visiting all declarations, even when the source has a `'use strict'` directive that the wrapper may omit.
 
-On an export symbol, `CjsFunctionNeverReadsThis` records the scanner's proof that the assigned function never reads its receiver. On a named import, the same flag permits a member call. The linker marks the import after both general checks or when the React rule below applies. The finalizer reads the flag before following the namespace alias. Ordinary calls, optional calls and tagged templates use the same rule. [Inline common chunk bridges](../../inline-common-chunks/implementation.md) retain their own guard.
+On an export symbol, `CjsFunctionNeverReadsThis` records the scanner's proof that the assigned function never reads its receiver. On a named import, the same flag permits a member call. The linker waits until it resolves namespace calls through barrels before marking imports. For example, `api.setLogger(fn)` can replace `this.log` on the exports object. A later named call to `log()` must stay unbound even if the original function ignores `this`. The finalizer reads the flag before following the namespace alias. Ordinary calls, optional calls and tagged templates use the same rule. [Inline common chunk bridges](../../inline-common-chunks/implementation.md) retain their own guard.
 
 ## Tree shaking methods on the exports object
 
-A live `exports.get = get` can read sibling exports through `this`. Attach this dependency to the assignment. A prototype write can keep the declaration alive even if the export is unused.
+In `exports.get = get`, a read of `this._cfg` makes the assignment depend on `exports._cfg`. Calls such as `this.getConfig()` follow the same rule transitively, including cycles. A prototype write can keep the declaration alive even if the export is unused.
+
+In `exports.parse = exports.decode = decode`, both assignments return the same function. The scanner follows simple assignments to the final value. This lets the tree shaker drop unrelated exports even when a default import calls `lib.parse()`.
+
+Top-level `this` refers to the initial exports object. In a TypeScript helper such as `this && this.__awaiter`, the left operand only tests the object for truthiness. The right operand still reads `__awaiter`. Passing `this` to a UMD wrapper can expose every export.
+
+An accessor installed by `Object.defineProperty(exports, 'cfg', …)` can also receive that object. The scanner attaches the accessor's dependencies to the statement that installs it. For example, if the getter calls `this.make()`, that statement keeps `exports.make`. A descriptor with `__proto__: null` cannot inherit accessors. An explicit `set: undefined` supplies no setter unless a local binding shadows `undefined`.
 
 Each `this` belongs to the nearest ordinary function. Arrows inherit the receiver. Nested methods have their own receiver, even in a shared statement. A conditional assignment does not prove which function a named import calls.
 
 A native class requires `new`. Only its definition can capture the outer receiver, for example in `extends this.Base` or a computed key. The scanner also recognizes stable non-callable values such as `Symbol.for(...)`.
 
-The scanner checks field writes against all exports. This lets React's constructors write instance fields like `this.props` without retaining unrelated exports. A write to an exported field prevents [constant inlining](../../inline-const/design.md). In modules with only static export assignments, the linker skips the namespace dependency for simple writes if all consumers use named imports. For example, `new Server(1)` writes to the instance while `ns.Server(1)` can write to the namespace.
+If a module only assigns to static export names, the scanner defers dependencies through `this` until the linker knows the callers. This includes unknown export values that might be functions. A discarded `Object.defineProperty(exports, '__esModule', { value: true })` counts as a static write. Using the result can expose the exports object because `Object.defineProperty` returns its target.
 
-Reads, unknown values and escaping receivers keep the namespace. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
+With only named imports, `get()` is unbound and `new Server(1)` writes to the instance. Neither needs sibling exports. The linker checks namespace calls after it resolves re-exports. If a barrel contains `export { get } from './lib.cjs'`, then `barrel.get()` can become `import_lib.get()`. That call still needs the exports that `get` reads through `this`. See [#12484](https://github.com/rolldown/rolldown/issues/12484).
+
+When the exports object can be the receiver, a dynamic read keeps all exports but allows inlining. A write to a known field prevents [constant inlining](../../inline-const/design.md) for that property. Dynamic writes, escaping receivers, unknown values and calls to missing or replaced methods invalidate all constants.
+
+The linker checks replacements in both directions. A call to `lib.hook()` can invoke a function installed by `this.hook = fn`. A write to `lib.hook` can supply the function for `this.hook()`. In either case the replacement can use any export. Inlining runs before tree shaking, but the linker keeps the namespace only if the importer's call or write survives.
+
+A top-level assignment such as `lib.hook = () => {}` still invalidates `hook`. The arrow ignores the call receiver, so the assignment alone does not keep sibling exports or prevent their inlining. The scanner also checks which scope supplies `this`. An arrow can capture the exports object from an enclosing method or from a derived class field initializer when `super()` returns that object. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
 
 ## React package calls
 

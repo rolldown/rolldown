@@ -62,6 +62,7 @@ pub struct Bundle {
     file_emitter: SharedFileEmitter,
     plugin_driver: SharedPluginDriver,
     warnings: Vec<BuildDiagnostic>,
+    setup_warnings: Vec<BuildDiagnostic>,
     cache: ScanStageCache,
     bundle_span: tracing::Span,
 }

@@ -79,6 +79,8 @@ bitflags::bitflags! {
     /// A method can replace this export through its receiver. Calling the
     /// replacement can expose sibling exports.
     const CjsWrittenViaThis = 1 << 12;
+    /// A call to `this.method()` can invoke a replacement supplied by an importer.
+    const CjsCalledViaThis = 1 << 13;
   }
 }
 

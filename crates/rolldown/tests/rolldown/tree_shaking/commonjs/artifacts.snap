@@ -135,15 +135,15 @@ var require_agent = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.LIMIT = 10;
 }));
 // src/heritage.cjs
-var require_heritage = /* @__PURE__ */ __commonJSMin(((exports, module, this$2) => {
+var require_heritage = /* @__PURE__ */ __commonJSMin(((exports, module, this$4) => {
 	exports.Base = class {};
-	exports.Derived = class extends this$2.Base {};
+	exports.Derived = class extends this$4.Base {};
 }));
 // src/computed.cjs
-var require_computed = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
+var require_computed = /* @__PURE__ */ __commonJSMin(((exports, module, this$3) => {
 	exports.key = "get";
 	var Computed = class {
-		[this$1.key]() {
+		[this$3.key]() {
 			return 3;
 		}
 	};
@@ -262,9 +262,89 @@ var require_receiver = /* @__PURE__ */ __commonJSMin(((exports) => {
 		return this.value;
 	};
 }));
+// src/hooks.cjs
+var require_hooks = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.hook = function() {};
+	exports.run = function() {
+		return this.hook();
+	};
+	exports._cfg = { port: 3e3 };
+	exports.version = 1;
+}));
+// src/captured-hook.cjs
+var require_captured_hook = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.version = 1;
+	exports.install = function() {};
+	exports.hook = function() {};
+	exports.run = function() {
+		this.hook();
+	};
+}));
+// src/field-hook.cjs
+var require_field_hook = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.version = 1;
+	exports.secret = 42;
+	exports.hook = function() {};
+	exports.run = function() {
+		return this.hook();
+	};
+}));
+// src/top-level-this.cjs
+var require_top_level_this = /* @__PURE__ */ __commonJSMin(((exports, module, this$2) => {
+	exports.version = 1;
+	this$2.version = 2;
+	exports.read = function() {
+		return this.version;
+	};
+	exports.LIMIT = 10;
+}));
+// src/accessor.cjs
+var require_accessor = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.make = function() {
+		return 42;
+	};
+	Object.defineProperty(exports, "flag", {
+		__proto__: null,
+		value: 1
+	});
+	Object.defineProperty(exports, "cfg", {
+		get() {
+			return this.make();
+		},
+		set: void 0
+	});
+	exports.read = function() {
+		return this.cfg;
+	};
+}));
+// src/chained.cjs
+var require_chained = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.parse = exports.decode = decode;
+	exports.text = "ok";
+	function decode() {
+		return this.text;
+	}
+}));
+// src/ts-helper.cjs
+var require_ts_helper = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
+	var __importDefault = this$1 && this$1.__importDefault || function(mod) {
+		return mod && mod.__esModule ? mod : { default: mod };
+	};
+	exports.wrap = function(value) {
+		return __importDefault(value);
+	};
+	exports.LIMIT = 12;
+}));
 // main.js
 var import_alias = /* @__PURE__ */ __toESM(require_alias());
 var import_receiver = require_receiver();
+var import_hooks = /* @__PURE__ */ __toESM(require_hooks());
+var import_captured_hook = /* @__PURE__ */ __toESM(require_captured_hook());
+var import_field_hook = /* @__PURE__ */ __toESM(require_field_hook());
+var import_top_level_this = /* @__PURE__ */ __toESM(require_top_level_this());
+var import_accessor = /* @__PURE__ */ __toESM(require_accessor());
+var import_chained = /* @__PURE__ */ __toESM(require_chained());
+var import_ts_helper = /* @__PURE__ */ __toESM(require_ts_helper());
 assert.equal("basic-a", "basic-a");
 assert.equal(import_basic_ns.tag, Symbol.for("tag"));
 assert.equal(import_basic_ns.read(), 42);
@@ -274,6 +354,8 @@ assert.equal(import_basic_ref_with_named_default.default.read(), 42);
 assert.equal(new import_basic_ref_with_named_default.Box(42).value, 42);
 assert.equal(import_service.default.read(), 3e3);
 assert.equal(import_service.version, 2);
+import_service.default.getConfig = () => ({ port: 8080 });
+assert.equal(import_service.default.read(), 8080);
 assert.equal(10, 10);
 assert.equal(import_alias.default.getPort()(), 8080);
 import_settings.default.setPort(443);
@@ -320,5 +402,38 @@ assert.equal(named_import_export_star_from_cjs_exports.a, "named-import-export-s
 assert.equal("nested-export-star-from-cjs-a", "nested-export-star-from-cjs-a");
 assert.equal("react-like-a", "react-like-a");
 assert.equal(value, 10);
+import_hooks.default.hook = function() {
+	this.version++;
+	return this._cfg;
+};
+assert.equal(import_hooks.default.run().port, 3e3);
+assert.equal(import_hooks.version, 2);
+import_captured_hook.default.install = function() {
+	import_captured_hook.default.hook = () => this.version++;
+};
+import_captured_hook.default.install();
+import_captured_hook.default.run();
+assert.equal(import_captured_hook.version, 2);
+var Base = class {
+	constructor() {
+		return import_field_hook.default;
+	}
+};
+var Sub = class extends Base {
+	install = import_field_hook.default.hook = () => {
+		this.version++;
+		return this.secret;
+	};
+};
+new Sub();
+assert.equal(import_field_hook.default.run(), 42);
+assert.equal(import_field_hook.version, 2);
+assert.equal(import_top_level_this.version, 2);
+assert.equal(import_top_level_this.default.read(), 2);
+assert.equal(10, 10);
+assert.equal(import_accessor.default.read(), 42);
+assert.equal(import_chained.default.parse(), "ok");
+assert.equal((0, import_ts_helper.wrap)("ok").default, "ok");
+assert.equal(12, 12);
 
 ```

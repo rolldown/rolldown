@@ -188,9 +188,11 @@ pub(super) fn consumer_local_reexport_plan(
       };
       let reexports = ast.direct_reexport_flags();
       if reexports.len() == 0
-        || !reexports.enumerate().all(|(stmt_idx, is_reexport)| {
-          !meta.stmt_info_included.has_bit(StmtInfoIdx::from(stmt_idx + 1)) || is_reexport
-        })
+        || !reexports.zip(input.statements[module_idx].source_ranges()).all(
+          |(is_reexport, mut range)| {
+            is_reexport || !range.any(|idx| meta.stmt_info_included.has_bit(StmtInfoIdx::new(idx)))
+          },
+        )
       {
         continue;
       }
@@ -631,7 +633,8 @@ impl FrozenReexportUsage {
 impl GenerateStage<'_> {
   fn top_level_awaits_import(&self, &(importer, stmt, node, _): &DynamicImportSite) -> Option<()> {
     let ast = self.ast_table[importer].as_ref()?;
-    (ast.top_level_awaited_import(stmt.index() - 1)? == node).then_some(())
+    let (body_idx, offset) = self.link_output.stmt_infos[importer].source_position(stmt);
+    (ast.top_level_awaited_import(body_idx, offset)? == node).then_some(())
   }
 
   pub(super) fn plan_grouped_dynamic_imports(

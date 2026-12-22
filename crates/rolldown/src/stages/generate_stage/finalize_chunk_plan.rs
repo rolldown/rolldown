@@ -1,11 +1,10 @@
 #[cfg(debug_assertions)]
 use rolldown_common::{ChunkIdx, ChunkKind};
 use rolldown_common::{
-  ImportRecordMeta, OutputFormat, PostChunkOptimizationOperation, UsedSymbolRefsBuilder,
+  ImportRecordMeta, ModuleIdx, OutputFormat, PostChunkOptimizationOperation, UsedSymbolRefsBuilder,
   UsedSymbolRefsView, WrapKind,
 };
 use rolldown_error::BuildResult;
-#[cfg(debug_assertions)]
 use rustc_hash::FxHashSet;
 
 use crate::{
@@ -91,6 +90,7 @@ impl GenerateStage<'_> {
     &mut self,
     chunk_graph: &mut ChunkGraph,
     used_symbol_refs_builder: &mut UsedSymbolRefsBuilder,
+    cyclic_modules: &FxHashSet<ModuleIdx>,
   ) -> BuildResult<FinalizedChunkPlan> {
     // The order analysis reuses cross-chunk linking logic, which reads finalized namespace and
     // external-export facts. Prepare those inputs on the provisional topology first.
@@ -148,6 +148,7 @@ impl GenerateStage<'_> {
       chunk_graph,
       used_symbol_refs_builder.view(),
       &order_state,
+      cyclic_modules,
     );
 
     // The runtime sweep must observe the final namespace/external facts above. Order wrappers

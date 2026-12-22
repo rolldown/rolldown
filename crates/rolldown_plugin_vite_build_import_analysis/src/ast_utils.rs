@@ -4,8 +4,8 @@ use oxc::{
   allocator::{CloneIn as _, TakeIn as _},
   ast::ast::{
     Argument, ArrowFunctionBody, BindingPattern, BindingProperty, Expression, FormalParameterKind,
-    FormalParameters, FunctionBody, IdentifierName, ObjectPattern, PropertyKey, Statement,
-    StaticMemberExpression, VariableDeclarationKind, VariableDeclarator,
+    FormalParameters, FunctionBody, IdentifierName, ImportPhase, ObjectPattern, PropertyKey,
+    Statement, StaticMemberExpression, VariableDeclarationKind, VariableDeclarator,
   },
   ast_visit::walk_js_mut::walk_arguments,
   semantic::ScopeFlags,
@@ -17,7 +17,7 @@ use rolldown_utils::xxhash::xxhash_with_base;
 use super::ast_visit::BuildImportAnalysisVisitor;
 
 impl<'a> BuildImportAnalysisVisitor<'a> {
-  #[expect(clippy::fn_params_excessive_bools)]
+  #[expect(clippy::fn_params_excessive_bools, clippy::too_many_arguments)]
   pub fn new(
     ast_builder: AstBuilder<'a>,
     insert_preload: bool,
@@ -25,6 +25,7 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
     is_relative_base: bool,
     is_modern: bool,
     keep_import_attributes: bool,
+    import_defer_enabled: bool,
     preload_marker_module_id: String,
   ) -> Self {
     Self {
@@ -34,6 +35,7 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
       render_built_url,
       is_relative_base,
       keep_import_attributes,
+      import_defer_enabled,
       scope_stack: vec![],
       need_prepend_helper: false,
       has_inserted_helper: false,
@@ -57,6 +59,30 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
     )
   }
 
+  /// Evaluation-phase `import('foo')` / `` import(`foo`) `` (and `import.defer('foo')` when
+  /// `experimental.importDefer` is disabled, since Rolldown lowers it to `import()`) eligible for
+  /// destructuring, member-access, and `.then(...)` preload rewrites.
+  ///
+  /// Those rewrites lift property reads into `__vitePreload`'s callback so Rolldown can
+  /// tree-shake unused exports. When `experimental.importDefer` is enabled, lifting property
+  /// access inside `__vitePreload` for `import.defer()` would route evaluation errors into preload
+  /// error handlers or `.then(_, onRejected)` and break `this` binding on
+  /// `(await import.defer(...)).fn()`, while Rolldown already keeps all exports on deferred
+  /// namespaces.
+  #[inline]
+  pub fn is_evaluation_import_with_static_specifier(&self, expr: &Expression<'a>) -> bool {
+    matches!(
+      expr,
+      Expression::ImportExpression(import_expr)
+        if matches!(import_expr.source, Expression::StringLiteral(_) | Expression::TemplateLiteral(_))
+          && match import_expr.phase {
+            None => true,
+            Some(ImportPhase::Defer) => !self.import_defer_enabled,
+            Some(ImportPhase::Source) => false,
+          }
+    )
+  }
+
   /// transform `(await import('foo')).foo`
   /// to `(await __vitePreload(async () => { let foo; return {foo} = await import('foo'); },...))).foo`
   pub fn rewrite_member_expr(&mut self, member_expr: &mut StaticMemberExpression<'a>) -> bool {
@@ -64,7 +90,7 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
     while let Expression::ParenthesizedExpression(member_expr) = await_expr {
       await_expr = &mut member_expr.expression;
     }
-    if matches!(await_expr,  Expression::AwaitExpression(expr) if Self::is_import_with_static_specifier(&expr.argument))
+    if matches!(await_expr, Expression::AwaitExpression(expr) if self.is_evaluation_import_with_static_specifier(&expr.argument))
     {
       let (key, value) = match member_expr.property.name.as_str() {
         // avoid `default` keyword error
@@ -108,7 +134,9 @@ impl<'a> BuildImportAnalysisVisitor<'a> {
     let Expression::StaticMemberExpression(ref callee) = call_expr.callee else {
       return false;
     };
-    if callee.property.name != "then" || !Self::is_import_with_static_specifier(&callee.object) {
+    if callee.property.name != "then"
+      || !self.is_evaluation_import_with_static_specifier(&callee.object)
+    {
       return false;
     }
 

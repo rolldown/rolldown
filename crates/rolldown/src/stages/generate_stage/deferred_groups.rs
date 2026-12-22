@@ -447,7 +447,7 @@ impl GenerateStage<'_> {
         keeps_wrapper.extend(chunk.modules.iter().copied());
         continue;
       }
-      keeps_wrapper.extend(chunk.remove_map.keys().copied());
+      keeps_wrapper.extend(chunk.remove_map.keys().chain(chunk.copy_map.keys()).copied());
       for moved in chunk.insert_map.values() {
         for &(importer_idx, rec_idx) in moved {
           if let Module::Normal(importer) = &module_table[importer_idx]

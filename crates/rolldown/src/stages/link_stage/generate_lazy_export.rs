@@ -123,7 +123,7 @@ enum LazyExportWrap {
 fn replace_first_expr_stmt(ecma_ast: &mut EcmaAst, kind: LazyExportWrap) {
   // SAFETY: The wrapper reuses the original expression and allocates in its arena.
   unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
-    let ast_builder = AstBuilder::new(fields.allocator);
+    let ast_builder = AstBuilder::from_program(fields.allocator, fields.program);
     let Some(stmt) = fields.program.body.first_mut() else { unreachable!() };
     stmt.replace_with(|old| {
       let ast::Statement::ExpressionStatement(expr_stmt) = old else { unreachable!() };
@@ -172,7 +172,7 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
   // SAFETY: The export declarations use the program allocator and its existing properties.
   let transformed = unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
     let mut index_map = FxIndexMap::default();
-    let ast_builder = AstBuilder::new(fields.allocator);
+    let ast_builder = AstBuilder::from_program(fields.allocator, fields.program);
     let program = fields.program;
     let Some(ast::Statement::ExpressionStatement(stmt)) = program.body.first() else {
       unreachable!()

@@ -1343,7 +1343,7 @@ impl ChunkCycles {
     }
     let mut scc_of_chunk = FxHashMap::default();
     let mut sccs = Vec::new();
-    for scc in petgraph::algo::tarjan_scc(&graph) {
+    for scc in rolldown_utils::tarjan_scc(&graph) {
       if scc.len() < 2 && !import_edges[scc[0]].contains(&scc[0]) {
         continue;
       }

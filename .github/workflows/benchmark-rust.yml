@@ -27,26 +27,37 @@ concurrency:
   cancel-in-progress: ${{ github.ref_name != 'main' }}
 
 jobs:
-  codspeed-benchmark:
-    name: Codspeed Benchmark
+  # Instruction counts and estimated cycles from Seabed (https://github.com/oxc-project/seabed), which
+  # compares each pull request with its base on main and comments on the pull request. Pull requests
+  # from forks are measured too: they get no OIDC token, so the action saves their counts as an
+  # artifact that Seabed reads from GitHub, and never uses them as a baseline.
+  seabed:
+    name: Seabed
     if: >
       github.repository == 'rolldown/rolldown' &&
       (github.event_name != 'pull_request' || github.event.pull_request.draft != true)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # Authenticates the Seabed upload.
+    env:
+      # mimalloc returns memory to the OS on wall-clock delays, which makes counts differ run to run.
+      MIMALLOC_PURGE_DELAY: '-1'
+      MIMALLOC_ARENA_PURGE_MULT: '-1'
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
       - parallel:
-          - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+          - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
             with:
-              version: '1.11.0'
+              version: '1.11.1'
               cache: true
 
           - name: Setup Rust
             uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
             with:
-              tools: just, cargo-codspeed
-              cache-key: codspeed
+              tools: just
+              cache-key: seabed
               save-cache: ${{ github.ref_name == 'main' }}
 
       - name: Setup Benchmark Input
@@ -55,18 +66,33 @@ jobs:
         run: just setup-bench
 
       - name: Build benchmark
+        id: build
         env:
-          RUSTFLAGS: '-C debuginfo=1 -C strip=none -g -C lto=false -C codegen-units=16 --cfg codspeed'
+          # Thin builds keep the job fast: the release profile's fat LTO and single codegen unit
+          # would make every run much slower to build. Counts compare only builds with the same settings.
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
         run: |
-          bench=$(cargo build --release -p bench --bench bench --features codspeed --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .target.name == "bench" and .executable != null) | .executable')
-          mkdir -p target/codspeed/analysis/bench
-          mv "$bench" target/codspeed/analysis/bench/
+          # criterion2's `callgrind` feature marks each benchmark's routine, so Seabed counts only the routine.
+          bench=$(cargo build --release -p bench --bench bench --features criterion2/callgrind --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.kind == ["bench"]) | .executable')
+          [[ -x $bench ]]
+          echo "bench=$bench" >> "$GITHUB_OUTPUT"
 
       - wait: benchmark-input
 
-      - name: Run the benchmarks
-        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+      # seabed-inscount counts only the thread that runs the routine. The bundle benchmarks hand their
+      # work to tokio and rayon threads, so they're counted only by seabed-valgrind below, which counts
+      # every thread.
+      - name: Count instructions
+        uses: oxc-project/seabed/actions/criterion@1b60bad543c6e7d7444fe32c72e3a0d5240662ae
         with:
-          run: cargo codspeed run -p bench
-          token: ${{ secrets.CODSPEED_TOKEN }}
-          mode: simulation
+          benchmarks: ${{ steps.build.outputs.bench }}
+          tools: inscount
+          exclude: '^bundle/'
+
+      - name: Estimate cycles
+        uses: oxc-project/seabed/actions/criterion@1b60bad543c6e7d7444fe32c72e3a0d5240662ae
+        with:
+          benchmarks: ${{ steps.build.outputs.bench }}
+          tools: valgrind

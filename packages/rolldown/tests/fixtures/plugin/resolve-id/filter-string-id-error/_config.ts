@@ -1,6 +1,5 @@
 import { id, include } from '@rolldown/pluginutils';
 import { defineTest } from 'rolldown-tests';
-import { expect } from 'vitest';
 
 export default defineTest({
   config: {
@@ -20,7 +19,7 @@ export default defineTest({
       },
     ],
   },
-  catchError(e: any) {
+  catchError(e: any, { expect }) {
     expect(e).toBeInstanceOf(Error);
     expect(e.message).toMatchInlineSnapshot(
       `"A string \`id\` filter is not supported for the \`resolveId\` hook, because its \`id\` is the import specifier rather than a resolved path. Use a RegExp instead."`,

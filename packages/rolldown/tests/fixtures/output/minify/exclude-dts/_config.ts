@@ -1,9 +1,7 @@
 import * as path from 'node:path';
 import { defineTest } from 'rolldown-tests';
-import { expect } from 'vitest';
 
 export default defineTest({
-  sequential: true,
   config: {
     output: {
       minify: {
@@ -26,7 +24,7 @@ export default defineTest({
       },
     ],
   },
-  afterTest: async (output) => {
+  afterTest: async (output, { expect }) => {
     for (const o of output.output) {
       if (o.type !== 'chunk') {
         await expect(o.source).toMatchFileSnapshot(

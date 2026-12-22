@@ -1,0 +1,61 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// side-effect.js
+globalThis.sideEffect = true;
+// lib.js
+/*! lib header */
+/*! first */
+const first = globalThis.first;
+/*! before last */
+const last = globalThis.last;
+/*! end */
+// main.js
+/*! main header */
+console.log(first, last);
+
+```
+
+# Variant: [strict_execution_order: true]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// side-effect.js
+function init_side_effect() {
+	return (init_side_effect = __esmMin((() => {
+		globalThis.sideEffect = true;
+	})))();
+}
+// lib.js
+/*! lib header */
+var first, last;
+function init_lib() {
+	return (init_lib = __esmMin((() => {
+		/*! first */
+		first = globalThis.first;
+		/*! before last */
+		last = globalThis.last;
+	})))();
+}
+/*! end */
+// main.js
+/*! main header */
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_side_effect();
+		init_lib();
+		console.log(first, last);
+	})))();
+}
+init_main();
+
+```

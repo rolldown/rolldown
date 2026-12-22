@@ -5,10 +5,11 @@ use oxc::{
     ast::{CommentPlacement, ImportExpression},
   },
   semantic::NodeId,
+  span::GetSpan,
   syntax::{identifier, keyword},
 };
 use oxc_str::{CompactStr, JSStr};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::{borrow::Cow, fmt::Write, path::Path};
 
 use crate::{concat_string, indexmap::FxIndexMap};
@@ -16,25 +17,42 @@ use crate::{concat_string, indexmap::FxIndexMap};
 /// Rebuild this index after semantic analysis renumbers nodes and their comment owners.
 /// See internal-docs/ast-mutation/implementation.md.
 #[derive(Default)]
-pub struct ViteIgnoreComments(FxHashSet<NodeId>);
+pub struct ViteIgnoreComments {
+  leading: FxHashSet<NodeId>,
+  dangling: FxHashMap<NodeId, u32>,
+}
 
 impl ViteIgnoreComments {
   pub fn new(comments: &[Comment]) -> Self {
-    Self(
-      comments
-        .iter()
-        .filter(|comment| comment.is_vite() && comment.placement == CommentPlacement::Leading)
-        .filter_map(|comment| comment.node_id.get())
-        .collect(),
-    )
+    let mut result = Self::default();
+    for comment in comments.iter().filter(|comment| comment.is_vite()) {
+      let Some(owner) = comment.node_id.get() else { continue };
+      match comment.placement {
+        CommentPlacement::Leading => {
+          result.leading.insert(owner);
+        }
+        CommentPlacement::Dangling => {
+          result.dangling.entry(owner).or_insert(comment.span.end);
+        }
+        CommentPlacement::Trailing => {}
+      }
+    }
+    result
   }
 
   pub fn contains(&self, id: NodeId) -> bool {
-    self.0.contains(&id)
+    self.leading.contains(&id)
   }
 
   pub fn ignores_import(&self, expr: &ImportExpression<'_>) -> bool {
-    !self.0.is_empty() && (self.contains(expr.source.node_id()) || self.contains(expr.node_id()))
+    if !self.leading.is_empty()
+      && (self.contains(expr.source.node_id()) || self.contains(expr.node_id()))
+    {
+      return true;
+    }
+    // With parentheses stripped, Oxc leaves the comment on the import. Only a comment
+    // before the specifier applies, since one after it can have the same owner.
+    self.dangling.get(&expr.node_id()).is_some_and(|&end| end <= expr.source.span().start)
   }
 }
 

@@ -1,0 +1,6 @@
+{
+  "config": {
+    "external": ["pkg"],
+    "paths": { "pkg": "cdn-pkg" }
+  }
+}

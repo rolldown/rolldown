@@ -1,0 +1,24 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+const load = () => import(
+	"./runtime.js"
+	/* @vite-ignore */
+);
+const choose = (flag) => import(
+	flag ? "./a.js" : "./b.js"
+	/* @vite-ignore */
+);
+const trailing = () => import(
+	"cdn-pkg"
+	/* @vite-ignore */
+);
+export { choose, load, trailing };
+
+```

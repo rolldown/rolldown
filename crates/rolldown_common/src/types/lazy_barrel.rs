@@ -181,28 +181,24 @@ impl BarrelInfo {
               // `export { c as d } from './x'` - use imported_name "c", not export name "d"
               Specifier::Literal(ref imported_name) => {
                 match imported_exports_per_record.entry(export_source.record_idx) {
-                  Entry::Occupied(mut occ) => {
-                    let ImportedExports::Partial(set) = occ.get_mut() else {
-                      unreachable!(
-                        "If specifier is Literal, the imported specifiers must be Partial"
-                      );
-                    };
-                    if set.len() <= 1 {
+                  Entry::Occupied(mut occ) => match occ.get_mut() {
+                    // `import d, * as ns from './x'` shares the record with a namespace, which
+                    // still needs every export if it is requested later.
+                    ImportedExports::All => {}
+                    ImportedExports::Partial(set) if set.len() <= 1 => {
                       occ.remove();
-                    } else {
+                    }
+                    ImportedExports::Partial(set) => {
                       set.remove(imported_name);
                     }
-                  }
+                  },
                   Entry::Vacant(_) => {}
                 }
                 match needs_records.entry(export_source.record_idx) {
                   Entry::Occupied(mut occ) => {
-                    let ImportedExports::Partial(set) = occ.get_mut() else {
-                      unreachable!(
-                        "If specifier is Literal, the imported specifiers must be Partial"
-                      );
-                    };
-                    set.insert(imported_name.clone());
+                    if let ImportedExports::Partial(set) = occ.get_mut() {
+                      set.insert(imported_name.clone());
+                    }
                   }
                   Entry::Vacant(vac) => {
                     vac.insert(ImportedExports::Partial(FxHashSet::from_iter([

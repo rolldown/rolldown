@@ -192,8 +192,9 @@ pub async fn create_ecma_view(
   };
 
   // Keep only the AST until rendering, not the free space and dead nodes of the parse arena.
-  let ast =
-    if ast.source().len() <= MAX_COPIED_SOURCE { ast.clone_with_another_arena() } else { ast };
+  // The AST of a JSON module has no source text.
+  let source_len = json_source_len.unwrap_or_else(|| ast.source().len());
+  let ast = if source_len <= MAX_COPIED_SOURCE { ast.clone_with_another_arena() } else { ast };
 
   let ecma_related = EcmaRelated { ast, symbols, preserve_jsx, stmt_infos };
   Ok(CreateEcmaViewReturn { ecma_view, ecma_related, raw_import_records, tla_keyword_span })

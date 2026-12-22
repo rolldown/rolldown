@@ -21,9 +21,7 @@ Oxc stores semantic IDs in `Cell`s and can allocate through a shared allocator r
 
 The incremental cache shares each `Arc<EcmaAst>` with the build, so an exclusive borrow of an AST table entry does not make the AST exclusive. Parallel link passes therefore read programs through `EcmaAst::lock_program`. Each pass visits an AST from one worker, so the lock is free of contention there. Code that holds the guard must not lock the same AST again or start rayon work, because both can deadlock. Debug builds panic when a thread locks an AST that it already holds. The guard does not expose the allocator. A pass that needs one, such as constant folding, uses a scratch arena: memory allocated in a cached arena would stay there and grow on every rebuild.
 
-A copy of an AST has exactly the size of its content, so the first allocation of an edit adds a chunk of twice that size. An edit that allocates a lot should copy with `EcmaAst::clone_with_extra_capacity`. `generate_lazy_export` does this for JSON, where each top-level key becomes a declaration and an export. It copies even an AST that nothing else holds: the parser gives JSON an arena of its exact size, and it cannot know whether the module needs exports or only a `module.exports` wrapper.
-
-Inline common chunk finalization can read the same donor from several workers when a record has several carriers; each worker edits its own copy, or the scanned AST in place if nothing else holds it.
+A copy of an AST has exactly the size of its content, so the first allocation of an edit adds a chunk of twice that size. An edit that allocates a lot should copy with `EcmaAst::clone_with_extra_capacity`. `generate_lazy_export` does this for JSON, where each top-level key becomes a declaration and an export. It copies such an object even if nothing else holds its AST: the parser gives JSON an arena of its exact size, and it cannot know whether the module needs exports or only a `module.exports` wrapper.
 
 ## Prior state
 

@@ -56,16 +56,18 @@ impl LinkStage<'_> {
         let is_json = matches!(module.module_type, ModuleType::Json);
         // The loop below edits every lazy AST. Do the copies for it here, in parallel.
         let ast = ast.as_mut().expect("a lazy module should have an AST");
-        if is_json && module.exports_kind != ExportsKind::CommonJs {
+        let export_bytes = if is_json && module.exports_kind != ExportsKind::CommonJs {
+          json_exports_bytes(ast, module.is_default_only_json_module())
+        } else {
+          update_module_default_export_info(module, stmt_infos, default_symbol_ref);
+          None
+        };
+        if let Some(export_bytes) = export_bytes {
           // Turning keys into exports can take more memory than the JSON itself. Copy even an
           // unshared AST, because its arena would grow to three times its size.
-          let extra_bytes = json_exports_bytes(ast, module.is_default_only_json_module());
-          *ast = Arc::new(ast.clone_with_extra_capacity(extra_bytes));
+          *ast = Arc::new(ast.clone_with_extra_capacity(export_bytes));
         } else {
           make_ecma_ast_unique(ast, JSON_WRAPPER_BYTES);
-        }
-        if !is_json || module.exports_kind == ExportsKind::CommonJs {
-          update_module_default_export_info(module, stmt_infos, default_symbol_ref);
         }
         lazy_modules.push(LazyModuleInfo {
           idx: module.idx,
@@ -83,7 +85,8 @@ impl LinkStage<'_> {
 
     for LazyModuleInfo { idx: module_idx, exports_kind, is_json } in lazy_modules {
       if matches!(exports_kind, ExportsKind::CommonJs) {
-        replace_first_expr_stmt(&mut self.ast_table[module_idx], LazyExportWrap::CjsExport);
+        let ecma_ast = unique_lazy_ast(&mut self.ast_table[module_idx]);
+        replace_first_expr_stmt(ecma_ast, LazyExportWrap::CjsExport);
         continue;
       }
       // ExportsKind == Esm && ModuleType == Json
@@ -111,7 +114,8 @@ impl LinkStage<'_> {
         update_module_default_export_info(module, stmt_infos, default_export_ref);
       }
 
-      replace_first_expr_stmt(&mut self.ast_table[module_idx], LazyExportWrap::EsmDefault);
+      let ecma_ast = unique_lazy_ast(&mut self.ast_table[module_idx]);
+      replace_first_expr_stmt(ecma_ast, LazyExportWrap::EsmDefault);
 
       // Ensure exports_kind is set to Esm for all modules that generate ESM export syntax.
       // This is needed for proper CJS export rendering in preserveModules mode.
@@ -131,29 +135,30 @@ enum LazyExportWrap {
 /// Estimates the arena bytes that turning a JSON module into exports allocates.
 ///
 /// `json_object_to_exports` turns each top-level key into a `var` declaration, a reference, and an
-/// export specifier. JSON with only a default export has no specifiers.
-fn json_exports_bytes(ecma_ast: &EcmaAst, is_default_only_json: bool) -> usize {
+/// export specifier. JSON with only a default export has no specifiers. Returns `None` for JSON that
+/// is not an object, which only gets a wrapper.
+fn json_exports_bytes(ecma_ast: &EcmaAst, is_default_only_json: bool) -> Option<usize> {
   let (node_bytes_per_key, copies_per_key) = if is_default_only_json { (240, 3) } else { (360, 5) };
   let guard = ecma_ast.lock_program();
-  let program = guard.program();
-  let object = match program.body.first() {
-    Some(Statement::ExpressionStatement(stmt)) => match stmt.expression.without_parentheses() {
-      Expression::ObjectExpression(object) => Some(object),
-      _ => None,
-    },
-    _ => None,
+  let Some(Statement::ExpressionStatement(stmt)) = guard.program().body.first() else {
+    return None;
   };
-  let key_lens = object.into_iter().flat_map(|object| &object.properties).map(|property| {
-    let ast::ObjectPropertyKind::ObjectProperty(property) = property else { return 0 };
-    match &property.key {
+  let Expression::ObjectExpression(object) = stmt.expression.without_parentheses() else {
+    return None;
+  };
+  let mut bytes = JSON_WRAPPER_BYTES;
+  for property in &object.properties {
+    let ast::ObjectPropertyKind::ObjectProperty(property) = property else { continue };
+    let key_len = match &property.key {
       ast::PropertyKey::StringLiteral(key) | ast::PropertyKey::StaticStringLiteral(key) => {
         key.value.len()
       }
       ast::PropertyKey::StaticIdentifier(key) => key.name.len(),
       _ => 0,
-    }
-  });
-  JSON_WRAPPER_BYTES + key_lens.map(|len| node_bytes_per_key + copies_per_key * len).sum::<usize>()
+    };
+    bytes += node_bytes_per_key + copies_per_key * key_len;
+  }
+  Some(bytes)
 }
 
 /// `generate_lazy_export` made the AST of each lazy module unique before the edits.
@@ -163,8 +168,7 @@ fn unique_lazy_ast(ast_slot: &mut Option<Arc<EcmaAst>>) -> &mut EcmaAst {
 
 /// Takes the expression of the first statement (which must be an `ExpressionStatement`)
 /// and replaces the statement with either `module.exports = expr` or `export default expr`.
-fn replace_first_expr_stmt(ast_slot: &mut Option<Arc<EcmaAst>>, kind: LazyExportWrap) {
-  let ecma_ast = unique_lazy_ast(ast_slot);
+fn replace_first_expr_stmt(ecma_ast: &mut EcmaAst, kind: LazyExportWrap) {
   // SAFETY: The wrapper reuses the original expression and allocates in its arena.
   unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
     let ast_builder = AstBuilder::from_program(fields.allocator, fields.program);
@@ -438,8 +442,6 @@ fn unwrap_json_module(link_staged: &mut LinkStage, module_idx: ModuleIdx) {
 
 #[cfg(test)]
 mod tests {
-  use std::sync::Arc;
-
   use rolldown_common::{JSON_WRAPPER_BYTES, parse_json_to_ecma_ast};
   use serde_json::{Map, Value};
 
@@ -470,7 +472,7 @@ mod tests {
         for is_default_only_json in [false, true] {
           let object = (0..count).map(|i| (key(i), Value::from(i))).collect::<Map<_, _>>();
           let mut ast = parse_json_to_ecma_ast(&Value::Object(object).to_string()).unwrap();
-          let estimate = json_exports_bytes(&ast, is_default_only_json);
+          let estimate = json_exports_bytes(&ast, is_default_only_json).unwrap();
           let before = ast.arena_used_bytes();
           assert!(json_object_to_exports(&mut ast, is_default_only_json).is_some());
           let edit = ast.arena_used_bytes() - before;
@@ -488,10 +490,11 @@ mod tests {
   #[test]
   fn json_wrapper_fits_the_reserved_bytes() {
     for wrap in [LazyExportWrap::CjsExport, LazyExportWrap::EsmDefault] {
-      let mut slot = Some(Arc::new(parse_json_to_ecma_ast("[1]").unwrap()));
-      let before = slot.as_ref().unwrap().arena_used_bytes();
-      replace_first_expr_stmt(&mut slot, wrap);
-      let edit = slot.as_ref().unwrap().arena_used_bytes() - before;
+      let mut ast = parse_json_to_ecma_ast("[1]").unwrap();
+      assert!(json_exports_bytes(&ast, false).is_none(), "an array needs no room for exports");
+      let before = ast.arena_used_bytes();
+      replace_first_expr_stmt(&mut ast, wrap);
+      let edit = ast.arena_used_bytes() - before;
       assert!(edit <= JSON_WRAPPER_BYTES, "the wrapper took {edit} bytes");
     }
   }

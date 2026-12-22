@@ -8,5 +8,22 @@
     "format": "cjs",
     "entryFilenames": "[name].cjs",
     "preserveModules": true
-  }
+  },
+  "configVariants": [
+    {
+      "_configName": "no-symbols",
+      "generatedCode": { "symbols": false },
+      "_snapshot": false
+    },
+    {
+      "_configName": "minify-false",
+      "minify": false,
+      "_snapshot": false
+    },
+    {
+      "_configName": "minified",
+      "minify": true,
+      "_snapshot": false
+    }
+  ]
 }

@@ -14,10 +14,10 @@ const hello_exports = Object.freeze(Object.defineProperty({
 }, Symbol.toStringTag, { value: "Module" }));
 // consumer.js
 const getStatic = () => hello_exports;
-const getDynamic = () => Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({
+const getDynamic = () => Promise.resolve().then(() => /* @__PURE__ */ Object.freeze(Object.defineProperty({
 	__proto__: null,
 	default: require("./hello.cjs")
-}));
+}, Symbol.toStringTag, { value: "Module" })));
 exports.getDynamic = getDynamic;
 exports.getStatic = getStatic;
 

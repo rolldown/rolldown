@@ -20,9 +20,9 @@ pub fn writable_ecma_ast(ast: Arc<EcmaAst>) -> EcmaAst {
 
 /// Ensures `slot` is uniquely owned, cloning a shared cache entry first. The clone has room for
 /// an edit that allocates `extra_bytes`.
-pub fn make_ecma_ast_unique(slot: &mut Arc<EcmaAst>, extra_bytes: impl FnOnce(&EcmaAst) -> usize) {
+pub fn make_ecma_ast_unique(slot: &mut Arc<EcmaAst>, extra_bytes: usize) {
   if Arc::get_mut(slot).is_none() {
-    *slot = Arc::new(slot.clone_with_extra_capacity(extra_bytes(slot)));
+    *slot = Arc::new(slot.clone_with_extra_capacity(extra_bytes));
   }
 }
 

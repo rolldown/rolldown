@@ -17,6 +17,10 @@ use crate::{
   utils::parse_to_ecma_ast::{ParseToEcmaAstResult, parse_to_ecma_ast},
 };
 
+/// A larger module keeps its parse arena. During the copy both arenas are alive, and for one very
+/// large file that costs more memory than the copy saves.
+const MAX_COPIED_SOURCE: usize = 1024 * 1024;
+
 pub struct CreateEcmaViewReturn {
   pub ecma_view: EcmaView,
   pub ecma_related: EcmaRelated,
@@ -187,13 +191,11 @@ pub async fn create_ecma_view(
     deferred_computed_member_writes,
   };
 
-  let ecma_related = EcmaRelated {
-    // The parse arena has free space and dead nodes, and a module keeps its AST until it is rendered.
-    ast: ast.clone_with_another_arena(),
-    symbols,
-    preserve_jsx,
-    stmt_infos,
-  };
+  // Keep only the AST until rendering, not the free space and dead nodes of the parse arena.
+  let ast =
+    if ast.source().len() <= MAX_COPIED_SOURCE { ast.clone_with_another_arena() } else { ast };
+
+  let ecma_related = EcmaRelated { ast, symbols, preserve_jsx, stmt_infos };
   Ok(CreateEcmaViewReturn { ecma_view, ecma_related, raw_import_records, tla_keyword_span })
 }
 

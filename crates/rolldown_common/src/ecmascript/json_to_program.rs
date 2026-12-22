@@ -150,7 +150,12 @@ pub const JSON_WRAPPER_BYTES: usize = 512;
 
 /// Returns the arena bytes that `json_value_to_ecma_ast` needs for `value`.
 fn json_program_bytes(value: &Value) -> usize {
-  size_of::<ast::Statement>() + size_of::<ast::ExpressionStatement>() + json_expression_bytes(value)
+  // The builder and the program each allocate a `u32` node ID counter, padded to 8 bytes.
+  let counter_bytes = 2 * 8;
+  counter_bytes
+    + size_of::<ast::Statement>()
+    + size_of::<ast::ExpressionStatement>()
+    + json_expression_bytes(value)
 }
 
 /// Returns the arena bytes that `json_value_to_expression` allocates for `value`. Each case must

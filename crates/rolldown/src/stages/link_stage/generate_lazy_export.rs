@@ -28,7 +28,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 use smallvec::smallvec;
 
 use super::LinkStage;
-use crate::{ast_scanner::facade_symbol_reserve, type_alias::unique_ecma_ast};
+use crate::{ast_scanner::facade_symbol_reserve, type_alias::make_ecma_ast_unique};
 
 /// Index of the first statement after the namespace statement (index 0).
 const FIRST_TOP_LEVEL_STMT_IDX: StmtInfoIdx = StmtInfoIdx::from_raw_unchecked(1);
@@ -54,7 +54,10 @@ impl LinkStage<'_> {
       .for_each(|(module, stmt_infos, ast)| {
         // The loop below edits every lazy AST. Copy the ones that the cache shares here, in
         // parallel.
-        unique_ecma_ast(ast.as_mut().expect("a lazy module should have an AST"));
+        make_ecma_ast_unique(
+          ast.as_mut().expect("a lazy module should have an AST"),
+          lazy_export_edit_bytes,
+        );
         let default_symbol_ref = module.default_export_ref;
         let is_json = matches!(module.module_type, ModuleType::Json);
         if !is_json || module.exports_kind == ExportsKind::CommonJs {
@@ -121,10 +124,48 @@ enum LazyExportWrap {
   EsmDefault,
 }
 
+/// Estimates the bytes that the edits below allocate in the arena of a lazy module.
+///
+/// `json_object_expr_to_esm` turns each top-level key into a `var` declaration, a reference, and an
+/// export specifier. These nodes take about 360 bytes and copy the key up to five times.
+fn lazy_export_edit_bytes(ecma_ast: &EcmaAst) -> usize {
+  const WRAPPER_BYTES: usize = 1024;
+  const NODE_BYTES_PER_KEY: usize = 360;
+  const COPIES_PER_KEY: usize = 5;
+
+  // SAFETY: This function only reads the shape and the keys of the program.
+  let program = unsafe { ecma_ast.program_shared() };
+  let Some(Statement::ExpressionStatement(stmt)) = program.body.first() else {
+    return WRAPPER_BYTES;
+  };
+  let Expression::ObjectExpression(object) = stmt.expression.without_parentheses() else {
+    return WRAPPER_BYTES;
+  };
+  let key_bytes = object.properties.iter().map(|property| match property {
+    ast::ObjectPropertyKind::ObjectProperty(property) => {
+      let key_len = match &property.key {
+        ast::PropertyKey::StringLiteral(key) | ast::PropertyKey::StaticStringLiteral(key) => {
+          key.value.len()
+        }
+        ast::PropertyKey::StaticIdentifier(key) => key.name.len(),
+        _ => 0,
+      };
+      NODE_BYTES_PER_KEY + COPIES_PER_KEY * key_len
+    }
+    _ => 0,
+  });
+  WRAPPER_BYTES + key_bytes.sum::<usize>()
+}
+
+/// `generate_lazy_export` made the AST of each lazy module unique before the edits.
+fn unique_lazy_ast(ast_slot: &mut Option<Arc<EcmaAst>>) -> &mut EcmaAst {
+  ast_slot.as_mut().and_then(Arc::get_mut).expect("a lazy module should have a unique AST")
+}
+
 /// Takes the expression of the first statement (which must be an `ExpressionStatement`)
 /// and replaces the statement with either `module.exports = expr` or `export default expr`.
 fn replace_first_expr_stmt(ast_slot: &mut Option<Arc<EcmaAst>>, kind: LazyExportWrap) {
-  let ecma_ast = unique_ecma_ast(ast_slot.as_mut().expect("a lazy module should have an AST"));
+  let ecma_ast = unique_lazy_ast(ast_slot);
   // SAFETY: The wrapper reuses the original expression and allocates in its arena.
   unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
     let ast_builder = AstBuilder::from_program(fields.allocator, fields.program);
@@ -169,7 +210,7 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
   };
   let is_default_only_json = module.is_default_only_json_module();
 
-  let ecma_ast = unique_ecma_ast(link_staged.ast_table[module_idx].as_mut().unwrap());
+  let ecma_ast = unique_lazy_ast(&mut link_staged.ast_table[module_idx]);
   // (local, (exported, legal_ident))
   let mut declaration_binding_names: FxIndexMap<CompactStr, (CompactStr, bool)> =
     FxIndexMap::default();

@@ -18,12 +18,12 @@ pub fn writable_ecma_ast(ast: Arc<EcmaAst>) -> EcmaAst {
   Arc::try_unwrap(ast).unwrap_or_else(|ast| ast.clone_with_another_arena())
 }
 
-/// Ensures `slot` is uniquely owned, cloning a shared cache entry first.
-pub fn unique_ecma_ast(slot: &mut Arc<EcmaAst>) -> &mut EcmaAst {
+/// Ensures `slot` is uniquely owned, cloning a shared cache entry first. The clone has room for
+/// an edit that allocates `extra_bytes`.
+pub fn make_ecma_ast_unique(slot: &mut Arc<EcmaAst>, extra_bytes: impl FnOnce(&EcmaAst) -> usize) {
   if Arc::get_mut(slot).is_none() {
-    *slot = Arc::new(slot.clone_with_another_arena());
+    *slot = Arc::new(slot.clone_with_extra_capacity(extra_bytes(slot)));
   }
-  Arc::get_mut(slot).expect("AST was made unique")
 }
 
 pub type IndexStmtInfos = IndexVec<ModuleIdx, StmtInfos>;

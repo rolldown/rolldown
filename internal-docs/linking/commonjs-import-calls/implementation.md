@@ -33,7 +33,7 @@ When the exports object can be the receiver, a dynamic read keeps all exports bu
 
 The linker checks replacements in both directions. A call to `lib.hook()` can invoke a function installed by `this.hook = fn`. A write to `lib.hook` can supply the function for `this.hook()`. In either case the replacement can use any export. Inlining runs before tree shaking, but the linker keeps the namespace only if the importer's call or write survives.
 
-A top-level assignment such as `lib.hook = () => {}` still invalidates `hook`. The arrow ignores the call receiver, so the assignment alone does not keep sibling exports or prevent their inlining. A nested arrow can capture the exports object from an enclosing method. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
+A top-level assignment such as `lib.hook = () => {}` still invalidates `hook`. The arrow ignores the call receiver, so the assignment alone does not keep sibling exports or prevent their inlining. The scanner also checks which scope supplies `this`. An arrow can capture the exports object from an enclosing method or from a derived class field initializer when `super()` returns that object. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
 
 ## React package calls
 

@@ -280,6 +280,15 @@ var require_captured_hook = /* @__PURE__ */ __commonJSMin(((exports) => {
 		this.hook();
 	};
 }));
+// src/field-hook.cjs
+var require_field_hook = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.version = 1;
+	exports.secret = 42;
+	exports.hook = function() {};
+	exports.run = function() {
+		return this.hook();
+	};
+}));
 // src/top-level-this.cjs
 var require_top_level_this = /* @__PURE__ */ __commonJSMin(((exports, module, this$2) => {
 	exports.version = 1;
@@ -331,6 +340,7 @@ var import_alias = /* @__PURE__ */ __toESM(require_alias());
 var import_receiver = require_receiver();
 var import_hooks = /* @__PURE__ */ __toESM(require_hooks());
 var import_captured_hook = /* @__PURE__ */ __toESM(require_captured_hook());
+var import_field_hook = /* @__PURE__ */ __toESM(require_field_hook());
 var import_top_level_this = /* @__PURE__ */ __toESM(require_top_level_this());
 var import_accessor = /* @__PURE__ */ __toESM(require_accessor());
 var import_chained = /* @__PURE__ */ __toESM(require_chained());
@@ -404,6 +414,20 @@ import_captured_hook.default.install = function() {
 import_captured_hook.default.install();
 import_captured_hook.default.run();
 assert.equal(import_captured_hook.version, 2);
+var Base = class {
+	constructor() {
+		return import_field_hook.default;
+	}
+};
+var Sub = class extends Base {
+	install = import_field_hook.default.hook = () => {
+		this.version++;
+		return this.secret;
+	};
+};
+new Sub();
+assert.equal(import_field_hook.default.run(), 42);
+assert.equal(import_field_hook.version, 2);
 assert.equal(import_top_level_this.version, 2);
 assert.equal(import_top_level_this.default.read(), 2);
 assert.equal(10, 10);

@@ -976,12 +976,14 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         .insert(node_id, computed_write);
     }
     let write_target = self.member_expr_write_kind(chain_idx);
-    // A nested arrow can capture the exports object from an enclosing method.
+    // A class field initializer can be top-level but still have its own `this`.
+    // An arrow there can capture the exports object returned by `super()`.
     let assigns_top_level_arrow = write_target.is_some()
       && self.is_top_level
       && matches!(self.visit_path[..chain_idx].last(), Some(AstKind::AssignmentExpression(assign))
         if assign.operator == ast::AssignmentOperator::Assign
-          && matches!(assign.right, Expression::ArrowFunctionExpression(_)));
+          && matches!(assign.right, Expression::ArrowFunctionExpression(_)))
+      && !self.is_this_nested();
     (write_target, assigns_top_level_arrow)
   }
 

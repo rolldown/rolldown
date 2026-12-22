@@ -28,6 +28,7 @@ import { log } from './src/logger.cjs';
 import { receiver, get } from './src/receiver.cjs';
 import hooks from './src/hooks.cjs';
 import captured from './src/captured-hook.cjs';
+import field from './src/field-hook.cjs';
 import versioned from './src/top-level-this.cjs';
 import accessor from './src/accessor.cjs';
 import codec from './src/chained.cjs';
@@ -107,6 +108,22 @@ captured.install = function () {
 captured.install();
 captured.run();
 assert.equal(captured.version, 2);
+
+class Base {
+  constructor() {
+    return field;
+  }
+}
+class Sub extends Base {
+  install = (field.hook = () => {
+    this.version++;
+    return this.secret;
+  });
+}
+new Sub();
+assert.equal(field.run(), 42);
+assert.equal(field.version, 2);
+
 assert.equal(versioned.version, 2);
 assert.equal(versioned.read(), 2);
 assert.equal(versioned.LIMIT, 10);

@@ -42,9 +42,9 @@ impl GenerateStage<'_> {
       .collect()
   }
 
-  /// Finalizes and prints every carried record once per carrier. A record printed by one carrier
-  /// takes the scanned AST and mutates that tree in place. A record printed by several carriers
-  /// still clones, because those carriers finalize in parallel with different names. Runs after
+  /// Finalizes and prints every carried record once per carrier. Carriers finalize in parallel
+  /// with different names, so each worker edits its own copy of a scanned AST. It edits the
+  /// scanned AST in place if no other carrier and no incremental cache holds it. Runs after
   /// the ordinary in-place finalization, which skips the records' modules. See
   /// internal-docs/inline-common-chunks/implementation.md.
   pub(in crate::stages::generate_stage) fn finalize_inline_copies(
@@ -63,11 +63,11 @@ impl GenerateStage<'_> {
     // The finalizer's warnings are the same in every copy of a module, so only the first
     // carrier's are kept; the errors, the guards' included, are kept from every copy.
     let mut first_carrier_of = FxHashMap::default();
-    let mut carrier_count = FxHashMap::default();
+    let mut last_carrier_of = FxHashMap::default();
     for &file in &carriers {
       for &record in self.inline_state.carried_by(file) {
         first_carrier_of.entry(record).or_insert(file);
-        *carrier_count.entry(record).or_insert(0usize) += 1;
+        last_carrier_of.insert(record, file);
       }
     }
     let has_enum_inlining = self.link_output.has_enum_inlining;
@@ -131,22 +131,23 @@ impl GenerateStage<'_> {
     let mut jobs = Vec::new();
     for &file in &carriers {
       for &record in self.inline_state.carried_by(file) {
-        let owned = (carrier_count.get(&record) == Some(&1)).then(|| {
-          chunk_graph.chunk_table[record]
-            .modules
-            .iter()
-            .map(|&module_idx| {
-              writable_ecma_ast(ast_table[module_idx].take().expect("should have ast"))
-            })
-            .collect::<Vec<_>>()
-        });
-        jobs.push((file, record, owned));
+        // The table gives up its reference to the last carrier, so that it does not force a copy.
+        let is_last = last_carrier_of.get(&record) == Some(&file);
+        let asts = chunk_graph.chunk_table[record]
+          .modules
+          .iter()
+          .map(|&module_idx| {
+            let slot = &mut ast_table[module_idx];
+            if is_last { slot.take() } else { slot.clone() }.expect("should have ast")
+          })
+          .collect::<Vec<_>>();
+        jobs.push((file, record, asts));
       }
     }
 
     let rendered: Vec<(ChunkIdx, CarriedRender, Vec<BuildDiagnostic>)> = jobs
       .into_par_iter()
-      .map(|(file, record, owned)| {
+      .map(|(file, record, asts)| {
         let chunk = &chunk_graph.chunk_table[file];
         let mut diagnostics = vec![];
         let callees = self.inline_state.bridge_callees(
@@ -155,21 +156,13 @@ impl GenerateStage<'_> {
           &wrapper_refs,
           &self.link_output.symbol_db,
         );
-        let module_asts = owned.unwrap_or_else(|| {
-          chunk_graph.chunk_table[record]
-            .modules
-            .iter()
-            .map(|&module_idx| {
-              ast_table[module_idx].as_ref().expect("should have ast").clone_with_another_arena()
-            })
-            .collect()
-        });
         let modules = chunk_graph.chunk_table[record]
           .modules
           .iter()
           .copied()
-          .zip(module_asts)
+          .zip(asts)
           .map(|(module_idx, ast)| {
+            let ast = writable_ecma_ast(ast);
             render_module(module_idx, ast, chunk, record, file, &callees, &mut diagnostics)
           })
           .collect();

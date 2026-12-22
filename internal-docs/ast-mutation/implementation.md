@@ -22,6 +22,8 @@ When the finalizer replaces an identifier reference with a newly built expressio
 
 Leading comments on removed directives and imports move to the program root. Coverage directives such as `/* c8 ignore next */` follow a replacement statement but never move to the root, where they could suppress coverage on unrelated code. Purity annotations stay with the node whose flags control their emission.
 
+Legal comments outlive their statement. When tree shaking or linking removes a statement, its legal comments move to the next kept statement in source order, or to the program root if no earlier statement is kept. If no kept statement follows, Oxc prints them at the end of the module.
+
 ## Statement inclusion
 
 A `StmtInfoIdx` identifies a unit of tree shaking. Index zero belongs to the module namespace. The scanner then records each top-level statement in source order, with one record per declarator for a plain or exported variable declaration. Destructuring keeps the entire binding pattern and its initializer in one record. Nested declarations belong to the enclosing statement or initializer.

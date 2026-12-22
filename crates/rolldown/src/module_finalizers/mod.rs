@@ -3508,6 +3508,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       self.ctx.options.checks.contains(EventKindSwitcher::DroppedImportAttribute)
         && !self.ctx.options.format.keep_esm_import_export_syntax();
 
+    let mut legal_comments =
+      program.comments.iter_mut().filter(|comment| comment.is_legal()).peekable();
+    let mut legal_comment_owner = Some(NodeId::ROOT);
+
     let old_body = program.body.take_in(self);
     old_body.into_iter().zip(self.ctx.stmt_infos.source_ranges()).for_each(
       |(mut top_stmt, range)| {
@@ -3634,6 +3638,19 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         }
 
         let is_module_decl = top_stmt.is_module_declaration_with_source();
+        if !is_module_decl {
+          // Legal comments of the removed statements before this one move here, or to the file
+          // header if this is the first one. See internal-docs/ast-mutation/implementation.md.
+          let id = top_stmt.node_id();
+          let span = top_stmt.span();
+          let owner = legal_comment_owner.take().unwrap_or(id);
+          while let Some(comment) = legal_comments.next_if(|it| it.span.start < span.end) {
+            if comment.span.start < span.start && comment.node_id.get() != Some(id) {
+              comment.attached_to = span.start;
+              comment.node_id.set(Some(owner));
+            }
+          }
+        }
 
         if let Some(import_decl) = top_stmt.as_import_declaration() {
           let import_id = import_decl.node_id();

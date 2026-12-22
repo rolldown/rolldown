@@ -37,9 +37,9 @@ jobs:
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
-          version: '1.10.0'
+          version: '1.11.1'
           cache: true
 
       - name: Generate API reference
@@ -92,13 +92,17 @@ jobs:
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
-          version: '1.10.0'
+          version: '1.11.1'
           cache: true
 
       - name: Connect to Void
         run: vp exec --filter rolldown-docs void connect "$VOID_API_URL" --no-login
+
+      # Void refuses the `previews` key, which `wrangler preview` needs for PR previews.
+      - name: Remove the Cloudflare preview config
+        run: rm docs/wrangler.jsonc
 
       - name: Deploy to Void
         run: vp run docs:void

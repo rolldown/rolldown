@@ -3,10 +3,8 @@ import * as path from 'node:path';
 import type { RolldownOutput } from 'rolldown';
 import { defineTest } from 'rolldown-tests';
 import { viteImportGlobPlugin } from 'rolldown/experimental';
-import { expect } from 'vitest';
 
 export default defineTest({
-  sequential: true,
   config: {
     plugins: [
       viteImportGlobPlugin(),
@@ -20,7 +18,7 @@ export default defineTest({
       },
     ],
   },
-  async afterTest(output: RolldownOutput) {
+  async afterTest(output: RolldownOutput, { expect }) {
     output.output.forEach(async (chunk) => {
       if (chunk.type === 'chunk') {
         switch (chunk.name) {

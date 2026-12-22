@@ -13,25 +13,21 @@ var Foo$2 = class {
 	static {
 		__name(this, "Foo");
 	}
-};
-var Bar$1 = class {
+}, Bar$1 = class {
 	static {
 		__name(this, "Bar");
 	}
 };
 assert.strictEqual(Foo$2.name, "Foo");
 assert.strictEqual(Bar$1.name, "Bar");
-var fn$2 = /* @__PURE__ */ __name(function() {}, "fn");
-var fn2$1 = /* @__PURE__ */ __name(function() {}, "fn2");
+var fn$2 = /* @__PURE__ */ __name(function() {}, "fn"), fn2$1 = /* @__PURE__ */ __name(function() {}, "fn2");
 assert.strictEqual(fn$2.name, "fn");
 assert.strictEqual(fn2$1.name, "fn2");
 // b.js
-var Foo$1 = class Foo {};
-var Bar = class {};
+var Foo$1 = class Foo {}, Bar = class {};
 assert.strictEqual(Foo$1.name, "Foo");
 assert.strictEqual(Bar.name, "Bar");
-var fn$1 = function fn() {};
-var fn2 = function() {};
+var fn$1 = function fn() {}, fn2 = function() {};
 assert.strictEqual(fn$1.name, "fn");
 assert.strictEqual(fn2.name, "fn2");
 // main.js

@@ -13,7 +13,6 @@ const ids: Record<string, string> = {
 };
 
 export default defineTest({
-  sequential: true,
   config: {
     output: {
       dir: 'dist',

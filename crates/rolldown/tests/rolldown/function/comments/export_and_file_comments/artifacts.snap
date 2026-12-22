@@ -1,0 +1,25 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// helper.js
+/** @fileoverview helper */
+/* c8 ignore next */
+function helper() {
+	return 42;
+}
+// main.js
+/** @fileoverview entry */
+/* istanbul ignore next */
+function run() {
+	return helper();
+}
+/* v8 ignore next */
+var Example = class {};
+export { Example as default, run };
+
+```

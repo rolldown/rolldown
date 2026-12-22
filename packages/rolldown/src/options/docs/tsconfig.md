@@ -96,7 +96,7 @@ export default {
   tsconfig: './tsconfig.json', // Has jsx: 'react-jsx'
   transform: {
     jsx: {
-      mode: 'classic', // This takes precedence
+      runtime: 'classic', // This takes precedence
     },
   },
 };

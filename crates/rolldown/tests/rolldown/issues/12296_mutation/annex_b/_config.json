@@ -1,0 +1,4 @@
+{
+  "config": { "format": "cjs", "platform": "node" },
+  "snapshot": false
+}

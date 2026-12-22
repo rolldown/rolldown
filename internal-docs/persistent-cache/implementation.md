@@ -58,10 +58,13 @@ flowchart TD
   time.
 - `ScanCacheSession` lives for one scan. `ScanStage::scan` and the two HMR
   loaders in `hmr_stage.rs` create it with `start_scan`. It holds the module key without
-  the module part, the start time of the scan, and the state of each file that
-  the scan has read, so each file is read once per scan. A module file is the
-  one exception: `module_key` reads it again, so that the module key and the code come
-  from one read.
+  the module part, the start time of the scan, a short-lived `CacheReader` that
+  keeps up to 64 segment files open and buffers `maxAge` usage marks for the scan,
+  the paths that the scan has found to be files, and the state of each
+  file that the scan has read, so each file is read once per scan. A module file
+  is the one exception: `module_key` reads it again, so that the module key and
+  the code come from one read. `finish` releases the reader's handles and flushes
+  its usage marks before `start_flush` runs maintenance.
 - `ModuleCacheRecorder` lives for one module task, and only when the task can
   get a saved result and did not find one.
 - `ModuleMetaStore` lives in `BundleFactory`, as long as the bundler. It
@@ -122,9 +125,9 @@ handle this.
 calls `TransformDependencyObserver::registered` for each
 `RecordedAction::TransformDependency`. The observer of a module task is a
 `DependencyStateReader`, which calls `ScanCacheSession::register_dependency`.
-`ModuleTask::watch_module_files` registers the governing tsconfig in the same
-way. `register_dependency` keeps a `Registered` value for the module in
-`registered`, by module id. It takes the first of these that exists:
+`ModuleTask::watch_module_files` registers the governing tsconfig and the files
+it extends in the same way. `register_dependency` keeps a `Registered` value for
+the module in `registered`, by module id. It takes the first of these that exists:
 
 1. `Registered::Stat` with the earlier stat of the path in this scan, from
    `stats`. A read after that stat could see a change that the stat shows.
@@ -219,8 +222,13 @@ Tests that write a file just before a build must give it an old `mtime`
 modules that depend on it save nothing.
 
 **A resolved file.** `resolve_dependencies` fills `SavedResolvedId::is_file`
-right after each resolution, through `Resolver::fs`. A reuse checks that the
-file is still there.
+right after each resolution. A reuse checks that the file is still there. Both
+checks go through `ScanCacheSession::is_file`. It keeps each path that it found
+to be a file for the rest of the scan, and `module_key` adds each module file
+that it stats or reads. A path that is not a file is checked again each time,
+because a plugin can write the file later in the same scan. So a file that is
+removed during a scan, after its first check, still counts as there for the
+rest of that scan.
 
 ## Replaying
 
@@ -476,8 +484,8 @@ only when at least half of its data is expired.
   `CacheStore` are the only removals.
 - A saved result is reused as a whole or not at all: if a `package.json` that
   its resolve results name cannot be read, or a resolved file that existed
-  when the import was resolved is gone (`SavedResolvedId::is_file`), the
-  module runs its hooks.
+  when the import was resolved is gone at its first check in the scan
+  (`SavedResolvedId::is_file`), the module runs its hooks.
 - A saved result holds the state of each transform dependency at the time it
   was registered: the scan read it before the registration, or the stat in
   `finish` gives the same `mtime`, size, `ctime` and inode as the stat of the

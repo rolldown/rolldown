@@ -220,6 +220,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         dynamic_import_called_names: FxHashMap::default(),
         dynamic_import_rec_exports_usage: FxHashMap::default(),
         import_defer_scan: None,
+        deferred_computed_member_writes: None,
       },
       // TODO(hyf0/hmr): We might need to find a better way to handle this.
       originative_resolved_id: resolved_id,
@@ -251,7 +252,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
 
     // SAFETY: PreProcessor allocates new nodes with the program allocator.
     unsafe { ast.program_cell_mut() }.with_mut(|fields| {
-      let mut pre_processor = PreProcessor::new(fields.allocator, false, None, false);
+      let mut pre_processor = PreProcessor::new(fields.allocator, fields.program, None, false);
       pre_processor.visit_program(fields.program);
     });
 

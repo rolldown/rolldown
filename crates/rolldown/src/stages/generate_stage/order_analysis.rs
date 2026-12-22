@@ -12,8 +12,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::chunk_graph::ChunkGraph;
 use crate::esm_init_obligations::{
   ObligationPurpose, WrappedEsmInitTarget, WrappedEsmInitTargetContext,
-  collect_order_wrap_esm_init_targets, collect_wrapped_esm_init_targets_for_import_record,
-  for_each_init_obligation_record,
+  canonical_ref_before_external_merge, collect_order_wrap_esm_init_targets,
+  collect_wrapped_esm_init_targets_for_import_record, for_each_init_obligation_record,
 };
 
 use super::GenerateStage;
@@ -745,7 +745,11 @@ impl GenerateStage<'_> {
         }
       }
     }
-    let reexport_usage = super::order_wrapping::collect_frozen_reexport_usage(&input, &probe_state);
+    let reexport_usage = super::order_wrapping::collect_frozen_reexport_usage(
+      &input,
+      &self.link_output.symbol_db,
+      &probe_state,
+    );
     probe_state.set_nested_reexport_records(reexport_usage.nested_records().clone());
     probe_state.set_consumed_reexport_facades(reexport_usage.consumed_facades().clone());
     super::order_wrapping::populate_order_import_overlays(
@@ -754,6 +758,10 @@ impl GenerateStage<'_> {
       &mut probe_state,
       reverse_static_imports,
     );
+    let (root_paths, unused_require_only_namespaces) =
+      reexport_usage.into_consumed_reexport_state();
+    probe_state.set_consumed_reexport_paths(root_paths);
+    probe_state.set_unused_require_only_namespaces(unused_require_only_namespaces);
     probe_state
   }
 
@@ -1199,9 +1207,13 @@ impl GenerateStage<'_> {
     symbol_ref: SymbolRef,
     current: &FxHashSet<ModuleIdx>,
   ) -> bool {
-    let canonical_ref = self.link_output.symbol_db.canonical_ref_for(symbol_ref);
+    let init_ref = canonical_ref_before_external_merge(
+      &self.link_output.symbol_db,
+      &self.link_output.module_table.modules,
+      symbol_ref,
+    );
     current.contains(&symbol_ref.owner)
-      || current.contains(&canonical_ref.owner)
+      || current.contains(&init_ref.owner)
       || self
         .link_output
         .normal_symbol_exports_chain_map
@@ -1210,7 +1222,7 @@ impl GenerateStage<'_> {
       || self
         .link_output
         .normal_symbol_exports_chain_map
-        .get(&canonical_ref)
+        .get(&init_ref)
         .is_some_and(|refs| refs.iter().any(|ref_| current.contains(&ref_.owner)))
   }
 
@@ -1331,7 +1343,7 @@ impl ChunkCycles {
     }
     let mut scc_of_chunk = FxHashMap::default();
     let mut sccs = Vec::new();
-    for scc in petgraph::algo::tarjan_scc(&graph) {
+    for scc in rolldown_utils::tarjan_scc(&graph) {
       if scc.len() < 2 && !import_edges[scc[0]].contains(&scc[0]) {
         continue;
       }

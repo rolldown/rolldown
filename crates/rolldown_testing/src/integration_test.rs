@@ -735,9 +735,6 @@ impl IntegrationTest {
         panic!("`visualizeSourcemap` is only supported with `sourcemap: 'file'`")
       }
     }
-    if options.sourcemap.is_none() && self.test_meta.visualize_sourcemap {
-      options.sourcemap = Some(SourceMapType::File);
-    }
 
     if let Some(experimental) = &mut options.experimental {
       if let Some(dev_mode) = &mut experimental.dev_mode {

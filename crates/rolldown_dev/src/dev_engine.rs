@@ -1,7 +1,6 @@
 use std::sync::{Arc, Mutex as StdMutex, atomic::Ordering};
 
 use anyhow::Context;
-use arcstr::ArcStr;
 use async_lock::Mutex;
 use futures::channel::mpsc::unbounded;
 use futures::{FutureExt, future::Shared};
@@ -10,11 +9,13 @@ use rolldown_common::WatcherChangeKind;
 use rolldown_common::{ClientHave, ClientHaveError, HmrPatch, HmrPullResponse};
 use rolldown_error::{BuildResult, ResultExt};
 use rolldown_fs_watcher::{FsWatcher, FsWatcherConfig};
-use rolldown_utils::{dashmap::FxDashSet, futures::try_spawn};
+use rolldown_utils::futures::try_spawn;
 #[cfg(feature = "testing")]
 use rustc_hash::FxHashSet;
 
-use rolldown::{Bundler, BundlerBuilder, BundlerConfig, NormalizedBundlerOptions};
+use rolldown::{
+  Bundler, BundlerBuilder, BundlerConfig, NormalizedBundlerOptions, plugin::WatchFiles,
+};
 
 use crate::{
   BundleOutput, DevOptions,
@@ -72,12 +73,16 @@ impl DevEngine {
       .build()?;
     bundler.set_hmr_epoch(random_epoch());
 
+    let normalized_options = normalize_dev_options(options);
+    // The stamps find edits that the watcher missed, so without a watcher they are not needed.
+    if !normalized_options.disable_watcher {
+      bundler.stamp_watch_files();
+    }
+
     let module_infos = bundler.module_infos();
     let module_side_effects_overrides = bundler.module_side_effects_overrides();
     let cwd = bundler.options().cwd.clone();
     let bundler = Arc::new(Mutex::new(bundler));
-
-    let normalized_options = normalize_dev_options(options);
 
     let (coordinator_tx, coordinator_rx) = unbounded::<CoordinatorMsg>();
 
@@ -396,11 +401,7 @@ impl DevEngine {
   /// Tells the coordinator that a lazy pull ran. The coordinator always watches `watch_files`,
   /// and queues a build only when `recover_lost_update` is true. Returns once the files are
   /// watched.
-  async fn notify_lazy_compiled(
-    &self,
-    watch_files: Arc<FxDashSet<ArcStr>>,
-    recover_lost_update: bool,
-  ) {
+  async fn notify_lazy_compiled(&self, watch_files: Arc<WatchFiles>, recover_lost_update: bool) {
     let (reply, watched) = futures::channel::oneshot::channel();
     let sent = self.coordinator_sender.unbounded_send(CoordinatorMsg::LazyCompiled {
       watch_files,
@@ -907,6 +908,297 @@ mod tests {
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(watched.contains(&dep), "{watched:#?}");
+  }
+
+  /// Holds the first `buildEnd` of a build until the test releases it. `buildEnd` runs after the
+  /// scan, when every module file has been read.
+  #[cfg(feature = "testing")]
+  #[derive(Debug, Default)]
+  struct HoldBuildEndPlugin {
+    gate: std::sync::Mutex<
+      Option<(futures::channel::oneshot::Sender<()>, futures::channel::oneshot::Receiver<()>)>,
+    >,
+  }
+
+  #[cfg(feature = "testing")]
+  impl rolldown::plugin::Plugin for HoldBuildEndPlugin {
+    fn name(&self) -> std::borrow::Cow<'static, str> {
+      "hold-build-end".into()
+    }
+
+    fn register_hook_usage(&self) -> rolldown::plugin::HookUsage {
+      rolldown::plugin::HookUsage::BuildEnd
+    }
+
+    async fn build_end(
+      &self,
+      _ctx: &rolldown::plugin::PluginContext,
+      _args: Option<&rolldown::plugin::HookBuildEndArgs<'_>>,
+    ) -> rolldown::plugin::HookNoopReturn {
+      let gate = self.gate.lock().unwrap().take();
+      if let Some((entered, release)) = gate {
+        let _ = entered.send(());
+        let _ = release.await;
+      }
+      Ok(())
+    }
+  }
+
+  /// A temp dir with `files` and a dev engine whose watcher polls. The poll interval is longer
+  /// than any test, so the only changes the engine sees after a watch is added are the ones it
+  /// finds when it adds the watch. `files` must include `main.js`, the entry.
+  #[cfg(feature = "testing")]
+  fn polling_watch_fixture(
+    name: &str,
+    files: &[(&str, &str)],
+    plugins: Vec<Arc<rolldown::plugin::Pluginable>>,
+    on_hmr_updates: crate::OnHmrUpdatesCallback,
+  ) -> (std::path::PathBuf, super::DevEngine) {
+    use rolldown::{DevModeOptions, ExperimentalOptions};
+    use rolldown_common::WatcherFileWatcherOptions;
+
+    let dir = std::env::temp_dir().join(format!("rolldown-dev-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // The resolver returns real paths, and the temp dir can sit behind a symlink.
+    let dir = dunce::canonicalize(&dir).unwrap();
+    for (file, content) in files {
+      std::fs::write(dir.join(file), content).unwrap();
+    }
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        BundlerOptions {
+          input: Some(vec!["./main.js".to_string().into()]),
+          cwd: Some(dir.clone()),
+          experimental: Some(ExperimentalOptions {
+            dev_mode: Some(DevModeOptions::default()),
+            ..Default::default()
+          }),
+          ..Default::default()
+        },
+        plugins,
+      ),
+      crate::DevOptions {
+        on_hmr_updates: Some(on_hmr_updates),
+        rebuild_strategy: Some(crate::RebuildStrategy::Never),
+        watch: Some(crate::DevWatchOptions {
+          skip_write: true,
+          watcher: Some(WatcherFileWatcherOptions {
+            use_polling: Some(true),
+            poll_interval: Some(600_000),
+            use_debounce: Some(false),
+            ..Default::default()
+          }),
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+    (dir, engine)
+  }
+
+  /// Records the changed files of every `Changed` update.
+  #[cfg(feature = "testing")]
+  fn record_changed_files(
+    on_push: impl Fn(&[String]) + Send + Sync + 'static,
+  ) -> (crate::OnHmrUpdatesCallback, Arc<std::sync::Mutex<Vec<Vec<String>>>>) {
+    let pushes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let callback: crate::OnHmrUpdatesCallback = {
+      let pushes = Arc::clone(&pushes);
+      Arc::new(move |result| {
+        if let Ok((HmrUpdate::Changed { .. }, files)) = &result {
+          on_push(files);
+          pushes.lock().unwrap().push(files.clone());
+        }
+        Box::pin(async {})
+      })
+    };
+    (callback, pushes)
+  }
+
+  /// Waits up to 5 seconds for a `Changed` update that names `file`.
+  #[cfg(feature = "testing")]
+  async fn wait_for_push_of(pushes: &std::sync::Mutex<Vec<Vec<String>>>, file: &str) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+      if pushes.lock().unwrap().iter().any(|files| files.iter().any(|f| f == file)) {
+        return true;
+      }
+      rolldown_utils::time::sleep_until(
+        std::time::Instant::now() + std::time::Duration::from_millis(20),
+      )
+      .await;
+    }
+    false
+  }
+
+  /// The first build reads every file before anything is watched. An edit made after the read
+  /// and before the watch is added must still reach the engine.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn an_edit_during_the_first_build_after_the_scan_is_seen() {
+    let (entered_tx, entered_rx) = futures::channel::oneshot::channel();
+    let (release_tx, release_rx) = futures::channel::oneshot::channel();
+    let plugin = rolldown::plugin::Plugin::new_shared(HoldBuildEndPlugin {
+      gate: std::sync::Mutex::new(Some((entered_tx, release_rx))),
+    });
+    let (on_hmr_updates, pushes) = record_changed_files(|_| {});
+    let (dir, engine) = polling_watch_fixture(
+      "edit-during-first-build",
+      &[("main.js", "export const value = 'v0';\n")],
+      vec![plugin],
+      on_hmr_updates,
+    );
+    let main = dir.join("main.js").to_string_lossy().into_owned();
+
+    let (run, ()) = futures::join!(engine.run(), async {
+      entered_rx.await.unwrap();
+      std::fs::write(dir.join("main.js"), "export const value = 'v1-edited';\n").unwrap();
+      release_tx.send(()).unwrap();
+    });
+    run.unwrap();
+
+    let seen = wait_for_push_of(&pushes, &main).await;
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(seen, "no update for the edit: {:?}", pushes.lock().unwrap());
+  }
+
+  /// An HMR task reads a file that an edit just imported, and the file is watched only after the
+  /// task ends. An edit to it in between must still reach the engine.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn an_edit_to_a_file_that_an_hmr_task_starts_to_import_is_seen() {
+    use rolldown_common::WatcherChangeKind;
+
+    let x_path = Arc::new(std::sync::OnceLock::<std::path::PathBuf>::new());
+    let (on_hmr_updates, pushes) = record_changed_files({
+      let x_path = Arc::clone(&x_path);
+      move |files| {
+        // Edit `x.js` while the task that imports it for the first time runs.
+        if files.iter().any(|f| f.ends_with("a.js")) {
+          if let Some(x) = x_path.get() {
+            std::fs::write(x, "export const x = 'X1-edited';\n").unwrap();
+          }
+        }
+      }
+    });
+    let (dir, engine) = polling_watch_fixture(
+      "edit-to-new-import",
+      &[
+        ("main.js", "import { a } from './a.js';\nconsole.log(a);\n"),
+        ("a.js", "export const a = 'A0';\n"),
+        ("x.js", "export const x = 'X0';\n"),
+      ],
+      vec![],
+      on_hmr_updates,
+    );
+    let x = dir.join("x.js");
+    x_path.set(x.clone()).unwrap();
+    engine.run().await.unwrap();
+
+    std::fs::write(dir.join("a.js"), "import { x } from './x.js';\nexport const a = 'A1' + x;\n")
+      .unwrap();
+    engine.ensure_task_with_changed_files(changed(&dir, "a.js", WatcherChangeKind::Update)).await;
+
+    let seen = wait_for_push_of(&pushes, &x.to_string_lossy()).await;
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(seen, "no update for the edit: {:?}", pushes.lock().unwrap());
+  }
+
+  /// Its `load` reads `main.js` once, then writes a new version of it before it returns the old
+  /// code: a save that lands while the hook runs.
+  #[cfg(feature = "testing")]
+  #[derive(Debug, Default)]
+  struct EditDuringLoadPlugin {
+    done: std::sync::atomic::AtomicBool,
+  }
+
+  #[cfg(feature = "testing")]
+  impl rolldown::plugin::Plugin for EditDuringLoadPlugin {
+    fn name(&self) -> std::borrow::Cow<'static, str> {
+      "edit-during-load".into()
+    }
+
+    fn register_hook_usage(&self) -> rolldown::plugin::HookUsage {
+      rolldown::plugin::HookUsage::Load
+    }
+
+    async fn load(
+      &self,
+      _ctx: rolldown::plugin::SharedLoadPluginContext,
+      args: &rolldown::plugin::HookLoadArgs<'_>,
+    ) -> rolldown::plugin::HookLoadReturn {
+      if !args.id.ends_with("main.js") || self.done.swap(true, std::sync::atomic::Ordering::SeqCst)
+      {
+        return Ok(None);
+      }
+      let code = std::fs::read_to_string(args.id).unwrap();
+      std::fs::write(args.id, "export const value = 'v1-edited';\n").unwrap();
+      Ok(Some(rolldown::plugin::HookLoadOutput { code: code.into(), ..Default::default() }))
+    }
+  }
+
+  /// A `load` hook reads the file, and the user saves before the hook returns. The module has
+  /// the old code, so the save must still reach the engine.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn an_edit_inside_a_load_hook_is_seen() {
+    let plugin = rolldown::plugin::Plugin::new_shared(EditDuringLoadPlugin::default());
+    let (on_hmr_updates, pushes) = record_changed_files(|_| {});
+    let (dir, engine) = polling_watch_fixture(
+      "edit-inside-load",
+      &[("main.js", "export const value = 'v0';\n")],
+      vec![plugin],
+      on_hmr_updates,
+    );
+    let main = dir.join("main.js").to_string_lossy().into_owned();
+    engine.run().await.unwrap();
+
+    let seen = wait_for_push_of(&pushes, &main).await;
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(seen, "no update for the edit: {:?}", pushes.lock().unwrap());
+  }
+
+  /// With the watcher off, no build stamps its watch files: nothing compares the stamps.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn watch_files_keep_stamps_only_with_the_watcher_on() {
+    let changes_after_an_edit = |engine: super::DevEngine, dir: std::path::PathBuf| async move {
+      engine.run().await.unwrap();
+      let main = dir.join("main.js");
+      std::fs::write(&main, "export const main = 'edited';\n").unwrap();
+      let change = Arc::clone(engine.bundler().lock().await.watch_files())
+        .change_since_added(&main.to_string_lossy());
+      engine.close().await.unwrap();
+      std::fs::remove_dir_all(&dir).unwrap();
+      change
+    };
+
+    let (dir, engine) = rebuild_fixture_with_files(
+      "stamps-watcher-off",
+      &[("main.js", "export const main = 1;\n")],
+      None,
+      None,
+      crate::RebuildStrategy::Never,
+      false,
+    );
+    assert_eq!(changes_after_an_edit(engine, dir).await, None);
+
+    let (on_hmr_updates, _pushes) = record_changed_files(|_| {});
+    let (dir, engine) = polling_watch_fixture(
+      "stamps-watcher-on",
+      &[("main.js", "export const main = 1;\n")],
+      vec![],
+      on_hmr_updates,
+    );
+    assert_eq!(
+      changes_after_an_edit(engine, dir).await,
+      Some(rolldown_common::WatcherChangeKind::Update)
+    );
   }
 
   /// A temp dir with `files` and a dev engine. With `RebuildStrategy::Always` every edit also
@@ -4745,6 +5037,47 @@ mod tests {
 
     engine.close().await.unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  /// A change that arrives while a full build runs can be the fix for that build. If the build
+  /// fails, the change starts the next full build.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn change_during_a_failing_full_build_starts_the_next_full_build() {
+    use rolldown_common::WatcherChangeKind;
+
+    let control = Arc::new(WatchDepControl::default());
+    let (dir, engine, events) =
+      watch_dep_fixture("change-during-failing-full-build", Arc::clone(&control), |_| {}).await;
+    events.take();
+
+    let (entered_tx, entered_rx) = futures::channel::oneshot::channel();
+    let (release_tx, release_rx) = futures::channel::oneshot::channel();
+    *control.build_end_gate.lock().unwrap() = Some((entered_tx, release_rx));
+    control.fail_build_end.store(true, std::sync::atomic::Ordering::SeqCst);
+    engine.trigger_full_build().unwrap();
+    entered_rx.await.unwrap();
+    // The fix arrives while the build still runs (`FullBuildInProgress`).
+    control.fail_build_end.store(false, std::sync::atomic::Ordering::SeqCst);
+    std::fs::write(dir.join("dep.txt"), "2\n").unwrap();
+    engine
+      .coordinator_sender
+      .unbounded_send(crate::types::coordinator_msg::CoordinatorMsg::WatchEvent(vec![
+        rolldown_fs_watcher::FsEvent::new(dir.join("dep.txt"), WatcherChangeKind::Update),
+      ]))
+      .unwrap();
+    release_tx.send(()).unwrap();
+    engine.wait_for_ongoing_bundle().await.unwrap();
+    engine.wait_for_ongoing_bundle().await.unwrap();
+    engine.wait_for_ongoing_bundle().await.unwrap();
+
+    let all = events.take();
+    let state = engine.get_bundle_state().await.unwrap();
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_output_err(&all[0], "buildEnd failed");
+    assert_output_ok(all.last().unwrap(), "b1");
+    assert!(!state.last_build_errored, "{all:?}");
   }
 
   /// Starts a full build and queues a lost-update recovery while it runs, then waits for every

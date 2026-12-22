@@ -2156,15 +2156,19 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let require_binding = &self.ctx.chunk_graph.chunk_table[cur_chunk_idx]
       .require_binding_names_for_other_chunks[&target_chunk_idx];
 
+    let chunk = &self.ctx.chunk_graph.chunk_table[target_chunk_idx];
     let meta = &self.ctx.linking_infos[canonical_ref.owner];
     if meta.is_native_namespace(&self.ctx.modules[canonical_ref.owner], canonical_ref) {
+      let namespace = if matches!(chunk.output_exports, OutputExports::Default) {
+        self.canonical_name_for(canonical_ref)
+      } else {
+        require_binding
+      };
       return (
-        Expression::new_id_ref_expr(SPAN, require_binding, self),
+        Expression::new_id_ref_expr(SPAN, namespace, self),
         FinalizedExprProcessHint::empty(),
       );
     }
-
-    let chunk = &self.ctx.chunk_graph.chunk_table[target_chunk_idx];
 
     // Determine chunk type: Entry (symbol owner is entry module) vs Common
     let is_entry_chunk_for_symbol = chunk.entry_module_idx() == Some(canonical_ref.owner);

@@ -1,0 +1,13 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "hello", "import": "./hello.js" }
+    ],
+    "format": "cjs",
+    "exports": "default",
+    "entryFilenames": "[name].cjs",
+    "preserveModules": true
+  },
+  "snapshot": false
+}

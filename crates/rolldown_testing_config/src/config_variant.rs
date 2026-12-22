@@ -1,7 +1,7 @@
 use rolldown_common::{
   AddonOutputOption, BundlerOptions, ChunkOptimizationOption, CodeSplittingMode, CommentsOptions,
-  ExperimentalOptions, InlineConstOption, OptimizationOption, OutputExports, OutputFormat,
-  PreserveEntrySignatures, StrictMode, TreeshakeOptions, deserialize_inline_const,
+  ExperimentalOptions, GeneratedCodeOptions, InlineConstOption, OptimizationOption, OutputExports,
+  OutputFormat, PreserveEntrySignatures, StrictMode, TreeshakeOptions, deserialize_inline_const,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -32,6 +32,7 @@ pub struct ConfigVariant {
   pub inline_const: Option<InlineConstOption>,
   pub top_level_var: Option<bool>,
   pub preserve_modules: Option<bool>,
+  pub generated_code: Option<GeneratedCodeOptions>,
   pub minify: Option<bool>,
   pub banner: Option<String>,
   pub footer: Option<String>,
@@ -105,6 +106,9 @@ impl ConfigVariant {
     }
     if let Some(preserve_modules) = &self.preserve_modules {
       config.preserve_modules = Some(*preserve_modules);
+    }
+    if let Some(generated_code) = &self.generated_code {
+      config.generated_code = Some(*generated_code);
     }
 
     if let Some(pife_for_module_wrappers) = &self.pife_for_module_wrappers {
@@ -202,6 +206,9 @@ impl ConfigVariant {
     }
     if let Some(preserve_modules) = &self.preserve_modules {
       fields.push(format!("preserve_modules: {preserve_modules:?}"));
+    }
+    if let Some(generated_code) = &self.generated_code {
+      fields.push(format!("generated_code: {generated_code:?}"));
     }
     if let Some(inline_const) = &self.inline_const {
       fields.push(format!("inline_const: {inline_const:?}"));

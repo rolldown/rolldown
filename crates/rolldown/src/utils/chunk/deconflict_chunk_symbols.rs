@@ -57,6 +57,7 @@ pub fn deconflict_chunk_symbols(
   link_output: &LinkStageOutput,
   order_wrap_state: &OrderWrapState,
   format: OutputFormat,
+  generated_code_symbols: bool,
   chunk_modules_order: ChunkModulesOrderBy,
   node_require_ref: Option<SymbolRef>,
   index_chunk_id_to_name: &FxHashMap<ChunkIdx, ArcStr>,
@@ -100,7 +101,7 @@ pub fn deconflict_chunk_symbols(
       renamer.add_catch_var_name_groups(module_idx, db.ast_scopes.scoping());
     }
   }
-  reserve_fixed_names(&mut renamer, modules, link_output, format);
+  reserve_fixed_names(&mut renamer, modules, link_output, format, generated_code_symbols);
 
   if matches!(format, OutputFormat::Iife | OutputFormat::Umd | OutputFormat::Cjs) {
     // deconflict iife introduce symbols by external
@@ -364,7 +365,13 @@ pub fn deconflict_chunk_symbols(
 
   let inline_names = inline.map(|inline| name_inline_bindings(&mut renamer, inline));
 
-  rename_shadowing_symbols_in_nested_scopes(modules, link_output, format, &mut renamer);
+  rename_shadowing_symbols_in_nested_scopes(
+    modules,
+    link_output,
+    format,
+    generated_code_symbols,
+    &mut renamer,
+  );
 
   if imports_node_require {
     chunk.node_require_factory =
@@ -402,6 +409,7 @@ fn reserve_fixed_names(
   modules: &[ModuleIdx],
   link_output: &LinkStageOutput,
   format: OutputFormat,
+  generated_code_symbols: bool,
 ) {
   modules
     .iter()
@@ -426,7 +434,7 @@ fn reserve_fixed_names(
     } else {
       &[]
     };
-    for name in fixed_names_in_module_body(module, link_output, format)
+    for name in fixed_names_in_module_body(module, link_output, format, generated_code_symbols)
       .into_iter()
       .chain(wrapper_params.iter().copied())
     {
@@ -523,6 +531,7 @@ fn rename_shadowing_symbols_in_nested_scopes<'a>(
   modules: &[ModuleIdx],
   link_output: &'a LinkStageOutput,
   output_format: OutputFormat,
+  generated_code_symbols: bool,
   renamer: &mut Renamer<'a>,
 ) {
   // Same as above, starts with entry module to give entry module symbols naming priority.
@@ -554,6 +563,6 @@ fn rename_shadowing_symbols_in_nested_scopes<'a>(
 
     ctx.rename_bindings_shadowing_star_imports();
     ctx.rename_bindings_shadowing_named_imports();
-    ctx.rename_bindings_shadowing_fixed_names(output_format);
+    ctx.rename_bindings_shadowing_fixed_names(output_format, generated_code_symbols);
   }
 }

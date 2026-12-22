@@ -179,10 +179,6 @@ impl EcmaCompiler {
         Minifier::new(minify_options).minify(allocator, &mut program)
       }
     };
-    if codegen_options.comments.jsdoc && codegen_options.comments.legal == LegalComment::None {
-      // Oxc can retain legal JSDoc via the JSDoc printer even when legal comments are disabled.
-      program.comments.retain(|comment| !comment.is_legal());
-    }
     let property_mangle_cache = ret.property_mangle_cache;
     let ret = Codegen::new()
       .with_options(CodegenOptions {

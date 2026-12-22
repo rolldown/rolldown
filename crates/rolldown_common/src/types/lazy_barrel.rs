@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
   EcmaView, ExportOrigin, ImportKind, ImportRecordIdx, ImportRecordMeta, ImportRecordStateInit,
   ModuleIdx, NormalModule, RawImportRecord, ResolvedId, Specifier, StmtInfos,
-  SymbolOrMemberExprRef,
+  SymbolOrMemberExprRef, SymbolRef,
 };
 
 /// State for lazy barrel optimization
@@ -18,6 +18,17 @@ pub struct BarrelState {
   pub requested_exports: FxHashMap<ModuleIdx, ImportedExports>,
   // Used for incremental updates to track which barrel modules have had their imports resolved
   pub resolved_barrel_modules: FxHashMap<ModuleIdx, Vec<(ImportRecordIdx, ModuleIdx)>>,
+}
+
+/// An import whose static member reads the loader answered with only those members. Before linking,
+/// each member has to resolve without the exports that were skipped.
+#[derive(Debug, Clone)]
+pub struct NamespaceReads {
+  pub record_idx: ImportRecordIdx,
+  /// The export that may hold a namespace (`z` of `import { z }`), or `None` if the import is
+  /// itself a namespace.
+  pub binding: Option<CompactStr>,
+  pub members: FxHashSet<CompactStr>,
 }
 
 impl BarrelState {
@@ -40,12 +51,32 @@ impl BarrelState {
     stmt_infos: &StmtInfos,
     raw_import_records: &IndexVec<ImportRecordIdx, RawImportRecord>,
     barrel_info: &mut Option<BarrelInfo>,
+    mut namespace_reads: Option<&mut Vec<NamespaceReads>>,
   ) -> (FxHashMap<ImportRecordIdx, ImportedExports>, FxHashMap<ImportRecordIdx, ImportedExports>)
   {
+    let mut member_reads = if namespace_reads.is_some() {
+      collect_member_reads(module, stmt_infos, raw_import_records)
+    } else {
+      FxHashMap::default()
+    };
     let mut imported_exports_per_record = FxHashMap::default();
     let mut has_namespace_import = false;
     for named_import in module.named_imports.values() {
       let idx = named_import.record_idx;
+      if let Some(reads) = namespace_reads.as_deref_mut()
+        && let Some(members) = member_reads.remove(&named_import.imported_as)
+      {
+        let (binding, request) = match &named_import.imported {
+          Specifier::Star => (None, ImportedExports::whole(&members)),
+          Specifier::Literal(name) => {
+            let request = [(name.clone(), ExportUse::Members(members.clone()))];
+            (Some(name.clone()), ImportedExports::named(request))
+          }
+        };
+        reads.push(NamespaceReads { record_idx: idx, binding, members });
+        ImportedExports::merge_into(&mut imported_exports_per_record, idx, request);
+        continue;
+      }
       match &named_import.imported {
         Specifier::Star => {
           let record = &raw_import_records[idx];
@@ -104,9 +135,7 @@ impl BarrelState {
       if rec.meta.contains(ImportRecordMeta::IsExportStar) {
         imported_exports_per_record.insert(rec_idx, ImportedExports::All);
       } else {
-        imported_exports_per_record
-          .entry(rec_idx)
-          .or_insert_with(|| ImportedExports::named(FxHashSet::default()));
+        imported_exports_per_record.entry(rec_idx).or_insert_with(|| ImportedExports::named([]));
       }
     }
 
@@ -127,15 +156,99 @@ impl BarrelState {
 pub enum ImportedExports {
   All,
   Partial {
-    names: FxHashSet<CompactStr>,
+    names: FxHashMap<CompactStr, ExportUse>,
     // A namespace read may need the namespace object if the linker cannot resolve the property.
     namespace: bool,
   },
 }
 
+/// How an importer uses a requested export.
+#[derive(Debug, Clone)]
+pub enum ExportUse {
+  Whole,
+  /// Only these members are read. If the export is a namespace, the rest can stay unloaded.
+  Members(FxHashSet<CompactStr>),
+}
+
+impl ExportUse {
+  fn merge(&mut self, other: &Self) {
+    match (&mut *self, other) {
+      (Self::Whole, _) => {}
+      (_, Self::Whole) => *self = Self::Whole,
+      (Self::Members(lhs), Self::Members(rhs)) => lhs.extend(rhs.iter().cloned()),
+    }
+  }
+
+  /// The part of `self` that `seen` does not cover yet.
+  fn subtract(self, seen: &Self) -> Option<Self> {
+    match (self, seen) {
+      (_, Self::Whole) => None,
+      (Self::Whole, Self::Members(_)) => Some(Self::Whole),
+      (Self::Members(mut members), Self::Members(seen)) => {
+        members.retain(|member| !seen.contains(member));
+        (!members.is_empty()).then_some(Self::Members(members))
+      }
+    }
+  }
+}
+
+/// The imports of `module` that are only read through static members, with those members.
+///
+/// A direct call is not such a read, because it passes the namespace to the member as `this`.
+fn collect_member_reads(
+  module: &NormalModule,
+  stmt_infos: &StmtInfos,
+  raw_import_records: &IndexVec<ImportRecordIdx, RawImportRecord>,
+) -> FxHashMap<SymbolRef, FxHashSet<CompactStr>> {
+  let mut reads = FxHashMap::default();
+  if module.meta.has_eval() || module.named_imports.is_empty() {
+    return reads;
+  }
+  // A re-export exposes the whole binding to other modules.
+  let mut escaped = module
+    .named_exports
+    .values()
+    .filter_map(|export| match module.classify_export(export) {
+      ExportOrigin::ReExport(import) => Some(import.imported_as),
+      ExportOrigin::Own => None,
+    })
+    .collect::<FxHashSet<_>>();
+  for reference in stmt_infos.iter().flat_map(|stmt| &stmt.referenced_symbols) {
+    let symbol = *reference.symbol_ref();
+    let Some(import) = module.named_imports.get(&symbol) else { continue };
+    if escaped.contains(&symbol) {
+      continue;
+    }
+    if let SymbolOrMemberExprRef::MemberExpr(member) = reference
+      && !(member.is_write || (member.is_callee && member.prop_and_span_list.len() == 1))
+      && let Some(prop) = member.prop_and_span_list.first()
+      && !raw_import_records[import.record_idx].is_defer_phase()
+    {
+      reads.entry(symbol).or_insert_with(FxHashSet::default).insert(prop.name.clone());
+    } else {
+      escaped.insert(symbol);
+      reads.remove(&symbol);
+    }
+  }
+  reads
+}
+
 impl ImportedExports {
-  fn named(names: FxHashSet<CompactStr>) -> Self {
-    Self::Partial { names, namespace: false }
+  pub fn named(names: impl IntoIterator<Item = (CompactStr, ExportUse)>) -> Self {
+    Self::Partial { names: names.into_iter().collect(), namespace: false }
+  }
+
+  fn whole<'a>(names: impl IntoIterator<Item = &'a CompactStr>) -> Self {
+    Self::named(names.into_iter().map(|name| (name.clone(), ExportUse::Whole)))
+  }
+
+  fn merge_into(records: &mut FxHashMap<ImportRecordIdx, Self>, idx: ImportRecordIdx, other: Self) {
+    match records.entry(idx) {
+      Entry::Occupied(mut occ) => occ.get_mut().merge(&other),
+      Entry::Vacant(vac) => {
+        vac.insert(other);
+      }
+    }
   }
 
   fn request_name(
@@ -145,9 +258,9 @@ impl ImportedExports {
     through_namespace: bool,
   ) {
     if let Self::Partial { names, namespace } =
-      records.entry(idx).or_insert_with(|| Self::named(FxHashSet::default()))
+      records.entry(idx).or_insert_with(|| Self::named([]))
     {
-      names.insert(name.clone());
+      names.insert(name.clone(), ExportUse::Whole);
       *namespace |= through_namespace;
     }
   }
@@ -160,7 +273,14 @@ impl ImportedExports {
         Self::Partial { names, namespace },
         Self::Partial { names: other_names, namespace: other_ns },
       ) => {
-        names.extend(other_names.iter().cloned());
+        for (name, other) in other_names {
+          match names.entry(name.clone()) {
+            Entry::Occupied(mut occ) => occ.get_mut().merge(other),
+            Entry::Vacant(vac) => {
+              vac.insert(other.clone());
+            }
+          }
+        }
         *namespace |= other_ns;
       }
     }
@@ -173,18 +293,22 @@ impl ImportedExports {
         *other = Self::All;
         Some(Self::All)
       }
-      (
-        Self::Partial { mut names, namespace },
-        Self::Partial { names: seen, namespace: seen_ns },
-      ) => {
-        names.retain(|x| !seen.contains(x));
+      (Self::Partial { names, namespace }, other @ Self::Partial { .. }) => {
+        let Self::Partial { names: seen, namespace: seen_ns } = &*other else { unreachable!() };
+        let names: FxHashMap<_, _> = names
+          .into_iter()
+          .filter_map(|(name, usage)| match seen.get(&name) {
+            Some(seen) => usage.subtract(seen).map(|usage| (name, usage)),
+            None => Some((name, usage)),
+          })
+          .collect();
         // A later namespace read of an already requested name can still require a fallback.
         if names.is_empty() && (!namespace || *seen_ns) {
           return None;
         }
-        seen.extend(names.iter().cloned());
-        *seen_ns |= namespace;
-        Some(Self::Partial { names, namespace })
+        let added = Self::Partial { names, namespace };
+        other.merge(&added);
+        Some(added)
       }
     }
   }
@@ -242,11 +366,22 @@ impl BarrelInfo {
       }
       ImportedExports::Partial { names, .. } if names.is_empty() => FxHashMap::default(),
       ImportedExports::Partial { names, .. } => {
-        let has_local_export = self.local.iter().any(|name| names.contains(name));
+        let has_local_export = self.local.iter().any(|name| names.contains_key(name));
         let mut needs_records = FxHashMap::with_capacity(names.len());
-        let mut missing_names = FxHashSet::default();
-        for name in names {
-          if let Some(export_source) = self.named.remove(name) {
+        let mut missing_names = FxHashMap::default();
+        for (name, usage) in names {
+          if let ExportUse::Members(members) = usage
+            && let Some(export_source) = self.named.get(name)
+          {
+            // Keep the export and its record, so that a later request can still load the rest.
+            let request = match &export_source.imported {
+              Specifier::Star => ImportedExports::whole(members),
+              Specifier::Literal(imported) => {
+                ImportedExports::named([(imported.clone(), usage.clone())])
+              }
+            };
+            ImportedExports::merge_into(&mut needs_records, export_source.record_idx, request);
+          } else if let Some(export_source) = self.named.remove(name) {
             match export_source.imported {
               // `export * as ns from './x'` - request All from source
               Specifier::Star => {
@@ -277,18 +412,16 @@ impl BarrelInfo {
                         "If specifier is Literal, the imported specifiers must be Partial"
                       );
                     };
-                    set.insert(imported_name.clone());
+                    set.insert(imported_name.clone(), ExportUse::Whole);
                   }
                   Entry::Vacant(vac) => {
-                    vac.insert(ImportedExports::named(FxHashSet::from_iter([
-                      imported_name.clone()
-                    ])));
+                    vac.insert(ImportedExports::named([(imported_name.clone(), ExportUse::Whole)]));
                   }
                 }
               }
             }
           } else {
-            missing_names.insert(name.clone());
+            missing_names.insert(name.clone(), usage.clone());
           }
         }
         if !missing_names.is_empty() {
@@ -318,7 +451,7 @@ impl BarrelInfo {
             }
             Entry::Vacant(vac) => {
               if reexports.contains(rec_idx) {
-                vac.insert(ImportedExports::named(FxHashSet::default()));
+                vac.insert(ImportedExports::named([]));
                 true
               } else {
                 vac.insert(rec.clone());

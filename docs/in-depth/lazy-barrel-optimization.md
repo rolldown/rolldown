@@ -355,6 +355,10 @@ Deferring the resolve step inside Rolldown would change when `moduleParsed` fire
 - Barrel modules with side effects cannot be optimized
 - CommonJS modules and modules that use direct `eval` are not optimized: all their imports are loaded
 - Unmatched named imports require loading all star re-exports to resolve
-- A namespace import such as `import * as ns from './barrel'` can load just the exports read through static properties such as `ns.Button`. If the barrel contains `export * from`, a namespace read loads all exports because a star re-export can supply properties at runtime. Re-exporting the namespace, passing it to another function, reading `ns[key]` with a dynamic key, or calling `ns.method()` requires loading all exports.
+- A namespace can load just the exports read through static properties, such as `ns.Button`. This applies to `import * as ns from './barrel'` and to a namespace that another barrel re-exports, such as `import { ns } from './index'` with `export * as ns from './barrel'` in `index.js`. All exports are loaded if:
+  - the namespace is passed to another function, or read with a dynamic key such as `ns[key]`
+  - a member is called directly, as in `ns.method()`
+  - the property cannot be resolved statically, for example because an `export * from` leads to an external or CommonJS module
+  - `experimental.incrementalBuild` is enabled and the barrel contains `export * from`, or the namespace is re-exported by another barrel
 - Entry files, `import('..')` and `require('..')` cause the barrel module to load all its exports
 - When a barrel has its own exports (not just re-exports), using any own export causes all its import records to be loaded

@@ -39,6 +39,28 @@ async fn lazy_barrel_external_star_namespace() {
   }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn lazy_barrel_resolved_namespace_reads() {
+  for (entry, needs_other) in [
+    ("read-reexported.js", false),
+    ("read-reexported-import.js", false),
+    ("read-esm-stars.js", false),
+    ("read-ambiguous-stars.js", true),
+    ("read-reexported-star.js", true),
+    ("read-own-beside-star.js", true),
+    ("call-reexported.js", true),
+    ("escape-reexported.js", true),
+    ("late-escape.js", true),
+  ] {
+    let bundler = bundle(entry).await;
+    assert_eq!(
+      bundler.module_infos().iter().any(|m| m.key().ends_with("other.js")),
+      needs_other,
+      "{entry}"
+    );
+  }
+}
+
 async fn bundle(entry: &str) -> Bundler {
   let mut bundler = Bundler::new(BundlerOptions {
     cwd: Some(

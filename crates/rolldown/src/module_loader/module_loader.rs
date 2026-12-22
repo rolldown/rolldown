@@ -43,6 +43,7 @@ use crate::{SharedOptions, SharedResolver, persistent_cache::ScanCacheSession};
 
 use super::external_module_task::ExternalModuleTask;
 use super::module_task::ModuleTask;
+use super::namespace_reads::unresolved_namespace_requests;
 use super::resolve_utils::refresh_package_json;
 use super::runtime_module_task::RuntimeModuleTask;
 use super::runtime_star_lookup::ScannedGraph;
@@ -782,7 +783,21 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     let mut work_queue: VecDeque<(ModuleIdx, ImportedExports)> = VecDeque::new();
     let mut dynamic_import_entry_ids = FxHashMap::default();
 
+    // A later partial scan can change a barrel without scanning its importers again, and then
+    // nothing would check their reads. So an incremental build does not narrow them.
+    let narrow_namespace_reads =
+      !self.shared_context.options.experimental.is_incremental_build_enabled();
+    let mut namespace_reads = Vec::new();
+
     loop {
+      if self.remaining == 0 && pending_entries.is_empty() && !namespace_reads.is_empty() {
+        work_queue.extend(unresolved_namespace_requests(
+          &mut namespace_reads,
+          &mut self.intermediate_normal_modules,
+          &self.cache.barrel_state,
+        ));
+        self.process_barrel_import_record(&mut work_queue);
+      }
       let event = if self.remaining == 0 && pending_entries.is_empty() {
         // No task runs, but a hook that ran before this loop can have queued a message, such as
         // a chunk that `buildStart` emitted. A partial scan in which no module changed starts no
@@ -897,6 +912,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
           let mut import_records = IndexVec::with_capacity(raw_import_records.len());
 
           let mut tracked_records = FxHashMap::default();
+          let mut module_reads = Vec::new();
           let mut initialized_barrel_tracking =
             self.flat_options.is_lazy_barrel_enabled().then(|| {
               self.cache.barrel_state.initialize_barrel_tracking(
@@ -904,8 +920,11 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
                 &stmt_infos,
                 &raw_import_records,
                 &mut barrel_info,
+                narrow_namespace_reads.then_some(&mut module_reads),
               )
             });
+
+          namespace_reads.extend(module_reads.into_iter().map(|reads| (module_idx, reads)));
 
           for ((rec_idx, mut raw_rec), resolved_id) in
             raw_import_records.into_iter_enumerated().zip(resolved_deps)

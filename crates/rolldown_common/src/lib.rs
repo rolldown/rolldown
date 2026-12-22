@@ -186,8 +186,8 @@ pub use crate::{
   types::interop::Interop,
   types::js_module_meta::{JsModuleMeta, JsModuleMetaEntry},
   types::lazy_barrel::{
-    BarrelInfo, BarrelState, ExportSource, ImportedExports, LazyBarrelInfo,
-    try_extract_lazy_barrel_info,
+    BarrelInfo, BarrelState, ExportSource, ExportUse, ImportedExports, LazyBarrelInfo,
+    NamespaceReads, try_extract_lazy_barrel_info,
   },
   types::member_expr_ref::{
     MemberExprObjectReferencedType, MemberExprProp, MemberExprRef, MemberExprWriteKind,

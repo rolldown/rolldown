@@ -470,9 +470,10 @@ export interface OutputOptions {
    * ```
    * ```js
    * // output
-   * var MyBundle = (function () {
+   * var MyBundle = (function (exports) {
    *   // ...
-   * })();
+   *   return exports;
+   * })({});
    * ```
    *
    * {@include ./docs/output-name.md}
@@ -498,10 +499,11 @@ export interface OutputOptions {
    * ```js
    * // input
    * import $ from 'jquery';
+   * $('body');
    * ```
    * ```js
    * // output
-   * var MyBundle = (function ($) {
+   * (function (jquery) {
    *   // ...
    * })($);
    * ```
@@ -995,8 +997,8 @@ export type CodeSplittingGroup = {
    * - `moduleX` is used by A, B, C
    * - `moduleY` is used by A, B only
    *
-   * With `entriesAware: false` → one `vendor.js` chunk with both modules; C loads `moduleY` unnecessarily.
-   * With `entriesAware: true`  → `vendor.js` (moduleX, loaded by all) + `vendor2.js` (moduleY, loaded by A and B only).
+   * With `entriesAware: false` → one `vendor` chunk with both modules; C loads `moduleY` unnecessarily.
+   * With `entriesAware: true`  → `vendor~A~B~C` (moduleX, loaded by all) + `vendor~A~B` (moduleY, loaded by A and B only).
    *
    * @default false
    * @since 1.0.0-rc.5

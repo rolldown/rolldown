@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use indexmap::map::Entry;
 use oxc::allocator::GetAllocator;
 use oxc::ast::builder::AstBuilder;
@@ -26,7 +28,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 use smallvec::smallvec;
 
 use super::LinkStage;
-use crate::ast_scanner::facade_symbol_reserve;
+use crate::{ast_scanner::facade_symbol_reserve, type_alias::unique_ecma_ast};
 
 /// Index of the first statement after the namespace statement (index 0).
 const FIRST_TOP_LEVEL_STMT_IDX: StmtInfoIdx = StmtInfoIdx::from_raw_unchecked(1);
@@ -46,9 +48,13 @@ impl LinkStage<'_> {
       .modules
       .par_iter_mut()
       .zip(self.stmt_infos.par_iter_mut())
-      .filter_map(|(m, stmt_infos)| m.as_normal_mut().map(|m| (m, stmt_infos)))
-      .filter(|(module, _)| module.meta.has_lazy_export())
-      .for_each(|(module, stmt_infos)| {
+      .zip(self.ast_table.par_iter_mut())
+      .filter_map(|((m, stmt_infos), ast)| m.as_normal_mut().map(|m| (m, stmt_infos, ast)))
+      .filter(|(module, _, _)| module.meta.has_lazy_export())
+      .for_each(|(module, stmt_infos, ast)| {
+        // The loop below edits every lazy AST. Copy the ones that the cache shares here, in
+        // parallel.
+        unique_ecma_ast(ast.as_mut().expect("a lazy module should have an AST"));
         let default_symbol_ref = module.default_export_ref;
         let is_json = matches!(module.module_type, ModuleType::Json);
         if !is_json || module.exports_kind == ExportsKind::CommonJs {
@@ -69,10 +75,8 @@ impl LinkStage<'_> {
       });
 
     for LazyModuleInfo { idx: module_idx, exports_kind, is_json } in lazy_modules {
-      let Some(ecma_ast) = &mut self.ast_table[module_idx] else { unreachable!() };
-      let ecma_ast = crate::type_alias::unique_ecma_ast(ecma_ast);
       if matches!(exports_kind, ExportsKind::CommonJs) {
-        replace_first_expr_stmt(ecma_ast, LazyExportWrap::CjsExport);
+        replace_first_expr_stmt(&mut self.ast_table[module_idx], LazyExportWrap::CjsExport);
         continue;
       }
       // ExportsKind == Esm && ModuleType == Json
@@ -100,10 +104,7 @@ impl LinkStage<'_> {
         update_module_default_export_info(module, stmt_infos, default_export_ref);
       }
 
-      // shadowing the previous mutable ref, to avoid reference mutable ref twice at the same time.
-      let Some(ecma_ast) = &mut self.ast_table[module_idx] else { unreachable!() };
-      let ecma_ast = crate::type_alias::unique_ecma_ast(ecma_ast);
-      replace_first_expr_stmt(ecma_ast, LazyExportWrap::EsmDefault);
+      replace_first_expr_stmt(&mut self.ast_table[module_idx], LazyExportWrap::EsmDefault);
 
       // Ensure exports_kind is set to Esm for all modules that generate ESM export syntax.
       // This is needed for proper CJS export rendering in preserveModules mode.
@@ -122,7 +123,8 @@ enum LazyExportWrap {
 
 /// Takes the expression of the first statement (which must be an `ExpressionStatement`)
 /// and replaces the statement with either `module.exports = expr` or `export default expr`.
-fn replace_first_expr_stmt(ecma_ast: &mut EcmaAst, kind: LazyExportWrap) {
+fn replace_first_expr_stmt(ast_slot: &mut Option<Arc<EcmaAst>>, kind: LazyExportWrap) {
+  let ecma_ast = unique_ecma_ast(ast_slot.as_mut().expect("a lazy module should have an AST"));
   // SAFETY: The wrapper reuses the original expression and allocates in its arena.
   unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
     let ast_builder = AstBuilder::from_program(fields.allocator, fields.program);
@@ -167,8 +169,7 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
   };
   let is_default_only_json = module.is_default_only_json_module();
 
-  let ecma_ast =
-    crate::type_alias::unique_ecma_ast(link_staged.ast_table[module_idx].as_mut().unwrap());
+  let ecma_ast = unique_ecma_ast(link_staged.ast_table[module_idx].as_mut().unwrap());
   // (local, (exported, legal_ident))
   let mut declaration_binding_names: FxIndexMap<CompactStr, (CompactStr, bool)> =
     FxIndexMap::default();

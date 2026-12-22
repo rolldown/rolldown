@@ -3747,6 +3747,142 @@ mod tests {
     );
   }
 
+  /// The warnings of a failed build reach `on_log` once: when the first build fails, when the HMR
+  /// stage and the rebuild of one task fail to scan the same edit, and when the rebuild fails to
+  /// link an edit whose scan warnings the HMR stage already sent.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn dev_engine_calls_on_log_once_for_the_warnings_of_a_failed_build() {
+    use rolldown::{DevModeOptions, ExperimentalOptions};
+    use rolldown_common::{Log, LogLevel, OnLog, WatcherChangeKind};
+
+    let dir =
+      std::env::temp_dir().join(format!("rolldown-dev-failed-warnings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    let unresolved = "import './absent.js';\neval('1');\n";
+    let missing_export = "import { absent } from './dep.js';\neval('1');\nconsole.log(absent);\n";
+    std::fs::write(dir.join("main.js"), unresolved).unwrap();
+    std::fs::write(dir.join("dep.js"), "export const dep = 1;\n").unwrap();
+
+    let logs = Arc::new(std::sync::Mutex::new(Vec::<Option<String>>::new()));
+    let logs_clone = Arc::clone(&logs);
+    let failed = Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
+    let failed_clone = Arc::clone(&failed);
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        BundlerOptions {
+          input: Some(vec!["./main.js".to_string().into()]),
+          cwd: Some(dir.clone()),
+          on_log: Some(OnLog::new(Arc::new(move |_level: LogLevel, log: Log| {
+            let logs_clone = Arc::clone(&logs_clone);
+            Box::pin(async move {
+              logs_clone.lock().unwrap().push(log.code);
+              Ok(())
+            })
+          }))),
+          experimental: Some(ExperimentalOptions {
+            dev_mode: Some(DevModeOptions { lazy: Some(false), ..Default::default() }),
+            ..Default::default()
+          }),
+          ..Default::default()
+        },
+        vec![],
+      ),
+      crate::DevOptions {
+        rebuild_strategy: Some(crate::RebuildStrategy::Always),
+        on_hmr_updates: Some(Arc::new(|_| Box::pin(std::future::ready(())))),
+        on_output: Some(Arc::new(move |res| failed_clone.lock().unwrap().push(res.is_err()))),
+        watch: Some(crate::DevWatchOptions {
+          enabled: Some(false),
+          skip_write: true,
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+
+    engine.run().await.unwrap();
+    assert_eq!(std::mem::take(&mut *logs.lock().unwrap()), [Some("EVAL".to_string())]);
+
+    for source in ["eval('1');\n", unresolved, "eval('2');\n", missing_export] {
+      std::fs::write(dir.join("main.js"), source).unwrap();
+      engine
+        .ensure_task_with_changed_files(changed(&dir, "main.js", WatcherChangeKind::Update))
+        .await;
+      let codes = std::mem::take(&mut *logs.lock().unwrap());
+      assert_eq!(codes, [Some("EVAL".to_string())], "{source}");
+    }
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(*failed.lock().unwrap(), [true, false, true, false, true]);
+  }
+
+  /// A failed HMR-only scan still sends the warnings collected before its error.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn dev_engine_calls_on_log_for_failed_hmr_scan_without_rebuild() {
+    use rolldown::{DevModeOptions, ExperimentalOptions};
+    use rolldown_common::{Log, LogLevel, OnLog, WatcherChangeKind};
+
+    let dir = std::env::temp_dir()
+      .join(format!("rolldown-dev-failed-hmr-scan-never-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    std::fs::write(dir.join("main.js"), "eval('1');\n").unwrap();
+
+    let logs = Arc::new(std::sync::Mutex::new(Vec::<Option<String>>::new()));
+    let logs_clone = Arc::clone(&logs);
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        BundlerOptions {
+          input: Some(vec!["./main.js".to_string().into()]),
+          cwd: Some(dir.clone()),
+          on_log: Some(OnLog::new(Arc::new(move |_level: LogLevel, log: Log| {
+            let logs_clone = Arc::clone(&logs_clone);
+            Box::pin(async move {
+              logs_clone.lock().unwrap().push(log.code);
+              Ok(())
+            })
+          }))),
+          experimental: Some(ExperimentalOptions {
+            dev_mode: Some(DevModeOptions { lazy: Some(false), ..Default::default() }),
+            ..Default::default()
+          }),
+          ..Default::default()
+        },
+        vec![],
+      ),
+      crate::DevOptions {
+        rebuild_strategy: Some(crate::RebuildStrategy::Never),
+        on_hmr_updates: Some(Arc::new(|_| Box::pin(std::future::ready(())))),
+        watch: Some(crate::DevWatchOptions {
+          enabled: Some(false),
+          skip_write: true,
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+
+    engine.run().await.unwrap();
+    assert_eq!(std::mem::take(&mut *logs.lock().unwrap()), [Some("EVAL".to_string())]);
+    std::fs::write(dir.join("main.js"), "import './absent.js';\neval('1');\n").unwrap();
+    engine
+      .ensure_task_with_changed_files(changed(&dir, "main.js", WatcherChangeKind::Update))
+      .await;
+    let codes = std::mem::take(&mut *logs.lock().unwrap());
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(codes, [Some("EVAL".to_string())]);
+  }
+
   /// When `on_log` promotes a warning to an error during `RebuildStrategy::Always`, the partial
   /// scan must not be committed to the cache: a subsequent unrelated edit must still fail until
   /// the offending file is fixed, and each edit must invoke `on_log` only once.
@@ -4261,6 +4397,39 @@ mod tests {
       recorded.iter().any(|c| c.as_deref() == Some("UNRESOLVED_IMPORT")),
       "lazy compile must emit UNRESOLVED_IMPORT warning: {recorded:?}"
     );
+  }
+
+  /// A lazy scan sends the warnings it collected before failing; no rebuild follows the pull.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn dev_engine_calls_on_log_for_failed_lazy_scan() {
+    use rolldown_common::{Log, LogLevel, OnLog};
+
+    let logs = Arc::new(std::sync::Mutex::new(Vec::<Option<String>>::new()));
+    let logs_clone = Arc::clone(&logs);
+    let (dir, engine, _reported) = lazy_fixture_reported(
+      "lazy-failed-scan-warnings",
+      &[("main.js", "import('./lazy.js');\n"), ("lazy.js", "export const value = 1;\n")],
+      |options| {
+        options.on_log = Some(OnLog::new(Arc::new(move |_level: LogLevel, log: Log| {
+          let logs_clone = Arc::clone(&logs_clone);
+          Box::pin(async move {
+            logs_clone.lock().unwrap().push(log.code);
+            Ok(())
+          })
+        })));
+      },
+    );
+
+    engine.run().await.unwrap();
+    std::fs::write(dir.join("lazy.js"), "import './absent.js';\neval('1');\n").unwrap();
+    let failed = format!("{:?}", visit(&engine, "lazy.js").await.expect_err("broken lazy route"));
+    let codes = std::mem::take(&mut *logs.lock().unwrap());
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(failed.contains("UNRESOLVED_IMPORT"), "{failed}");
+    assert_eq!(codes, [Some("EVAL".to_string())]);
   }
 
   /// Helper plugin that emits a clean asset and two conflicting assets when transforming a

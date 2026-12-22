@@ -97,8 +97,7 @@ async fn bundle_fixture_with_options(
   })
   .expect("failed to create bundler");
 
-  bundler
-    .generate()
+  Box::pin(bundler.generate())
     .await
     .expect("build should succeed")
     .assets

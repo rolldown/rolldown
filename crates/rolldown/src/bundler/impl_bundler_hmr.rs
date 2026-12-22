@@ -45,6 +45,7 @@ impl Bundler {
     scan_warnings_outcome: &mut crate::HmrScanWarningsOutcome,
   ) -> BuildResult<HmrUpdate> {
     let _activity = crate::utils::build_activity::BuildActivity::enter();
+    self.file_emitter.reset_filename_conflicts();
     self.hmr_merged_modules.clear();
     let Some(mut hmr_stage) = self.hmr_stage() else {
       return Err(anyhow::format_err!(
@@ -135,6 +136,7 @@ impl Bundler {
     merged: &mut bool,
   ) -> BuildResult<HmrPullResponse<HmrPatch>> {
     let _activity = crate::utils::build_activity::BuildActivity::enter();
+    self.file_emitter.reset_filename_conflicts();
     let lazy_ctx = self.lazy_compilation_context.clone();
     let Some(mut hmr_stage) = self.hmr_stage() else {
       return Ok(HmrPullResponse::Reload { reason: "no build has run yet".to_owned() });

@@ -94,6 +94,11 @@ impl EcmaAst {
     &mut self.program
   }
 
+  /// The bytes the AST uses in its arena.
+  pub fn arena_used_bytes(&self) -> usize {
+    self.program.borrow_owner().allocator.used_bytes()
+  }
+
   /// Clones each statement into the destination arena as the caller consumes it.
   pub fn clone_body_in<'a>(
     &self,

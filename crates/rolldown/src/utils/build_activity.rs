@@ -6,7 +6,7 @@ use std::sync::{
 // See internal-docs/memory-reclaim/implementation.md.
 static ACTIVE_BUILDS: AtomicUsize = AtomicUsize::new(0);
 static MEMORY_RELEASED_HOOK: OnceLock<fn()> = OnceLock::new();
-static ASTS_DROPPED_HOOK: OnceLock<fn()> = OnceLock::new();
+static ASTS_DROPPED_HOOK: OnceLock<fn(usize)> = OnceLock::new();
 
 pub fn set_memory_released_hook(hook: fn()) {
   let _ = MEMORY_RELEASED_HOOK.set(hook);
@@ -18,13 +18,13 @@ pub fn notify_memory_released() {
   }
 }
 
-pub fn set_asts_dropped_hook(hook: fn()) {
+pub fn set_asts_dropped_hook(hook: fn(usize)) {
   let _ = ASTS_DROPPED_HOOK.set(hook);
 }
 
-pub fn notify_asts_dropped() {
+pub fn notify_asts_dropped(bytes: usize) {
   if let Some(hook) = ASTS_DROPPED_HOOK.get() {
-    hook();
+    hook(bytes);
   }
 }
 

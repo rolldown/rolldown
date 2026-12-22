@@ -18,10 +18,7 @@ use std::{
   alloc::{GlobalAlloc, Layout},
   cell::Cell,
   ffi::c_void,
-  sync::{
-    OnceLock,
-    atomic::{AtomicUsize, Ordering},
-  },
+  sync::OnceLock,
 };
 
 use mimalloc_safe::ffi::{
@@ -62,23 +59,17 @@ unsafe impl GlobalAlloc for AstHeap {
     ptr
   }
 
+  #[cfg_attr(not(feature = "tracking_allocator"), expect(unused_variables))]
   unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
     // SAFETY: The caller guarantees that `ptr` was returned by `alloc` above,
     // so it was allocated by mimalloc.
     unsafe { mi_free(ptr.cast::<c_void>()) };
-    FREED_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
     #[cfg(feature = "tracking_allocator")]
     rolldown_tracking_allocator::record_dealloc(layout.size());
   }
 }
 
 static AST_HEAP: OnceLock<AstHeap> = OnceLock::new();
-static FREED_BYTES: AtomicUsize = AtomicUsize::new(0);
-
-/// Get the bytes freed from the AST heap since the last call.
-pub fn take_freed_bytes() -> usize {
-  FREED_BYTES.swap(0, Ordering::Relaxed)
-}
 
 /// Get the AST heap if the calling thread has a theap of it.
 ///

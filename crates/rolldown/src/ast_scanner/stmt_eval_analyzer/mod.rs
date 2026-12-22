@@ -8,7 +8,7 @@ use oxc::ast::ast::{
   Expression, IdentifierReference, LogicalOperator, SpreadElement, UnaryOperator,
   VariableDeclarationKind,
 };
-use oxc::ast::builder::AstBuilder;
+use oxc::ast::builder::DummyAstBuilder;
 use oxc::ast::match_member_expression;
 use oxc::ast_visit::{VisitJs, walk_js};
 use oxc::semantic::{NodeId, ReferenceId, ScopeFlags, SymbolId};
@@ -355,7 +355,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
     // 1-level: `globalThis.File`, `globalThis.RegExp`, `globalThis.undefined`, ...
     if self.is_unresolved_global_this(obj) {
       let allocator = Allocator::default();
-      let ast_builder = AstBuilder::new(&allocator);
+      let ast_builder = DummyAstBuilder::new(&allocator);
       let ident = IdentifierReference::new(SPAN, prop, &ast_builder);
       return !ident.may_have_side_effects(&KnownGlobalProbeContext);
     }
@@ -370,7 +370,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
     let parent_obj = parent_member.object().get_inner_expression();
     if self.is_unresolved_global_this(parent_obj) {
       let allocator = Allocator::with_capacity(256);
-      let ast_builder = AstBuilder::new(&allocator);
+      let ast_builder = DummyAstBuilder::new(&allocator);
       let member = ast::StaticMemberExpression::new(
         SPAN,
         Expression::new_identifier(SPAN, parent_prop, &ast_builder),
@@ -390,7 +390,7 @@ impl<'a> StmtEvalAnalyzer<'a> {
     };
     if self.is_unresolved_global_this(grandparent_member.object()) {
       let allocator = Allocator::with_capacity(256);
-      let ast_builder = AstBuilder::new(&allocator);
+      let ast_builder = DummyAstBuilder::new(&allocator);
       let inner = Expression::new_static_member_expression(
         SPAN,
         Expression::new_identifier(SPAN, grandparent_prop, &ast_builder),
@@ -2240,24 +2240,25 @@ mod test {
       "new Date(); new Date(''); new Date(null); new Date(false); new Date(undefined)"
     ));
 
-    // TypedArray constructors should be side-effect free with no args, null, or undefined
     assert!(!has_side_effect_for_tree_shaking("new Uint8Array()"));
-    assert!(!has_side_effect_for_tree_shaking("new Uint8Array(null)"));
-    assert!(!has_side_effect_for_tree_shaking("new Uint8Array(undefined)"));
     assert!(!has_side_effect_for_tree_shaking("new Int8Array()"));
     assert!(!has_side_effect_for_tree_shaking("new Uint16Array()"));
     assert!(!has_side_effect_for_tree_shaking("new Uint32Array()"));
     assert!(!has_side_effect_for_tree_shaking("new Float64Array()"));
     assert!(!has_side_effect_for_tree_shaking("new BigUint64Array()"));
 
-    // TypedArray constructors with numeric args are side-effect free
-    // (memory allocation is not an observable side effect for tree-shaking)
+    assert!(!has_side_effect_for_tree_shaking("new Uint8Array(0)"));
     assert!(!has_side_effect_for_tree_shaking("new Uint8Array(10)"));
     assert!(!has_side_effect_for_tree_shaking("new Int16Array(5)"));
     assert!(!has_side_effect_for_tree_shaking("new Int32Array(100)"));
     assert!(!has_side_effect_for_tree_shaking("new Float32Array(20)"));
     assert!(!has_side_effect_for_tree_shaking("new BigInt64Array(8)"));
     assert!(!has_side_effect_for_tree_shaking("new Uint8ClampedArray(256)"));
+
+    assert!(has_side_effect_for_tree_shaking("new Uint8Array(-1)"));
+    assert!(has_side_effect_for_tree_shaking("new Uint8Array('-1')"));
+    assert!(has_side_effect_for_tree_shaking("new Uint8Array(null)"));
+    assert!(has_side_effect_for_tree_shaking("new Uint8Array(undefined)"));
 
     // Symbol is not a constructor - using 'new' throws TypeError
     // All of these should have side effects (they throw errors)

@@ -27,8 +27,10 @@ use rolldown_utils::ecmascript::to_usv_str;
 use crate::{ast_scanner::cjs_export_analyzer::CommonJsAstType, utils};
 
 use super::{
-  AstScanner, StmtInfoSource, UntranspiledSyntax, cjs_export_analyzer::CjsGlobalAssignmentType,
-  early_var_reads::EarlyVarReads, stmt_eval_analyzer::StmtEvalAnalyzer,
+  AstScanner, StmtInfoSource, UntranspiledSyntax,
+  cjs_export_analyzer::{CjsFunction, CjsGlobalAssignmentType},
+  early_var_reads::EarlyVarReads,
+  stmt_eval_analyzer::StmtEvalAnalyzer,
   top_level_import_read::TopLevelReads,
 };
 
@@ -286,7 +288,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
   }
 
   fn visit_assignment_expression(&mut self, node: &ast::AssignmentExpression<'ast>) {
-    let mut function_export = None;
     if let Some(member_expr) = node.left.as_member_expression() {
       match member_expr.object() {
         Expression::Identifier(id) => {
@@ -294,13 +295,13 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
             && member_expr.static_property_name().is_some_and(|name| name == "exports")
             && self.is_global_identifier_reference(id)
           {
-            self.cjs_module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
+            self.cjs.module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
             // `module.exports = <value>` replaces the entire exports object,
             // so all prior `exports.xxx` constants are stale.
-            self.has_cjs_exports_reassignment = true;
+            self.cjs.has_unknown_writes = true;
           }
           if id.name == "exports" && self.is_global_identifier_reference(id) {
-            self.cjs_exports_ident.get_or_insert(Span::new(id.span.start, id.span.start + 7));
+            self.cjs.exports_ident.get_or_insert(Span::new(id.span.start, id.span.start + 7));
             // Rolldown stores export names as UTF-8, so a name with a lone surrogate is treated
             // like a computed one.
             if let Some((span, export_name)) = member_expr
@@ -318,26 +319,29 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
 
               self.declare_link_only_symbol_ref(exported_symbol.symbol);
 
-              // Only an unconditional `=` assigns the RHS value to `exports.test`.
-              // Compound and logical assignments also depend on its previous value.
-              if node.operator == ast::AssignmentOperator::Assign
-                && self.is_unconditional_module_level_expr()
+              let assign = node.operator == ast::AssignmentOperator::Assign;
+              let unconditional = assign && self.is_unconditional_module_level_expr();
+              if unconditional
+                && let Some(value) = self.extract_constant_value_from_expr(Some(&node.right))
               {
-                if let Some(value) = self.extract_constant_value_from_expr(Some(&node.right)) {
-                  self
-                    .add_constant_symbol(exported_symbol.symbol, ConstExportMeta::new(value, true));
-                }
-                match super::indirect_value(&node.right) {
-                  Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => {
-                    function_export = Some(exported_symbol);
-                  }
-                  Expression::Identifier(id) => {
-                    if let Some(local) = self.resolve_symbol_from_reference(id) {
-                      self.cjs_function_exports.push((exported_symbol, Some(local)));
-                    }
-                  }
-                  _ => {}
-                }
+                self.add_constant_symbol(exported_symbol.symbol, ConstExportMeta::new(value, true));
+              }
+              // A conditional function can keep siblings alive, but cannot prove
+              // that a named import always calls this particular function.
+              let export = unconditional.then_some(exported_symbol);
+              let stmt = self.current_stmt_idx;
+              let value = super::indirect_value(&node.right);
+              let rhs = if unconditional { value } else { &node.right };
+              if assign && self.is_top_level && value.is_function() {
+                let target = CjsFunction::Inline(value.node_id());
+                self.cjs.function_exports.push((export, stmt, target));
+              } else if unconditional
+                && let Expression::Identifier(id) = value
+                && let Some(local) = self.resolve_symbol_from_reference(id)
+              {
+                self.cjs.function_exports.push((export, stmt, CjsFunction::Local(local)));
+              } else if !self.is_non_callable_cjs_value(rhs) {
+                self.reference_cjs_exports();
               }
 
               self
@@ -356,7 +360,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
               && module_exports.property.name == "exports"
               && self.is_global_identifier_reference(id)
             {
-              self.cjs_module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
+              self.cjs.module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
               if id.span.source_text(self.immutable_ctx.source) == "module"
                 && module_exports.span.start == id.span.start
                 && module_exports.property.span.source_text(self.immutable_ctx.source) == "exports"
@@ -372,11 +376,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     }
 
     walk_js::walk_assignment_expression(self, node);
-    if let Some(symbol) = function_export
-      && self.last_nested_this_stmt_idx != Some(self.current_stmt_idx)
-    {
-      self.cjs_function_exports.push((symbol, None));
-    }
   }
 
   fn visit_new_expression(&mut self, it: &ast::NewExpression<'ast>) {
@@ -412,8 +411,17 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
   fn visit_this_expression(&mut self, it: &ast::ThisExpression) {
     if self.is_this_nested() {
       self.last_nested_this_stmt_idx = Some(self.current_stmt_idx);
+      if self.cjs.global_exports_ref_count != 0 {
+        self.record_cjs_this_usage(it);
+      }
     } else {
       self.top_level_this_expr_set.insert(it.node_id());
+      // Arrows, class heritage and computed class keys can use the wrapper's `this`.
+      if self.cjs.global_exports_ref_count != 0
+        && self.visit_path.iter().rev().copied().any(is_function_or_class)
+      {
+        self.reference_cjs_exports();
+      }
     }
     walk_js::walk_this_expression(self, it);
   }
@@ -632,6 +640,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     if self.last_nested_this_stmt_idx != Some(self.current_stmt_idx) {
       self.mark_functions_never_reading_this(stmt);
     }
+    if self.cjs.global_exports_ref_count != 0 {
+      self.record_cjs_binding(stmt);
+    }
 
     let strict = self.immutable_ctx.options.is_strict_execution_order_enabled();
     let meta = self.result.ecma_view_meta;
@@ -736,7 +747,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             self.update_ast_usage_for_commonjs_export(v.as_ref());
             // `module.exports.test = ...` writes the same property as `exports.test = ...`.
             if let Some(CommonJsAstType::ExportsPropWrite(prop)) = v {
-              self.cjs_named_exports_usage.entry(prop).or_default().write += 1;
+              self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
             }
           }
           "exports" => {
@@ -750,7 +761,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               .get_reference(ident_ref.reference_id())
               .is_write()
             {
-              self.has_cjs_exports_reassignment = true;
+              self.cjs.has_unknown_writes = true;
             }
             let v =
               self.commonjs_export_analyzer(ident_ref, CjsGlobalAssignmentType::ExportsAssignment);
@@ -758,7 +769,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             match v {
               // Do nothing since we need to tree shake `exports.<prop>` access
               Some(CommonJsAstType::ExportsPropWrite(prop)) => {
-                self.cjs_named_exports_usage.entry(prop).or_default().write += 1;
+                self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
               }
               Some(CommonJsAstType::EsModuleFlag) => {}
               Some(CommonJsAstType::Reexport(_)) => {

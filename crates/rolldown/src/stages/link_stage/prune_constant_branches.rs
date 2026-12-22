@@ -1,5 +1,5 @@
 use oxc::{
-  ast::{ast, builder::AstBuilder},
+  ast::{ast, builder::DummyAstBuilder},
   ast_visit::{VisitJs, walk_js},
   semantic::{NodeId, ReferenceId, SymbolId},
 };
@@ -79,7 +79,7 @@ impl LinkStage<'_> {
               .then_some(&constant.value)
           };
           let eval_ctx = ConstEvalCtx {
-            ast: AstBuilder::new(&owner.allocator),
+            ast: DummyAstBuilder::new(&owner.allocator),
             scope,
             constant_map: &constants,
             overrode_get_constant_value_from_reference_id: Some(&get_constant),

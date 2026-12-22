@@ -27,6 +27,6 @@ With `shimMissingExports: false` (default), this would throw an error. With `shi
 
 ```js
 // Bundled output (simplified)
-const nonExistent = undefined;
-export { nonExistent, something };
+var nonExistent = void 0;
+export { nonExistent };
 ```

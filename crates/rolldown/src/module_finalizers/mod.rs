@@ -1,7 +1,7 @@
 use bitflags::bitflags;
 use oxc::allocator::GetAllocator;
 use oxc::ast::ast::{BindingIdentifier, CallExpression, IdentifierName, ObjectPropertyKind};
-use oxc::ast::builder::{AstBuilder, GetAstBuilder};
+use oxc::ast::builder::{AstBuilder, DummyAstBuilder, GetAstBuilder};
 use oxc::semantic::{NodeId, ReferenceId, ScopeFlags, SymbolId};
 use oxc::{
   allocator::{self, Allocator, CloneIn, Dummy, IntoIn, ReplaceWith, TakeIn},
@@ -122,7 +122,7 @@ fn transferred_import_ast(stmt: &Statement<'_>) -> EcmaAst {
         None,
         [],
         [stmt],
-        &AstBuilder::new(allocator),
+        &DummyAstBuilder::new(allocator),
       )
     })
   }
@@ -133,6 +133,7 @@ pub struct ScopeHoistingFinalizer<'me, 'ast: 'me> {
   pub ctx: ScopeHoistingFinalizerContext<'me>,
   pub scope: &'me AstScopes,
   pub ast_builder: AstBuilder<'ast>,
+  comment_moves: Option<FxHashMap<NodeId, NodeId>>,
   /// Wrapped-ESM importees whose `init_*()` call was already emitted while finalizing this
   /// module, so the various init-emission paths don't emit duplicates.
   pub generated_init_esm_importee_ids: FxHashSet<ModuleIdx>,
@@ -1334,12 +1335,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     &mut self,
     rec_idx: ImportRecordIdx,
   ) -> Option<Statement<'ast>> {
-    // A fresh `AstBuilder` (a free wrapper over the arena reference) lets the `&mut self` iterator
+    // A second `AstBuilder` sharing the program counter lets the `&mut self` iterator
     // below stay borrowed while we still construct nodes through `ast_builder`. That decouples node
     // construction from the borrow without the throwaway heap `Vec` the previous `.collect()`
     // needed: the common 0/1 cases now allocate nothing, and only the rare sequence case
     // allocates — straight in the arena.
-    let ast_builder = AstBuilder::new(self.allocator());
+    let ast_builder = AstBuilder::from_counter(self.allocator(), self.ast_builder.counter());
     let targets = collect_wrapped_esm_init_targets_for_import_record(
       &WrappedEsmInitTargetContext {
         importer: self.ctx.module,
@@ -2156,15 +2157,19 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let require_binding = &self.ctx.chunk_graph.chunk_table[cur_chunk_idx]
       .require_binding_names_for_other_chunks[&target_chunk_idx];
 
+    let chunk = &self.ctx.chunk_graph.chunk_table[target_chunk_idx];
     let meta = &self.ctx.linking_infos[canonical_ref.owner];
     if meta.is_native_namespace(&self.ctx.modules[canonical_ref.owner], canonical_ref) {
+      let namespace = if matches!(chunk.output_exports, OutputExports::Default) {
+        self.canonical_name_for(canonical_ref)
+      } else {
+        require_binding
+      };
       return (
-        Expression::new_id_ref_expr(SPAN, require_binding, self),
+        Expression::new_id_ref_expr(SPAN, namespace, self),
         FinalizedExprProcessHint::empty(),
       );
     }
-
-    let chunk = &self.ctx.chunk_graph.chunk_table[target_chunk_idx];
 
     // Determine chunk type: Entry (symbol owner is entry module) vs Common
     let is_entry_chunk_for_symbol = chunk.entry_module_idx() == Some(canonical_ref.owner);
@@ -2948,7 +2953,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   /// Takes the class by value so its box can be reused as the class expression;
   /// gives it back unchanged when no transformation applies.
   fn get_transformed_class_decl(
-    &self,
+    &mut self,
     mut class: allocator::Box<'ast, ast::Class<'ast>>,
   ) -> Result<ast::Declaration<'ast>, allocator::Box<'ast, ast::Class<'ast>>> {
     let Some(scope_id) = class.scope_id.get() else { return Err(class) };
@@ -2972,7 +2977,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     }
     // The class box is reused as the initializer, so it must become an expression.
     class.r#type = ast::ClassType::ClassExpression;
-    Ok(ast::Declaration::new_variable_declaration(
+    let class_id = class.node_id();
+    let declaration = ast::Declaration::new_variable_declaration(
       class.span,
       VariableDeclarationKind::Var,
       [ast::VariableDeclarator::new(
@@ -2985,7 +2991,38 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       )],
       false,
       self,
-    ))
+    );
+    self.move_comments(class_id, declaration.node_id());
+    Ok(declaration)
+  }
+
+  fn move_comments(&mut self, from: NodeId, to: NodeId) {
+    if let Some(moves) = &mut self.comment_moves
+      && from != NodeId::DUMMY
+      && from != to
+    {
+      moves.insert(from, to);
+    }
+  }
+
+  fn apply_comment_moves(&self, comments: &[ast::Comment]) {
+    let Some(moves) = &self.comment_moves else { return };
+    if moves.is_empty() {
+      return;
+    }
+    for comment in comments {
+      if comment.is_annotation() && !comment.is_coverage_ignore() {
+        continue;
+      }
+      let Some(owner) = comment.node_id.get() else { continue };
+      let Some(mut replacement) = moves.get(&owner).copied() else { continue };
+      while let Some(&next) = moves.get(&replacement) {
+        replacement = next;
+      }
+      if replacement != NodeId::ROOT || (comment.is_leading() && !comment.is_annotation()) {
+        comment.node_id.set(Some(replacement));
+      }
+    }
   }
 
   fn try_rewrite_global_require_call(
@@ -3475,6 +3512,10 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       self.ctx.options.checks.contains(EventKindSwitcher::DroppedImportAttribute)
         && !self.ctx.options.format.keep_esm_import_export_syntax();
 
+    let mut legal_comments =
+      program.comments.iter_mut().filter(|comment| comment.is_legal()).peekable();
+    let mut legal_comment_owner = Some(NodeId::ROOT);
+
     let old_body = program.body.take_in(self);
     old_body.into_iter().zip(self.ctx.stmt_infos.source_ranges()).for_each(
       |(mut top_stmt, range)| {
@@ -3601,19 +3642,25 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         }
 
         let is_module_decl = top_stmt.is_module_declaration_with_source();
+        if !is_module_decl {
+          // Legal comments of the removed statements before this one move here, or to the file
+          // header if this is the first one. See internal-docs/ast-mutation/implementation.md.
+          let id = top_stmt.node_id();
+          let span = top_stmt.span();
+          let owner = legal_comment_owner.take().unwrap_or(id);
+          while let Some(comment) = legal_comments.next_if(|it| it.span.start < span.end) {
+            if comment.span.start < span.start && comment.node_id.get() != Some(id) {
+              comment.attached_to = span.start;
+              comment.node_id.set(Some(owner));
+            }
+          }
+        }
 
         if let Some(import_decl) = top_stmt.as_import_declaration() {
-          let span = import_decl.span;
-          let rec_idx = self.ctx.module.imports[&import_decl.node_id()];
+          let import_id = import_decl.node_id();
+          let rec_idx = self.ctx.module.imports[&import_id];
           if self.transform_or_remove_import_export_stmt(&mut top_stmt, rec_idx) {
-            for comment in &mut program.comments {
-              if comment.attached_to == span.start {
-                comment.attached_to = 0;
-              }
-              if comment.attached_to > span.start {
-                break;
-              }
-            }
+            self.move_comments(import_id, NodeId::ROOT);
             return;
           }
         } else if let Some(export_all_decl) = top_stmt.as_export_all_declaration() {
@@ -3810,6 +3857,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           }
         } else if let ast::Statement::ExportDefaultDeclaration(default_decl) = top_stmt {
           use ast::ExportDefaultDeclarationKind;
+          let export_id = default_decl.node_id();
           let default_decl_span = default_decl.span;
           match default_decl.unbox().declaration {
             // Special case: when exporting an identifier that's already the default export symbol
@@ -3971,15 +4019,16 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             }
           }
 
-          // Transfer span of ExportDefaultDeclaration to FunctionDeclaration to preserve the
-          // comments
+          self.move_comments(export_id, top_stmt.node_id());
           *top_stmt.span_mut() = default_decl_span;
         } else if let ast::Statement::ExportDeclaration(export_decl) = top_stmt {
           // `export var foo = 1` => `var foo = 1`
           // `export function foo() {}` => `function foo() {}`
           // `export class Foo {}` => `class Foo {}`
+          let export_id = export_decl.node_id();
           let export_decl_span = export_decl.span;
           let mut decl = export_decl.unbox().declaration;
+          self.move_comments(export_id, decl.node_id());
           *decl.span_mut() = export_decl_span;
           top_stmt = ast::Statement::from(decl);
         } else if matches!(top_stmt, ast::Statement::ExportNamedDeclaration(_)) {

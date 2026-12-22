@@ -409,6 +409,206 @@ async fn lazy_host_init_noop_skip() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn preserved_entry_eager_import_order() {
+  for strict in [false, true] {
+    let bundle = TempBundle::build(
+      "preserved-entry",
+      &[
+        ("a.js", "globalThis.__initLog.push('a'); export const a = 1;"),
+        ("b.js", "globalThis.__initLog.push('b');"),
+        ("eager.js", "import { a } from './a.js'; import './b.js'; export const result = a;"),
+        ("defer.js", "import defer * as ns from './a.js'; export const read = () => ns.a;"),
+      ],
+      &["a", "defer", "eager"],
+      BundlerOptions {
+        preserve_modules: Some(true),
+        strict_execution_order: Some(strict),
+        ..Default::default()
+      },
+    )
+    .await;
+    assert_eq!(bundle.run_eager("eager.js"), json!({ "result": 1, "log": ["a", "b"] }));
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn preserved_entry_tla_sibling_starts_concurrently() {
+  for depends_on_rel in [true, false] {
+    let wait_src = if depends_on_rel {
+      "globalThis.__initLog.push('wait-start'); await new Promise((r) => { globalThis.__releaseWait = r; }); globalThis.__initLog.push('wait-end'); export const v = 1;"
+    } else {
+      "globalThis.__initLog.push('wait-start'); await Promise.resolve(); globalThis.__initLog.push('wait-end'); export const v = 1;"
+    };
+    let bundle = TempBundle::build(
+      "preserved-entry-tla",
+      &[
+        ("wait.js", wait_src),
+        (
+          "rel.js",
+          "globalThis.__initLog.push('rel'); globalThis.__releaseWait?.(); export const v = 1;",
+        ),
+        (
+          "main.js",
+          "import './wait.js'; import './rel.js'; import defer * as ns from './rel.js'; globalThis.__initLog.push('main'); export const result = ns.v;",
+        ),
+      ],
+      &["main", "rel"],
+      BundlerOptions { preserve_modules: Some(true), ..Default::default() },
+    )
+    .await;
+    assert_eq!(
+      bundle.run_eager("main.js"),
+      json!({ "result": 1, "log": ["wait-start", "rel", "wait-end", "main"] }),
+      "depends_on_rel={depends_on_rel}",
+    );
+
+    let with_leading_sync = TempBundle::build(
+      "preserved-entry-tla-leading-sync",
+      &[
+        ("a.js", "globalThis.__initLog.push('a'); export const v = 1;"),
+        ("wait.js", wait_src),
+        (
+          "rel.js",
+          "globalThis.__initLog.push('rel'); globalThis.__releaseWait?.(); export const v = 1;",
+        ),
+        (
+          "main.js",
+          "import './a.js'; import './wait.js'; import './rel.js'; import defer * as a from './a.js'; import defer * as w from './wait.js'; import defer * as r from './rel.js'; globalThis.__initLog.push('main'); export const result = [a.v, w.v, r.v];",
+        ),
+      ],
+      &["main"],
+      BundlerOptions { preserve_modules: Some(true), ..Default::default() },
+    )
+    .await;
+    assert_eq!(
+      with_leading_sync.run_eager("main.js"),
+      json!({ "result": [1, 1, 1], "log": ["a", "wait-start", "rel", "wait-end", "main"] }),
+      "leading_sync depends_on_rel={depends_on_rel}",
+    );
+  }
+
+  // Independent earlier async sibling (`a`) must remain tracked after `b` is added so `rel`
+  // (which depends only on `b`, not `a`) still starts concurrently with `a`.
+  let independent_siblings = TempBundle::build(
+    "preserved-entry-tla-independent-siblings",
+    &[
+      (
+        "a.js",
+        "globalThis.__initLog.push('a'); await new Promise((r) => { globalThis.__release = r; }); globalThis.__initLog.push('end'); export const a = 1;",
+      ),
+      ("b.js", "globalThis.__initLog.push('b'); await 0; globalThis.__initLog.push('ready'); export const b = 1;"),
+      (
+        "rel.js",
+        "import './b.js'; globalThis.__initLog.push('rel'); globalThis.__release?.(); export const r = 1;",
+      ),
+      (
+        "main.js",
+        "import './a.js'; import './b.js'; import './rel.js'; globalThis.__initLog.push('main'); export const result = true;",
+      ),
+      ("other.js", "import defer * as a from './a.js'; export const getA = () => a.a;"),
+      ("other-r.js", "import defer * as r from './rel.js'; export const getR = () => r.r;"),
+    ],
+    &["main", "other", "other-r"],
+    BundlerOptions { preserve_modules: Some(true), ..Default::default() },
+  )
+  .await;
+  assert_eq!(
+    independent_siblings.run_eager("main.js"),
+    json!({ "result": true, "log": ["a", "b", "ready", "rel", "end", "main"] }),
+  );
+
+  // A dependent TLA chain where every later module statically reaches its predecessor needs no
+  // init chunks and prunes covered earlier async inits instead of rewalking the entire chain.
+  let chain_len = 64usize;
+  let mut owned_files: Vec<(String, String)> = Vec::with_capacity(chain_len + 2);
+  let mut main_imports = String::new();
+  let mut expected_log: Vec<serde_json::Value> = Vec::with_capacity(chain_len + 1);
+  for i in 0..chain_len {
+    let dep = if i == 0 { "await 0;".to_string() } else { format!("import './m{}.js';", i - 1) };
+    owned_files.push((
+      format!("m{i}.js"),
+      format!("{dep} globalThis.__initLog.push({i}); export const v = {i};"),
+    ));
+    let _ = std::fmt::Write::write_fmt(&mut main_imports, format_args!("import './m{i}.js';\n"));
+    expected_log.push(json!(i));
+  }
+  main_imports.push_str("globalThis.__initLog.push('done'); export const result = true;");
+  expected_log.push(json!("done"));
+  owned_files.push(("main.js".to_string(), main_imports));
+  owned_files.push((
+    "other.js".to_string(),
+    format!("import defer * as x from './m{}.js'; export const read = () => x.v;", chain_len - 1),
+  ));
+  let file_refs: Vec<(&str, &str)> =
+    owned_files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+  let chain_bundle = TempBundle::build(
+    "preserved-entry-tla-chain",
+    &file_refs,
+    &["main", "other"],
+    BundlerOptions { preserve_modules: Some(true), ..Default::default() },
+  )
+  .await;
+  assert_eq!(chain_bundle.init_files(), Vec::<&str>::new());
+  assert_eq!(chain_bundle.run_eager("main.js"), json!({ "result": true, "log": expected_log }),);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn preserved_entry_strict_order_after_entry_import() {
+  for format in [OutputFormat::Esm, OutputFormat::Cjs] {
+    let bundle = TempBundle::build(
+      "preserved-entry-strict",
+      &[
+        ("a.js", "globalThis.__initLog.push('a');"),
+        ("b.js", "globalThis.__initLog.push('b');"),
+        (
+          "main.js",
+          "import './a.js'; import './b.js'; globalThis.__initLog.push('main'); export const result = true;",
+        ),
+        ("other.js", "import defer * as ns from './b.js'; export const read = () => typeof ns;"),
+      ],
+      &["other", "main", "a", "b"],
+      BundlerOptions {
+        format: Some(format),
+        preserve_modules: Some(true),
+        strict_execution_order: Some(true),
+        ..Default::default()
+      },
+    )
+    .await;
+    assert_eq!(
+      bundle.run_eager("main.js"),
+      json!({ "result": true, "log": ["a", "b", "main"] }),
+      "format={format:?}",
+    );
+  }
+
+  let with_trailing_non_entry = TempBundle::build(
+    "preserved-entry-strict-tail",
+    &[
+      ("a.js", "globalThis.__initLog.push('a');"),
+      ("b.js", "globalThis.__initLog.push('b');"),
+      ("c.js", "globalThis.__initLog.push('c');"),
+      (
+        "main.js",
+        "import './a.js'; import './b.js'; import './c.js'; globalThis.__initLog.push('main'); export const result = true;",
+      ),
+      ("other.js", "import defer * as ns from './b.js'; export const read = () => typeof ns;"),
+    ],
+    &["main", "a", "b", "other"],
+    BundlerOptions {
+      preserve_modules: Some(true),
+      strict_execution_order: Some(true),
+      ..Default::default()
+    },
+  )
+  .await;
+  assert_eq!(
+    with_trailing_non_entry.run_eager("main.js"),
+    json!({ "result": true, "log": ["c", "a", "b", "main"] }),
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn lazy_host_init_tla_promise_gate() {
   let files = [
     ("a.js", "globalThis.__initLog.push('a'); globalThis.__finishB?.(); export const a = 2;"),
@@ -1329,8 +1529,11 @@ async fn lazy_host_init_external_tla() {
       },
     )
     .await;
-    let expected_init_files =
-      if preserve_modules { vec!["_virtual/a.init.js"] } else { vec!["a.init.js", "b.init.js"] };
+    let expected_init_files = if preserve_modules {
+      vec!["_virtual/a.init.js", "_virtual/b.init.js"]
+    } else {
+      vec!["a.init.js", "b.init.js"]
+    };
     assert_eq!(bundle.init_files(), expected_init_files, "preserve_modules={preserve_modules}");
     assert_eq!(
       bundle.run_node(
@@ -1340,11 +1543,9 @@ async fn lazy_host_init_external_tla() {
       ),
       json!({ "result": [1, 2, 1], "log": ["ext-start", "a", "ext-end", "b", "later", "eager"] }),
     );
-    let expected_defer = if preserve_modules {
-      json!({ "atLoad": ["ext-start", "ext-end", "b"], "value": [2, 1], "log": ["ext-start", "ext-end", "b", "a", "later"] })
-    } else {
-      json!({ "atLoad": ["ext-start", "ext-end"], "value": [2, 1], "log": ["ext-start", "ext-end", "a", "b", "later"] })
-    };
+    // Only the external starts at load. The entry facade for b runs its body on
+    // a direct import, while later imports the implementation for deferred access.
+    let expected_defer = json!({ "atLoad": ["ext-start", "ext-end"], "value": [2, 1], "log": ["ext-start", "ext-end", "a", "b", "later"] });
     assert_eq!(
       bundle.run_node(
         "defer.js",
@@ -1355,7 +1556,7 @@ async fn lazy_host_init_external_tla() {
     );
   }
 
-  // `import defer` of an external module under default treeshake also preserves `_virtual/a.init.js`.
+  // Both initializers also stay in order with a deferred external under default treeshake.
   let defer_ext_files = [
     ("b.js", "import defer * as ext from 'ext-tla'; export const b = () => ext.extVal;"),
     ("a.js", "globalThis.__initLog.push('a'); export const a = 2;"),
@@ -1380,7 +1581,7 @@ async fn lazy_host_init_external_tla() {
     },
   )
   .await;
-  assert_eq!(defer_ext_bundle.init_files(), vec!["_virtual/a.init.js"]);
+  assert_eq!(defer_ext_bundle.init_files(), vec!["_virtual/a.init.js", "_virtual/b.init.js"]);
 }
 
 #[tokio::test]

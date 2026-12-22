@@ -17,9 +17,9 @@ use crate::{
   utils::parse_to_ecma_ast::{ParseToEcmaAstResult, parse_to_ecma_ast},
 };
 
-/// A larger module keeps its parse arena. During the copy both arenas are alive, and for one very
-/// large file that costs more memory than the copy saves.
-const MAX_COPIED_SOURCE: usize = 1024 * 1024;
+/// A larger module keeps its parse arena. During the copy both arenas are alive, and for one large
+/// file that costs more memory than the copy saves.
+const MAX_COPIED_SOURCE: usize = 256 * 1024;
 
 pub struct CreateEcmaViewReturn {
   pub ecma_view: EcmaView,

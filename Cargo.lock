@@ -787,9 +787,18 @@ dependencies = [
 
 [[package]]
 name = "globstar"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c97a22c5edf7c72100f80220fbe76a67a5d582ac69c160a2cada529306b64006"
+checksum = "3a73cffb62892e51808fe3595b2b1ac6c6851ab437f07ff0f77ba7171bf38677"
+
+[[package]]
+name = "globstar-walk"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "854c3d4510d9d4b3e5d53265b9b463b251cf855dd98504be885dfe29883138a1"
+dependencies = [
+ "globstar",
+]
 
 [[package]]
 name = "half"
@@ -2993,9 +3002,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arcstr",
- "fast-glob",
  "futures",
  "globstar",
+ "globstar-walk",
  "itoa",
  "oxc",
  "path-posix",
@@ -3007,7 +3016,6 @@ dependencies = [
  "rolldown_utils",
  "string_wizard",
  "sugar_path",
- "walkdir",
 ]
 
 [[package]]
@@ -3273,6 +3281,7 @@ dependencies = [
  "oxc",
  "oxc_index",
  "oxc_str",
+ "petgraph",
  "rayon",
  "regex",
  "regress",

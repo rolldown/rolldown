@@ -264,7 +264,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       repr_name,
       stable_id,
       id,
-      debug_id: self.resolved_id.debug_id(&self.ctx.options.cwd),
+      debug_id: self.resolved_id.output_debug_id(&self.ctx.options.cwd),
       idx: self.module_idx,
       exec_order: u32::MAX,
       module_type: module_type.clone(),

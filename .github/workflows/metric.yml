@@ -20,6 +20,9 @@ jobs:
     name: Compile Time and Binary Size
     if: github.repository == 'rolldown/rolldown'
     runs-on: namespace-profile-linux-x64-default
+    permissions:
+      contents: read
+      id-token: write # Authenticates the Seabed upload.
     outputs:
       time: ${{ steps.run.outputs.COMPILE_TIME }}
       binary_size: ${{ steps.run.outputs.BINARY_SIZE }}
@@ -43,6 +46,12 @@ jobs:
           echo "BINARY_SIZE=$BINARY_SIZE" >> $GITHUB_OUTPUT
           echo $GITHUB_OUTPUT
           cat $GITHUB_OUTPUT
+      # The baseline for binary-size.yml.
+      - name: Upload size to Seabed
+        continue-on-error: true
+        uses: oxc-project/seabed/actions/size@4f248067e142436fdeb269bd054c77e75cbb4a5b
+        with:
+          files: librolldown_binding.so=target/release/librolldown_binding.so
 
   metric:
     name: Metric

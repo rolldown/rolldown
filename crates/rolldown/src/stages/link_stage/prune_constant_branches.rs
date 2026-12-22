@@ -11,6 +11,7 @@ use rolldown_utils::rayon::{IntoParallelRefMutIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
+use crate::ast_scanner::StmtInfoSource;
 use crate::ast_scanner::const_eval::{ConstEvalCtx, contains_object_literal};
 
 use super::LinkStage;
@@ -83,8 +84,12 @@ impl LinkStage<'_> {
             constant_map: &constants,
             overrode_get_constant_value_from_reference_id: Some(&get_constant),
           };
-          for (stmt, (stmt_idx, info)) in
-            dep.program.body.iter().zip(stmt_infos.infos.iter_mut_enumerated().skip(1))
+          for (stmt, (stmt_idx, info)) in dep
+            .program
+            .body
+            .iter()
+            .flat_map(StmtInfoSource::iter)
+            .zip(stmt_infos.infos.iter_mut_enumerated().skip(1))
           {
             // Import lowering adds synthetic references to these statements. Until those
             // references and import records can be pruned together, leave them untouched.
@@ -120,7 +125,7 @@ impl LinkStage<'_> {
               in_smart_inline_context: false,
               changed: false,
             };
-            visitor.visit_statement(stmt);
+            stmt.visit(&mut visitor);
             // A smart-inlined read still determines which entries load the constant module.
             // Removing it here can move an unrelated side effect into an earlier chunk (#12276).
             if !visitor.inlined_reads.is_empty() {

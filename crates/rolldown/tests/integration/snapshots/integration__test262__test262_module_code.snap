@@ -2,7 +2,7 @@
 source: crates/rolldown/tests/integration/test262.rs
 expression: snapshot
 ---
-Summary: 555 passed, 44 failed, 599 total
+Summary: 557 passed, 44 failed, 601 total
 
 ---
 
@@ -673,6 +673,12 @@ Result: PASS
 Expected: error (type: SyntaxError, phase: parse)
 Actual:
 Duplicate import attribute key `type`
+---
+
+# language/module-code/import-attributes/import-attribute-after-newline.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
 ---
 
 # language/module-code/import-attributes/import-attribute-empty.js
@@ -2541,6 +2547,12 @@ Async test failed: Test262Error: $DONE was not called
 ---
 
 # language/module-code/top-level-await/if-await-expr.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/module-code/top-level-await/import-evaluated-non-root-module.js
 Result: PASS
 Expected: success
 Actual: Async test completed successfully

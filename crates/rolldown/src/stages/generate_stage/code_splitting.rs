@@ -549,6 +549,7 @@ impl GenerateStage<'_> {
       let mut insert_map: FxHashMap<ModuleIdx, Vec<(ModuleIdx, ImportRecordIdx)>> =
         FxHashMap::default();
       let mut remove_map: FxHashMap<ModuleIdx, Vec<ImportRecordIdx>> = FxHashMap::default();
+      let mut copy_map: FxHashMap<ModuleIdx, Vec<ImportRecordIdx>> = FxHashMap::default();
       // The init calls that go to the start of a site, each with the record of the site that
       // runs it in the source. They join `insert_map` in record order after the loop.
       let mut site_inserts: FxHashMap<ModuleIdx, Vec<_>> = FxHashMap::default();
@@ -575,7 +576,7 @@ impl GenerateStage<'_> {
                     .is_tree_shaken_cjs_import(&site_module.import_records[site_rec], midx)
                     .then_some((site_module, site_rec))
                 });
-                match site {
+                let recipient = match site {
                   // A site with a wrapper runs its body in its init call, and the finalizer writes
                   // the init calls of `export *` in place, so they cannot move with the init. Keep
                   // the result without the tree-shaken filter: a tree-shaken first record moves
@@ -590,6 +591,7 @@ impl GenerateStage<'_> {
                       continue;
                     }
                     insert_map.entry(module_idx).or_default().push((iidx, ridx));
+                    module_idx
                   }
                   Some((site_module, site_rec))
                     if chunk_module_to_exec_order[&site_module.idx]
@@ -617,10 +619,23 @@ impl GenerateStage<'_> {
                       }
                     }
                     inserts.push((site_rec, (iidx, ridx)));
+                    site
                   }
-                  _ => insert_map.entry(module_idx).or_default().push((iidx, ridx)),
+                  _ => {
+                    insert_map.entry(module_idx).or_default().push((iidx, ridx));
+                    module_idx
+                  }
+                };
+                // An import cycle can run the body of a wrapped importer before the recipient
+                // (`LinkStageOutput::reachable_since`). The body then needs the init call, so the
+                // importer keeps it, and the recipient gets a copy.
+                if is_wrapped(iidx)
+                  && self.link_output.reachable_since[iidx] < chunk_module_to_exec_order[&recipient]
+                {
+                  copy_map.entry(iidx).or_default().push(ridx);
+                } else {
+                  remove_map.entry(iidx).or_default().push(ridx);
                 }
-                remove_map.entry(iidx).or_default().push(ridx);
               }
             }
           }
@@ -654,6 +669,7 @@ impl GenerateStage<'_> {
       }
       chunk.insert_map = insert_map;
       chunk.remove_map = remove_map;
+      chunk.copy_map = copy_map;
     });
   }
 

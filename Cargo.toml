@@ -199,7 +199,8 @@ flate2 = { version = "1.1.10", features = ["zlib-rs"] }
 form_urlencoded = "1.2.2"
 futures = "0.3.32"
 glob = "0.3.3"
-globstar = "0.1.0"
+globstar = "0.2.0"
+globstar-walk = "0.2.0"
 heck = "0.5.0"
 # Pinned to the no-ICU 1.0.0 backend to keep IDNA support turned off.
 # See crates/rolldown_plugin_vite_resolve/Cargo.toml for the full rationale.
@@ -283,7 +284,7 @@ napi-build = { version = "2" }
 napi-derive = { version = "3", default-features = false, features = ["type-def", "tracing"] }
 
 # oxc crates with the same version
-oxc = { version = "0.163.0", features = [
+oxc = { version = "0.164.0", features = [
   "ast_visit",
   "transformer",
   "minifier",
@@ -294,14 +295,14 @@ oxc = { version = "0.163.0", features = [
   "isolated_declarations",
   "regular_expression",
 ] }
-oxc_allocator = { version = "0.163.0", features = ["pool"] }
-oxc_ecmascript = { version = "0.163.0" }
-oxc_napi = { version = "0.163.0" }
-oxc_str = { version = "0.163.0" }
-oxc_minify_napi = { version = "0.163.0" }
-oxc_parser_napi = { version = "0.163.0" }
-oxc_transform_napi = { version = "0.163.0" }
-oxc_traverse = { version = "0.163.0" }
+oxc_allocator = { version = "0.164.0", features = ["pool"] }
+oxc_ecmascript = { version = "0.164.0" }
+oxc_napi = { version = "0.164.0" }
+oxc_str = { version = "0.164.0" }
+oxc_minify_napi = { version = "0.164.0" }
+oxc_parser_napi = { version = "0.164.0" }
+oxc_transform_napi = { version = "0.164.0" }
+oxc_traverse = { version = "0.164.0" }
 
 # oxc crates in their own repos
 # Versions must be relaxed for usage in oxc.
@@ -356,31 +357,3 @@ strip = "none"
 
 [patch.crates-io]
 parking_lot_core = { git = "https://github.com/napi-rs/parking_lot", rev = "eb33ab62f79d27d1c7880b60e06187be1cbd21f4" }
-# oxc-project/oxc#30686: merged, not released yet
-oxc = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_allocator = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_ast = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_ast_macros = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_ast_visit = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_codegen = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_compat = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_data_structures = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_diagnostics = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_ecmascript = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_estree = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_isolated_declarations = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_mangler = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_minifier = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_minify_napi = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_napi = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_parser = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_parser_napi = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_regular_expression = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_semantic = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_span = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_str = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_syntax = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_transform_napi = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_transformer = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_transformer_plugins = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }
-oxc_traverse = { git = "https://github.com/oxc-project/oxc", rev = "9bb753cc897174dbd2f03f52ecc5fb58fdeae529" }

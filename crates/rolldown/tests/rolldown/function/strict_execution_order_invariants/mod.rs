@@ -65,12 +65,12 @@ async fn bundle_fixture(
   inputs: Vec<InputItem>,
   strict_execution_order: bool,
 ) -> BTreeMap<String, String> {
-  bundle_fixture_with_options(
+  Box::pin(bundle_fixture_with_options(
     fixture_dir,
     inputs,
     strict_execution_order,
     BundlerOptions::default(),
-  )
+  ))
   .await
 }
 

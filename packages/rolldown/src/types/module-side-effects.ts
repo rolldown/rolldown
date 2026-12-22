@@ -22,7 +22,7 @@ export type TreeshakingOptions = {
    *
    * - **`true`**: Uses package `sideEffects` metadata for bundled modules when available and static analysis otherwise. Rolldown generally treats external modules as having side effects.
    * - **`false`**: Marks all modules as [side-effect-free](https://rolldown.rs/in-depth/dead-code-elimination#marking-entire-modules-as-side-effect-free).
-   * - **`string[]`**: Array of module IDs to treat as having side effects. All other modules are marked as side-effect-free.
+   * - **`string[]`**: Array of module IDs to treat as having side effects. All other modules are marked as side-effect-free. The ID of a bundled module is its resolved absolute path, so a package name only matches an external module.
    * - **`'no-external'`**: Marks external modules as side-effect-free and bundled modules as having side effects, overriding package `sideEffects` metadata and static analysis. To mark only external modules as side-effect-free and preserve the default behavior for bundled modules, use `[{ external: true, sideEffects: false }]`.
    * - **`ModuleSideEffectsRule[]`**: Uses the `sideEffects` value of the first matching rule. Each rule must set `test` or `external`. Unmatched modules use the same behavior as `true`.
    * - **`function`**: Receives `(id, external)` and returns whether the module has side effects. Returning `undefined` uses the same behavior as `true`.
@@ -48,8 +48,7 @@ export type TreeshakingOptions = {
    * // Only specific modules have side effects (string array)
    * treeshake: {
    *   moduleSideEffects: [
-   *     'lodash',
-   *     'react-dom',
+   *     path.resolve('src/polyfills.js'),
    *   ]
    * }
    *
@@ -78,7 +77,7 @@ export type TreeshakingOptions = {
    *
    * **Common Use Cases:**
    * - **CSS files**: `{ test: /\.css$/, sideEffects: true }` - preserve CSS imports
-   * - **Polyfills**: Add specific polyfill modules to the array
+   * - **Polyfills**: Add the absolute paths of polyfill modules to the array
    * - **Plugins**: Modules that register themselves globally on import
    * - **Library development**: Set to `false` for libraries where unused exports should be removed
    *

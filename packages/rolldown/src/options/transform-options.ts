@@ -50,9 +50,7 @@ export interface TransformOptions extends Omit<
    * }
    *
    * // After bundling
-   * if (true) {
-   *   console.log('Production mode')
-   * }
+   * console.log('Production mode')
    * ```
    *
    * **Replace the property accessor `process.env.NODE_ENV` with `'production'`**
@@ -69,9 +67,7 @@ export interface TransformOptions extends Omit<
    * }
    *
    * // After bundling
-   * if ('production' === 'production') {
-   *   console.log('Production mode')
-   * }
+   * console.log('Production mode')
    * ```
    */
   define?: Record<string, string>;

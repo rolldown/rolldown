@@ -847,7 +847,6 @@ pub fn normalize_binding_options(
             Some(Either::B(oxc_minify_napi::CodegenOptions {
               remove_whitespace,
               ascii_only,
-              // Not supported by Rolldown's minifier yet.
               comments: _,
               legal_comments,
             })) => (

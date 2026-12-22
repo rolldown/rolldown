@@ -1,10 +1,8 @@
 import path from 'node:path';
 import type { OutputChunk } from 'rolldown';
 import { defineTest } from 'rolldown-tests';
-import { expect } from 'vitest';
 
 export default defineTest({
-  sequential: true,
   config: {
     input: {
       index: './entry.js',
@@ -35,7 +33,7 @@ export default defineTest({
       },
     ],
   },
-  afterTest: (output) => {
+  afterTest: (output, { expect }) => {
     const entryChunk = output.output.find(
       (item): item is OutputChunk => item.type === 'chunk' && item.fileName === 'index.js',
     );

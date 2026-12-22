@@ -1627,7 +1627,7 @@ impl LinkStage<'_> {
                   }
                 }
 
-                if cursor > 0 {
+                if cursor > 0 || target_commonjs_exported_symbol.is_some() {
                   // The module namespace might be created in the other module get imported via named import instead of `import * as`.
                   // We need to include the possible export chain.
                   depended_refs.push(member_expr_ref.object_ref);

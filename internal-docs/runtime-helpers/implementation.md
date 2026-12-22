@@ -4,6 +4,8 @@
 
 After the first call in either helper, `mod` is set and `cb` is never accessed again. Without an explicit `cb = null`, the factory is permanently retained in the closure — a memory leak in long-lived processes (e.g. SSR servers loading bundles via `vm.createContext`).
 
+A direct deferred CommonJS target uses `__commonJSShared`. It releases `cb` on both success and failure, exposes partial exports during recursive evaluation, and rethrows the original failure on later calls. See [CommonJS targets](../import-defer/implementation.md#commonjs-targets).
+
 Reference: https://github.com/rolldown/rolldown/issues/9063
 
 ## `__requireESM`: shared wrappers for bundled ESM requires
@@ -113,7 +115,7 @@ With `experimental.importDefer`, CommonJS output loads an external module lazily
 
 `__deferNsCached(key, init, isNodeMode)` does the same for the deferred namespace object, with the same key. Each deferred import of the external (`import defer * as ns from 'ext'`, and `import.defer('ext')` with `dynamicImportInCjs: false`) gets one `__deferNs` result for each key and interop mode, also in another chunk or in a wrapper (fixture `external_cjs_shared_namespace`). `init` returns the result of `__toESMCached`, so all accesses read one namespace object.
 
-Bundled CommonJS modules expose partial `module.exports` to recursive loads. Repeated deferred imports share a reader keyed by execution order and interop mode. The factory marks successful completion, so a recursive load can return a temporary interop namespace without publishing it to other readers or fixing the keys of their shared deferred object. See [CommonJS targets](../import-defer/implementation.md#commonjs-targets).
+Bundled CommonJS modules expose partial `module.exports` to recursive loads. The wrapper returned by `__commonJSShared` owns a record with one reader per interop mode. Keeping the record on the factory isolates modules from independent builds that share a runtime file. The factory marks successful completion, so a recursive load can return a temporary interop namespace without publishing it to other readers or fixing the keys of their shared deferred object. See [CommonJS targets](../import-defer/implementation.md#commonjs-targets).
 
 ## The helpers of `import defer`: only with the option
 

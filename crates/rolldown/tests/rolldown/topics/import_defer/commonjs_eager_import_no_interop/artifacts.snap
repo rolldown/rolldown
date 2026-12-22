@@ -12,26 +12,27 @@ var require_log = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.log = [];
 }));
 // x.cjs
-var require_x = /* @__PURE__ */ __commonJSMin(((exports) => {
+var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 	require_log().log.push("x");
 	exports.foo = "x-foo";
 }));
+var x_deferred = /* @__PURE__ */ __deferCJS(/* @__PURE__ */ __cjsNamespace(require_x));
 // c.js
 var import_log = require_log();
 require_x();
 // y.cjs
-var require_y = /* @__PURE__ */ __commonJSMin(((exports) => {
+var require_y = /* @__PURE__ */ __commonJSShared(((exports) => {
 	require_log().log.push("y");
 	exports.foo = "y-foo";
 }));
 const yFoo = require_y().foo;
 // main.js
-var import_x, x_deferred = /* @__PURE__ */ __deferNs(() => import_x || (import_x = /* @__PURE__ */ __toESM(require_x())));
+var import_x;
 var import_y;
 const before = [...import_log.log];
 const values = [
-	(import_x || (import_x = /* @__PURE__ */ __toESM(require_x())), "x-foo"),
-	(import_y || (import_y = /* @__PURE__ */ __toESM(require_y())), "y-foo"),
+	((import_x || (import_x = /* @__PURE__ */ __cjsNamespace(require_x)))(), "x-foo"),
+	((import_y || (import_y = /* @__PURE__ */ __cjsNamespace(require_y)))(), "y-foo"),
 	yFoo,
 	typeof x_deferred
 ];
@@ -54,26 +55,27 @@ var require_log = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.log = [];
 }));
 // x.cjs
-var require_x = /* @__PURE__ */ __commonJSMin(((exports) => {
+var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 	require_log().log.push("x");
 	exports.foo = "x-foo";
 }));
+var x_deferred = /* @__PURE__ */ __deferCJS(/* @__PURE__ */ __cjsNamespace(require_x));
 // c.js
 var import_log = require_log();
 require_x();
 // y.cjs
-var require_y = /* @__PURE__ */ __commonJSMin(((exports) => {
+var require_y = /* @__PURE__ */ __commonJSShared(((exports) => {
 	require_log().log.push("y");
 	exports.foo = "y-foo";
 }));
 const yFoo = require_y().foo;
 // main.js
-var import_x, x_deferred = /* @__PURE__ */ __deferNs(() => import_x || (import_x = /* @__PURE__ */ __toESM(require_x())));
+var import_x;
 var import_y;
 const before = [...import_log.log];
 const values = [
-	(import_x || (import_x = /* @__PURE__ */ __toESM(require_x())), "x-foo"),
-	(import_y || (import_y = /* @__PURE__ */ __toESM(require_y())), "y-foo"),
+	((import_x || (import_x = /* @__PURE__ */ __cjsNamespace(require_x)))(), "x-foo"),
+	((import_y || (import_y = /* @__PURE__ */ __cjsNamespace(require_y)))(), "y-foo"),
 	yFoo,
 	typeof x_deferred
 ];

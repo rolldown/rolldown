@@ -686,6 +686,14 @@ impl LinkStage<'_> {
             import_record_ns_to_cjs_module.insert(item.namespace_ref, module_idx);
           }
         });
+        // Including a factory-owned proxy exposes the full exports
+        // object, just like an opaque use of an importer's namespace.
+        // See internal-docs/import-defer/implementation.md#commonjs-targets.
+        if let Some(slots) = self.metas[idx].deferred_cjs_target.as_deref() {
+          for proxy in slots.iter().flatten() {
+            import_record_ns_to_cjs_module.insert(proxy.symbol_ref, idx);
+          }
+        }
         (!named_import_to_cjs_module.is_empty() || !import_record_ns_to_cjs_module.is_empty()).then_some((idx, (named_import_to_cjs_module, import_record_ns_to_cjs_module)))
       })
       .collect::<FxHashMap<ModuleIdx, (FxHashMap<SymbolRef, ModuleIdx>, FxHashMap<SymbolRef, ModuleIdx>)>>();
@@ -1151,8 +1159,7 @@ impl LinkStage<'_> {
             && !matches!(self.options.strict, StrictMode::Always);
           let is_deferred_namespace_canonical = |sym: SymbolRef| {
             let meta = &self.metas[sym.owner];
-            meta.deferred_namespace_ref == Some(sym)
-              || meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == sym)
+            meta.deferred_namespace_ref == Some(sym) || meta.is_deferred_cjs_namespace(sym)
           };
           if enforce_deferred_namespace_writes
             && let Some(writes) = module.ecma_view.deferred_computed_member_writes.as_deref()
@@ -1208,8 +1215,7 @@ impl LinkStage<'_> {
                   // An access through a re-export of a CommonJS deferred namespace object
                   // (`export { ns }`) keeps the object, whose traps evaluate the module. It
                   // cannot assign `import_x` of the other module.
-                  if meta.deferred_cjs_namespaces.values().any(|ns| ns.symbol_ref == canonical_ref)
-                  {
+                  if meta.is_deferred_cjs_namespace(canonical_ref) {
                     record_deferred_write(member_expr_ref, 0, None);
                     return;
                   }
@@ -1258,7 +1264,23 @@ impl LinkStage<'_> {
                     );
                     return;
                   }
-                  deferred_access_targets.insert(member_expr_ref.node_id, deferred_access);
+                  // A method can expose `this` even when the source has no other
+                  // use of `ns`. Keep the same proxy as an escaping namespace or
+                  // `import.defer()`. See internal-docs/import-defer/implementation.md.
+                  let access = if member_expr_ref.is_callee
+                    && member_expr_ref.prop_and_span_list.len() == 1
+                    && let DeferredAccess::Cjs(rec_idx) = deferred_access
+                  {
+                    if !self.metas[module.idx].deferred_external_namespaces.contains_key(&rec_idx) {
+                      return;
+                    }
+                    // An external proxy lives in the importer. An eager cycle
+                    // can call a hoisted function before its declaration runs.
+                    DeferredAccess::ExternalCall(rec_idx)
+                  } else {
+                    deferred_access
+                  };
+                  deferred_access_targets.insert(member_expr_ref.node_id, access);
                 }
                 if member_expr_ref.prop_and_span_list.is_empty() {
                   // `'key' in ns` with a known result reads nothing from `ns`. Without a
@@ -2478,7 +2500,7 @@ impl BindImportsAndExportsContext<'_> {
         // `import defer * as ns from 'ext'` in CommonJS output links to the deferred namespace
         // object of the record, like a CommonJS module.
         namespace_ref: self.metas[tracker.importer]
-          .deferred_cjs_namespaces
+          .deferred_external_namespaces
           .get(&named_import.record_idx)
           .map_or(namespace_ref, |ns| ns.symbol_ref),
       },
@@ -2532,11 +2554,19 @@ impl BindImportsAndExportsContext<'_> {
       let kind = match import_status {
         ImportStatus::CommonJS => match &tracker.imported {
           Specifier::Star => MatchImportKind::Namespace {
-            // `import defer * as ns` links to the deferred namespace object of the record.
-            namespace_ref: self.metas[tracker.importer]
-              .deferred_cjs_namespaces
-              .get(&named_import.record_idx)
-              .map_or(importer_record.namespace_ref, |ns| ns.symbol_ref),
+            // A deferred escape binds directly to the factory's proxy,
+            // even through a re-export in a cycle.
+            namespace_ref: if importer_record.is_defer_phase() {
+              let node_mode =
+                importer.as_normal().unwrap().should_consider_node_esm_spec_for_static_import();
+              self.metas[tracker.importee]
+                .deferred_cjs_target
+                .as_ref()
+                .and_then(|slots| slots[usize::from(node_mode)])
+                .map_or(importer_record.namespace_ref, |ns| ns.symbol_ref)
+            } else {
+              importer_record.namespace_ref
+            },
           },
           Specifier::Literal(alias) => MatchImportKind::NormalAndNamespace {
             namespace_ref: importer_record.namespace_ref,

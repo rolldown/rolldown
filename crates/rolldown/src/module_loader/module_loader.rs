@@ -168,6 +168,8 @@ pub struct ModuleLoader<'a, Fs: FileSystem + Clone + 'static> {
   /// such as `try_spawn_new_task` add errors to it. `fetch_modules` returns the
   /// list after the scan.
   errors: Vec<BuildDiagnostic>,
+  /// The warnings that `fetch_modules` collected before it returned `errors`.
+  pub failed_scan_warnings: Vec<BuildDiagnostic>,
 }
 
 pub struct ModuleLoaderOutput {
@@ -363,6 +365,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       tla_keyword_span_map: FxHashMap::default(),
       external_module_idxs: FxHashSet::default(),
       errors: Vec::new(),
+      failed_scan_warnings: Vec::new(),
     })
   }
 
@@ -1103,7 +1106,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
           pending_entries.push(resolve_entry(specifier, importer, entry));
         }
         ModuleLoaderMsg::BuildErrors(e) => {
-          self.errors.extend(e);
+          let (warnings, errors) = rolldown_error::Diagnostics::from(e.into_vec()).partition();
+          all_warnings.extend(warnings);
+          self.errors.extend(errors);
           self.remaining -= 1;
         }
       }
@@ -1181,6 +1186,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         }
       }
       self.revert_partial_scan(changed_resolved_ids, barrel_state_backup);
+      self.failed_scan_warnings = all_warnings;
       return Err(consolidate_diagnostics(errors).into());
     }
     match self.scan_warnings_mode {

@@ -623,6 +623,19 @@ describe('diagnostics', () => {
     expect(status.stderr).toContain(' ERROR ');
     expect(status.stderr).not.toContain('\x1b[');
   });
+
+  // https://github.com/rolldown/rolldown/issues/12472
+  it('should print the warnings of a failed build before the error', async () => {
+    const cwd = cliFixturesDir('failed-build-warning');
+    // The real logger prints both to stderr, and `ROLLDOWN_TEST` replaces it.
+    const env = { ROLLDOWN_TEST: undefined };
+    const status = await execa('rolldown', ['entry.js'], { cwd, env, reject: false });
+    expect(status.exitCode).toBe(1);
+    expect(status.stderr.match(/\[(MODULE_LEVEL_DIRECTIVE|MISSING_EXPORT)\]/g)).toStrictEqual([
+      '[MODULE_LEVEL_DIRECTIVE]',
+      '[MISSING_EXPORT]',
+    ]);
+  });
 });
 
 describe('--silent', () => {

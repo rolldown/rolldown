@@ -701,10 +701,6 @@ impl LinkStage<'_> {
       let meta = &mut self.metas[k];
       meta.named_import_to_cjs_module = named_import_to_cjs_module;
       meta.import_record_ns_to_cjs_module = import_record_ns_to_cjs_module;
-
-      if let Some(exposed) = &exposed {
-        self.mark_cjs_functions_never_reading_this(k, exposed);
-      }
     }
     exposed
   }
@@ -1735,9 +1731,14 @@ impl LinkStage<'_> {
       }
     }
     let mut receivers = unknown_receivers.into_iter().collect::<FxHashSet<_>>();
-    for ((idx, meta), (_, _, _, writes, _, _, _)) in
-      self.metas.iter_enumerated().zip(&resolved_meta_data)
-    {
+    for (idx, (_, _, _, writes, _, _, _)) in self.metas.indices().zip(&resolved_meta_data) {
+      // A barrel call can replace a sibling before a named import calls it.
+      // Decide whether to bind the receiver only after resolving those calls.
+      if let Some(exposed) = &exposed
+        && !self.metas[idx].named_import_to_cjs_module.is_empty()
+      {
+        self.mark_cjs_functions_never_reading_this(idx, exposed);
+      }
       // A named call is unbound. Only callers that can supply the exports object
       // as `this` need the dependencies recorded by the scanner.
       let stmts = &mut self.stmt_infos[idx];
@@ -1753,6 +1754,7 @@ impl LinkStage<'_> {
       for symbol in writes {
         self.global_constant_symbol_map.remove(symbol);
       }
+      let meta = &self.metas[idx];
       for (symbol, idx) in
         meta.named_import_to_cjs_module.iter().chain(&meta.import_record_ns_to_cjs_module)
       {

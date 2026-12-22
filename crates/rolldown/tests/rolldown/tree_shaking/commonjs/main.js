@@ -24,6 +24,7 @@ import { a } from './src/named_import_export_star_from_cjs/';
 import react from './src/indirect_common_js/';
 import { value, config } from './src/dead-calls.js';
 import * as barrel from './src/named-barrel.js';
+import { log } from './src/logger.cjs';
 import { receiver, get } from './src/receiver.cjs';
 
 assert.equal(ns.a, 'basic-a');
@@ -69,6 +70,10 @@ assert.equal(new Server(1234).getPort(), 1234);
 assert.equal(read.call(config), 8080);
 assert.equal(get.call(receiver), 23);
 assert.equal(barrel.get(), 42);
+barrel.setLogger(function () {
+  return this;
+});
+assert.equal(log(), undefined);
 assert.equal(warn('x'), 'w:x');
 assert.equal(create().get(), 1);
 assert.equal(f(), 2);

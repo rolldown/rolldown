@@ -9,7 +9,7 @@ The general CommonJS rule requires two checks before the finalizer can drop the 
 
 In a non-strict CommonJS wrapper, an Annex B block function can overwrite a same-named top-level `var` or function. The block has its own symbol, so the outer binding has no write reference for that assignment. The scanner invalidates `NeverReadsThis` for these bindings after visiting all declarations, even when the source has a `'use strict'` directive that the wrapper may omit.
 
-On an export symbol, `CjsFunctionNeverReadsThis` records the scanner's proof that the assigned function never reads its receiver. On a named import, the same flag permits a member call. The linker marks the import after both general checks or when the React rule below applies. The finalizer reads the flag before following the namespace alias. Ordinary calls, optional calls and tagged templates use the same rule. [Inline common chunk bridges](../../inline-common-chunks/implementation.md) retain their own guard.
+On an export symbol, `CjsFunctionNeverReadsThis` records the scanner's proof that the assigned function never reads its receiver. On a named import, the same flag permits a member call. The linker waits until it resolves namespace calls through barrels before marking imports. For example, `api.setLogger(fn)` can replace `this.log` on the exports object. A later named call to `log()` must stay unbound even if the original function ignores `this`. The finalizer reads the flag before following the namespace alias. Ordinary calls, optional calls and tagged templates use the same rule. [Inline common chunk bridges](../../inline-common-chunks/implementation.md) retain their own guard.
 
 ## Tree shaking methods on the exports object
 

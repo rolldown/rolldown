@@ -584,6 +584,9 @@ impl Plugin for JsPlugin {
         .instrument(debug_span!("generate_bundle_hook", plugin_name = self.name))
         .await
         .context("generateBundle hook threw an error")?;
+      for filename in changed.removed_filenames() {
+        ctx.file_emitter().release_filename(filename);
+      }
       changed.apply_changes(args.bundle)?;
     }
     Ok(())
@@ -611,6 +614,9 @@ impl Plugin for JsPlugin {
         .instrument(debug_span!("write_bundle_hook", plugin_name = self.name))
         .await
         .context("writeBundle hook threw an error")?;
+      for filename in changed.removed_filenames() {
+        ctx.file_emitter().release_filename(filename);
+      }
       changed.apply_changes(args.bundle)?;
     }
     Ok(())

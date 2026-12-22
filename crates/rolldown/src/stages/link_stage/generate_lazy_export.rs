@@ -126,8 +126,8 @@ enum LazyExportWrap {
 
 /// Estimates the bytes that the edits below allocate in the arena of a lazy module.
 fn lazy_export_edit_bytes(ecma_ast: &EcmaAst) -> usize {
-  // SAFETY: This function only reads the shape and the keys of the program.
-  let program = unsafe { ecma_ast.program_shared() };
+  let guard = ecma_ast.lock_program();
+  let program = guard.program();
   let object = match program.body.first() {
     Some(Statement::ExpressionStatement(stmt)) => match stmt.expression.without_parentheses() {
       Expression::ObjectExpression(object) => Some(object),

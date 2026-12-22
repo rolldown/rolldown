@@ -1111,7 +1111,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     });
 
     let codegen = EcmaCompiler::print_with(
-      &ast,
+      &mut ast,
       PrintOptions {
         sourcemap: enable_sourcemap,
         filename: module.id.to_string(),

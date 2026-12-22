@@ -41,8 +41,8 @@ impl LinkStage<'_> {
           return;
         }
         let Some(ast) = ast else { return };
-        // SAFETY: This pass only reads semantic IDs. Passes that write them own the AST exclusively.
-        let program = unsafe { ast.program_shared() };
+        let guard = ast.lock_program();
+        let program = guard.program();
         // The incremental cache may own this AST too. Folded values go to a scratch arena, or
         // every rebuild would add them to the cached one.
         // See internal-docs/ast-construction/implementation.md ("Arena ownership across workers").

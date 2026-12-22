@@ -1,4 +1,7 @@
-use std::fmt::Debug;
+use std::{
+  fmt::Debug,
+  sync::{Mutex, MutexGuard, PoisonError},
+};
 
 use crate::EcmaCompiler;
 use arcstr::ArcStr;
@@ -19,7 +22,9 @@ pub use helpers::semantic_builder_for_transform;
 
 /// An owned Oxc program, its source text, and its arena.
 ///
-/// The raw cell is private so shared references cannot bypass the accessors.
+/// The incremental cache and a build can share an AST. Oxc keeps semantic IDs in `Cell`s, so a lock
+/// guards the program, and shared references read it through [`Self::lock_program`]. An exclusive
+/// borrow does not lock.
 ///
 /// ```compile_fail,E0616
 /// fn raw_access(ast: &rolldown_ecmascript::EcmaAst) {
@@ -27,11 +32,46 @@ pub use helpers::semantic_builder_for_transform;
 /// }
 /// ```
 pub struct EcmaAst {
-  pub(crate) program: ProgramCell,
+  program: Mutex<OwnedProgram>,
+  source: ArcStr,
   pub source_type: SourceType,
 }
 
+/// A program whose arena-backed fields all belong to its own arena.
+struct OwnedProgram(ProgramCell);
+
+// SAFETY: Parsing and cloning allocate into the owned arena. The unsafe builder and
+// mutable accessor require callers to preserve that property. Moving the self-cell
+// transfers ownership of the arena together with all of its nodes and vectors.
+// See internal-docs/ast-construction/implementation.md.
+unsafe impl Send for OwnedProgram {}
+
+/// Read access to the program of a shared [`EcmaAst`].
+///
+/// Do not lock the same AST again or start rayon work while this is alive. Both can deadlock.
+///
+/// ```compile_fail,E0515
+/// use oxc::ast::ast::Program;
+/// fn escape(ast: &rolldown_ecmascript::EcmaAst) -> &Program<'_> {
+///   ast.lock_program().program()
+/// }
+/// ```
+pub struct ProgramGuard<'a>(MutexGuard<'a, OwnedProgram>);
+
+impl ProgramGuard<'_> {
+  #[inline]
+  pub fn program(&self) -> &Program<'_> {
+    self.0.0.program()
+  }
+}
+
 impl EcmaAst {
+  /// All arena-backed fields of the program must belong to the allocator of the cell.
+  pub(crate) fn from_cell(program: ProgramCell, source_type: SourceType) -> Self {
+    let source = program.borrow_owner().source.clone();
+    EcmaAst { program: Mutex::new(OwnedProgram(program)), source, source_type }
+  }
+
   /// Builds a program in its owned arena.
   ///
   /// # Safety
@@ -49,14 +89,15 @@ impl EcmaAst {
       let program = builder(&owner.allocator);
       ProgramCellDependent { program }
     });
-    EcmaAst { program, source_type: SourceType::default().with_module(true) }
+    Self::from_cell(program, SourceType::default().with_module(true))
   }
 
   pub fn source(&self) -> &ArcStr {
-    &self.program.borrow_owner().source
+    &self.source
   }
 
-  /// Oxc programs have interior-mutable semantic IDs, so accessing one requires exclusivity.
+  /// Oxc programs have interior-mutable semantic IDs, so accessing one without the lock requires
+  /// exclusivity.
   ///
   /// ```compile_fail,E0596
   /// fn inspect_shared(ast: &rolldown_ecmascript::EcmaAst) {
@@ -70,37 +111,29 @@ impl EcmaAst {
 
   /// Borrows the program and its allocator together for a single worker.
   #[inline]
-  #[expect(
-    clippy::needless_pass_by_ref_mut,
-    reason = "the Oxc arena and semantic IDs are interior mutable"
-  )]
   pub fn program_cell(&mut self) -> &ProgramCell {
-    &self.program
+    self.cell_mut()
   }
 
-  /// Reads a program that other owners may share, such as the incremental cache.
+  #[inline]
+  fn cell_mut(&mut self) -> &mut ProgramCell {
+    &mut self.program.get_mut().unwrap_or_else(PoisonError::into_inner).0
+  }
+
+  /// Locks a program that other owners may share, such as the incremental cache.
   ///
   /// The arena is not exposed: anything a reader allocates there would stay in the cached AST.
   /// Prefer a narrow accessor in `helpers.rs` where one is enough.
-  ///
-  /// # Safety
-  /// While the returned borrow is live, nothing may write the program's semantic IDs, through
-  /// this or any other reference. Rebuilding semantic analysis on the program writes them.
-  ///
-  /// ```compile_fail,E0133
-  /// fn read(ast: &rolldown_ecmascript::EcmaAst) {
-  ///   let _ = ast.program_shared();
-  /// }
-  /// ```
   #[inline]
-  pub unsafe fn program_shared(&self) -> &Program<'_> {
-    self.program.program()
+  pub fn lock_program(&self) -> ProgramGuard<'_> {
+    // Readers do not edit the tree, so a panic in one leaves it intact.
+    ProgramGuard(self.program.lock().unwrap_or_else(PoisonError::into_inner))
   }
 
   /// Bytes in use in the owned arena.
   #[inline]
   pub fn arena_used_bytes(&self) -> usize {
-    self.program.borrow_owner().allocator.used_bytes()
+    self.lock_program().0.0.borrow_owner().allocator.used_bytes()
   }
 
   /// Borrows the program cell for an in-place edit.
@@ -116,15 +149,17 @@ impl EcmaAst {
   /// ```
   #[inline]
   pub unsafe fn program_cell_mut(&mut self) -> &mut ProgramCell {
-    &mut self.program
+    self.cell_mut()
   }
 
-  /// Clones each statement into the destination arena as the caller consumes it.
+  /// Clones each statement into the destination arena as the caller consumes it. This locks
+  /// once per statement, so the caller can use other accessors meanwhile.
   pub fn clone_body_in<'a>(
     &self,
     allocator: &'a Allocator,
   ) -> impl ExactSizeIterator<Item = Statement<'a>> {
-    self.program.program().body.iter().map(move |stmt| stmt.clone_in(allocator))
+    let len = self.lock_program().program().body.len();
+    (0..len).map(move |idx| self.lock_program().program().body[idx].clone_in(allocator))
   }
 
   /// Copies the program and its semantic IDs to an independent arena, sized for the copy.
@@ -157,8 +192,9 @@ impl EcmaAst {
     semantic_ids: CloneInSemanticIds,
     extra_bytes: usize,
   ) -> EcmaAst {
-    let program = self.program.program();
-    let source = self.source().clone();
+    let guard = self.lock_program();
+    let program = guard.program();
+    let source = self.source.clone();
     let options = CloneInOptions::new(semantic_ids);
     let size = program.clone_in_size(&options.share_source_uncloned(&source));
     let program = ProgramCell::new(
@@ -168,7 +204,7 @@ impl EcmaAst {
         ProgramCellDependent { program: program.clone_in_with_options(&options, &owner.allocator) }
       },
     );
-    EcmaAst { program, source_type: self.source_type }
+    Self::from_cell(program, self.source_type)
   }
 }
 
@@ -183,15 +219,3 @@ impl Default for EcmaAst {
     EcmaCompiler::parse("", "", SourceType::default()).unwrap()
   }
 }
-
-// SAFETY: Parsing and cloning allocate into the owned arena. The unsafe builder and
-// mutable accessor require callers to preserve that property. Moving the self-cell
-// transfers ownership of the arena together with all of its nodes and vectors.
-// See internal-docs/ast-construction/implementation.md.
-unsafe impl Send for EcmaAst {}
-
-// SAFETY: Safe shared operations only read the source, program, and allocator.
-// Raw access to the allocator requires an exclusive borrow. Raw access to Oxc's
-// interior-mutable IDs requires an exclusive borrow or the unsafe `program_shared`, whose
-// callers promise that nothing writes them.
-unsafe impl Sync for EcmaAst {}

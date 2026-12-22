@@ -40,6 +40,8 @@ With tree-shaking on, the dead-code removal that runs on each module when it is 
 
 A CommonJS `exports.prop = <literal>` assignment is a property on a mutable object, not an immutable ESM binding. Besides local writes and tracked static ESM member writes (`cjs.prop = …`, `cjs[key] = …`, `ns.default.prop = …`), Rolldown drops a CommonJS module's exports from the constant map whenever its exports object is exposed outside static ESM imports: through a non-`DirectCjsReexport` `require()` whose return value is not discarded (`!ImportRecordMeta::IsRequireUnused`), through `import()`, through an entry point, or under `preserveModules` or dev mode. Exposure follows `DirectCjsReexport` chains (`module.exports = require(…)`), which forward the same object unchanged without exposing it on their own.
 
+An [exported method](../linking/commonjs-import-calls/implementation.md) can write `this.x` even if `exports.x = 1` is the only explicit assignment to that property. Rolldown excludes the module's CommonJS exports from the constant map when it cannot rule out these writes. Constant propagation runs before tree shaking determines whether the method survives.
+
 ## Related
 
 - `docs/guide/troubleshooting.md` — "Avoid relying on Temporal Dead Zone (TDZ) errors", the user-facing description of inlined `let` and `const` reads

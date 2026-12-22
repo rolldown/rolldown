@@ -695,6 +695,18 @@ impl LinkStage<'_> {
       && !self.options.is_dev_mode_enabled()
       && !idx_to_symbol_ref_to_module_idx_map.is_empty())
     .then(|| self.exposed_cjs_exports(idx_to_symbol_ref_to_module_idx_map.keys().copied()));
+    // A named import used as `new Server(port)` writes to the instance. A call
+    // through `ns.Server(port)` can write the export with the same name.
+    for &idx in relation_with_commonjs_map.keys() {
+      let stmts = &mut self.stmt_infos[idx];
+      if let Some(writes) = stmts.cjs_receiver_writes.take()
+        && exposed.as_ref().is_none_or(|set| set.has_bit(idx))
+      {
+        for (stmt, symbol) in *writes {
+          stmts[stmt].referenced_symbols.push(symbol.into());
+        }
+      }
+    }
     for (k, (named_import_to_cjs_module, import_record_ns_to_cjs_module)) in
       idx_to_symbol_ref_to_module_idx_map
     {

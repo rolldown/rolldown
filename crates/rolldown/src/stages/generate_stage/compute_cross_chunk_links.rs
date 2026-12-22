@@ -3172,6 +3172,7 @@ impl GenerateStage<'_> {
     chunk_graph: &ChunkGraph,
     used_symbol_refs: UsedSymbolRefsView<'_>,
     order_state: &super::order_wrap_state::OrderWrapState,
+    cyclic_modules: &FxHashSet<ModuleIdx>,
   ) {
     for meta in &mut self.link_output.metas {
       meta.native_chunk_namespace = false;
@@ -3254,18 +3255,16 @@ impl GenerateStage<'_> {
       {
         continue;
       }
-      // Namespace reuse requires a named CJS exports object. In automatic default mode,
-      // `require()` returns the default value directly.
-      if matches!(self.options.format, OutputFormat::Cjs)
-        && !matches!(
-          classify_export_mode(
-            self.options.exports,
-            meta.canonical_exports(false).map(|(name, _)| name.as_str()),
-          ),
-          OutputExports::Named
-        )
-      {
-        continue;
+      if matches!(self.options.format, OutputFormat::Cjs) {
+        let export_names = || meta.canonical_exports(false).map(|(name, _)| name.as_str());
+        match classify_export_mode(self.options.exports, export_names()) {
+          OutputExports::Named => {}
+          // Importers build the namespace from the `require()` result, which on a cycle can be the
+          // `exports` object that `module.exports = value` replaces later.
+          OutputExports::Default
+            if export_names().eq(["default"]) && !cyclic_modules.contains(&module_idx) => {}
+          _ => continue,
+        }
       }
       // Every canonical export must be live and emitted by this chunk, and must not reference
       // this module's own namespace object locally.

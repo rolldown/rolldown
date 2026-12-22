@@ -10,7 +10,6 @@ const hashed: string[] = [];
 // right after the chunk of `a.js`, so `a` runs before `y`. Without the asset of the plugin, the
 // init chunk gets the name `a.init.js`.
 export default defineTest({
-  sequential: true,
   config: {
     experimental: {
       importDefer: true,

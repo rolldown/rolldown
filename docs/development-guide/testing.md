@@ -192,7 +192,7 @@ To run tests of the specific file, you could use
 just test-node-rolldown test-file-name
 ```
 
-For example, to run tests in `fixture.test.ts`, you could use `just test-node-rolldown fixture`.
+For example, to run tests in `fixtures.test.ts`, you could use `just test-node-rolldown fixture`.
 
 ### Tips
 
@@ -204,7 +204,7 @@ To run specific test, you could use
 just test-node-rolldown -t test-name
 ```
 
-Names of tests in `fixture.test.ts` are defined with their folder names. `tests/fixtures/resolve/alias` will has test name `resolve/alias`.
+Names of tests in `fixtures.test.ts` are defined with their folder names. `tests/fixtures/resolve/alias` will has test name `resolve/alias`.
 
 To run the `tests/fixtures/resolve/alias` test, you could use `just test-node-rolldown -t resolve/alias`.
 

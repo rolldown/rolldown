@@ -207,11 +207,18 @@ impl<'a> GenerateStage<'a> {
     self.prepare_inline_common_chunks().await?;
     let mut chunk_graph = self.generate_chunks(&mut used_symbol_refs_builder).await?;
 
+    let cyclic_modules = if self.options.preserve_modules {
+      order_wrapping::synchronous_cycle_modules(&self.link_output.module_table.modules)
+    } else {
+      FxHashSet::default()
+    };
+
     let finalize_chunk_plan::FinalizedChunkPlan {
       mut order_state,
       final_esm_init_metadata,
       mut link_state,
-    } = self.finalize_chunk_plan(&mut chunk_graph, &mut used_symbol_refs_builder)?;
+    } =
+      self.finalize_chunk_plan(&mut chunk_graph, &mut used_symbol_refs_builder, &cyclic_modules)?;
 
     // Order lowering and the unused-runtime sweep have had their last chance to update liveness.
     // Sealing consumes the builder, so nothing downstream can mutate the set.
@@ -254,6 +261,7 @@ impl<'a> GenerateStage<'a> {
       &mut warnings,
       &used_symbol_refs,
       &order_state,
+      &cyclic_modules,
     )?;
     if !warnings.is_empty() {
       self.link_output.diagnostics.extend(warnings);
@@ -697,17 +705,12 @@ impl<'a> GenerateStage<'a> {
     warnings: &mut Vec<BuildDiagnostic>,
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &order_wrap_state::OrderWrapState,
+    cyclic_modules: &FxHashSet<ModuleIdx>,
   ) -> BuildResult<()> {
-    let cyclic_modules = if self.options.preserve_modules {
-      order_wrapping::synchronous_cycle_modules(&self.link_output.module_table.modules)
-    } else {
-      FxHashSet::default()
-    };
-
     // Collect all the chunk data we need first
     let mut chunk_export_data = Vec::new();
     for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
-      if let Some(entry_module) = self.export_mode_module(chunk, &cyclic_modules) {
+      if let Some(entry_module) = self.export_mode_module(chunk, cyclic_modules) {
         let export_names = get_chunk_export_names(chunk, self.link_output);
         chunk_export_data.push((chunk_idx, entry_module, export_names));
       }
@@ -741,7 +744,7 @@ impl<'a> GenerateStage<'a> {
 
     // Set common chunks to Named
     for chunk in chunk_graph.chunk_table.iter_mut() {
-      if self.export_mode_module(chunk, &cyclic_modules).is_none() {
+      if self.export_mode_module(chunk, cyclic_modules).is_none() {
         chunk.output_exports = OutputExports::Named;
       }
     }

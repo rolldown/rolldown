@@ -5,6 +5,7 @@ use oxc::ast::builder::{AstBuilder, GetAstBuilder};
 use oxc::ast_visit::{VisitJsMut, walk_js_mut};
 use oxc::span::{GetSpan, SPAN, Span};
 use rolldown_ecmascript_utils::{ExpressionExt, StatementExt};
+use rolldown_utils::ecmascript::ViteIgnoreComments;
 use rustc_hash::FxHashSet;
 
 /// Pre-process is a essential step to make rolldown generate correct and efficient code.
@@ -22,8 +23,7 @@ pub struct PreProcessor<'ast, 'a> {
   /// `import.defer()` whose specifier is not a static string or that has a
   /// `/* @vite-ignore */` comment.
   import_defer: bool,
-  /// The positions that the `/* @vite-ignore */` comments attach to, in order.
-  vite_ignore_positions: Vec<u32>,
+  vite_ignore_comments: ViteIgnoreComments,
   /// The `import defer ...` statements / expressions whose `defer` phase
   /// was lowered to a regular import. Read after `visit_program` to emit the
   /// `UNSUPPORTED_FEATURE` warning.
@@ -55,16 +55,9 @@ impl<'ast, 'a> PreProcessor<'ast, 'a> {
       top_level_stmt_temp_storage: vec![],
       drop_labels: drop_labels.filter(|set| !set.is_empty()),
       import_defer,
-      vite_ignore_positions: vec![],
+      vite_ignore_comments: ViteIgnoreComments::new(&program.comments),
       defer_spans: vec![],
     }
-  }
-
-  /// Whether a `/* @vite-ignore */` comment attaches to a token in `span`. The scanner uses the
-  /// same rule (`is_import_expr_ignored_by_comment`).
-  fn has_vite_ignore_comment(&self, span: Span) -> bool {
-    let index = self.vite_ignore_positions.partition_point(|&position| position < span.start);
-    self.vite_ignore_positions.get(index).is_some_and(|&position| position < span.end)
   }
 
   pub fn take_defer_spans(&mut self) -> Vec<DeferPhaseRemoval> {
@@ -96,13 +89,6 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
   }
 
   fn visit_program(&mut self, program: &mut ast::Program<'ast>) {
-    self.vite_ignore_positions = program
-      .comments
-      .iter()
-      .filter(|comment| comment.is_vite())
-      .map(|comment| comment.attached_to)
-      .collect();
-    self.vite_ignore_positions.sort_unstable();
     let original_body = program.body.take_in(self);
     program.body.reserve_exact(original_body.len());
     self.top_level_stmt_temp_storage = Vec::with_capacity(
@@ -138,7 +124,7 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
       } else if it.source.as_static_module_request().is_none() {
         self.defer_spans.push(DeferPhaseRemoval::NonStaticSpecifier(it.span));
         it.phase = None;
-      } else if self.has_vite_ignore_comment(it.span) {
+      } else if self.vite_ignore_comments.ignores_import(it) {
         self.defer_spans.push(DeferPhaseRemoval::IgnoredByComment(it.span));
         it.phase = None;
       }
@@ -193,7 +179,7 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
     else if matches!(it, ast::Expression::ImportExpression(expr)
       if expr.options.is_none()
         && matches!(expr.source, ast::Expression::ConditionalExpression(_))
-        && !self.has_vite_ignore_comment(expr.span))
+        && !self.vite_ignore_comments.ignores_import(expr))
     {
       it.replace_with(|old| {
         let ast::Expression::ImportExpression(import_expr) = old else { unreachable!() };

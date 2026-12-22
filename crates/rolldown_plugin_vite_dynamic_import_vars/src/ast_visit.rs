@@ -11,7 +11,9 @@ use rolldown_error::{BuildDiagnostic, EventKindSwitcher, InvalidImportAttributeK
 use rolldown_plugin::{LogWithoutPlugin, PluginContext};
 use rolldown_plugin_utils::to_string_literal;
 use rolldown_std_utils::relative_path_as_js_specifier;
-use rolldown_utils::ecmascript::{escape_string_for_template_literal, to_usv_str};
+use rolldown_utils::ecmascript::{
+  ViteIgnoreComments, escape_string_for_template_literal, to_usv_str,
+};
 use string_wizard::MagicString;
 
 use super::dynamic_import_to_glob::{
@@ -149,7 +151,7 @@ pub struct DynamicImportVarsVisit<'a> {
   pub root: &'a Path,
   pub id: &'a str,
   pub need_helper: bool,
-  pub vite_ignored_starts: Vec<u32>,
+  pub vite_ignore_comments: ViteIgnoreComments,
   pub async_imports: Vec<AsyncImport>,
   pub magic_string: Option<MagicString<'a>>,
   pub warnings: Vec<BuildDiagnostic>,
@@ -157,12 +159,7 @@ pub struct DynamicImportVarsVisit<'a> {
 
 impl<'ast> VisitJs<'ast> for DynamicImportVarsVisit<'_> {
   fn visit_program(&mut self, program: &Program<'ast>) {
-    self.vite_ignored_starts = program
-      .comments
-      .iter()
-      .filter(|comment| comment.is_vite())
-      .map(|comment| comment.attached_to)
-      .collect();
+    self.vite_ignore_comments = ViteIgnoreComments::new(&program.comments);
     walk_js::walk_program(self, program);
   }
 
@@ -183,7 +180,7 @@ impl DynamicImportVarsVisit<'_> {
       }
 
       // Respects @vite-ignore comment (e.g., import(/* @vite-ignore */ `..`))
-      if self.vite_ignored_starts.contains(&source.span.start) {
+      if self.vite_ignore_comments.ignores_import(import_expr) {
         return false;
       }
 

@@ -1,9 +1,42 @@
 use cow_utils::CowUtils;
-use oxc::syntax::{identifier, keyword};
+use oxc::{
+  ast::{
+    Comment,
+    ast::{CommentPlacement, ImportExpression},
+  },
+  semantic::NodeId,
+  syntax::{identifier, keyword},
+};
 use oxc_str::{CompactStr, JSStr};
+use rustc_hash::FxHashSet;
 use std::{borrow::Cow, fmt::Write, path::Path};
 
 use crate::{concat_string, indexmap::FxIndexMap};
+
+/// Rebuild this index after semantic analysis renumbers nodes and their comment owners.
+/// See internal-docs/ast-mutation/implementation.md.
+#[derive(Default)]
+pub struct ViteIgnoreComments(FxHashSet<NodeId>);
+
+impl ViteIgnoreComments {
+  pub fn new(comments: &[Comment]) -> Self {
+    Self(
+      comments
+        .iter()
+        .filter(|comment| comment.is_vite() && comment.placement == CommentPlacement::Leading)
+        .filter_map(|comment| comment.node_id.get())
+        .collect(),
+    )
+  }
+
+  pub fn contains(&self, id: NodeId) -> bool {
+    self.0.contains(&id)
+  }
+
+  pub fn ignores_import(&self, expr: &ImportExpression<'_>) -> bool {
+    !self.0.is_empty() && (self.contains(expr.source.node_id()) || self.contains(expr.node_id()))
+  }
+}
 
 #[inline]
 pub fn is_validate_identifier_name(name: &str) -> bool {

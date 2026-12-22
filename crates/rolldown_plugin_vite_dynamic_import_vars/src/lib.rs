@@ -81,7 +81,7 @@ impl Plugin for ViteDynamicImportVarsPlugin {
         root: ctx.cwd(),
         id: args.id,
         need_helper: false,
-        vite_ignored_starts: Vec::default(),
+        vite_ignore_comments: Default::default(),
         async_imports: Vec::default(),
         magic_string: None,
         warnings: Vec::new(),

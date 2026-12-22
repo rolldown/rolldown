@@ -128,7 +128,6 @@ pub use crate::{
     },
   },
   ecmascript::{
-    comment_annotation::get_leading_comment,
     dynamic_import_usage,
     ecma_asset_meta::EcmaAssetMeta,
     ecma_view::{

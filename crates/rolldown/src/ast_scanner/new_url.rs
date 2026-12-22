@@ -1,10 +1,7 @@
 use std::borrow::Cow;
 
-use oxc::ast::{
-  Comment,
-  ast::{Expression, NewExpression},
-};
-use rolldown_common::{ImportKind, ImportRecordMeta, NewUrlReference, get_leading_comment};
+use oxc::ast::ast::{Expression, NewExpression};
+use rolldown_common::{ImportKind, ImportRecordMeta, NewUrlReference};
 use rolldown_ecmascript_utils::ExpressionExt;
 use rolldown_utils::{dataurl::is_data_url, ecmascript::to_usv_str, url::decode_uri_path};
 
@@ -46,13 +43,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       _ => return,
     };
 
-    let has_leading_ignore_comment = get_leading_comment(
-      self.immutable_ctx.comments,
-      first_arg_span,
-      Some(|comment: &Comment| comment.is_vite()),
-    )
-    .is_some();
-    if has_leading_ignore_comment {
+    if self.vite_ignore_comments.contains(first_arg.node_id()) {
       return;
     }
 

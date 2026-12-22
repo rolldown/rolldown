@@ -1,7 +1,6 @@
 use oxc::allocator::{Allocator, GetAllocator};
 use oxc::ast::builder::{AstBuilder, GetAstBuilder};
 use oxc::{
-  allocator::CloneIn as _,
   ast::ast::{
     BindingIdentifier, BindingPattern, Expression, ImportDeclarationSpecifier, ImportOrExportKind,
     ImportPhase, ModuleExportName, Statement, StringLiteral, VariableDeclaration,
@@ -14,7 +13,8 @@ use rolldown_ecmascript_utils::BindingIdentifierFactoryExt as _;
 
 use super::PRELOAD_HELPER_ID;
 
-const PRELOAD_METHOD: &str = "__vitePreload";
+pub const PRELOAD_METHOD: &str = "__vitePreload";
+pub const PRELOAD_THUNK_METHOD: &str = "__vitePreloadThunk";
 
 #[expect(clippy::struct_excessive_bools)]
 pub struct BuildImportAnalysisVisitor<'a> {
@@ -22,7 +22,7 @@ pub struct BuildImportAnalysisVisitor<'a> {
   pub scope_stack: Vec<ScopeFlags>,
   pub insert_preload: bool,
   pub has_inserted_helper: bool,
-  pub need_prepend_helper: bool,
+  pub used_helpers: Vec<&'static str>,
   pub render_built_url: bool,
   pub is_relative_base: bool,
   pub is_modern: bool,
@@ -35,7 +35,7 @@ pub struct BuildImportAnalysisVisitor<'a> {
 impl<'a> VisitJsMut<'a> for BuildImportAnalysisVisitor<'a> {
   fn visit_program(&mut self, it: &mut oxc::ast::ast::Program<'a>) {
     walk_js_mut::walk_program(self, it);
-    if self.need_prepend_helper && self.insert_preload && !self.has_inserted_helper {
+    if !self.used_helpers.is_empty() && self.insert_preload && !self.has_inserted_helper {
       // Insert before any static `import defer` so an injected eager helper never follows a
       // deferred top-level-await import (which triggers whole-build fallback). When inserting at
       // index 0, preserve the original first statement's start offset so `oxc_transformer` still
@@ -57,14 +57,16 @@ impl<'a> VisitJsMut<'a> for BuildImportAnalysisVisitor<'a> {
       };
       let import_decl = Statement::new_import_declaration(
         span,
-        Some(oxc::allocator::Vec::from_value_in(
-          ImportDeclarationSpecifier::new_import_specifier(
-            SPAN,
-            ModuleExportName::new_identifier_name(SPAN, PRELOAD_METHOD, self),
-            BindingIdentifier::new_id(SPAN, PRELOAD_METHOD, self),
-            ImportOrExportKind::Value,
-            self,
-          ),
+        Some(oxc::allocator::Vec::from_iter_in(
+          self.used_helpers.iter().map(|&helper| {
+            ImportDeclarationSpecifier::new_import_specifier(
+              SPAN,
+              ModuleExportName::new_identifier_name(SPAN, helper, self),
+              BindingIdentifier::new_id(SPAN, helper, self),
+              ImportOrExportKind::Value,
+              self,
+            )
+          }),
           self,
         )),
         StringLiteral::new(SPAN, PRELOAD_HELPER_ID, None, self),
@@ -89,7 +91,6 @@ impl<'a> VisitJsMut<'a> for BuildImportAnalysisVisitor<'a> {
         _ => self.rewrite_import_expr(expr),
       };
       if is_rewritten {
-        self.need_prepend_helper = true;
         return;
       }
     }
@@ -112,16 +113,13 @@ impl<'a> VisitJsMut<'a> for BuildImportAnalysisVisitor<'a> {
             &decl.init,
             Some(Expression::AwaitExpression(expr)) if self.is_evaluation_import_with_static_specifier(&expr.argument)
           )
+          && let Some(factory_pat) = self.factory_pattern(object_pat)
         {
           decl.init = Some(Expression::new_await_expression(
             SPAN,
-            self.construct_vite_preload_call(
-              object_pat.clone_in(self.ast_builder.allocator()),
-              decl.init.take().unwrap(),
-            ),
+            self.construct_vite_preload_call(factory_pat, decl.init.take().unwrap()),
             self,
           ));
-          self.need_prepend_helper = true;
         } else {
           walk_js_mut::walk_variable_declarator(self, decl);
         }

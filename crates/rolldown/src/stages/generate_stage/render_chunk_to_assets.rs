@@ -9,7 +9,7 @@ use rolldown_common::{
   UsedSymbolRefs,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
-use rolldown_error::{BuildResult, Diagnostics};
+use rolldown_error::BuildResult;
 use rolldown_utils::{
   indexmap::FxIndexMap,
   rayon::{IntoParallelIterator, ParallelIterator},
@@ -40,18 +40,11 @@ impl GenerateStage<'_> {
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &super::order_wrap_state::OrderWrapState,
   ) -> BuildResult<BundleOutput> {
-    // Move the mixed-severity accumulator out of `link_output` so it can be
-    // passed by `&mut` to `instantiate_chunks` (which borrows `&self`, and so
-    // cannot also borrow `self.link_output.diagnostics`). The split into
-    // warnings vs. errors is deferred to the end of the function, where their
-    // fates finally diverge (errors -> `Err`, warnings -> `BundleOutput`).
-    let mut diagnostics = std::mem::take(&mut self.link_output.diagnostics);
     let inline_renders = std::mem::take(&mut self.inline_renders);
     let (mut instantiated_chunks, index_chunk_to_instance) = self
       .instantiate_chunks(
         chunk_graph,
         printed_modules,
-        &mut diagnostics,
         used_symbol_refs,
         order_state,
         inline_renders,
@@ -63,8 +56,10 @@ impl GenerateStage<'_> {
 
     // Chunks are minified inside `render_chunks`, each right after its `renderChunk` hooks.
     // `augmentChunkHash` runs afterwards; minification changes nothing that hook receives.
-    let minifier = ChunkMinifier::new(self.options, &instantiated_chunks)?.map(Arc::new);
-    diagnostics.extend(
+    let minifier =
+      ChunkMinifier::new(self.options, &instantiated_chunks, &mut self.link_output.diagnostics)?
+        .map(Arc::new);
+    self.link_output.diagnostics.extend(
       render_chunks(
         self.plugin_driver,
         &mut instantiated_chunks,
@@ -172,19 +167,19 @@ impl GenerateStage<'_> {
       a_type.cmp(&b_type)
     });
 
-    // Now that all diagnostics are collected, drain by severity: any error
-    // aborts the build, otherwise the warnings ride out on the `BundleOutput`.
-    // `into_result` fast-paths the common no-error case, skipping the partition.
-    let warnings = diagnostics.into_result()?;
-    Ok(BundleOutput { assets: output, warnings, mangle_cache })
+    // Now that all diagnostics are collected, any error aborts the build. The warnings stay in
+    // `link_output`, where `Bundle::bundle_up` takes them on success and on failure.
+    if self.link_output.diagnostics.has_errors() {
+      return Err(self.link_output.diagnostics.extract_errors().into());
+    }
+    Ok(BundleOutput { assets: output, warnings: vec![], mangle_cache, hmr_generation: None })
   }
 
   #[tracing::instrument(level = "debug", skip_all)]
   async fn instantiate_chunks(
-    &self,
+    &mut self,
     chunk_graph: &ChunkGraph,
     printed_modules: IndexModuleRenderOutput,
-    diagnostics: &mut Diagnostics,
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &super::order_wrap_state::OrderWrapState,
     mut inline_renders: FxHashMap<ChunkIdx, Vec<CarriedRender>>,
@@ -232,6 +227,7 @@ impl GenerateStage<'_> {
           resolved_paths: self.resolved_paths.as_ref(),
           inline_state: &self.inline_state,
           carried_renders: inline_renders.remove(&chunk_idx).unwrap_or_default(),
+          dev_rows: self.dev_rows,
         };
         Some((ctx, rendered_modules))
       })
@@ -264,9 +260,9 @@ impl GenerateStage<'_> {
         let base_chunk_idx = generate_output.chunk.originate_from;
         let ins_chunk_idx = index_instantiated_chunks.push(generate_output.chunk);
         index_chunk_to_instance[base_chunk_idx] = Some(ins_chunk_idx);
-        diagnostics.extend(generate_output.warnings);
+        self.link_output.diagnostics.extend(generate_output.warnings);
       }
-      Err(e) => diagnostics.extend(e.into_vec()),
+      Err(e) => self.link_output.diagnostics.extend(e.into_vec()),
     });
 
     Ok((index_instantiated_chunks, index_chunk_to_instance))

@@ -18,7 +18,6 @@ const fn = vi.fn();
 const gates = { b: deferred(), c: deferred() };
 
 export default defineTest({
-  sequential: true,
   config: {
     plugins: [
       {

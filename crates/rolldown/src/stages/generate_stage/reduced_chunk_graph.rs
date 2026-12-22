@@ -381,10 +381,33 @@ impl<'a> ReducedChunkGraph<'a> {
     false
   }
 
-  /// See `cyclic_component`. This is Kosaraju's algorithm: a post-order over the dependencies,
-  /// then a search over the dependents from each node in reverse post-order. Each such search
-  /// collects one component.
+  /// See `cyclic_component`.
   fn only_cyclic_component(&self) -> FxHashSet<usize> {
+    let mut components = self.cyclic_components();
+    if components.len() == 1 {
+      components.pop().unwrap().into_iter().collect()
+    } else {
+      FxHashSet::default()
+    }
+  }
+
+  pub(super) fn is_acyclic(&self) -> bool {
+    self.is_acyclic
+  }
+
+  /// The entry bit whose facade edge is `from -> to`, if that edge is a facade edge.
+  pub(super) fn facade_entry_bit_of_edge(&self, from: usize, to: usize) -> Option<usize> {
+    (0..self.host_atom_by_entry_bit.len()).find(|&bit| self.facade_edge(bit) == Some((from, to)))
+  }
+
+  pub(super) fn node_dependencies(&self, node: usize) -> impl Iterator<Item = usize> + '_ {
+    self.edges.dependencies[node].keys().copied()
+  }
+
+  /// The strongly connected components with more than one node. This is Kosaraju's algorithm: a
+  /// post-order over the dependencies, then a search over the dependents from each node in reverse
+  /// post-order. Each such search collects one component.
+  pub(super) fn cyclic_components(&self) -> Vec<Vec<usize>> {
     let node_count = self.atom_count_by_node.len();
     let mut visited = vec![false; node_count];
     let mut post_order = Vec::with_capacity(node_count);
@@ -413,7 +436,7 @@ impl<'a> ReducedChunkGraph<'a> {
     }
 
     let mut collected = vec![false; node_count];
-    let mut cyclic_component = None;
+    let mut components = vec![];
     for &root in post_order.iter().rev() {
       if collected[root] {
         continue;
@@ -431,13 +454,10 @@ impl<'a> ReducedChunkGraph<'a> {
         }
       }
       if component.len() > 1 {
-        if cyclic_component.is_some() {
-          return FxHashSet::default();
-        }
-        cyclic_component = Some(component);
+        components.push(component);
       }
     }
-    cyclic_component.into_iter().flatten().collect()
+    components
   }
 }
 

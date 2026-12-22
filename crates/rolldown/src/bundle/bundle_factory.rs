@@ -3,7 +3,7 @@ use std::{any::Any, sync::Arc};
 use dashmap::DashMap;
 use rolldown_common::{
   BundleMode, BundlerOptions, FileEmitter, ModuleIdx, ModuleSideEffectsOverrides,
-  NormalizedBundlerOptions, SharedFileEmitter, SharedModuleInfoDashMap,
+  NormalizedBundlerOptions, SharedFileEmitter, SharedHmrSession, SharedModuleInfoDashMap,
   SharedModuleSideEffectsOverrides, WatchPath,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult, EventKindSwitcher};
@@ -63,6 +63,8 @@ pub struct BundleFactory {
   /// The meta of Rust plugins. It lives as long as the factory, also across full builds, and
   /// also without the persistent cache.
   module_meta: SharedModuleMetaStore,
+  /// Shared with every bundle, so it outlives full builds.
+  pub hmr_session: SharedHmrSession,
 }
 
 impl BundleFactory {
@@ -116,6 +118,7 @@ impl BundleFactory {
       lazy_compilation_context: inner_plugins_result.lazy_compilation_context,
       persistent_cache,
       module_meta: Arc::default(),
+      hmr_session: SharedHmrSession::default(),
     })
   }
 
@@ -228,12 +231,14 @@ impl BundleFactory {
       resolver,
       file_emitter: Arc::clone(&self.file_emitter),
       plugin_driver,
-      warnings: std::mem::take(&mut self.warnings),
+      warnings: vec![],
+      setup_warnings: std::mem::take(&mut self.warnings),
       bundle_span,
       cache,
       _activity: crate::utils::build_activity::BuildActivity::enter(),
-      close_hooks_completed: false,
+      close_hooks_completed: Arc::default(),
       persistent_cache: self.persistent_cache.clone(),
+      hmr_session: self.hmr_session.clone(),
     };
     self.last_bundle_handle = Some(bundle.context());
     bundle

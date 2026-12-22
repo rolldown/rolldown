@@ -108,7 +108,7 @@ This allows the JSON-lines file writer to remain as the default (zero new depend
 
 ### Per-Build Scoping (vs. Global Activation)
 
-The current implementation uses a process-global `tracing_subscriber` registry initialized via `DebugTracer::init()` with an `AtomicBool` singleton guard. This means:
+The current implementation turns on a devtools layer in the process-global `tracing_subscriber` registry of `rolldown_tracing`, via `DebugTracer::init()` with an `AtomicBool` singleton guard. This means:
 
 - Setting `devtools: {}` in **one** rolldown config causes **all** bundler instances in the same process to emit devtools data, even those that didn't opt in.
 - There's no way to enable devtools for one build and disable it for another within the same process (e.g. a monorepo tool running multiple rolldown builds).

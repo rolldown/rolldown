@@ -8,7 +8,7 @@ use oxc::semantic::NodeId;
 use petgraph::prelude::DiGraphMap;
 use rolldown_common::{
   EntryPoint, EntryPointKind, ImportKind, ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx,
-  dynamic_import_usage::DynamicImportExportsUsage,
+  ResolvedImportRecord, dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -156,14 +156,11 @@ impl LinkStage<'_> {
     // and they are all connected, the performance may be impacted. But this seems rare in real world,
     // we could optimize it later if needed.
     for entry in dynamic_entries.iter() {
-      let mut entry_module_idx = entry.idx;
-      let cur = entry_module_idx;
-      let mut visited = FxHashSet::default();
-      self.construct_dynamic_entry_graph(&mut graph, &mut visited, &mut entry_module_idx, cur);
+      self.construct_dynamic_entry_graph(&mut graph, entry.idx);
     }
     // https://docs.rs/petgraph/latest/petgraph/algo/fn.tarjan_scc.html
     // the order of struct connected component is sorted by reverse topological sort.
-    let sccs = petgraph::algo::tarjan_scc(&graph);
+    let sccs = rolldown_utils::tarjan_scc(&graph);
     let cycled_idx = sccs.iter().filter(|scc| scc.len() > 1).flatten().copied().collect();
     let idx_to_order_map = sccs
       .into_iter()
@@ -179,41 +176,42 @@ impl LinkStage<'_> {
     cycled_idx
   }
 
-  fn construct_dynamic_entry_graph(
-    &self,
-    g: &mut DiGraphMap<ModuleIdx, ()>,
-    visited: &mut FxHashSet<ModuleIdx>,
-    root_node: &mut ModuleIdx,
-    cur_node: ModuleIdx,
-  ) -> Option<()> {
-    if visited.contains(&cur_node) {
-      return Some(());
-    }
-    visited.insert(cur_node);
-    let module = self.module_table[cur_node].as_normal()?;
-    for rec in &module.import_records {
+  fn construct_dynamic_entry_graph(&self, g: &mut DiGraphMap<ModuleIdx, ()>, entry: ModuleIdx) {
+    let mut visited = FxHashSet::default();
+    // Depth first with an explicit stack, since a long import chain overflows the call stack. Each
+    // item is the dynamic entry that reaches a module and the module's records left to visit.
+    let mut stack = vec![];
+    let mut enter = |module_idx: ModuleIdx, root_node: ModuleIdx, stack: &mut Vec<_>| {
+      if visited.insert(module_idx)
+        && let Some(module) = self.module_table[module_idx].as_normal()
+      {
+        stack.push((root_node, module.import_records.iter()));
+      }
+    };
+    enter(entry, entry, &mut stack);
+    while let Some((root_node, records)) = stack.last_mut() {
+      let root_node = *root_node;
+      let Some(rec) = records.next() else {
+        stack.pop();
+        continue;
+      };
       let Some(module_idx) = rec.resolved_module else {
         continue;
       };
       if rec.kind == ImportKind::DynamicImport {
         let seen = g.contains_node(module_idx);
-        if *root_node != module_idx {
-          g.add_edge(*root_node, module_idx, ());
+        if root_node != module_idx {
+          g.add_edge(root_node, module_idx, ());
           // Even it is visited before, we still needs to connect the edge
           if seen {
             continue;
           }
         }
-        let previous = *root_node;
-        *root_node = module_idx;
-        self.construct_dynamic_entry_graph(g, visited, root_node, module_idx);
-        *root_node = previous;
+        enter(module_idx, module_idx, &mut stack);
         continue;
       }
-      // Can't put it at the beginning of the loop,
-      self.construct_dynamic_entry_graph(g, visited, root_node, module_idx);
+      enter(module_idx, root_node, &mut stack);
     }
-    Some(())
   }
 
   /// Note:
@@ -238,13 +236,17 @@ impl LinkStage<'_> {
         // Mark the dynamic entry as lived if at least one statement that create this entry is included
         entry_point.related_stmt_infos.iter().any(
           |(module_idx, stmt_idx, node_id, import_record_idx)| {
+            let module =
+              &self.module_table[*module_idx].as_normal().expect("should be a normal module");
+            let import_record = &module.import_records[*import_record_idx];
+            // `include_statements` marks this call dead.
+            if is_dropped_source_phase_call(self.options.treeshake.is_some(), import_record) {
+              return false;
+            }
             if unreachable_import_expression_node_ids.contains(&(*module_idx, *node_id)) {
               return false;
             }
-            let module =
-              &self.module_table[*module_idx].as_normal().expect("should be a normal module");
             let all_dead_pure_dynamic_import = {
-              let import_record = &module.import_records[*import_record_idx];
               let importee_side_effects = self.module_table[import_record.into_resolved_module()]
                 .side_effects()
                 .has_side_effects();
@@ -269,4 +271,20 @@ impl LinkStage<'_> {
     };
     (!is_lived).then_some(ret)
   }
+}
+
+/// With tree shaking, a call that drops the result of `import.source()` is dead. It does not run
+/// its importee, so the side effects of the importee, a cycle through it, and other calls that read
+/// the same source do not keep it (Principle 6 of internal-docs/source-phase-imports/design.md).
+/// The call's own usage decides, not the usage of all importers, which can come from code that
+/// tree shaking removes. Such a call never keeps a dynamic entry (`is_dynamic_entry_alive`), and
+/// `include_statements` marks each one `DeadDynamicImport`, also when its importee is a user-defined
+/// or emitted entry. `reference_needed_symbols` relies on this flag.
+pub(in crate::stages::link_stage) fn is_dropped_source_phase_call(
+  tree_shaking: bool,
+  import_record: &ResolvedImportRecord,
+) -> bool {
+  tree_shaking
+    && import_record.is_source_phase()
+    && import_record.meta.contains(ImportRecordMeta::TopLevelPureDynamicImport)
 }

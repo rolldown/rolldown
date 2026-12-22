@@ -1,0 +1,28 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// log.js
+const calls = [];
+function log(name) {
+	calls.push(name);
+}
+// lib.js
+const { a = log("default") } = {};
+const { [log("key")]: b } = {};
+const { x: { c = log("nested") } = {} } = {};
+const { d = log("export") } = {};
+// main.js
+assert.deepStrictEqual(calls, [
+	"default",
+	"key",
+	"nested",
+	"export"
+]);
+
+```

@@ -1,0 +1,8 @@
+{
+  "config": {
+    "external": ["pkg"],
+    "experimental": { "resolveNewUrlToAsset": true },
+    "paths": { "pkg": "cdn-pkg" },
+    "chunkFilenames": "chunks/[name].js"
+  }
+}

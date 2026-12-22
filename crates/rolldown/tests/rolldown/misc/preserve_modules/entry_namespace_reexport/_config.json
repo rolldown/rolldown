@@ -1,0 +1,31 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "counter", "import": "./counter.js" }
+    ],
+    "preserveModules": true,
+    "preserveEntrySignatures": "strict"
+  },
+  "configVariants": [
+    {
+      "_configName": "allow-extension",
+      "preserveEntrySignatures": "allow-extension",
+      "_snapshot": false
+    },
+    {
+      "_configName": "exports-only",
+      "preserveEntrySignatures": "exports-only",
+      "_snapshot": false
+    },
+    {
+      "_configName": "minify",
+      "minify": true,
+      "_snapshot": false
+    },
+    {
+      "_configName": "no-treeshake",
+      "treeshake": false
+    }
+  ]
+}

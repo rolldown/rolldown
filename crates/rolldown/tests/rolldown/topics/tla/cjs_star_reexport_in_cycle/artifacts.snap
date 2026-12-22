@@ -1,0 +1,58 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// pause.js
+function init_pause() {
+	return (init_pause = __esmAsync((async () => {
+		globalThis.__cjsStarReexportOrder.push("pause start");
+		await 0;
+		globalThis.__cjsStarReexportOrder.push("pause end");
+	})))();
+}
+// dep.cjs
+var require_dep = /* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.__cjsStarReexportOrder.push("dep");
+	exports.starred = "sv";
+}));
+// leaf.js
+var leaf_exports = /* @__PURE__ */ __exportAll({}, 2);
+function init_leaf() {
+	return (init_leaf = __esmAsync((() => {
+		globalThis.__cjsStarReexportOrder.push("leaf");
+	}), () => __reExport(leaf_exports, /* @__PURE__ */ __toESM(require_dep()))))();
+}
+// hub.js
+var hub_exports = /* @__PURE__ */ __exportAll({}, 2);
+function init_hub() {
+	return (init_hub = __esmAsync((() => {
+		globalThis.__cjsStarReexportOrder.push("hub");
+	}), () => (init_leaf(), __reExport(hub_exports, leaf_exports))))();
+}
+// b.js
+function init_b() {
+	return (init_b = __esmAsync((() => {
+		globalThis.__cjsStarReexportOrder.push(`b sv ${Object.keys(a_exports).includes("starred")}`);
+	}), () => init_a()))();
+}
+// a.js
+var a_exports = /* @__PURE__ */ __exportAll({}, 2);
+function init_a() {
+	return (init_a = __esmAsync((() => {
+		globalThis.__cjsStarReexportOrder.push("a");
+	}), () => (init_pause(), init_hub(), __reExport(a_exports, hub_exports), init_b())))();
+}
+// main.js
+function init_main() {
+	return (init_main = __esmAsync((() => {
+		globalThis.__cjsStarReexportOrder.push("main");
+	}), () => init_a()))();
+}
+await init_main();
+
+```

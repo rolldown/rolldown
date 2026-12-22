@@ -35,8 +35,9 @@ This position matters for three reasons:
 3. **`include_statements` must run after this pass.** It traverses `stmt_info.referenced_symbols` and joins `depended_runtime_helper` against included statements. Without the data from this pass, it silently drops wrappers and helpers from the output.
 
 `prune_constant_branches` runs after this pass but skips statements containing import records,
-so import-lowering dependencies stay intact. It removes only references witnessed exclusively
-in dead subtrees and shares those branch decisions with finalization; see
+so import-lowering dependencies stay intact. It removes references confined to dead subtrees
+and records smart-inlined reads for cross-chunk linking. The latter still participate in
+statement inclusion and chunk placement. See
 [constant branches](../../constant-branches/implementation.md).
 
 `determine_side_effects` propagates side effects from dependencies to their importers through a worklist. User-defined verdicts do not change. Re-exports that need wrapper initialization or a `__reExport` call also start propagation. Each module enters the worklist at most once, so each propagation takes O(modules + imports).
@@ -98,9 +99,11 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
   ```
 
   Exception: an importer in an `import defer` closure (`wrapped_by_import_defer`), in a build with one chunk, with an importee that has no dynamic exports. There, the eager rule applies: `side_effect = importee.side_effects.has_side_effects()`. Tree shaking then keeps the statement only for a used binding or a side effect, so an `export *` target that no code uses leaves the output, as in the eager build.
-  - A target that stays in the output still gets its init call from the importer. The finalizer emits the excluded-statement targets (`transitive_init_targets`) in place of the excluded statement. These targets are the wrapped modules that are included and in the chunk of the importer, so the call order is unchanged.
+  - A target that stays in the output still gets its init call from the importer. The finalizer emits the excluded-statement targets (`transitive_init_targets`) in place of the excluded statement. Normally these targets are the wrapped modules that are included and in the chunk of the importer, so the call order is unchanged; when forwarding walks through a removed tracked `import defer` module, `collect_legacy_esm_init_targets` also emits surviving cross-chunk ESM wrappers so eager initialization still runs across chunks.
+  - A tracked requester can also keep a barrel's wrapper to observe its completion after a deferred request. An excluded eager re-export still initializes that wrapper. A shared readiness lookup has a separate symbol and forwards eager initialization to the surviving wrappers.
   - One chunk means: code splitting is off, and at most one module has a user-defined or emitted entry point. Do not count `entries` here: before `include_statements`, it also holds each `import()` target.
-  - Why one chunk only: the excluded-statement targets do not include a module in another chunk. With more chunks, a target in another chunk would lose its init call, and its init would run later than in native ESM.
+  - Why one chunk only for `export *`: outside removed tracked barrels, the excluded-statement targets do not include a module in another chunk. With more chunks, a target in another chunk would lose its init call, and its init would run later than in native ESM.
+  - A barrel that has a state record and dominates an untracked target stays in the output, because the wrapper of the target temporarily references the wrapper of the barrel across `include_statements` (`reference_tracked_dominators` / `unreference_tracked_dominators`). A deferred read must see that the barrel is evaluating while the target evaluates. See [the import defer design](../../import-defer/design.md#cycles).
 
 - **`Require`, `WrapKind::None`** — nothing; a `require` against a flat-ESM importee that wasn't promoted is a no-op at this layer.
 
@@ -150,7 +153,7 @@ For each `(importer, stmt_info, rec)` triple this pass dispatches on `rec.kind`,
 
 ### `Module::External` importees
 
-- **`Import`, reexport-all** — rename `rec.namespace_ref` to `import_<identifier_name>`. The `export *` itself is removed by a later pass; only the namespace name needs to be stable for de-conflicting.
+- **`Import`, reexport-all** — rename `rec.namespace_ref` to `import_<identifier_name>`. The `export *` itself is removed by a later pass; only the namespace name needs to be stable for de-conflicting. The record's chunk still imports the external; see `../../external-star-exports/implementation.md`.
 
   ```js
   // index.js: export * from 'lodash';

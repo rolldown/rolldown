@@ -48,16 +48,16 @@ jobs:
           git switch "$branch"
           echo "branch=${branch}" >> "$GITHUB_OUTPUT"
 
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just
 
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
-          version: '1.9.0'
+          version: '1.11.1'
           cache: true
 
-      - uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+      - uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
         with:
           cache-key: warm
           tools: cargo-release-oxc
@@ -95,6 +95,17 @@ jobs:
 
       - run: just bump-packages ${VERSION}
 
+      # Older maintenance branches predate `@since` tags and lack this script.
+      - name: Update @since unreleased tags
+        env:
+          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+        run: |
+          if [ "$TARGET_BRANCH" = "main" ] || [ -f scripts/misc/update-since-unreleased.mjs ]; then
+            node scripts/misc/update-since-unreleased.mjs --version "$VERSION"
+          else
+            echo "Skipping: scripts/misc/update-since-unreleased.mjs is not present on ${TARGET_BRANCH}."
+          fi
+
       - name: Regenerate binding.js after version bump
         run: vp run --filter rolldown build-binding
 
@@ -121,7 +132,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+      - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         if: ${{ steps.changelog.outputs.content }}
         with:
           token: ${{ steps.app-token.outputs.token }}
@@ -129,6 +140,8 @@ jobs:
             CHANGELOG.md
             packages/**/package.json
             packages/rolldown/src/binding.cjs
+            packages/rolldown/src/*.ts
+            packages/rolldown/src/**/*.ts
             Cargo.toml
             Cargo.lock
             crates/**/Cargo.toml

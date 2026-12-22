@@ -88,7 +88,7 @@ impl BindingPluginContext {
     resolve_dependencies: bool,
     options: Option<BindingPluginContextLoadOptions>,
   ) -> napi::Result<PromiseRaw<'env, ()>> {
-    let BindingPluginContextLoadOptions { package_json_path, module_options_receipt } =
+    let BindingPluginContextLoadOptions { package_json_path, module_options_receipt, source_phase } =
       options.unwrap_or_default();
     let inner = Arc::clone(&self.inner);
     spawn_boxed_future(env, async move {
@@ -101,6 +101,7 @@ impl BindingPluginContext {
         .load(
           &raw_id,
           from_binding_import_attributes(attributes),
+          source_phase.unwrap_or(false),
           side_effects.map(TryInto::try_into).transpose()?,
           module_def_format,
           resolve_dependencies,

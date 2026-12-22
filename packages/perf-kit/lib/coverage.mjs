@@ -60,9 +60,6 @@ export function generatedSpans(code, map) {
 
   const points = [];
   let srcIdx = 0;
-  let srcLine = 0;
-  let srcCol = 0;
-  let nameIdx = 0;
   const mappingLines = map.mappings.split(';');
   for (let line = 0; line < mappingLines.length; line++) {
     const lineStr = mappingLines[line];
@@ -75,9 +72,6 @@ export function generatedSpans(code, map) {
       let mapped = -1;
       if (nums.length >= 4) {
         srcIdx += nums[1];
-        srcLine += nums[2];
-        srcCol += nums[3];
-        if (nums.length >= 5) nameIdx += nums[4];
         mapped = srcIdx;
       }
       const lineStart = lineStarts[line];

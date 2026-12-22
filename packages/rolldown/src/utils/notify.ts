@@ -7,6 +7,7 @@ import * as binding from '../binding.cjs';
 /**
  * @category Utilities
  * @experimental
+ * @since 1.3.0
  */
 export const chokidar: ChokidarApi = /* #__PURE__ */ createChokidarApi(binding);
 
@@ -19,6 +20,7 @@ export type ChokidarOptions = Chokidar.WatcherOptions;
 /**
  * @category Utilities
  * @experimental
+ * @since 1.3.0
  */
 export const FSWatcher: ChokidarApi['FSWatcher'] = /* #__PURE__ */ (() => chokidar.FSWatcher)();
 
@@ -45,12 +47,14 @@ const api = /* #__PURE__ */ createWatcherApi(binding);
 /**
  * @category Utilities
  * @experimental
+ * @since 1.3.0
  */
 export const Watcher: WatcherApi['Watcher'] = /* #__PURE__ */ (() => api.Watcher)();
 
 /**
  * @category Utilities
  * @experimental
+ * @since 1.3.0
  */
 export const watch: WatcherApi['watch'] = /* #__PURE__ */ (() => api.watch)();
 

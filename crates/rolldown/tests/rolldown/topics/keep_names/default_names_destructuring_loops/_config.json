@@ -1,6 +1,0 @@
-{
-  "config": {
-    "keepNames": true,
-    "external": ["node:assert/strict"]
-  }
-}

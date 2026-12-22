@@ -109,7 +109,9 @@ impl<Fs: FileSystem> Drop for TaskMessageGuard<Fs> {
       "the task that loads `{}` panicked before it sent its result",
       self.module_id.stabilize(&self.ctx.options.cwd)
     ));
-    let _ =
-      self.ctx.tx.unbounded_send(ModuleLoaderMsg::BuildErrors(vec![diagnostic].into_boxed_slice()));
+    let _ = self.ctx.tx.unbounded_send(ModuleLoaderMsg::BuildErrors {
+      errors: vec![diagnostic].into_boxed_slice(),
+      warnings: vec![],
+    });
   }
 }

@@ -1,0 +1,7 @@
+{
+  "_comment": "Without tree shaking, an unused source phase import of a bundled `.wasm` file keeps the code of its derived module, so the output compiles the file when it loads.",
+  "config": {
+    "platform": "node",
+    "treeshake": false
+  }
+}

@@ -270,6 +270,7 @@ impl Plugin for Recorder {
         .load(
           &b.to_string_lossy(),
           ImportAttributes::default(),
+          false,
           None,
           ModuleDefFormat::default(),
           false,
@@ -516,6 +517,30 @@ async fn a_changed_tsconfig_makes_its_modules_run_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_changed_extended_tsconfig_makes_its_modules_run_again() {
+  let project = basic_project();
+  project.write("tsconfig.json", r#"{ "extends": "./tsconfig.base.json" }"#);
+  project.write("tsconfig.base.json", r#"{ "extends": "./tsconfig.root.json" }"#);
+  project.write(
+    "tsconfig.root.json",
+    r#"{ "compilerOptions": { "allowJs": true, "target": "es2020" } }"#,
+  );
+  let (plugin, calls) = Recorder::new("p", Some(true));
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  calls.take();
+
+  project.write(
+    "tsconfig.root.json",
+    r#"{ "compilerOptions": { "allowJs": true, "target": "es2022" } }"#,
+  );
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  assert_eq!(calls.take().len(), 8, "every module under the tsconfig runs again");
+
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  assert_eq!(calls.take(), Vec::<String>::new(), "nothing changed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn options_cache_key_and_build_dependencies_change_every_key() {
   let project = basic_project();
   project.write("rolldown.config.js", "export default {}");
@@ -610,6 +635,37 @@ async fn logs_and_emitted_files_are_done_again_on_reuse() {
   );
   assert_eq!(second.logs, first.logs);
   assert!(second.logs.iter().any(|log| log.contains("TEST_WARNING warning from b.js")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reused_wasm_source_module_emits_its_asset_again() {
+  let project = Project::new(&[
+    ("main.js", "import source mod from './a.wasm';\nconsole.log(mod);\n"),
+    ("a.wasm", "\0asm\u{1}\0\0\0"),
+  ]);
+  let (plugin, calls) = Recorder::new("p", Some(true));
+
+  let clean = build(project.options(None), plugins(&[&plugin])).await;
+  calls.take();
+
+  let first = build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  assert_eq!(
+    calls.take(),
+    [
+      "load a.wasm?phase=source",
+      "load main.js",
+      "resolveId ./a.wasm",
+      "transform a.wasm?phase=source",
+      "transform main.js",
+    ]
+  );
+
+  // `builtin:source-phase-wasm` emits the asset in `load`, which the saved result replaces.
+  let second = build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  assert_eq!(calls.take(), Vec::<String>::new());
+  assert_eq!(second.files, first.files);
+  assert_eq!(second.files, clean.files);
+  assert!(second.files.iter().any(|(name, _)| name.ends_with(".wasm")));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1344,6 +1400,7 @@ enum Change {
   RewriteWithOldMtime,
   /// As `RewriteWithOldMtime`, but the size and the `mtime` stay exactly the same, so only the
   /// `ctime` shows the change.
+  #[cfg(unix)]
   RewriteSameSizeWithOldMtime,
   /// The `transform` hook of `main.js` registers and reads `b.js`, and rewrites it with an old
   /// `mtime`. Then the module task of `b.js` reads `b.js` again for its module key.
@@ -1360,6 +1417,7 @@ impl Change {
       Change::RewriteBeforeRegister | Change::RewriteWithOldMtime => {
         ("b.js", "theme.json", "red", "blue")
       }
+      #[cfg(unix)]
       Change::RewriteSameSizeWithOldMtime => ("b.js", "theme.json", "red", "tan"),
       Change::RewriteModuleFileWithOldMtime => {
         ("main.js", "b.js", "export const b = 'b';\n", "export const b = 'changed';\n")
@@ -1387,6 +1445,7 @@ impl Changer {
   fn rewrite(&self) {
     let (_, file, _, new) = self.change.files();
     let path = self.dir.join(file);
+    #[cfg(unix)]
     let before = std::fs::metadata(&path).and_then(|metadata| metadata.modified()).unwrap();
     #[cfg(unix)]
     let ctime_before = ctime(&path);
@@ -1394,22 +1453,20 @@ impl Changer {
     let file = std::fs::File::options().write(true).open(&path).unwrap();
     match self.change {
       Change::RewriteWithOldMtime | Change::RewriteModuleFileWithOldMtime => set_old_mtime(&path),
+      #[cfg(unix)]
       Change::RewriteSameSizeWithOldMtime => {
         // The same `mtime` as before, to the nanosecond. On Linux, the `ctime` comes from a coarse
         // clock, so the write can get the `ctime` of the fixture write. Then nothing can show the
         // change. Set the `mtime` again until the `ctime` is another one.
         file.set_modified(before).unwrap();
-        #[cfg(unix)]
-        {
-          for _ in 0..1000 {
-            if ctime(&path) != ctime_before {
-              break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-            file.set_modified(before).unwrap();
+        for _ in 0..1000 {
+          if ctime(&path) != ctime_before {
+            break;
           }
-          assert_ne!(ctime(&path), ctime_before, "the rewrite should change the ctime");
+          std::thread::sleep(Duration::from_millis(1));
+          file.set_modified(before).unwrap();
         }
+        assert_ne!(ctime(&path), ctime_before, "the rewrite should change the ctime");
       }
       _ => file.set_modified(SystemTime::now() + Duration::from_secs(1)).unwrap(),
     }
@@ -1562,4 +1619,101 @@ async fn a_module_file_that_another_module_registered_and_that_changes_stops_the
 #[tokio::test(flavor = "multi_thread")]
 async fn a_module_file_that_changes_before_load_reads_it_stops_the_save() {
   assert!(!first_build_with_a_change(Change::LoadRewritesModule).await);
+}
+
+#[derive(Debug)]
+struct WriteOnLoadPlugin {
+  target: PathBuf,
+  write_file: bool,
+}
+
+impl Plugin for WriteOnLoadPlugin {
+  fn name(&self) -> Cow<'static, str> {
+    "write-on-load".into()
+  }
+
+  fn register_hook_usage(&self) -> HookUsage {
+    HookUsage::ResolveId | HookUsage::Load
+  }
+
+  fn resolve_id_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { cache: Some(true), ..Default::default() })
+  }
+
+  fn load_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { cache: Some(true), ..Default::default() })
+  }
+
+  async fn resolve_id(
+    &self,
+    _ctx: &PluginContext,
+    args: &HookResolveIdArgs<'_>,
+  ) -> HookResolveIdReturn {
+    if args.specifier == "./trigger" {
+      return Ok(Some(HookResolveIdOutput {
+        id: self.target.to_string_lossy().into_owned().into(),
+        ..Default::default()
+      }));
+    }
+    Ok(None)
+  }
+
+  async fn load(&self, _ctx: SharedLoadPluginContext, args: &HookLoadArgs<'_>) -> HookLoadReturn {
+    if Path::new(args.id) == self.target {
+      if self.write_file {
+        std::fs::write(&self.target, "export const v = 'from-js';\n").unwrap();
+        set_old_mtime(&self.target);
+      }
+      return Ok(Some(HookLoadOutput {
+        code: "import './consumer.js';\nexport const v = 'from-js';\n".into(),
+        ..Default::default()
+      }));
+    }
+    Ok(None)
+  }
+}
+
+/// A negative `is_file` check early in a scan must not be cached if a plugin creates that file
+/// later in the same scan; otherwise the saved resolution omits the existence check on reuse.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_written_later_in_a_scan_is_still_checked_on_reuse() {
+  let project = Project::new(&[
+    ("main.js", "import './trigger';\n"),
+    ("consumer.js", "import { v } from './gen';\nconsole.log(v);\n"),
+  ]);
+  let gen_js = PathBuf::from(project.id("gen.js"));
+
+  // Build 1: `main.js` resolves `./trigger` -> `gen.js` before `gen.js` exists (`is_file` is
+  // false). `load` of `gen.js` then writes `gen.js` to disk and imports `consumer.js`, which
+  // resolves `./gen` -> `gen.js` after it exists and must save `is_file: true`.
+  let first = build(
+    project.options(Some(project.cache())),
+    vec![WriteOnLoadPlugin::new_shared(WriteOnLoadPlugin {
+      target: gen_js.clone(),
+      write_file: true,
+    })],
+  )
+  .await;
+  assert!(first.files[0].1.contains("from-js"), "{:?}", first.files);
+
+  // Build 2: replace `gen.js` with `gen.ts`. `consumer.js` must detect that `gen.js` is gone
+  // and re-resolve `./gen` to `gen.ts`.
+  project.remove("gen.js");
+  project.write("gen.ts", "export const v: string = 'from-ts';\n");
+
+  let second = build(
+    project.options(Some(project.cache())),
+    vec![WriteOnLoadPlugin::new_shared(WriteOnLoadPlugin { target: gen_js, write_file: false })],
+  )
+  .await;
+  let clean = build(
+    project.options(None),
+    vec![WriteOnLoadPlugin::new_shared(WriteOnLoadPlugin {
+      target: PathBuf::from(project.id("gen.js")),
+      write_file: false,
+    })],
+  )
+  .await;
+  assert!(second.files[0].1.contains("from-ts"), "{:?}", second.files);
+  assert_eq!(second.files, clean.files);
 }

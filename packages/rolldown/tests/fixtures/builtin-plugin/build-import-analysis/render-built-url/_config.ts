@@ -13,7 +13,10 @@ export default defineTest({
         },
       },
       viteBuildImportAnalysisPlugin({
-        preloadCode: `export const __vitePreload = (v) => { return v() };`,
+        preloadCode: `export const __vitePreload = (v, deps, importerUrl) => {
+          if (!importerUrl) throw new Error('missing importerUrl');
+          return v();
+        };`,
         insertPreload: true,
         renderBuiltUrl: true,
         isRelativeBase: false,

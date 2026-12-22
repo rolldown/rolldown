@@ -45,13 +45,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         Some(ast::Expression::TemplateLiteral(template)) => {
           self.report_non_static_hot_accept_dep(template.span);
         }
-        _ => {
-          self.result.ast_usage.insert(EcmaModuleAstUsage::HmrSelfAccept);
-        }
+        _ => {}
       },
-      None => {
-        self.result.ast_usage.insert(EcmaModuleAstUsage::HmrSelfAccept);
-      }
+      None => {}
     }
   }
 

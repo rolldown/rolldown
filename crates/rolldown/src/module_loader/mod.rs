@@ -6,3 +6,4 @@ pub use module_loader::ModuleLoader;
 pub mod external_module_task;
 pub mod module_side_effects_overrides;
 pub mod resolve_utils;
+mod source_phase;

@@ -1,17 +1,15 @@
-use itertools::Itertools;
 use oxc::allocator::GetAllocator;
 use oxc::allocator::{Allocator, ReplaceWith, TakeIn};
-use oxc::ast::ast::{self, BindingPattern, Declaration, Statement};
+use oxc::ast::ast::{self, Statement};
 use oxc::ast::builder::{AstBuilder, GetAstBuilder};
 use oxc::ast_visit::{VisitJsMut, walk_js_mut};
-use oxc::span::{SPAN, Span};
+use oxc::span::{GetSpan, SPAN, Span};
 use rolldown_ecmascript_utils::{ExpressionExt, StatementExt};
 use rustc_hash::FxHashSet;
 
 /// Pre-process is a essential step to make rolldown generate correct and efficient code.
 pub struct PreProcessor<'ast, 'a> {
   ast_builder: AstBuilder<'ast>,
-  keep_names: bool,
   /// Labels listed in `transform.dropLabels`. When non-empty, any matching
   /// `LabeledStatement` is replaced with an empty statement before scanning,
   /// so dynamic imports nested inside the dropped block never enter the
@@ -27,7 +25,6 @@ pub struct PreProcessor<'ast, 'a> {
   /// except clearing `ImportPhase::Defer`, which `oxc_semantic` never reads).
   invalidated_scoping: bool,
   /// The positions that the `/* @vite-ignore */` comments attach to, in order.
-  /// Empty when `import_defer` is off.
   vite_ignore_positions: Vec<u32>,
   /// The `import defer ...` statements / expressions whose `defer` phase
   /// was lowered to a regular import. Read after `visit_program` to emit the
@@ -51,13 +48,12 @@ pub enum DeferPhaseRemoval {
 impl<'ast, 'a> PreProcessor<'ast, 'a> {
   pub fn new(
     alloc: &'ast Allocator,
-    keep_names: bool,
+    program: &ast::Program<'ast>,
     drop_labels: Option<&'a FxHashSet<String>>,
     import_defer: bool,
   ) -> Self {
     Self {
-      ast_builder: AstBuilder::new(alloc),
-      keep_names,
+      ast_builder: AstBuilder::from_program(alloc, program),
       drop_labels: drop_labels.filter(|set| !set.is_empty()),
       import_defer,
       invalidated_scoping: false,
@@ -95,112 +91,6 @@ impl<'ast, 'a> PreProcessor<'ast, 'a> {
     }
     false
   }
-
-  /// split `var a = 1, b = 2;` into `var a = 1; var b = 2;`
-  fn split_var_declaration(
-    &self,
-    var_decl: &mut ast::VariableDeclaration<'ast>,
-    named_decl_span: Option<Span>,
-  ) -> Vec<Statement<'ast>> {
-    // Keep the original statement span on the first replacement (on the export
-    // wrapper when there is one, on the declaration itself otherwise) so
-    // comments attached to the statement's start position stay attached.
-    let var_decl_span = var_decl.span;
-    var_decl
-      .declarations
-      .take_in(self)
-      .into_iter()
-      .enumerate()
-      .map(|(i, declarator)| {
-        let new_decl = ast::VariableDeclaration::boxed(
-          if i == 0 && named_decl_span.is_none() { var_decl_span } else { SPAN },
-          var_decl.kind,
-          oxc::allocator::Vec::from_iter_in([declarator], self),
-          var_decl.declare,
-          self,
-        );
-        if let Some(named_decl_span) = named_decl_span {
-          Statement::new_export_declaration(
-            if i == 0 { named_decl_span } else { SPAN },
-            Declaration::VariableDeclaration(new_decl),
-            self,
-          )
-        } else {
-          Statement::VariableDeclaration(new_decl)
-        }
-      })
-      .collect_vec()
-  }
-
-  fn should_split_var_declaration(var_decl: &ast::VariableDeclaration<'ast>) -> bool {
-    var_decl.declarations.len() > 1
-      && var_decl
-        .declarations
-        .iter()
-        .all(|declarator| matches!(declarator.id, BindingPattern::BindingIdentifier(_)))
-  }
-
-  /// Read-only mirror of [`Self::split_multi_declarator`].
-  fn will_split_multi_declarator(
-    stmt: &Statement<'ast>,
-    top_level: bool,
-    keep_names: bool,
-  ) -> bool {
-    match stmt {
-      Statement::ExportDeclaration(export_decl) => matches!(
-        &export_decl.declaration,
-        Declaration::VariableDeclaration(var_decl) if Self::should_split_var_declaration(var_decl)
-      ),
-      Statement::VariableDeclaration(var_decl) => {
-        (top_level || keep_names) && Self::should_split_var_declaration(var_decl)
-      }
-      _ => false,
-    }
-  }
-
-  /// Decide whether a single statement should be split into one statement per
-  /// declarator, and if so produce the replacement statements.
-  ///
-  /// The decision is made here — at the statement level, where the full
-  /// statement (export wrapper included) is visible — so every statement is
-  /// inspected exactly once by exactly one caller. There is no deferred
-  /// replacement map and no exported-vs-bare ambiguity, which is what made the
-  /// previous two-visitor approach (and its `next_declaration_is_exported`
-  /// referee flag) fragile.
-  ///
-  /// - `export var a = 1, b = 2;` -> `export var a = 1; export var b = 2;` (always; per-export tree-shaking)
-  /// - `var a = 1, b = 2;` at top level -> `var a = 1; var b = 2;` (always; per-declarator tree-shaking)
-  /// - `var a = 1, b = 2;` nested -> `var a = 1; var b = 2;` (only under `keepNames`)
-  /// - `const [a] = iterable, b = 2;` -> left grouped; destructuring can perform iterator/property work
-  ///
-  /// Tree-shaking includes whole top-level statements, so a bare multi-declarator
-  /// statement must be split too: demanding one declarator (via `export { a }`, or
-  /// any other reference) would otherwise keep all of them, and the dce-only
-  /// minifier can't clean up declarators that reference each other in a cycle
-  /// (see rolldown/rolldown#10165). Nested declarations never get their own
-  /// statement info, so splitting them only matters for `keepNames`. The split is
-  /// limited to plain identifier bindings because destructuring has binding-time
-  /// effects that are not represented after the declarator is isolated.
-  fn split_multi_declarator(
-    &self,
-    stmt: &mut Statement<'ast>,
-    top_level: bool,
-  ) -> Option<Vec<Statement<'ast>>> {
-    match stmt {
-      Statement::ExportDeclaration(export_decl) => {
-        let export_decl_span = export_decl.span;
-        let Declaration::VariableDeclaration(var_decl) = &mut export_decl.declaration else {
-          return None;
-        };
-        Self::should_split_var_declaration(var_decl)
-          .then(|| self.split_var_declaration(var_decl, Some(export_decl_span)))
-      }
-      Statement::VariableDeclaration(var_decl) => ((top_level || self.keep_names)
-        && Self::should_split_var_declaration(var_decl))
-      .then(|| self.split_var_declaration(var_decl, None)),
-      _ => None,
-    }
-  }
 }
 
 impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
@@ -213,38 +103,22 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
   }
 
   fn visit_program(&mut self, program: &mut ast::Program<'ast>) {
-    let mut seen_non_hoisted = false;
-    let mut needs_rebuild_body = false;
-    for stmt in &program.body {
-      if stmt.is_module_declaration_with_source() {
-        if seen_non_hoisted {
-          needs_rebuild_body = true;
-          break;
-        }
-      } else {
-        seen_non_hoisted = true;
-        if Self::will_split_multi_declarator(stmt, true, self.keep_names) {
-          needs_rebuild_body = true;
-          break;
-        }
-      }
-    }
+    self.vite_ignore_positions = program
+      .comments
+      .iter()
+      .filter(|comment| comment.is_vite())
+      .map(|comment| comment.attached_to)
+      .collect();
+    self.vite_ignore_positions.sort_unstable();
 
-    if self.import_defer {
-      self.vite_ignore_positions = program
-        .comments
-        .iter()
-        .filter(|comment| comment.is_vite())
-        .map(|comment| comment.attached_to)
-        .collect();
-      self.vite_ignore_positions.sort_unstable();
-    }
-
-    if !needs_rebuild_body {
+    let needs_hoisting = program
+      .body
+      .iter()
+      .skip_while(|stmt| stmt.is_module_declaration_with_source())
+      .any(StatementExt::is_module_declaration_with_source);
+    if !needs_hoisting {
       for stmt in &mut program.body {
-        if !self.try_drop_labeled(stmt) {
-          walk_js_mut::walk_statement(self, stmt);
-        }
+        self.visit_statement(stmt);
       }
       return;
     }
@@ -262,9 +136,7 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
         continue;
       }
       walk_js_mut::walk_statement(self, &mut stmt);
-      if let Some(split) = self.split_multi_declarator(&mut stmt, true) {
-        top_level_stmt_temp_storage.extend(split);
-      } else if stmt.is_module_declaration_with_source() {
+      if stmt.is_module_declaration_with_source() {
         program.body.push(stmt);
       } else {
         top_level_stmt_temp_storage.push(stmt);
@@ -273,55 +145,9 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
     program.body.extend(top_level_stmt_temp_storage);
   }
 
-  /// Single-statement slots (e.g. a braceless `if (cond) var a = fn, b = fn;`)
-  /// don't go through `visit_statements`, so the split is handled here too.
-  /// Because the split yields several statements that can't occupy a single
-  /// slot, the result is wrapped in a block.
   fn visit_statement(&mut self, it: &mut Statement<'ast>) {
-    if self.drop_labels.is_none() && !self.keep_names {
+    if !self.try_drop_labeled(it) {
       walk_js_mut::walk_statement(self, it);
-      return;
-    }
-    if self.try_drop_labeled(it) {
-      return;
-    }
-    walk_js_mut::walk_statement(self, it);
-    if let Some(split) = self.split_multi_declarator(it, false) {
-      self.invalidated_scoping = true;
-      *it =
-        Statement::new_block_statement(SPAN, oxc::allocator::Vec::from_iter_in(split, self), self);
-    }
-  }
-
-  /// If `keep_names` is true, we keep the names of (function/class) variable
-  /// declarations even when they are not top level, by splitting multi-declarator
-  /// `var`s here so each binding becomes independently tree-shakeable.
-  fn visit_statements(&mut self, it: &mut oxc::allocator::Vec<'ast, Statement<'ast>>) {
-    if !self.keep_names {
-      walk_js_mut::walk_statements(self, it);
-      return;
-    }
-    if !it.iter().any(|stmt| Self::will_split_multi_declarator(stmt, false, true)) {
-      for stmt in it.iter_mut() {
-        if !self.try_drop_labeled(stmt) {
-          walk_js_mut::walk_statement(self, stmt);
-        }
-      }
-      return;
-    }
-    self.invalidated_scoping = true;
-    let stmts = it.take_in(self);
-    for mut stmt in stmts {
-      if self.try_drop_labeled(&mut stmt) {
-        it.push(stmt);
-        continue;
-      }
-      walk_js_mut::walk_statement(self, &mut stmt);
-      if let Some(split) = self.split_multi_declarator(&mut stmt, false) {
-        it.extend(split);
-      } else {
-        it.push(stmt);
-      }
     }
   }
 
@@ -383,23 +209,41 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
         )
       });
     }
-    // transpose `import(test ? 'a' : 'b')` into `test ? import('a') : import('b')`
+    // transpose `import(test ? 'a' : 'b')` into `test ? import('a') : import('b')`. Both imports
+    // keep the phase. An import with a `/* @vite-ignore */` comment stays as it is, so the
+    // scanner still ignores it.
     else if matches!(it, ast::Expression::ImportExpression(expr)
       if expr.options.is_none()
-        && matches!(expr.source, ast::Expression::ConditionalExpression(_)))
+        && matches!(expr.source, ast::Expression::ConditionalExpression(_))
+        && !self.has_vite_ignore_comment(expr.span))
     {
       self.invalidated_scoping = true;
       it.replace_with(|old| {
         let ast::Expression::ImportExpression(import_expr) = old else { unreachable!() };
-        let ast::Expression::ConditionalExpression(cond_expr) = import_expr.unbox().source else {
+        let import_expr = import_expr.unbox();
+        let ast::Expression::ConditionalExpression(cond_expr) = import_expr.source else {
           unreachable!()
         };
         let cond_expr = cond_expr.unbox();
+        let (consequent_span, alternate_span) =
+          (cond_expr.consequent.span(), cond_expr.alternate.span());
         ast::Expression::new_conditional_expression(
           SPAN,
           cond_expr.test,
-          ast::Expression::new_import_expression(SPAN, cond_expr.consequent, None, None, self),
-          ast::Expression::new_import_expression(SPAN, cond_expr.alternate, None, None, self),
+          ast::Expression::new_import_expression(
+            consequent_span,
+            cond_expr.consequent,
+            None,
+            import_expr.phase,
+            self,
+          ),
+          ast::Expression::new_import_expression(
+            alternate_span,
+            cond_expr.alternate,
+            None,
+            import_expr.phase,
+            self,
+          ),
           self,
         )
       });
@@ -437,7 +281,6 @@ mod tests {
   struct PreProcessorCase {
     name: &'static str,
     source: &'static str,
-    keep_names: bool,
     drop_label: Option<&'static str>,
     expect_invalidated: bool,
     expect_defer_spans: usize,
@@ -451,7 +294,7 @@ mod tests {
 
     // SAFETY: PreProcessor builds new nodes in the program's arena.
     unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
-      let mut pre_processor = PreProcessor::new(allocator, case.keep_names, drop_labels_opt, false);
+      let mut pre_processor = PreProcessor::new(allocator, program, drop_labels_opt, false);
       pre_processor.visit_program(program);
       assert_eq!(
         pre_processor.invalidated_scoping(),
@@ -510,43 +353,6 @@ mod tests {
         expect_invalidated: true,
         expect_defer_spans: 1,
         expect_top_level_stmts: 2,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "top-level var split invalidates",
-        source: "var a = 1, b = 2;",
-        expect_invalidated: true,
-        expect_top_level_stmts: 2,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "top-level export const split invalidates",
-        source: "export const a = 1, b = 2;",
-        expect_invalidated: true,
-        expect_top_level_stmts: 2,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "nested block split under keep_names invalidates",
-        source: "function f() { var a = () => 1, b = () => 2; return a() + b(); }",
-        keep_names: true,
-        expect_invalidated: true,
-        expect_top_level_stmts: 1,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "nested block unchanged under keep_names does not invalidate",
-        source: "function f() { const a = 1; const b = 2; return a + b; }",
-        keep_names: true,
-        expect_top_level_stmts: 1,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "nested single-stmt split under keep_names invalidates",
-        source: "if (cond) var a = () => 1, b = () => 2;",
-        keep_names: true,
-        expect_invalidated: true,
-        expect_top_level_stmts: 1,
         ..Default::default()
       },
       PreProcessorCase {

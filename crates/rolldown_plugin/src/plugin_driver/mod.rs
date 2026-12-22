@@ -12,7 +12,6 @@ use std::{
 };
 
 use anyhow::Context;
-use arcstr::ArcStr;
 use dashmap::DashMap;
 use event_listener::Event;
 use rolldown_common::{
@@ -22,7 +21,7 @@ use rolldown_common::{
   side_effects::{DeterminedSideEffects, HookSideEffects},
 };
 use rolldown_resolver::Resolver;
-use rolldown_utils::{IndexBitSet, dashmap::FxDashSet};
+use rolldown_utils::IndexBitSet;
 use rustc_hash::FxHashSet;
 
 use crate::{
@@ -32,7 +31,7 @@ use crate::{
   type_aliases::{IndexPluginContext, IndexPluginable},
   types::{
     build_timings::BuildTimings, module_cache_recorder::RecordedAction,
-    module_meta_store::SharedModuleMetaStore,
+    module_meta_store::SharedModuleMetaStore, watch_files::WatchFiles,
   },
 };
 
@@ -44,9 +43,9 @@ pub type SharedPluginDriver = Arc<PluginDriver>;
 pub type SharedLogHookTasks =
   Arc<Mutex<Vec<rolldown_utils::futures::JoinHandle<anyhow::Result<()>>>>>;
 
-/// In devtools mode, the driver skips a call that the plugin's own hook filter rejects before it
-/// logs the call, so the hook log holds only calls that ran. The plugin returns `None` for that
-/// call anyway. See internal-docs/devtools/implementation.md.
+/// The driver skips a call that the plugin's own hook filter rejects before it logs the call, so
+/// the hook log holds only calls that ran. JS plugin hooks rely on this and do not check their
+/// filter again. See internal-docs/devtools/implementation.md.
 #[inline]
 fn skipped_by_hook_filter(
   plugin: &Pluginable,
@@ -65,7 +64,7 @@ pub struct PluginDriver {
   pub file_emitter: SharedFileEmitter,
   /// The resolver that the plugin contexts share.
   pub resolver: Arc<Resolver>,
-  pub watch_files: Arc<FxDashSet<ArcStr>>,
+  pub watch_files: Arc<WatchFiles>,
   pub module_infos: SharedModuleInfoDashMap,
   pub module_side_effects_overrides: SharedModuleSideEffectsOverrides,
   /// Module dependencies tracked during load/transform hooks for HMR invalidation
@@ -126,9 +125,7 @@ impl CacheableHooks {
 
 impl PluginDriver {
   pub fn clear(&self) {
-    if !self.watch_files.is_empty() {
-      self.watch_files.clear();
-    }
+    self.watch_files.clear();
     if !self.module_infos.is_empty() {
       self.module_infos.clear();
     }
@@ -269,9 +266,6 @@ impl PluginDriver {
         }
         RecordedAction::EmitFile { file, fn_asset_filename, fn_sanitized_file_name } => {
           ctx.emit_file(file, fn_asset_filename, fn_sanitized_file_name)?;
-        }
-        RecordedAction::EmitFileAsync(file) => {
-          ctx.emit_file_async(file).await?;
         }
         RecordedAction::EmitChunk(chunk) => {
           ctx.emit_chunk(chunk)?;

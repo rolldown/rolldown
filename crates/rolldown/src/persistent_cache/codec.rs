@@ -1,4 +1,4 @@
-//! A small binary format for saved results. Decoding returns `None` on any unexpected byte, so
+//! A small binary encoding for saved results. Decoding returns `None` on any unexpected byte, so
 //! damaged data is treated as not found.
 
 pub struct Encoder {

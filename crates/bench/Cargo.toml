@@ -28,7 +28,6 @@ harness = false
 name = "bench"
 
 [features]
-codspeed = ["criterion2/codspeed"]
 # Swap the bench global allocator to the counting wrapper, to measure its
 # overhead against plain mimalloc on the same benchmark cases.
 tracking_allocator = []

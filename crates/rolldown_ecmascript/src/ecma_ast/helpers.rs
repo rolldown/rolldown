@@ -23,7 +23,7 @@ pub fn semantic_builder_for_transform<'a>() -> SemanticBuilder<'a> {
 
 impl EcmaAst {
   /// Checks whether the body consists of source-less export clauses and, when allowed,
-  /// function declarations (including `export function`). Only statement kinds are read.
+  /// function declarations (including named and default exports). Only statement kinds are read.
   #[inline]
   pub fn contains_only_named_exports_and_functions(&self, allow_functions: bool) -> bool {
     self
@@ -48,24 +48,15 @@ impl EcmaAst {
       if stmt.as_module_declaration().is_some_and(|decl| decl.source().is_some()) {
         return true;
       }
-      match stmt {
-        Statement::ExportDefaultDeclaration(export) => {
-          allow_functions
-            && matches!(export.declaration, ExportDefaultDeclarationKind::FunctionDeclaration(_))
-        }
-        _ => is_named_export_or_function(stmt, allow_functions),
-      }
+      is_named_export_or_function(stmt, allow_functions)
     })
   }
 
   /// Returns the ID of a directly awaited dynamic import without options in a top-level
   /// initializer, assignment or expression statement.
-  pub fn top_level_awaited_import(&self, stmt_idx: usize) -> Option<NodeId> {
+  pub fn top_level_awaited_import(&self, stmt_idx: usize, offset: usize) -> Option<NodeId> {
     let expr = match self.program.program().body.get(stmt_idx)? {
-      Statement::VariableDeclaration(decl) => {
-        let [decl] = decl.declarations.as_slice() else { return None };
-        decl.init.as_ref()?
-      }
+      Statement::VariableDeclaration(decl) => decl.declarations.get(offset)?.init.as_ref()?,
       Statement::ExpressionStatement(stmt) => match stmt.expression.get_inner_expression() {
         Expression::AssignmentExpression(assign)
           if assign.operator.is_assign()
@@ -109,6 +100,10 @@ fn is_named_export_or_function(stmt: &Statement<'_>, allow_functions: bool) -> b
     Statement::FunctionDeclaration(_) => allow_functions,
     Statement::ExportDeclaration(export) => {
       matches!(export.declaration, Declaration::FunctionDeclaration(_)) && allow_functions
+    }
+    Statement::ExportDefaultDeclaration(export) => {
+      allow_functions
+        && matches!(export.declaration, ExportDefaultDeclarationKind::FunctionDeclaration(_))
     }
     _ => false,
   }

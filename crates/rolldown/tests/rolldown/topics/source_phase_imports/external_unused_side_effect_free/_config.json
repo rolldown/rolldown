@@ -1,0 +1,9 @@
+{
+  "_comment": "As Rollup removes `import 'ext'` for a side-effect-free external, an unused source phase import of a side-effect-free external is removed.",
+  "config": {
+    "external": ["ext"],
+    "treeshake": {
+      "moduleSideEffects": false
+    }
+  }
+}

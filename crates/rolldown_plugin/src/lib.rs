@@ -63,6 +63,7 @@ pub use crate::{
   types::module_meta_store::{ModuleMetaStore, SharedModuleMetaStore},
   types::plugin_context_resolve_options::PluginContextResolveOptions,
   types::plugin_hook_meta::{PluginHookMeta, PluginOrder},
+  types::watch_files::{FileStamp, WatchFiles},
 };
 
 pub use rolldown_common::PluginIdx;

@@ -1,0 +1,17 @@
+{
+  "_comment": "Merging external source-phase or namespace imports must neither trigger a lazily required module's init early nor drop init calls for wrapped modules statically re-exported through a side-effect-free barrel.",
+  "config": {
+    "external": ["wasm-pkg/add.wasm", "ext-pkg"]
+  },
+  "configVariants": [
+    {
+      "_configName": "strict",
+      "strictExecutionOrder": true
+    },
+    {
+      "_configName": "on_demand",
+      "strictExecutionOrder": true,
+      "onDemandWrapping": true
+    }
+  ]
+}

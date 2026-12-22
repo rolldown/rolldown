@@ -116,6 +116,7 @@ pub struct Pluginable {
   name: fn(&ErasedPlugin) -> Cow<'static, str>,
   hook_filter_matches: fn(&ErasedPlugin, &PluginContext, HookFilterArgs<'_>) -> bool,
   hook_usage: HookUsage,
+  is_js: bool,
   hooks: PluginHooks,
 }
 
@@ -347,11 +348,13 @@ impl Pluginable {
   pub fn new<T: Plugin>(plugin: T) -> Self {
     let hook_usage = Plugin::register_hook_usage(&plugin);
     let hooks = PluginHooks::new::<T>(hook_usage);
+    let is_js = Plugin::is_js(&plugin);
     Self {
       plugin: Box::new(plugin),
       name: name::<T>,
       hook_filter_matches: hook_filter_matches::<T>,
       hook_usage,
+      is_js,
       hooks,
     }
   }
@@ -371,6 +374,10 @@ impl Pluginable {
 
   pub fn call_hook_usage(&self) -> HookUsage {
     self.hook_usage
+  }
+
+  pub fn is_js(&self) -> bool {
+    self.is_js
   }
 }
 

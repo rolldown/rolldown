@@ -217,8 +217,20 @@ function __hasWasiThreadCrashed() {
   if (__wasiThreadCrashed || Atomics.load(__wasiThreadCrashFlag, 0) !== 0) {
     return true
   }
-  const manager = __getWasiThreadManager()
-  return Boolean(manager && manager._fatalError)
+  return Boolean(__getWasiThreadManagerFatalError(__getWasiThreadManager()))
+}
+
+/**
+ * The error the thread manager latched when one of its workers failed, if any.
+ * `@emnapi/wasi-threads` 2.3.0 (pinned by `@emnapi/core` 2.0.0-beta.5) has
+ * a public `fatalError` getter for it; older releases only have the private
+ * `_fatalError` field behind it.
+ */
+function __getWasiThreadManagerFatalError(manager) {
+  if (!manager) {
+    return undefined
+  }
+  return 'fatalError' in manager ? manager.fatalError : manager._fatalError
 }
 
 let __wasiThreadCrashDisposePromise
@@ -236,16 +248,19 @@ let __wasiReentryClosed = false
  * gives up) leaves that call spinning on this thread for good. The binding is
  * unusable after a crash disposal, so those calls are dropped.
  *
- * Known residual, still able to enter wasm after a crash disposal because emnapi
- * offers no hook for them: the `FinalizationRegistry` callbacks that free
- * external memory when GC collects a value (`_free`, the shared-buffer meta
- * release), threadsafe-function dispatch of `async-send` type 1 and
+ * emnapi 2.0.0-beta.5 and later gate the rest themselves once the crash
+ * disposal has called `Context.abort()` (see
+ * `__abortEmnapiContextAfterThreadCrash`). Known residual on older emnapi,
+ * still able to enter wasm after a crash disposal because it offers no hook for
+ * them: the `FinalizationRegistry` callbacks that free external memory when
+ * GC collects a value (`_free`, the shared-buffer meta release),
+ * threadsafe-function dispatch of `async-send` type 1 and
  * `_emnapi_next_tick` (both `Promise.resolve().then`), and every deferred
  * call under emnapi 1.x, whose `createContext` ignores `features`.
  */
 function __wasiSetImmediate(callback) {
   return setImmediate(function () {
-    if (!__wasiReentryClosed) {
+    if (!__wasiReentryClosed && !__hasWasiThreadCrashed()) {
       callback()
     }
   })
@@ -306,10 +321,10 @@ function __readWasiThreadCrashReport() {
  *
  * The shared flag is raised before this thread has processed the worker's
  * 'error' event, and once the workers are terminated that event is often
- * never delivered, so neither it nor emnapi's `_fatalError` can be counted
+ * never delivered, so neither it nor emnapi's `fatalError` can be counted
  * on. The cause is filled in from the first source that has it: the error the
  * 'error' listener kept, else the worker's shared crash report, else
- * `_fatalError` — here, and again from the 'error' listener when it arrives
+ * `fatalError` — here, and again from the 'error' listener when it arrives
  * later. Until then the error carries only its message.
  */
 function __getWasiThreadCrashError() {
@@ -335,8 +350,7 @@ function __fillWasiThreadCrashError() {
         cause = report ? report.error : undefined
       }
       if (cause === undefined) {
-        const manager = __getWasiThreadManager()
-        cause = manager ? manager._fatalError : undefined
+        cause = __getWasiThreadManagerFatalError(__getWasiThreadManager())
       }
       if (cause !== undefined && cause !== null) {
         crashError.cause = cause
@@ -369,7 +383,9 @@ function __fillWasiThreadCrashError() {
  * the port again.
  *
  * The field is private in emnapi's typings, so read it defensively; a context
- * without it (a non-Node host, a future emnapi) is left alone.
+ * without it (a non-Node host, a future emnapi) is left alone. Only used for
+ * emnapi before 2.0.0-beta.5, whose context has no `abort()`: see
+ * `__abortEmnapiContextAfterThreadCrash`.
  */
 function __releaseEmnapiWaitingRequestHandle() {
   try {
@@ -382,15 +398,44 @@ function __releaseEmnapiWaitingRequestHandle() {
 }
 
 /**
+ * Stops emnapi itself from entering wasm again after a wasm thread died.
+ *
+ * `@emnapi/runtime` 2.0.0-beta.5 added `Context.abort()` for this. It runs no
+ * cleanup hook and does not enter wasm. It latches the context as aborted,
+ * which the 2.0.0-beta.5 core and plugins check before every deferred call into
+ * wasm (the `FinalizationRegistry` callbacks that free external memory,
+ * `setImmediate` / `nextTick` work, threadsafe-function dispatch, the
+ * finalizer queue); it drops the queued ones, turns a later
+ * `Context.destroy()` into a no-op, removes the `beforeExit` auto-destroy,
+ * and unrefs and closes the waiting-request port, so a Node event loop can exit
+ * on its own. A call into a binding export after this throws instead of
+ * entering wasm.
+ *
+ * A context without `abort()` (emnapi 1.x, 2.0.0-beta.2..4), or one whose
+ * `abort()` throws, gets the older private-field path: only the
+ * waiting-request port is released.
+ */
+function __abortEmnapiContextAfterThreadCrash() {
+  try {
+    const context = __emnapiContext
+    if (context && typeof context.abort === 'function') {
+      context.abort()
+      return
+    }
+  } catch {}
+  __releaseEmnapiWaitingRequestHandle()
+}
+
+/**
  * The public disposer after a wasm thread died. The normal chain drains async
  * work, runs the environment cleanup barrier and destroys the context — every
  * one of those re-enters wasm, and the barrier's shutdown waits for the dead
- * thread's work in the same raw atomic wait `__disposeWasiBindingAtExit`
- * avoids. An app that handled the worker's error and then disposes would block
- * there for good. Only stop the workers, then reject: the binding was not
- * cleaned up and cannot be, so reporting success would be a lie. The context
- * is not destroyed — only its waiting-request port is unrefed, so the process
- * can exit on its own — and the 'exit' listener takes its short path too.
+ * thread's work in a raw atomic wait. An app that handled the worker's error
+ * and then disposes would block there for good. Only stop the workers, then
+ * reject: the binding was not cleaned up and cannot be, so reporting success
+ * would be a lie. The context is not destroyed: it is aborted, which also
+ * releases its waiting-request port, so a Node event loop can exit on its own.
+ * See `__abortEmnapiContextAfterThreadCrash`.
  *
  * Latched: every later call returns the same promise.
  */
@@ -398,7 +443,7 @@ function __disposeWasiBindingAfterThreadCrash() {
   if (__wasiThreadCrashDisposePromise) {
     return __wasiThreadCrashDisposePromise
   }
-  __releaseEmnapiWaitingRequestHandle()
+  __abortEmnapiContextAfterThreadCrash()
   // No call into wasm after this: see `__wasiSetImmediate`.
   __wasiReentryClosed = true
   let workerResult
@@ -474,9 +519,7 @@ function __settleWasiDisposalAfterThreadCrash(resolve, reject) {
  * wasm: the barrier, its finish and `Context.destroy()` are skipped, and the
  * crash disposal releases the waiting-request port and terminates the workers,
  * once. The initialization error itself is left to propagate: the crash error
- * is returned as the rollback's cleanup error, so
- * `__completeWasiInitializationRollback` attaches it — as the cause when the
- * error has none — and keeps the record, since the context was not destroyed.
+ * is returned as the rollback's cleanup error.
  */
 function __rollbackWasiInitializationAfterThreadCrash() {
   const crashError = __getWasiThreadCrashError()
@@ -504,13 +547,18 @@ function __removeWasiPoolWorker(manager, worker) {
 /**
  * Takes a Worker the thread manager just terminated out of `__wasiWorkers`
  * once it has exited, not before. `terminateWorker` only starts Node's
- * asynchronous `worker.terminate()` and drops its promise, so a disposal that
- * begins before the exit has to find this Worker in the set and wait for it
- * like any other. A second `terminate()` settles when the Worker has exited,
- * the way `__terminateWasiWorkers` waits.
+ * asynchronous `worker.terminate()`, so a disposal that begins before the
+ * exit has to find this Worker in the set and wait for it like any other.
+ *
+ * `terminating` is what `terminateWorker` returned: the promise of that
+ * `terminate()` from `@emnapi/wasi-threads` 2.3.0 on. Older releases drop it
+ * and return nothing; then a second `terminate()` settles when the Worker
+ * has exited, the way `__terminateWasiWorkers` waits.
  */
-function __untrackWasiWorkerOnExit(worker) {
-  const terminated = worker.terminate()
+function __untrackWasiWorkerOnExit(worker, terminating) {
+  const terminated = __isThenable(terminating)
+    ? terminating
+    : worker.terminate()
   if (__isThenable(terminated)) {
     Promise.resolve(terminated).then(
       () => {
@@ -565,9 +613,9 @@ function __reconcileWasiThreadPool() {
     // that does not update `unusedWorkers` the way emnapi does cannot spin.
     for (let excess = manager.unusedWorkers.length - count; excess > 0; excess--) {
       const worker = manager.unusedWorkers[manager.unusedWorkers.length - 1]
-      manager.terminateWorker(worker)
+      const terminating = manager.terminateWorker(worker)
       __removeWasiPoolWorker(manager, worker)
-      __untrackWasiWorkerOnExit(worker)
+      __untrackWasiWorkerOnExit(worker, terminating)
       // Compatibility with @emnapi/wasi-threads 2.1.0 and older:
       // `terminateWorker` installs a reporter that logs every emnapi message
       // still queued on the port, so a Worker that finished loading just
@@ -590,8 +638,7 @@ function __reconcileWasiThreadPool() {
         if (worker !== undefined) {
           __removeWasiPoolWorker(manager, worker)
           try {
-            manager.terminateWorker(worker)
-            __untrackWasiWorkerOnExit(worker)
+            __untrackWasiWorkerOnExit(worker, manager.terminateWorker(worker))
           } catch {}
         }
         return
@@ -1597,6 +1644,12 @@ function __drainWasiAsyncWork() {
  * spawned are already registered and loaded.
  *
  * Not `terminateAllThreads()`: that one recreates the pool it just shut down.
+ *
+ * `@emnapi/wasi-threads` 2.3.0 (pinned by `@emnapi/core` 2.0.0-beta.5) returns
+ * the promise of the `worker.terminate()` it starts, which is what the wait
+ * below needs. Older releases drop that promise and return nothing; only then
+ * is the worker terminated a second time, for a promise that settles at its
+ * exit.
  */
 function __terminateWasiWorkers() {
   const cleanupErrors = []
@@ -1607,13 +1660,15 @@ function __terminateWasiWorkers() {
     let result
     try {
       if (threadManager) {
-        threadManager.terminateWorker(worker)
+        result = threadManager.terminateWorker(worker)
         // `terminateWorker` leaves behind a reporter that logs every message
         // still queued on the port, which Node flushes on exit. Nothing is
         // listening for those any more.
         worker.onmessage = undefined
       }
-      result = worker.terminate()
+      if (!__isThenable(result)) {
+        result = worker.terminate()
+      }
     } catch (error) {
       cleanupErrors.push(error)
       continue
@@ -2129,6 +2184,52 @@ __completeWasiDisposal = __removeWasiExitListener
 // is leaving and those promises have no observer left anyway.
 __retainWasiRollbackForRetry = __registerWasiExitListener
 
+function __supportsContextAutoDestroyOption(__context) {
+  if (!__context) {
+    return false
+  }
+  // @emnapi/runtime 2.0.0-beta.5 and later: `abort()` is public, and every
+  // such release takes the option. Before it, the private
+  // `_removeBeforeExitListener` (2.0.0-beta.4), else the version.
+  if (typeof __context.abort === 'function') {
+    return true
+  }
+  if (typeof __context._removeBeforeExitListener === 'function') {
+    return true
+  }
+  try {
+    const __v =
+      typeof __context.getRuntimeVersions === 'function'
+        ? __context.getRuntimeVersions()?.version
+        : undefined
+    if (typeof __v === 'string') {
+      const __m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(
+        __v,
+      )
+      if (__m) {
+        const __major = Number(__m[1])
+        const __minor = Number(__m[2])
+        const __patch = Number(__m[3])
+        const __pre = __m[4]
+        if (__major > 2) {
+          return true
+        }
+        if (__major === 2) {
+          if (__minor > 0 || __patch > 0 || __pre === undefined) {
+            return true
+          }
+          const __beta = /^beta\.(\d+)$/.exec(__pre)
+          if (__beta) {
+            return Number(__beta[1]) >= 4
+          }
+          return /^rc(?:\.|$)/.test(__pre)
+        }
+      }
+    }
+  } catch {}
+  return false
+}
+
 function __captureEmnapiAutoDestroyListener() {
   if (
     typeof process.prependListener !== 'function' ||
@@ -2149,11 +2250,11 @@ function __captureEmnapiAutoDestroyListener() {
   } catch {
     return
   }
-  return () => {
+  return (__shouldRemove) => {
     try {
       process.removeListener('newListener', __captureListener)
     } catch {}
-    if (__autoDestroyListener !== undefined) {
+    if (__shouldRemove && __autoDestroyListener !== undefined) {
       try {
         process.removeListener('beforeExit', __autoDestroyListener)
       } catch {}
@@ -2162,22 +2263,26 @@ function __captureEmnapiAutoDestroyListener() {
 }
 
 try {
-  const __finishAutoDestroyCapture = __captureEmnapiAutoDestroyListener()
+  const __releaseAutoDestroyListener = __captureEmnapiAutoDestroyListener()
   try {
     __emnapiContext = __wrapEmnapiContextDestroyForSettlement(
       __emnapiCreateContext({ autoDestroy: false, features: { setImmediate: __wasiSetImmediate } }),
       __prepareWasmEnvCleanup,
       __isPreparingWasmEnvCleanup,
     )
-    // emnapi 2.x still registers an unconditional once-listener for
-    // beforeExit that auto-destroys the context, and suppressDestroy() only
-    // neutralizes its callback without removing it. This loader owns cleanup
-    // through its 'exit' listener, so emnapi's listener is captured and
-    // removed; suppressDestroy() remains the safety net when removal fails.
+    // On @emnapi/runtime >= 2.0.0-beta.4, `{ autoDestroy: false }` skips
+    // registering a process.once('beforeExit') listener altogether, and
+    // suppressDestroy() removes any registered listener. Older emnapi releases
+    // (1.x, 2.0.0-beta.2/beta.3) ignore `autoDestroy: false` and leave the
+    // listener attached after suppressDestroy(); only for those runtimes do we
+    // remove the captured listener, so an app listener registered during
+    // beta.4+ setup (e.g. from an async_hooks init callback) is never removed.
     __emnapiContext.suppressDestroy()
   } finally {
-    // Remove only the exact emnapi callback captured above.
-    __finishAutoDestroyCapture?.()
+    __releaseAutoDestroyListener?.(
+      __emnapiContext !== undefined &&
+        !__supportsContextAutoDestroyOption(__emnapiContext),
+    )
   }
 
   ;({

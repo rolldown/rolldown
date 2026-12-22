@@ -49,7 +49,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_d = require("./d.js");
 // main.js
 (globalThis.__extLog ??= []).push("main");
-const read = () => (require_d.init_d(true), require_d.import_ext_ns.y);
+const read = () => (require_d.init_d(true), require_d.import_ext_ns).y;
 const escape = () => (require_d.init_d(true), require_d.import_ext_ns);
 const loadConsumer = () => Promise.resolve().then(() => require("./consumer.js"));
 exports.escape = escape;
@@ -108,7 +108,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_d = require("./d.js");
 // main.js
 (globalThis.__extLog ??= []).push("main");
-const read = () => (require_d.init_d(true), require_d.import_ext_ns.y);
+const read = () => (require_d.init_d(true), require_d.import_ext_ns).y;
 const escape = () => (require_d.init_d(true), require_d.import_ext_ns);
 const loadConsumer = () => Promise.resolve().then(() => require("./consumer.js"));
 exports.escape = escape;

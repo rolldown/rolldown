@@ -1,21 +1,20 @@
-use std::{borrow::Cow, time::Duration};
+use std::{borrow::Cow, sync::Arc, time::Duration};
 
 use rolldown::{Bundler, BundlerOptions, InputItem};
-use rolldown_common::{ExperimentalOptions, Output};
+use rolldown_common::{ExperimentalOptions, ModuleInfo, NormalModule, Output};
 use rolldown_plugin::{
-  HookLoadArgs, HookLoadReturn, HookResolveIdArgs, HookResolveIdReturn, HookUsage, Plugin,
-  PluginContext, SharedLoadPluginContext,
+  HookNoopReturn, HookResolveIdArgs, HookResolveIdReturn, HookUsage, Plugin, PluginContext,
 };
 use tokio::sync::Notify;
 
 const CWD: &str =
   concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rolldown/plugin/new_url_target_entry_resolved_late");
 
-/// Holds the `./worker.js` entry until the `new URL()` in `main.js` loads `worker.js`. A fixed
-/// loader never loads it before the entry resolves, so the timeout ends the wait.
+/// Holds the `./worker.js` entry until `main.js`, which has the `new URL()` of `worker.js`, is
+/// parsed.
 #[derive(Debug, Default)]
 struct DelayWorkerEntry {
-  worker_loaded: Notify,
+  main_parsed: Notify,
 }
 
 impl Plugin for DelayWorkerEntry {
@@ -24,7 +23,7 @@ impl Plugin for DelayWorkerEntry {
   }
 
   fn register_hook_usage(&self) -> HookUsage {
-    HookUsage::ResolveId | HookUsage::Load
+    HookUsage::ResolveId | HookUsage::ModuleParsed
   }
 
   async fn resolve_id(
@@ -33,21 +32,26 @@ impl Plugin for DelayWorkerEntry {
     args: &HookResolveIdArgs<'_>,
   ) -> HookResolveIdReturn {
     if args.is_entry && args.specifier == "./worker.js" {
-      let _ = tokio::time::timeout(Duration::from_millis(300), self.worker_loaded.notified()).await;
+      let _ = tokio::time::timeout(Duration::from_secs(10), self.main_parsed.notified()).await;
     }
     Ok(None)
   }
 
-  async fn load(&self, _ctx: SharedLoadPluginContext, args: &HookLoadArgs<'_>) -> HookLoadReturn {
-    if args.id.ends_with("worker.js") {
-      self.worker_loaded.notify_one();
+  async fn module_parsed(
+    &self,
+    _ctx: &PluginContext,
+    module_info: Arc<ModuleInfo>,
+    _normal_module: &NormalModule,
+  ) -> HookNoopReturn {
+    if module_info.id.ends_with("main.js") {
+      self.main_parsed.notify_one();
     }
-    Ok(None)
+    Ok(())
   }
 }
 
-// A `new URL()` target that is also an entry loads as the entry, even when the entry resolves
-// after the importer of the target is parsed.
+// A `new URL()` target that is also an entry keeps its code in the entry chunk, and the URL
+// points to a copy of the file, also when the entry resolves after the importer is parsed.
 #[tokio::test(flavor = "multi_thread")]
 async fn new_url_target_entry_resolved_late() {
   let output = Bundler::with_plugins(
@@ -80,12 +84,17 @@ async fn new_url_target_entry_resolved_late() {
       })
       .unwrap_or_else(|| panic!("no chunk `{name}`"))
   };
-  let main = chunk_code("main.js");
-  assert!(main.contains("new URL(\"./worker.js\", import.meta.url)"), "{main}");
   let worker = chunk_code("worker.js");
   assert!(worker.contains("globalThis.workerExecuted = true"), "{worker}");
-  assert!(
-    !output.assets.iter().any(|output| matches!(output, Output::Asset(_))),
-    "`worker.js` was emitted as an asset"
-  );
+  let asset = output
+    .assets
+    .iter()
+    .find_map(|output| match output {
+      Output::Asset(asset) => Some(asset),
+      Output::Chunk(_) => None,
+    })
+    .expect("`worker.js` was not copied as an asset");
+  assert_eq!(asset.source.as_bytes(), std::fs::read(format!("{CWD}/worker.js")).unwrap());
+  let main = chunk_code("main.js");
+  assert!(main.contains(&format!("new URL(\"{}\", import.meta.url)", asset.filename)), "{main}");
 }

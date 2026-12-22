@@ -7,7 +7,7 @@ USAGE rolldown -c <config> or rolldown <input> <options>
 
 OPTIONS
 
-  --config -c, <filename>     Path to the config file (default: \`rolldown.config.js\`).
+  --config -c, <filename>     Path to the config file (default: \`rolldown.config\` with a .js, .mjs, .cjs, .ts, .mts or .cts extension).
   --dir -d, <dir>             Output directory, defaults to \`dist\` if \`file\` is not set.
   --external -e, <external>   Comma-separated list of module ids to exclude from the bundle \`<module-id>,...\`.
   --format -f, <format>       Output format of the generated bundle (supports esm, cjs, iife, and umd).
@@ -17,14 +17,14 @@ OPTIONS
   --name -n, <name>           Name for UMD / IIFE format outputs.
   --file -o, <file>           Single output file.
   --platform -p, <platform>   Platform for which the code should be generated (node, browser, neutral).
-  --sourcemap -s, <sourcemap> Generate sourcemap (\`-s inline\` for inline, or \`-s\` for \`.map\` file).
+  --sourcemap -s, <sourcemap> Generate sourcemap (\`-s inline\` for inline, \`-s hidden\` for a \`.map\` file without a reference comment, or \`-s\` for \`.map\` file).
   --version -v,               Show version number.
   --watch -w,                 Watch files in bundle and rebuild on changes.
   --advancedChunks.minShareCount <advancedChunks.minShareCount>Minimum share count of the chunk.
   --advancedChunks.minSize <advancedChunks.minSize>Minimum size of the chunk.
   --assetFileNames <name>     Name pattern for asset files.
   --banner <banner>           Code to insert the top of the bundled file (outside the wrapper function).
-  --charset <charset>         Character set to use in generated JavaScript.
+  --charset <charset>         Character set to use in generated JavaScript (ascii, utf8).
   --checks.bundlerTimings     Whether to emit warnings when plugins and option callbacks take significant time during the build process.
   --checks.cannotCallNamespace Whether to emit warnings when a namespace is called as a function.
   --checks.circularDependency Whether to emit warnings when detecting circular dependency.
@@ -38,6 +38,7 @@ OPTIONS
   --checks.eval               Whether to emit warnings when detecting uses of direct \`eval\`s.
   --checks.filenameConflict   Whether to emit warnings when files generated have the same name with different contents.
   --checks.importIsUndefined  Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
   --checks.ineffectiveDynamicImport Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
   --checks.invalidAnnotation  Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
   --checks.invalidImportAttribute Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
@@ -66,7 +67,7 @@ OPTIONS
   --devtools.sessionId <devtools.sessionId>Name of the 'full' mode log folder, node_modules/.rolldown/<sessionId>/.
   --dynamicImportInCjs        Dynamic import in CJS output.
   --entryFileNames <name>     Name pattern for emitted entry chunks.
-  --environment <environment> Pass additional settings to the config file via process.ENV.
+  --environment <environment> Pass additional settings to the config file via process.env.
   --esModule                  Always generate \`__esModule\` marks in non-ESM formats, defaults to \`if-default-prop\` (use \`--no-esModule\` to always disable).
   --exports <exports>         Specify a export mode (auto, named, default, none).
   --extend                    Extend global variable defined by name in IIFE / UMD formats.
@@ -74,7 +75,7 @@ OPTIONS
   --generatedCode.preset <generatedCode.preset>.
   --generatedCode.profilerNames Whether to add readable names to internal variables for profiling purposes.
   --generatedCode.symbols     Whether to use Symbol.toStringTag for namespace objects.
-  --hashCharacters <hashCharacters>Use the specified character set for file hashes.
+  --hashCharacters <hashCharacters>Use the specified character set for file hashes (base64, base36, hex).
   --inlineDynamicImports      Inline dynamic imports.
   --input <input>             Entry file.
   --intro <intro>             Code to insert the top of the bundled file (inside the wrapper function).
@@ -98,6 +99,7 @@ OPTIONS
   --preserveModulesRoot <preserveModulesRoot>Put preserved modules under this path at root level.
   --sanitizeFileName          Sanitize file name.
   --shimMissingExports        Create shim variables for missing exports.
+  --silent                    Don't print warnings, logs or build summaries.
   --sourcemapBaseUrl <sourcemapBaseUrl>Base URL used to prefix sourcemap paths.
   --sourcemapDebugIds         Inject sourcemap debug IDs.
   --sourcemapExcludeSources   Exclude source content from sourcemaps.
@@ -112,6 +114,7 @@ OPTIONS
   --transform.assumptions.setPublicClassFields .
   --transform.decorator.emitDecoratorMetadata .
   --transform.decorator.legacy .
+  --transform.decorator.lower .
   --transform.decorator.strictNullChecks .
   --transform.define <transform.define>Define global variables (syntax: key:value,key2:value2).
   --transform.dropLabels <transform.dropLabels>Remove labeled statements with these label names.
@@ -119,7 +122,6 @@ OPTIONS
   --transform.inject <transform.inject>Inject import statements on demand.
   --transform.jsx <transform.jsx>.
   --transform.plugins.styledComponents <transform.plugins.styledComponents>.
-  --transform.plugins.taggedTemplateEscape .
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
@@ -128,8 +130,6 @@ OPTIONS
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
-  --transform.typescript.optimizeConstEnums .
-  --transform.typescript.optimizeEnums .
   --transform.typescript.removeClassFieldsWithoutInitializer .
   --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
@@ -144,13 +144,13 @@ EXAMPLES
     rolldown src/main.ts -d dist -f cjs
 
   3. Bundle the \`src/main.ts\` and handle the \`.png\` assets to Data URL:
-    rolldown src/main.ts -d dist --moduleTypes .png=dataurl
+    rolldown src/main.ts -d dist --moduleTypes .png:dataurl
 
   4. Bundle the \`src/main.tsx\` and minify the output with sourcemap:
     rolldown src/main.tsx -d dist -m -s
 
   5. Create self-executing IIFE using external jQuery as \`$\` and \`_\`:
-    rolldown src/main.ts -d dist -n bundle -f iife -e jQuery,window._ -g jQuery=$
+    rolldown src/main.ts -d dist -n bundle -f iife -e jQuery,window._ -g jQuery:$
 
 NOTES
 
@@ -165,7 +165,7 @@ USAGE rolldown -c <config> or rolldown <input> <options>
 
 OPTIONS
 
-  --config -c, <filename>     Path to the config file (default: \`rolldown.config.js\`).
+  --config -c, <filename>     Path to the config file (default: \`rolldown.config\` with a .js, .mjs, .cjs, .ts, .mts or .cts extension).
   --dir -d, <dir>             Output directory, defaults to \`dist\` if \`file\` is not set.
   --external -e, <external>   Comma-separated list of module ids to exclude from the bundle \`<module-id>,...\`.
   --format -f, <format>       Output format of the generated bundle (supports esm, cjs, iife, and umd).
@@ -175,14 +175,14 @@ OPTIONS
   --name -n, <name>           Name for UMD / IIFE format outputs.
   --file -o, <file>           Single output file.
   --platform -p, <platform>   Platform for which the code should be generated (node, browser, neutral).
-  --sourcemap -s, <sourcemap> Generate sourcemap (\`-s inline\` for inline, or \`-s\` for \`.map\` file).
+  --sourcemap -s, <sourcemap> Generate sourcemap (\`-s inline\` for inline, \`-s hidden\` for a \`.map\` file without a reference comment, or \`-s\` for \`.map\` file).
   --version -v,               Show version number.
   --watch -w,                 Watch files in bundle and rebuild on changes.
   --advancedChunks.minShareCount <advancedChunks.minShareCount>Minimum share count of the chunk.
   --advancedChunks.minSize <advancedChunks.minSize>Minimum size of the chunk.
   --assetFileNames <name>     Name pattern for asset files.
   --banner <banner>           Code to insert the top of the bundled file (outside the wrapper function).
-  --charset <charset>         Character set to use in generated JavaScript.
+  --charset <charset>         Character set to use in generated JavaScript (ascii, utf8).
   --checks.bundlerTimings     Whether to emit warnings when plugins and option callbacks take significant time during the build process.
   --checks.cannotCallNamespace Whether to emit warnings when a namespace is called as a function.
   --checks.circularDependency Whether to emit warnings when detecting circular dependency.
@@ -196,6 +196,7 @@ OPTIONS
   --checks.eval               Whether to emit warnings when detecting uses of direct \`eval\`s.
   --checks.filenameConflict   Whether to emit warnings when files generated have the same name with different contents.
   --checks.importIsUndefined  Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
   --checks.ineffectiveDynamicImport Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
   --checks.invalidAnnotation  Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
   --checks.invalidImportAttribute Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
@@ -224,7 +225,7 @@ OPTIONS
   --devtools.sessionId <devtools.sessionId>Name of the 'full' mode log folder, node_modules/.rolldown/<sessionId>/.
   --dynamicImportInCjs        Dynamic import in CJS output.
   --entryFileNames <name>     Name pattern for emitted entry chunks.
-  --environment <environment> Pass additional settings to the config file via process.ENV.
+  --environment <environment> Pass additional settings to the config file via process.env.
   --esModule                  Always generate \`__esModule\` marks in non-ESM formats, defaults to \`if-default-prop\` (use \`--no-esModule\` to always disable).
   --exports <exports>         Specify a export mode (auto, named, default, none).
   --extend                    Extend global variable defined by name in IIFE / UMD formats.
@@ -232,7 +233,7 @@ OPTIONS
   --generatedCode.preset <generatedCode.preset>.
   --generatedCode.profilerNames Whether to add readable names to internal variables for profiling purposes.
   --generatedCode.symbols     Whether to use Symbol.toStringTag for namespace objects.
-  --hashCharacters <hashCharacters>Use the specified character set for file hashes.
+  --hashCharacters <hashCharacters>Use the specified character set for file hashes (base64, base36, hex).
   --inlineDynamicImports      Inline dynamic imports.
   --input <input>             Entry file.
   --intro <intro>             Code to insert the top of the bundled file (inside the wrapper function).
@@ -256,6 +257,7 @@ OPTIONS
   --preserveModulesRoot <preserveModulesRoot>Put preserved modules under this path at root level.
   --sanitizeFileName          Sanitize file name.
   --shimMissingExports        Create shim variables for missing exports.
+  --silent                    Don't print warnings, logs or build summaries.
   --sourcemapBaseUrl <sourcemapBaseUrl>Base URL used to prefix sourcemap paths.
   --sourcemapDebugIds         Inject sourcemap debug IDs.
   --sourcemapExcludeSources   Exclude source content from sourcemaps.
@@ -270,6 +272,7 @@ OPTIONS
   --transform.assumptions.setPublicClassFields .
   --transform.decorator.emitDecoratorMetadata .
   --transform.decorator.legacy .
+  --transform.decorator.lower .
   --transform.decorator.strictNullChecks .
   --transform.define <transform.define>Define global variables (syntax: key:value,key2:value2).
   --transform.dropLabels <transform.dropLabels>Remove labeled statements with these label names.
@@ -277,7 +280,6 @@ OPTIONS
   --transform.inject <transform.inject>Inject import statements on demand.
   --transform.jsx <transform.jsx>.
   --transform.plugins.styledComponents <transform.plugins.styledComponents>.
-  --transform.plugins.taggedTemplateEscape .
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
@@ -286,8 +288,6 @@ OPTIONS
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
-  --transform.typescript.optimizeConstEnums .
-  --transform.typescript.optimizeEnums .
   --transform.typescript.removeClassFieldsWithoutInitializer .
   --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
@@ -302,13 +302,13 @@ EXAMPLES
     rolldown src/main.ts -d dist -f cjs
 
   3. Bundle the \`src/main.ts\` and handle the \`.png\` assets to Data URL:
-    rolldown src/main.ts -d dist --moduleTypes .png=dataurl
+    rolldown src/main.ts -d dist --moduleTypes .png:dataurl
 
   4. Bundle the \`src/main.tsx\` and minify the output with sourcemap:
     rolldown src/main.tsx -d dist -m -s
 
   5. Create self-executing IIFE using external jQuery as \`$\` and \`_\`:
-    rolldown src/main.ts -d dist -n bundle -f iife -e jQuery,window._ -g jQuery=$
+    rolldown src/main.ts -d dist -n bundle -f iife -e jQuery,window._ -g jQuery:$
 
 NOTES
 
@@ -323,7 +323,7 @@ USAGE rolldown -c <config> or rolldown <input> <options>
 
 OPTIONS
 
-  --config -c, <filename>     Path to the config file (default: \`rolldown.config.js\`).
+  --config -c, <filename>     Path to the config file (default: \`rolldown.config\` with a .js, .mjs, .cjs, .ts, .mts or .cts extension).
   --dir -d, <dir>             Output directory, defaults to \`dist\` if \`file\` is not set.
   --external -e, <external>   Comma-separated list of module ids to exclude from the bundle \`<module-id>,...\`.
   --format -f, <format>       Output format of the generated bundle (supports esm, cjs, iife, and umd).
@@ -333,14 +333,14 @@ OPTIONS
   --name -n, <name>           Name for UMD / IIFE format outputs.
   --file -o, <file>           Single output file.
   --platform -p, <platform>   Platform for which the code should be generated (node, browser, neutral).
-  --sourcemap -s, <sourcemap> Generate sourcemap (\`-s inline\` for inline, or \`-s\` for \`.map\` file).
+  --sourcemap -s, <sourcemap> Generate sourcemap (\`-s inline\` for inline, \`-s hidden\` for a \`.map\` file without a reference comment, or \`-s\` for \`.map\` file).
   --version -v,               Show version number.
   --watch -w,                 Watch files in bundle and rebuild on changes.
   --advancedChunks.minShareCount <advancedChunks.minShareCount>Minimum share count of the chunk.
   --advancedChunks.minSize <advancedChunks.minSize>Minimum size of the chunk.
   --assetFileNames <name>     Name pattern for asset files.
   --banner <banner>           Code to insert the top of the bundled file (outside the wrapper function).
-  --charset <charset>         Character set to use in generated JavaScript.
+  --charset <charset>         Character set to use in generated JavaScript (ascii, utf8).
   --checks.bundlerTimings     Whether to emit warnings when plugins and option callbacks take significant time during the build process.
   --checks.cannotCallNamespace Whether to emit warnings when a namespace is called as a function.
   --checks.circularDependency Whether to emit warnings when detecting circular dependency.
@@ -354,6 +354,7 @@ OPTIONS
   --checks.eval               Whether to emit warnings when detecting uses of direct \`eval\`s.
   --checks.filenameConflict   Whether to emit warnings when files generated have the same name with different contents.
   --checks.importIsUndefined  Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
   --checks.ineffectiveDynamicImport Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
   --checks.invalidAnnotation  Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
   --checks.invalidImportAttribute Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
@@ -382,7 +383,7 @@ OPTIONS
   --devtools.sessionId <devtools.sessionId>Name of the 'full' mode log folder, node_modules/.rolldown/<sessionId>/.
   --dynamicImportInCjs        Dynamic import in CJS output.
   --entryFileNames <name>     Name pattern for emitted entry chunks.
-  --environment <environment> Pass additional settings to the config file via process.ENV.
+  --environment <environment> Pass additional settings to the config file via process.env.
   --esModule                  Always generate \`__esModule\` marks in non-ESM formats, defaults to \`if-default-prop\` (use \`--no-esModule\` to always disable).
   --exports <exports>         Specify a export mode (auto, named, default, none).
   --extend                    Extend global variable defined by name in IIFE / UMD formats.
@@ -390,7 +391,7 @@ OPTIONS
   --generatedCode.preset <generatedCode.preset>.
   --generatedCode.profilerNames Whether to add readable names to internal variables for profiling purposes.
   --generatedCode.symbols     Whether to use Symbol.toStringTag for namespace objects.
-  --hashCharacters <hashCharacters>Use the specified character set for file hashes.
+  --hashCharacters <hashCharacters>Use the specified character set for file hashes (base64, base36, hex).
   --inlineDynamicImports      Inline dynamic imports.
   --input <input>             Entry file.
   --intro <intro>             Code to insert the top of the bundled file (inside the wrapper function).
@@ -414,6 +415,7 @@ OPTIONS
   --preserveModulesRoot <preserveModulesRoot>Put preserved modules under this path at root level.
   --sanitizeFileName          Sanitize file name.
   --shimMissingExports        Create shim variables for missing exports.
+  --silent                    Don't print warnings, logs or build summaries.
   --sourcemapBaseUrl <sourcemapBaseUrl>Base URL used to prefix sourcemap paths.
   --sourcemapDebugIds         Inject sourcemap debug IDs.
   --sourcemapExcludeSources   Exclude source content from sourcemaps.
@@ -428,6 +430,7 @@ OPTIONS
   --transform.assumptions.setPublicClassFields .
   --transform.decorator.emitDecoratorMetadata .
   --transform.decorator.legacy .
+  --transform.decorator.lower .
   --transform.decorator.strictNullChecks .
   --transform.define <transform.define>Define global variables (syntax: key:value,key2:value2).
   --transform.dropLabels <transform.dropLabels>Remove labeled statements with these label names.
@@ -435,7 +438,6 @@ OPTIONS
   --transform.inject <transform.inject>Inject import statements on demand.
   --transform.jsx <transform.jsx>.
   --transform.plugins.styledComponents <transform.plugins.styledComponents>.
-  --transform.plugins.taggedTemplateEscape .
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
@@ -444,8 +446,6 @@ OPTIONS
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
-  --transform.typescript.optimizeConstEnums .
-  --transform.typescript.optimizeEnums .
   --transform.typescript.removeClassFieldsWithoutInitializer .
   --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
@@ -460,13 +460,13 @@ EXAMPLES
     rolldown src/main.ts -d dist -f cjs
 
   3. Bundle the \`src/main.ts\` and handle the \`.png\` assets to Data URL:
-    rolldown src/main.ts -d dist --moduleTypes .png=dataurl
+    rolldown src/main.ts -d dist --moduleTypes .png:dataurl
 
   4. Bundle the \`src/main.tsx\` and minify the output with sourcemap:
     rolldown src/main.tsx -d dist -m -s
 
   5. Create self-executing IIFE using external jQuery as \`$\` and \`_\`:
-    rolldown src/main.ts -d dist -n bundle -f iife -e jQuery,window._ -g jQuery=$
+    rolldown src/main.ts -d dist -n bundle -f iife -e jQuery,window._ -g jQuery:$
 
 NOTES
 
@@ -481,7 +481,7 @@ USAGE rolldown -c <config> or rolldown <input> <options>
 
 OPTIONS
 
-  --config -c, <filename>     Path to the config file (default: \`rolldown.config.js\`).
+  --config -c, <filename>     Path to the config file (default: \`rolldown.config\` with a .js, .mjs, .cjs, .ts, .mts or .cts extension).
   --dir -d, <dir>             Output directory, defaults to \`dist\` if \`file\` is not set.
   --external -e, <external>   Comma-separated list of module ids to exclude from the bundle \`<module-id>,...\`.
   --format -f, <format>       Output format of the generated bundle (supports esm, cjs, iife, and umd).
@@ -491,14 +491,14 @@ OPTIONS
   --name -n, <name>           Name for UMD / IIFE format outputs.
   --file -o, <file>           Single output file.
   --platform -p, <platform>   Platform for which the code should be generated (node, browser, neutral).
-  --sourcemap -s, <sourcemap> Generate sourcemap (\`-s inline\` for inline, or \`-s\` for \`.map\` file).
+  --sourcemap -s, <sourcemap> Generate sourcemap (\`-s inline\` for inline, \`-s hidden\` for a \`.map\` file without a reference comment, or \`-s\` for \`.map\` file).
   --version -v,               Show version number.
   --watch -w,                 Watch files in bundle and rebuild on changes.
   --advancedChunks.minShareCount <advancedChunks.minShareCount>Minimum share count of the chunk.
   --advancedChunks.minSize <advancedChunks.minSize>Minimum size of the chunk.
   --assetFileNames <name>     Name pattern for asset files.
   --banner <banner>           Code to insert the top of the bundled file (outside the wrapper function).
-  --charset <charset>         Character set to use in generated JavaScript.
+  --charset <charset>         Character set to use in generated JavaScript (ascii, utf8).
   --checks.bundlerTimings     Whether to emit warnings when plugins and option callbacks take significant time during the build process.
   --checks.cannotCallNamespace Whether to emit warnings when a namespace is called as a function.
   --checks.circularDependency Whether to emit warnings when detecting circular dependency.
@@ -512,6 +512,7 @@ OPTIONS
   --checks.eval               Whether to emit warnings when detecting uses of direct \`eval\`s.
   --checks.filenameConflict   Whether to emit warnings when files generated have the same name with different contents.
   --checks.importIsUndefined  Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
   --checks.ineffectiveDynamicImport Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
   --checks.invalidAnnotation  Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
   --checks.invalidImportAttribute Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
@@ -540,7 +541,7 @@ OPTIONS
   --devtools.sessionId <devtools.sessionId>Name of the 'full' mode log folder, node_modules/.rolldown/<sessionId>/.
   --dynamicImportInCjs        Dynamic import in CJS output.
   --entryFileNames <name>     Name pattern for emitted entry chunks.
-  --environment <environment> Pass additional settings to the config file via process.ENV.
+  --environment <environment> Pass additional settings to the config file via process.env.
   --esModule                  Always generate \`__esModule\` marks in non-ESM formats, defaults to \`if-default-prop\` (use \`--no-esModule\` to always disable).
   --exports <exports>         Specify a export mode (auto, named, default, none).
   --extend                    Extend global variable defined by name in IIFE / UMD formats.
@@ -548,7 +549,7 @@ OPTIONS
   --generatedCode.preset <generatedCode.preset>.
   --generatedCode.profilerNames Whether to add readable names to internal variables for profiling purposes.
   --generatedCode.symbols     Whether to use Symbol.toStringTag for namespace objects.
-  --hashCharacters <hashCharacters>Use the specified character set for file hashes.
+  --hashCharacters <hashCharacters>Use the specified character set for file hashes (base64, base36, hex).
   --inlineDynamicImports      Inline dynamic imports.
   --input <input>             Entry file.
   --intro <intro>             Code to insert the top of the bundled file (inside the wrapper function).
@@ -572,6 +573,7 @@ OPTIONS
   --preserveModulesRoot <preserveModulesRoot>Put preserved modules under this path at root level.
   --sanitizeFileName          Sanitize file name.
   --shimMissingExports        Create shim variables for missing exports.
+  --silent                    Don't print warnings, logs or build summaries.
   --sourcemapBaseUrl <sourcemapBaseUrl>Base URL used to prefix sourcemap paths.
   --sourcemapDebugIds         Inject sourcemap debug IDs.
   --sourcemapExcludeSources   Exclude source content from sourcemaps.
@@ -586,6 +588,7 @@ OPTIONS
   --transform.assumptions.setPublicClassFields .
   --transform.decorator.emitDecoratorMetadata .
   --transform.decorator.legacy .
+  --transform.decorator.lower .
   --transform.decorator.strictNullChecks .
   --transform.define <transform.define>Define global variables (syntax: key:value,key2:value2).
   --transform.dropLabels <transform.dropLabels>Remove labeled statements with these label names.
@@ -593,7 +596,6 @@ OPTIONS
   --transform.inject <transform.inject>Inject import statements on demand.
   --transform.jsx <transform.jsx>.
   --transform.plugins.styledComponents <transform.plugins.styledComponents>.
-  --transform.plugins.taggedTemplateEscape .
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
@@ -602,8 +604,6 @@ OPTIONS
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
-  --transform.typescript.optimizeConstEnums .
-  --transform.typescript.optimizeEnums .
   --transform.typescript.removeClassFieldsWithoutInitializer .
   --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
@@ -618,13 +618,13 @@ EXAMPLES
     rolldown src/main.ts -d dist -f cjs
 
   3. Bundle the \`src/main.ts\` and handle the \`.png\` assets to Data URL:
-    rolldown src/main.ts -d dist --moduleTypes .png=dataurl
+    rolldown src/main.ts -d dist --moduleTypes .png:dataurl
 
   4. Bundle the \`src/main.tsx\` and minify the output with sourcemap:
     rolldown src/main.tsx -d dist -m -s
 
   5. Create self-executing IIFE using external jQuery as \`$\` and \`_\`:
-    rolldown src/main.ts -d dist -n bundle -f iife -e jQuery,window._ -g jQuery=$
+    rolldown src/main.ts -d dist -n bundle -f iife -e jQuery,window._ -g jQuery:$
 
 NOTES
 

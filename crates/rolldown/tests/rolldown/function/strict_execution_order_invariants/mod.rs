@@ -7,8 +7,9 @@ use std::{
 
 use rolldown::{Bundler, BundlerOptions, InputItem, OutputFormat, PreserveEntrySignatures};
 use rolldown_common::{
-  CodeSplittingMode, EmittedChunk, ManualCodeSplittingOptions, MatchGroup, MatchGroupName,
-  MatchGroupTest, Output,
+  CodeSplittingMode, EmittedChunk, InlineCommonChunksOptions, ManualCodeSplittingOptions,
+  MatchGroup, MatchGroupName, MatchGroupTest, ModuleSideEffects, ModuleSideEffectsRule, Output,
+  TreeshakeOptions,
 };
 use rolldown_plugin::{HookUsage, Plugin, PluginContext};
 use rolldown_utils::js_regex::HybridRegex;
@@ -64,12 +65,12 @@ async fn bundle_fixture(
   inputs: Vec<InputItem>,
   strict_execution_order: bool,
 ) -> BTreeMap<String, String> {
-  bundle_fixture_with_options(
+  Box::pin(bundle_fixture_with_options(
     fixture_dir,
     inputs,
     strict_execution_order,
     BundlerOptions::default(),
-  )
+  ))
   .await
 }
 
@@ -96,8 +97,7 @@ async fn bundle_fixture_with_options(
   })
   .expect("failed to create bundler");
 
-  bundler
-    .generate()
+  Box::pin(bundler.generate())
     .await
     .expect("build should succeed")
     .assets
@@ -110,11 +110,11 @@ async fn bundle_fixture_with_options(
 }
 
 async fn bundle(strict_execution_order: bool) -> BTreeMap<String, String> {
-  bundle_fixture(
+  Box::pin(bundle_fixture(
     FIXTURE_ROOT,
     vec![InputItem { name: Some("main".to_string()), import: "./main.js".to_string() }],
     strict_execution_order,
-  )
+  ))
   .await
 }
 
@@ -704,6 +704,372 @@ async fn disabled_splitting_emitted_entry_routes_consumer_local_barrel() {
        assert.strictEqual(entryA.a, 'a');\n\
        const entryB = await import('./chunks/entry-b.js');\n\
        assert.strictEqual(entryB.b, 'b');",
+    );
+  }
+}
+
+struct InteropLazyCjsCase {
+  name: &'static str,
+  files: &'static [(&'static str, &'static str)],
+  startup: &'static str,
+  after: &'static str,
+}
+
+async fn run_interop_lazy_cjs_cases(cases: &[InteropLazyCjsCase]) {
+  struct TempDir(PathBuf);
+  impl Drop for TempDir {
+    fn drop(&mut self) {
+      let _ = std::fs::remove_dir_all(&self.0);
+    }
+  }
+
+  for case in cases {
+    let has_b = case.files.iter().any(|&(rel, _)| rel == "b.js");
+    let trigger = if has_b { "await import('./b.js');" } else { "await globalThis.go();" };
+    for (mode, inline, on_demand) in
+      [("strict", false, false), ("on-demand", false, true), ("inline", true, false)]
+    {
+      let base_dir = std::env::temp_dir().join(format!(
+        "rolldown-strict-interop-lazy-cjs-{}-{}-{mode}",
+        std::process::id(),
+        case.name,
+      ));
+      let _ = std::fs::remove_dir_all(&base_dir);
+      let (src_dir, out_dir) = (base_dir.join("src"), base_dir.join("dist"));
+      std::fs::create_dir_all(&src_dir).expect("create temp src dir");
+      let _guard = TempDir(base_dir);
+      for &(rel, content) in case.files {
+        std::fs::write(src_dir.join(rel), content).expect("write temp source file");
+      }
+
+      let mut inputs = vec![InputItem { name: Some("a".into()), import: "./a.cjs".into() }];
+      if has_b {
+        inputs.push(InputItem { name: Some("b".into()), import: "./b.js".into() });
+      }
+      let mut bundler = Bundler::new(BundlerOptions {
+        input: Some(inputs),
+        cwd: Some(src_dir),
+        format: Some(OutputFormat::Esm),
+        dir: Some(out_dir.to_string_lossy().into_owned()),
+        preserve_entry_signatures: Some(PreserveEntrySignatures::False),
+        strict_execution_order: Some(true),
+        treeshake: TreeshakeOptions::Option(rolldown_common::InnerOptions {
+          module_side_effects: ModuleSideEffects::Rules(vec![ModuleSideEffectsRule {
+            test: Some(HybridRegex::new("barrel\\.js$").unwrap()),
+            external: None,
+            side_effects: false,
+          }]),
+          ..Default::default()
+        }),
+        experimental: Some(rolldown_common::ExperimentalOptions {
+          import_defer: Some(false),
+          on_demand_wrapping: Some(on_demand),
+          ..Default::default()
+        }),
+        code_splitting: inline.then(|| {
+          CodeSplittingMode::Advanced(ManualCodeSplittingOptions {
+            experimental_inline_common_chunks: Some(InlineCommonChunksOptions {
+              max_size: Some(24.0 * 1024.0),
+              max_duplicated_size: None,
+              exclude: None,
+            }),
+            ..Default::default()
+          })
+        }),
+        ..Default::default()
+      })
+      .expect("failed to create bundler");
+
+      bundler.write().await.expect("build should succeed");
+      execute_written_bundle(
+        &out_dir,
+        &format!(
+          "import assert from 'node:assert'; globalThis.log = []; await import('./a.js'); \
+           assert.strictEqual(JSON.stringify(globalThis.log), '{}', '{} ({mode}) startup'); \
+           {trigger} \
+           assert.strictEqual(JSON.stringify(globalThis.log), '{}', '{} ({mode}) after');",
+          case.startup, case.name, case.after, case.name,
+        ),
+      );
+    }
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn interop_reexport_consumer_local_lazy_cjs_invariants() {
+  // Excluded re-exports on monolithic interop-wrapped (`WrapKind::Esm`) modules must initialize
+  // only consumer-local CJS carriers backed by live local, observed-namespace, or per-path demand:
+  // discarded `require()`, unused siblings in mixed records, and unrelated entries consuming
+  // sibling namespace bindings must keep lazy CJS carriers out of startup.
+  const Y1: (&str, &str) = ("y.cjs", "globalThis.log.push('lazy'); exports.y = 1;");
+  const Y2: (&str, &str) = ("y.cjs", "globalThis.log.push('lazy'); exports.y = 2;");
+  const X_LOG: (&str, &str) = ("x.cjs", "globalThis.log.push('x'); exports.x = 1;");
+  const X_42: (&str, &str) = ("x.cjs", "exports.num = 42;");
+  const BARREL_Y: (&str, &str) = ("barrel.js", "export { y } from './y.cjs';");
+  const BARREL_XY: (&str, &str) =
+    ("barrel.js", "export { x } from './x.cjs'; export { y } from './y.cjs';");
+  const SUB_DEFAULT_Y: (&str, &str) =
+    ("sub-barrel.js", "export { num as default } from './x.cjs'; export { y } from './y.cjs';");
+  const B_BARREL_Y: (&str, &str) =
+    ("b.js", "import { y } from './barrel.js'; globalThis.log.push(y);");
+  const B_SUB_Y: (&str, &str) =
+    ("b.js", "import { y } from './sub-barrel.js'; globalThis.log.push(y);");
+  const A_DYN_GO: (&str, &str) = (
+    "a.cjs",
+    "require('./parent.js'); globalThis.go = async () => globalThis.log.push((await import('./barrel.js')).y); globalThis.log.push('loaded');",
+  );
+  const A_REQ_X_NUM: (&str, &str) = (
+    "a.cjs",
+    "const p = require('./parent.js'); globalThis.log.push(Object.keys(p).join(','), p.x.num, 'loaded');",
+  );
+  const A_REQ_X: (&str, &str) = (
+    "a.cjs",
+    "const p = require('./parent.js'); globalThis.log.push(Object.keys(p).join(','), p.x, 'loaded');",
+  );
+  const PARENT_X: (&str, &str) = ("parent.js", "export { x } from './mid.js';");
+  const PARENT_Y: (&str, &str) = ("parent.js", "export { y } from './mid.js';");
+  const MID_START_Y: (&str, &str) =
+    ("mid.js", "globalThis.log.push('start'); export { y } from './barrel.js';");
+  const MID_START_X: (&str, &str) =
+    ("mid.js", "globalThis.log.push('start'); export { x } from './barrel.js';");
+
+  run_interop_lazy_cjs_cases(&[
+    // 1. Dynamic-import lazy barrel: unused, mixed used+unused, and observed `require()` star.
+    InteropLazyCjsCase {
+      name: "unused-reexport",
+      files: &[A_DYN_GO, ("parent.js", "import './mid.js'; export {};"), MID_START_Y, BARREL_Y, Y1],
+      startup: r#"["start","loaded"]"#,
+      after: r#"["start","loaded","lazy",1]"#,
+    },
+    InteropLazyCjsCase {
+      name: "mixed-used-and-unused-reexport",
+      files: &[
+        A_DYN_GO,
+        ("parent.js", "import { x } from './mid.js'; globalThis.log.push('x:' + x);"),
+        ("mid.js", "globalThis.log.push('start'); export { x, y } from './barrel.js';"),
+        BARREL_XY,
+        X_LOG,
+        Y2,
+      ],
+      startup: r#"["x","start","x:1","loaded"]"#,
+      after: r#"["x","start","x:1","loaded","lazy",2]"#,
+    },
+    InteropLazyCjsCase {
+      name: "observed-require-star-reexport",
+      files: &[
+        ("a.cjs", "const o = require('./outer.js'); globalThis.log.push(o.x); globalThis.go = async () => globalThis.log.push((await import('./barrel.js')).y); globalThis.log.push('loaded');"),
+        ("outer.js", "export * from './mid.js';"),
+        MID_START_X,
+        BARREL_XY,
+        X_LOG,
+        Y2,
+      ],
+      startup: r#"["x","start",1,"loaded"]"#,
+      after: r#"["x","start",1,"loaded","lazy",2]"#,
+    },
+    // 2. Discarded `require()` forwarding parent vs used `require().y` control.
+    InteropLazyCjsCase {
+      name: "discarded-require-forwarding-parent",
+      files: &[("a.cjs", "require('./parent.js'); globalThis.log.push('loaded');"), B_BARREL_Y, PARENT_Y, MID_START_Y, BARREL_Y, Y1],
+      startup: r#"["start","loaded"]"#,
+      after: r#"["start","loaded","lazy",1]"#,
+    },
+    InteropLazyCjsCase {
+      name: "used-require-forwarding-parent-control",
+      files: &[("a.cjs", "globalThis.log.push(require('./parent.js').y, 'loaded');"), B_BARREL_Y, PARENT_Y, MID_START_Y, BARREL_Y, Y1],
+      startup: r#"["lazy","start",1,"loaded"]"#,
+      after: r#"["lazy","start",1,"loaded",1]"#,
+    },
+    // 3. Selected `export * as x` (CJS leaf and nested consumer-local ESM barrel) keeps `y` lazy.
+    InteropLazyCjsCase {
+      name: "selected-cjs-namespace-in-mixed-reexport",
+      files: &[
+        A_REQ_X_NUM,
+        B_BARREL_Y,
+        PARENT_X,
+        ("mid.js", "export { x, y } from './barrel.js'; globalThis.log.push('start');"),
+        ("barrel.js", "export * as x from './x.cjs'; export { y } from './y.cjs';"),
+        X_42,
+        Y1,
+      ],
+      startup: r#"["start","x",42,"loaded"]"#,
+      after: r#"["start","x",42,"loaded","lazy",1]"#,
+    },
+    InteropLazyCjsCase {
+      name: "selected-consumer-local-esm-namespace-reexport",
+      files: &[
+        A_REQ_X_NUM,
+        B_BARREL_Y,
+        PARENT_X,
+        ("mid.js", "export { x } from './barrel.js'; export { y } from './barrel.js'; globalThis.log.push('start');"),
+        ("barrel.js", "export * as x from './sub-barrel.js'; export { y } from './y.cjs';"),
+        ("sub-barrel.js", "export { num } from './x.cjs';"),
+        X_42,
+        Y1,
+      ],
+      startup: r#"["start","x",42,"loaded"]"#,
+      after: r#"["start","x",42,"loaded","lazy",1]"#,
+    },
+    // 4. Shared `import d, * as ns` record: unused ns, observed ns control, and later-entry ns.
+    InteropLazyCjsCase {
+      name: "mixed-default-and-unused-namespace-import",
+      files: &[
+        A_REQ_X,
+        B_SUB_Y,
+        PARENT_X,
+        ("mid.js", "import d, * as more from './sub-barrel.js'; export { d as x }; globalThis.log.push('start');"),
+        SUB_DEFAULT_Y,
+        X_42,
+        Y1,
+      ],
+      startup: r#"["start","x",42,"loaded"]"#,
+      after: r#"["start","x",42,"loaded","lazy",1]"#,
+    },
+    InteropLazyCjsCase {
+      name: "mixed-default-and-observed-namespace-import-control",
+      files: &[
+        ("a.cjs", "const p = require('./parent.js'); globalThis.log.push(Object.keys(p).sort().join(','), p.x, p.more.default, p.more.y, 'loaded');"),
+        B_SUB_Y,
+        ("parent.js", "export { x, more } from './mid.js';"),
+        ("mid.js", "import d, * as more from './sub-barrel.js'; export { d as x, more }; globalThis.log.push('start');"),
+        SUB_DEFAULT_Y,
+        X_42,
+        Y1,
+      ],
+      startup: r#"["lazy","start","more,x",42,42,1,"loaded"]"#,
+      after: r#"["lazy","start","more,x",42,42,1,"loaded",1]"#,
+    },
+    InteropLazyCjsCase {
+      name: "later-entry-forwarded-namespace-does-not-leak-into-earlier-entry",
+      files: &[
+        A_REQ_X,
+        PARENT_X,
+        MID_START_X,
+        ("barrel.js", "import d, * as ns from './sub-barrel.js'; export { d as x, ns as extra };"),
+        SUB_DEFAULT_Y,
+        X_42,
+        Y1,
+        ("forward.js", "export { extra } from './barrel.js';"),
+        ("b.js", "import { extra } from './forward.js'; globalThis.box = extra; globalThis.log.push(globalThis.box.y);"),
+      ],
+      startup: r#"["start","x",42,"loaded"]"#,
+      after: r#"["start","x",42,"loaded","lazy",1]"#,
+    },
+    InteropLazyCjsCase {
+      name: "later-entry-barrel-namespace-does-not-leak-into-earlier-entry",
+      files: &[
+        A_REQ_X,
+        PARENT_X,
+        MID_START_X,
+        ("barrel.js", "export { default as x } from './sub-barrel.js'; export * as extra from './sub-barrel.js';"),
+        SUB_DEFAULT_Y,
+        X_42,
+        Y1,
+        ("b.js", "import * as barrelNs from './barrel.js'; globalThis.box = barrelNs; globalThis.log.push(globalThis.box.extra.y);"),
+      ],
+      startup: r#"["start","x",42,"loaded"]"#,
+      after: r#"["start","x",42,"loaded","lazy",1]"#,
+    },
+  ])
+  .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn interop_require_star_reexport_single_chunk_defer() {
+  // Single-chunk `importDefer` excludes `export *` to a `sideEffects: false` consumer-local
+  // barrel inside a deferred subgraph (`mid.js`). Used `require('./parent.js')` must still record
+  // the star chain so `init_mid` initializes `barrel.js`'s CJS carrier, while a partial dynamic
+  // `import('./parent.js')` must rely on `create_exports_for_ecma_modules` so unused siblings stay
+  // uninitialized.
+  struct TempDir(PathBuf);
+  impl Drop for TempDir {
+    fn drop(&mut self) {
+      let _ = std::fs::remove_dir_all(&self.0);
+    }
+  }
+
+  struct Case {
+    name: &'static str,
+    files: &'static [(&'static str, &'static str)],
+    expected: &'static str,
+  }
+
+  let cases = [
+    Case {
+      name: "used-require-star-chain",
+      files: &[
+        (
+          "entry.js",
+          "import defer * as d from './other.js'; import './a.cjs'; globalThis.log.push('other:' + d.z);",
+        ),
+        ("other.js", "import './mid.js'; export const z = 1;"),
+        ("a.cjs", "const p = require('./parent.js'); globalThis.log.push('val:' + p.x);"),
+        ("parent.js", "export * from './mid.js';"),
+        ("mid.js", "globalThis.log.push('mid'); export * from './barrel.js';"),
+        ("barrel.js", "export { x } from './x.cjs';"),
+        ("x.cjs", "globalThis.log.push('x'); exports.x = 42;"),
+      ],
+      expected: r#"["x","mid","val:42","other:1"]"#,
+    },
+    Case {
+      name: "partial-dynamic-import-does-not-over-retain-sibling",
+      files: &[
+        (
+          "entry.js",
+          "import defer * as d from './other.js'; const { x } = await import('./parent.js'); globalThis.log.push('val:' + x, 'other:' + d.z);",
+        ),
+        ("other.js", "import './mid.js'; export const z = 1;"),
+        ("parent.js", "export * from './mid.js';"),
+        ("mid.js", "globalThis.log.push('mid'); export * from './barrel.js';"),
+        ("barrel.js", "export { x } from './x.cjs'; export { y } from './y.cjs';"),
+        ("x.cjs", "globalThis.log.push('x'); exports.x = 42;"),
+        ("y.cjs", "globalThis.log.push('y'); exports.y = 99;"),
+      ],
+      expected: r#"["x","mid","val:42","other:1"]"#,
+    },
+  ];
+
+  for Case { name, files, expected } in cases {
+    let base_dir = std::env::temp_dir()
+      .join(format!("rolldown-strict-interop-require-star-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base_dir);
+    let (src_dir, out_dir) = (base_dir.join("src"), base_dir.join("dist"));
+    std::fs::create_dir_all(&src_dir).expect("create temp src dir");
+    let _guard = TempDir(base_dir);
+    for &(rel, content) in files {
+      std::fs::write(src_dir.join(rel), content).expect("write temp source file");
+    }
+
+    let mut bundler = Bundler::new(BundlerOptions {
+      input: Some(vec![InputItem { name: Some("entry".into()), import: "./entry.js".into() }]),
+      cwd: Some(src_dir),
+      format: Some(OutputFormat::Esm),
+      dir: Some(out_dir.to_string_lossy().into_owned()),
+      strict_execution_order: Some(true),
+      code_splitting: Some(CodeSplittingMode::Bool(false)),
+      treeshake: TreeshakeOptions::Option(rolldown_common::InnerOptions {
+        module_side_effects: ModuleSideEffects::Rules(vec![ModuleSideEffectsRule {
+          test: Some(HybridRegex::new("barrel\\.js$").unwrap()),
+          external: None,
+          side_effects: false,
+        }]),
+        ..Default::default()
+      }),
+      experimental: Some(rolldown_common::ExperimentalOptions {
+        import_defer: Some(true),
+        ..Default::default()
+      }),
+      ..Default::default()
+    })
+    .expect("failed to create bundler");
+
+    bundler.write().await.expect("build should succeed");
+    execute_written_bundle(
+      &out_dir,
+      &format!(
+        "import assert from 'node:assert'; globalThis.log = []; await import('./entry.js'); \
+         assert.strictEqual(JSON.stringify(globalThis.log), '{expected}', '{name}');"
+      ),
     );
   }
 }

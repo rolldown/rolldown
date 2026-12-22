@@ -10,7 +10,9 @@ use crate::{
   utils::external_import_interop::{ChunkAssignments, chunk_external_interop_modes},
 };
 use itertools::Either;
-use rolldown_common::{AddonRenderContext, ExportsKind, OutputExports, StaticImport};
+use rolldown_common::{
+  AddonRenderContext, EsModuleFlag, ExportsKind, OutputExports, StaticImport, SymbolRef,
+};
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
   concat_string,
@@ -70,6 +72,17 @@ pub fn render_cjs<'code>(
         source_joiner.append_source(marker);
       }
     }
+  } else if matches!(export_mode, OutputExports::Named)
+    && ctx.options.generated_code.symbols
+    && let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table)
+    && ctx.link_output.metas[entry_module.idx].is_native_namespace(
+      &ctx.link_output.module_table[entry_module.idx],
+      entry_module.namespace_object_ref,
+    )
+    && let Some(marker) =
+      render_namespace_markers(EsModuleFlag::Never, false, &ctx.options.generated_code)
+  {
+    source_joiner.append_source(marker);
   }
 
   // Runtime module should be placed before the generated `requires` in CJS format.
@@ -100,6 +113,36 @@ pub fn render_cjs<'code>(
   source_joiner
 }
 
+/// Declares the namespace object of a chunk that only has a default export. Such a chunk is written
+/// as `module.exports = value`, so its `require()` result is the default export, not a namespace.
+fn render_default_only_namespace(
+  ctx: &GenerateContext<'_>,
+  namespace_ref: SymbolRef,
+  default_binding: &str,
+) -> String {
+  let namespace = ctx
+    .link_output
+    .symbol_db
+    .canonical_name_for_or_original(namespace_ref, &ctx.chunk.canonical_names);
+  let namespace = escape_non_ascii(namespace, ctx.options.charset.is_ascii());
+  let (before, after) = if ctx.options.generated_code.symbols {
+    ("Object.defineProperty(", ", Symbol.toStringTag, { value: 'Module' })")
+  } else {
+    ("", "")
+  };
+  concat_string!(
+    "const ",
+    namespace,
+    " = Object.freeze(",
+    before,
+    "{ __proto__: null, default: ",
+    default_binding,
+    " }",
+    after,
+    ");\n"
+  )
+}
+
 // Make sure the imports generate stmts keep live bindings.
 fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
   let mut s = String::new();
@@ -126,14 +169,21 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
       StaticImport::Chunk(exporter_id) => Some(Either::Left(exporter_id)),
       StaticImport::External(importee_idx) => direct_external_imports
         .get(&importee_idx)
-        .map(|named_imports| Either::Right((importee_idx, Some(*named_imports)))),
+        .map(|named_imports| Either::Right((importee_idx, Some(*named_imports), false)))
+        .or_else(|| {
+          ctx
+            .chunk_graph
+            .hoisted_entry_external_imports
+            .contains(&(ctx.chunk_idx, importee_idx))
+            .then_some(Either::Right((importee_idx, None, true)))
+        }),
     })
     .chain(
       ctx
         .chunk
         .import_symbol_from_external_modules
         .iter()
-        .map(|importee_idx| Either::Right((*importee_idx, None))),
+        .map(|importee_idx| Either::Right((*importee_idx, None, false))),
     )
     .for_each(|import| match import {
       Either::Left(exporter_id) => {
@@ -164,6 +214,11 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
           s.push_str(binding);
           s.push_str(" = ");
           s.push_str(&require_path_str);
+          if matches!(importee_chunk.output_exports, OutputExports::Default)
+            && let Some(item) = items.iter().find(|item| item.import_chunk_namespace)
+          {
+            s.push_str(&render_default_only_namespace(ctx, item.import_ref, binding));
+          }
         }
         // The chunk initializes deferred modules right after this `require()`, before the later
         // imports run (`plan_lazy_host_inits`). The host is this chunk or an earlier import, so
@@ -182,7 +237,7 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
           }
         }
       }
-      Either::Right((importee_idx, named_imports)) => {
+      Either::Right((importee_idx, named_imports, hoisted_entry_star)) => {
         let importee = ctx.link_output.module_table[importee_idx]
           .as_external()
           .expect("Should be external module here");
@@ -193,6 +248,11 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
           ascii_only,
         );
         let require_path_str = concat_string!("require(", import_path, ")");
+
+        if hoisted_entry_star {
+          render_cjs_entry_star_require(ctx, importee, &require_path_str, ascii_only, &mut s);
+          return;
+        }
 
         let Some(kind) = external_import_kind(ctx, importee, std::iter::empty()) else { return };
         if kind.is_used() {
@@ -292,6 +352,8 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
             );
             s.push_str(&require_external);
           }
+        } else if ctx.chunk.is_entry_level_external(importee_idx) {
+          render_cjs_entry_star_require(ctx, importee, &require_path_str, ascii_only, &mut s);
         } else {
           s.push_str(&require_path_str);
           s.push_str(";\n");
@@ -301,4 +363,25 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
 
   s.push_str(&conversions);
   s
+}
+
+fn render_cjs_entry_star_require(
+  ctx: &GenerateContext<'_>,
+  importee: &rolldown_common::ExternalModule,
+  require_path_str: &str,
+  ascii_only: bool,
+  out: &mut String,
+) {
+  let external_module_symbol_name = ctx
+    .link_output
+    .symbol_db
+    .canonical_name_for_or_original(importee.namespace_ref, &ctx.chunk.canonical_names);
+  let external_module_symbol_name = escape_non_ascii(external_module_symbol_name, ascii_only);
+  out.push_str(&concat_string!(
+    "var ",
+    external_module_symbol_name.as_ref(),
+    " = ",
+    require_path_str,
+    ";\n"
+  ));
 }

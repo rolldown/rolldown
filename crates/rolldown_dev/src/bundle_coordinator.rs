@@ -1,21 +1,23 @@
 use std::{
   collections::VecDeque,
   path::PathBuf,
-  sync::{Arc, Mutex as StdMutex, atomic::AtomicU32},
+  sync::{Arc, Mutex as StdMutex},
 };
 
 use anyhow::Context;
-use arcstr::ArcStr;
 use async_lock::Mutex;
 use futures::{FutureExt, StreamExt};
 use rolldown_common::WatcherChangeKind;
 use rolldown_error::BuildResult;
 use rolldown_fs_watcher::{FsEvent, FsWatcher};
 use rolldown_utils::{
-  dashmap::FxDashSet, futures::spawn_detached, indexmap::FxIndexMap, pattern_filter,
+  futures::spawn_detached,
+  indexmap::FxIndexMap,
+  pattern_filter,
+  rayon::{IntoParallelIterator, ParallelIterator},
 };
 
-use rolldown::Bundler;
+use rolldown::{Bundler, plugin::WatchFiles};
 
 use crate::{
   bundling_task::BundlingTask,
@@ -34,11 +36,8 @@ use crate::{
 pub struct BundleCoordinator {
   bundler: Arc<Mutex<Bundler>>,
   ctx: SharedDevContext,
-  /// The engine-wide patch-id counter (shared with lazy compiles) — see the
-  /// field doc on `DevEngine::next_hmr_patch_id`.
-  next_hmr_patch_id: Arc<AtomicU32>,
   rx: CoordinatorReceiver,
-  watcher: StdMutex<FsWatcher>,
+  watcher: Arc<StdMutex<FsWatcher>>,
   /// The bundler's `cwd`, which the `watch.include` / `watch.exclude` patterns are
   /// relative to.
   cwd: PathBuf,
@@ -57,16 +56,14 @@ impl BundleCoordinator {
     bundler: Arc<Mutex<Bundler>>,
     ctx: SharedDevContext,
     rx: CoordinatorReceiver,
-    watcher: FsWatcher,
+    watcher: Arc<StdMutex<FsWatcher>>,
     cwd: PathBuf,
-    next_hmr_patch_id: Arc<AtomicU32>,
   ) -> Self {
     Self {
       bundler,
       ctx,
-      next_hmr_patch_id,
       rx,
-      watcher: StdMutex::new(watcher),
+      watcher,
       cwd,
       state: CoordinatorState::Initialized,
       queued_file_changes_waited_for_full_build: FxIndexMap::default(),
@@ -147,28 +144,25 @@ impl BundleCoordinator {
             .unwrap_or_default();
           let _ = reply.send(result);
         }
-        CoordinatorMsg::ModuleChanged { module_id, watch_files, rebuild } => {
-          // Handle programmatic module change (e.g., lazy compilation executed)
+        CoordinatorMsg::LazyCompiled { watch_files, recover_lost_update, reply } => {
+          // Watch the files the lazy scan loaded, so later edits to them trigger updates. Take
+          // them from the list the message carries, not from the latest build: a build that
+          // started after the scan has a new list without them, and no later build loads these
+          // cached modules again.
+          let changed_since_read = self.register_watch_files([&*watch_files]);
+          // `render_patch` returns the lazy payload only after this reply.
+          // See internal-docs/dev-engine/implementation.md §15.
+          let _ = reply.send(());
 
-          // Watch the files the lazy compile loaded, so later edits to them trigger
-          // updates. Take them from the list the message carries, not from the latest
-          // build: a build that started after the compile has a new list without them,
-          // and no later build loads these cached modules again.
-          let _ = self.register_watch_files([&*watch_files]);
-
-          // Only a lost HMR update asks for a build: the task upgrades it to the full build
-          // that reloads every client. A lazy route needs none, because no page loads it
-          // from the build output.
-          if rebuild {
-            let mut changed_files = FxIndexMap::default();
-            changed_files.insert(PathBuf::from(&module_id), WatcherChangeKind::Update);
-
-            // Queue a rebuild task and mark output as stale
-            self.queued_tasks.push_back(TaskInput::Rebuild { changed_files });
-            self.has_stale_bundle_output = true;
-
-            let _ = self.schedule_build_if_stale().await;
+          // Only a lost HMR update asks for a build. A lazy route needs none, because no page
+          // loads it from the build output.
+          if recover_lost_update {
+            self.queue_lost_update_recovery().await;
           }
+          self.handle_file_changes(changed_since_read).await;
+        }
+        CoordinatorMsg::RecoverLostHmrUpdate => {
+          self.queue_lost_update_recovery().await;
         }
         CoordinatorMsg::Close => {
           // Wait for any running bundling task to complete before exiting
@@ -180,6 +174,23 @@ impl BundleCoordinator {
         }
       }
     }
+  }
+
+  /// Queues the task that recovers from a lost HMR update. Every task checks
+  /// `Bundler::has_lost_hmr_update` when it starts, and then sends `FullReload` and runs a full
+  /// build (`BundlingTask::run_inner`). So a queued task of any kind already recovers, and only
+  /// an empty queue needs a new one. The new task is an empty `Rebuild`, not a `FullBuild`: if a
+  /// running task recovers first, the `Rebuild` costs only a partial rebuild with no changes. A
+  /// queued `FullBuild` would also absorb the next `Hmr` task, and no update would go out for
+  /// its files. While a task runs, the queued task starts when that task completes
+  /// (`handle_bundle_completed`).
+  /// See internal-docs/dev-engine/implementation.md ("The lost-update window").
+  async fn queue_lost_update_recovery(&mut self) {
+    if self.queued_tasks.is_empty() {
+      self.queued_tasks.push_back(TaskInput::Rebuild { changed_files: FxIndexMap::default() });
+    }
+    self.has_stale_bundle_output = true;
+    let _ = self.schedule_build_if_stale().await;
   }
 
   /// Handle file change events from watcher.
@@ -255,7 +266,7 @@ impl BundleCoordinator {
     &mut self,
     error_stage: Option<ErrorStage>,
     has_generated_bundle_output: bool,
-    hmr_stage_watch_files: Option<&FxDashSet<ArcStr>>,
+    hmr_stage_watch_files: Option<&WatchFiles>,
   ) {
     match self.state {
       CoordinatorState::Initialized
@@ -272,26 +283,38 @@ impl BundleCoordinator {
 
         // Even if the build failed, update the watch paths
         // so that a new full build is triggered by the change for those files
-        let _ = self.update_watch_paths(hmr_stage_watch_files).await;
+        let changed_since_read = self.update_watch_paths(hmr_stage_watch_files).await;
+        // The watcher did not see these changes, but they count as changes during the build.
+        self.queued_file_changes_waited_for_full_build.extend(changed_since_read);
 
         if error_stage.is_some() {
-          // FullBuildFailed always recovers via FullBuild on next file change,
-          // so the originating stage is not tracked.
+          // FullBuildFailed always recovers via a full build, so the originating stage is not
+          // tracked.
           self.set_initial_build_state(CoordinatorState::FullBuildFailed);
           self.has_stale_bundle_output = true;
+          // A change during the failed build may be its fix, so it starts the next full build.
+          let queued_changes = std::mem::take(&mut self.queued_file_changes_waited_for_full_build);
+          self.handle_file_changes(queued_changes).await;
         } else {
-          self.has_stale_bundle_output = false;
+          // A task queued while the full build ran has not run yet.
+          self.has_stale_bundle_output = !self.queued_tasks.is_empty();
 
           self.set_initial_build_state(CoordinatorState::Idle);
+          // The file changes queue behind the tasks queued during the full build.
           if !self.queued_file_changes_waited_for_full_build.is_empty() {
             let queued_changes =
               std::mem::take(&mut self.queued_file_changes_waited_for_full_build);
             self.handle_file_changes(queued_changes).await;
           }
         }
-        // We wouldn't try to schedule next build for FullBuildInProgress
-        // - If it failed, we wait for external trigger
-        // - If it succeeded, we already handled queued file changes above
+        // Start the tasks queued while the full build ran (a lost-update recovery, the rebuild
+        // of a lazy compile, a manual full build), also after a failure. Each runs once. Only a
+        // change during the build queues a task here, so a failing full build does not repeat
+        // itself. With an empty queue nothing runs, and after a failure the next file change
+        // starts the full build.
+        if !self.queued_tasks.is_empty() {
+          let _ = self.schedule_build_if_stale().await;
+        }
       }
       CoordinatorState::InProgress => {
         // Clear current build
@@ -299,7 +322,7 @@ impl BundleCoordinator {
 
         // Register any new files this task pulled into `watch_files`
         // (e.g. an edit that introduced a new transitive import).
-        let _ = self.update_watch_paths(hmr_stage_watch_files).await;
+        let changed_since_read = self.update_watch_paths(hmr_stage_watch_files).await;
 
         if let Some(stage) = error_stage {
           self.set_initial_build_state(CoordinatorState::Failed { last_error_stage: stage });
@@ -309,6 +332,7 @@ impl BundleCoordinator {
 
           self.set_initial_build_state(CoordinatorState::Idle);
         }
+        self.handle_file_changes(changed_since_read).await;
         // Succeed or fail, always try to schedule next build as it might fix the error
         let _ = self.schedule_build_if_stale().await;
       }
@@ -362,12 +386,8 @@ impl BundleCoordinator {
             );
           }
 
-          let bundling_task = BundlingTask::new(
-            task_input,
-            Arc::clone(&self.bundler),
-            Arc::clone(&self.ctx),
-            Arc::clone(&self.next_hmr_patch_id),
-          );
+          let bundling_task =
+            BundlingTask::new(task_input, Arc::clone(&self.bundler), Arc::clone(&self.ctx));
           if bundling_task.input.requires_full_rebuild() {
             self.set_initial_build_state(CoordinatorState::FullBuildInProgress);
           } else {
@@ -477,20 +497,57 @@ impl BundleCoordinator {
   /// Watch the files a finished task loaded: the latest build's list, and the list its HMR
   /// stage wrote to when its rebuild replaced that list. The rebuild does not load again the
   /// modules the HMR stage cached, so the latest list can miss them.
+  ///
+  /// The bundler lock is held only to take the list. Registering walks every watched file
+  /// (several ms in a large app), and lazy compiles wait for the same lock.
+  ///
+  /// Returns the files that changed since the task read them. See `register_watch_files`.
   async fn update_watch_paths(
     &self,
-    hmr_stage_watch_files: Option<&FxDashSet<ArcStr>>,
-  ) -> BuildResult<()> {
-    let bundler = self.bundler.lock().await;
-    self.register_watch_files(hmr_stage_watch_files.into_iter().chain([&**bundler.watch_files()]))
+    hmr_stage_watch_files: Option<&WatchFiles>,
+  ) -> FxIndexMap<PathBuf, WatcherChangeKind> {
+    let latest = Arc::clone(self.bundler.lock().await.watch_files());
+    self.register_watch_files(hmr_stage_watch_files.into_iter().chain([&*latest]))
   }
 
   /// Add the files of `watch_files` lists to the watcher in one batch, filtered by
   /// `watch.include` / `watch.exclude`.
+  ///
+  /// A task reads a file before the file is watched, so the watcher does not report an edit made
+  /// in between. Returns the newly watched files that changed since their list stamped them: the
+  /// caller handles them like watcher events. See internal-docs/watch-mode/implementation.md
+  /// ("Edits between the read and the watch").
   fn register_watch_files<'a>(
     &self,
-    watch_files: impl IntoIterator<Item = &'a FxDashSet<ArcStr>>,
-  ) -> BuildResult<()> {
+    watch_files: impl IntoIterator<Item = &'a WatchFiles>,
+  ) -> FxIndexMap<PathBuf, WatcherChangeKind> {
+    let lists = watch_files.into_iter().collect::<Vec<_>>();
+    let new_paths = match self.watch_new_paths(&lists) {
+      Ok(new_paths) => new_paths,
+      Err(err) => {
+        tracing::error!("[BundleCoordinator] failed to watch files: {err:?}");
+        return FxIndexMap::default();
+      }
+    };
+    // With the watcher off, no change reaches the engine, so these do not either.
+    if self.ctx.options.disable_watcher {
+      return FxIndexMap::default();
+    }
+    // One stat per new path. In parallel, because the first build adds every file.
+    new_paths
+      .into_par_iter()
+      .filter_map(|path| {
+        let key = path.to_str()?;
+        let kind = lists.iter().find(|list| list.contains(key))?.change_since_added(key)?;
+        Some((path, kind))
+      })
+      .collect::<Vec<_>>()
+      .into_iter()
+      .collect()
+  }
+
+  /// Watches the files of `lists`. Returns the paths that were not watched before.
+  fn watch_new_paths(&self, lists: &[&WatchFiles]) -> BuildResult<Vec<PathBuf>> {
     let cwd = self.cwd.to_string_lossy();
 
     let include = self.ctx.options.watch_include.as_deref();
@@ -498,7 +555,9 @@ impl BundleCoordinator {
 
     let mut watcher = self.watcher.lock().ok().context("Failed to acquire watcher lock")?;
     watcher.watch_paths(
-      watch_files.into_iter().flat_map(|list| list.iter().map(|file| PathBuf::from(file.as_str()))),
+      lists
+        .iter()
+        .flat_map(|list| list.files().into_iter().map(|file| PathBuf::from(file.as_str()))),
       |path| pattern_filter::filter(exclude, include, &path.to_string_lossy(), &cwd).inner(),
     )
   }

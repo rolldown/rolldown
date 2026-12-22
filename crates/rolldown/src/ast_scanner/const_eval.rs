@@ -17,7 +17,7 @@ use rolldown_common::{ConstExportMeta, ConstantValue};
 use rustc_hash::FxHashMap;
 
 pub struct ConstEvalCtx<'me, 'ast: 'me> {
-  pub ast: oxc::ast::builder::AstBuilder<'ast>,
+  pub ast: oxc::ast::builder::DummyAstBuilder<'ast>,
   pub scope: &'me Scoping,
   pub constant_map: &'me FxHashMap<SymbolId, ConstExportMeta>,
   pub overrode_get_constant_value_from_reference_id:
@@ -39,10 +39,10 @@ impl<'me> ConstEvalCtx<'me, '_> {
 impl<'me> ConstantEvaluationCtx<'me> for ConstEvalCtx<'me, '_> {}
 
 impl<'me> GetAstBuilder<'me> for ConstEvalCtx<'me, '_> {
-  type Builder = oxc::ast::builder::AstBuilder<'me>;
+  type Builder = oxc::ast::builder::DummyAstBuilder<'me>;
 
   #[inline]
-  fn builder(&self) -> &oxc::ast::builder::AstBuilder<'me> {
+  fn builder(&self) -> &oxc::ast::builder::DummyAstBuilder<'me> {
     &self.ast
   }
 }
@@ -187,7 +187,7 @@ mod tests {
         let BindingPattern::BindingIdentifier(id) = &declarator.id else { continue };
         let value = {
           let ctx = ConstEvalCtx {
-            ast: oxc::ast::builder::AstBuilder::new(&allocator),
+            ast: oxc::ast::builder::DummyAstBuilder::new(&allocator),
             scope: ast_scopes.scoping(),
             constant_map: &constant_map,
             overrode_get_constant_value_from_reference_id: None,
@@ -259,7 +259,7 @@ mod tests {
       ConstExportMeta::new(ConstantValue::String("x".repeat(4096)), false),
     );
     let ctx = ConstEvalCtx {
-      ast: oxc::ast::builder::AstBuilder::new(&allocator),
+      ast: oxc::ast::builder::DummyAstBuilder::new(&allocator),
       scope: ast_scopes.scoping(),
       constant_map: &constant_map,
       overrode_get_constant_value_from_reference_id: None,

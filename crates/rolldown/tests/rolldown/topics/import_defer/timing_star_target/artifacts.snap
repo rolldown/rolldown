@@ -16,11 +16,6 @@ function init_state() {
 }
 // a.js
 var a;
-function init_a() {
-	return (init_a = __esmMin((() => {
-		a = { value: 1 };
-	})))();
-}
 // b.js
 var b;
 function init_b() {
@@ -32,7 +27,9 @@ function init_b() {
 // barrel.js
 function init_barrel() {
 	return (init_barrel = __esmState((() => {
-		init_a();
+		// a.js
+		a = { value: 1 };
+		// barrel.js
 		init_b(init_barrel);
 	}), () => [init_b]))(arguments[0]);
 }

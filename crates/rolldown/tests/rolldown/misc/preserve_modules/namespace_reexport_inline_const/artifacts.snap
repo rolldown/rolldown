@@ -1,0 +1,42 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## m.js
+
+```js
+import { composed, value } from "./v.js";
+import { starred } from "./star.js";
+// m.js
+const local = "ok";
+export { composed, local, starred, value };
+
+```
+
+## main.js
+
+```js
+import * as m_exports from "./m.js";
+export { m_exports as M };
+
+```
+
+## star.js
+
+```js
+// star.js
+const starred = true;
+export { starred };
+
+```
+
+## v.js
+
+```js
+// v.js
+const value = 42;
+const composed = 42;
+export { composed, value };
+
+```

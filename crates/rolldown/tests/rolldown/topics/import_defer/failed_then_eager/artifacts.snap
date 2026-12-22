@@ -40,7 +40,7 @@ export { done, log };
 function init_x() {
 	return (init_x = __esmState((() => {
 		throw new Error("X failed");
-	}), () => [init_x]))(arguments[0]);
+	}), () => []))(arguments[0]);
 }
 export { __esmDefer as n, init_x as t };
 

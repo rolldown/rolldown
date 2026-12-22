@@ -310,6 +310,16 @@ impl BundlingTask {
       self.hmr_errored = true;
     }
 
+    // A follow-up rebuild scans again and emits the failed scan's warnings there. Without one,
+    // emit them before reporting the original HMR error; an `on_log` error does not replace it.
+    let will_rebuild = self.input.requires_rebuild() && (succeeded || has_callback);
+    if !will_rebuild
+      && let HmrScanWarningsOutcome::FailedScan(warnings) =
+        std::mem::take(&mut self.hmr_scan_warnings_outcome)
+    {
+      let _ = rolldown::emit_warnings(&warnings, &options).await;
+    }
+
     // Deliver any assets emitted while computing this update (e.g. an image newly
     // imported by the changed module) BEFORE sending the update, so the consumer can
     // register/serve them before the client requests them. A pure HMR update never

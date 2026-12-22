@@ -16,6 +16,7 @@ use rolldown_plugin::{
 use self::ast_visit::BuildImportAnalysisVisitor;
 
 const PRELOAD_HELPER_ID: &str = "\0vite/preload-helper.js";
+const PRELOAD_THUNK_CODE: &str = "export const __vitePreloadThunk = (factory, deps, importerUrl) => __vitePreload(factory, deps, importerUrl).then((thunk) => thunk?.());";
 
 #[derive(derive_more::Debug)]
 pub struct ViteBuildImportAnalysisPlugin {
@@ -51,7 +52,7 @@ impl Plugin for ViteBuildImportAnalysisPlugin {
 
   async fn load(&self, _ctx: SharedLoadPluginContext, args: &HookLoadArgs<'_>) -> HookLoadReturn {
     Ok((args.id == PRELOAD_HELPER_ID).then_some(HookLoadOutput {
-      code: self.preload_code.clone(),
+      code: arcstr::format!("{}\n{PRELOAD_THUNK_CODE}", self.preload_code),
       side_effects: Some(HookSideEffects::False),
       ..Default::default()
     }))

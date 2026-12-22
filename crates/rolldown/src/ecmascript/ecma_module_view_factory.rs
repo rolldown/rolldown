@@ -114,11 +114,11 @@ pub async fn create_ecma_view(
     }
   }
 
+  ctx.warnings.extend(scan_warnings);
+
   if !errors.is_empty() {
     return Err(errors.into());
   }
-
-  ctx.warnings.extend(scan_warnings);
 
   let side_effects = normalize_side_effects(
     ctx.options,

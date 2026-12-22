@@ -48,6 +48,7 @@ pub enum CommonJsAstType {
 pub(super) enum CjsFunction {
   Inline(NodeId),
   Local(SymbolId),
+  Unknown,
 }
 
 #[derive(Clone, Copy)]
@@ -56,8 +57,12 @@ enum CjsBinding {
   Function(NodeId),
 }
 
+#[derive(Clone, Copy)]
 enum CjsThisUsage<'ast> {
-  Assign(&'ast str),
+  Read(&'ast str),
+  Call(&'ast str),
+  Write(&'ast str),
+  DynamicRead,
   Unknown,
 }
 
@@ -71,7 +76,7 @@ pub(super) struct CjsScanState<'ast> {
   pub(super) function_exports: Vec<(Option<SymbolRef>, StmtInfoIdx, CjsFunction)>,
   /// Keyed by the ordinary function that owns each `this`, including uses in nested arrows.
   this_usage: FxHashMap<NodeId, Vec<CjsThisUsage<'ast>>>,
-  /// Number of references to the global `exports`, including reads and writes.
+  /// Global `exports` references, excluding discarded `__esModule` marker calls.
   pub(super) global_exports_ref_count: usize,
   /// Stable top-level bindings used to resolve `exports.f = f` after scanning.
   bindings: FxHashMap<SymbolId, CjsBinding>,
@@ -133,27 +138,97 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   pub(super) fn record_cjs_this_usage(&mut self, this: &ast::ThisExpression) {
     // Arrows inherit the receiver. Class fields and static blocks own theirs,
     // but computed keys and `extends` use the surrounding receiver.
-    let Some(AstKind::Function(function)) = self.visit_path.iter().rev().find(|kind| {
+    let owner = self.visit_path.iter().rev().find(|kind| {
       matches!(kind, AstKind::Function(_))
         || (self.is_nested_this_inside_class && matches!(kind, AstKind::ClassBody(_)))
-    }) else {
+    });
+    let id = match owner {
+      Some(AstKind::Function(function)) => function.node_id(),
+      Some(_) => return,
+      None => {
+        // The wrapper's `this` is the initial exports object, including in nested arrows.
+        // In TypeScript's `this && this.__awaiter`, the left side only tests that
+        // object for truthiness. The right side still records the property read.
+        if let Some(AstKind::LogicalExpression(expr)) = self.visit_path.last()
+          && expr.operator == ast::LogicalOperator::And
+          && expr.left.node_id() == this.node_id()
+        {
+          return;
+        }
+        let id = this.node_id();
+        self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Inline(id)));
+        id
+      }
+    };
+    let access = self.cjs_this_access(this);
+    self.cjs.this_usage.entry(id).or_default().push(access);
+  }
+
+  /// Attach accessor dependencies to the statement that installs them. A getter
+  /// called by `this.cfg` can itself read other exports through `this`.
+  fn record_cjs_accessors(&mut self, call: &ast::CallExpression<'_>) {
+    let Some(ast::Argument::ObjectExpression(descriptor)) = call.arguments.get(2) else {
+      self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Unknown));
       return;
     };
-    // Only a plain assignment can be a constructor field initialization.
-    let access = if let [.., parent @ AstKind::AssignmentExpression(assign), member] =
-      self.visit_path.as_slice()
-      && assign.operator == ast::AssignmentOperator::Assign
-      && let Some(member) = member.as_member_expression_kind()
-      && member.object().node_id() == this.node_id()
-      && member.is_assigned_to_in_parent(parent)
-      && let Some(name) = member.static_property_name().and_then(JSStr::as_str)
-      && name != "__proto__"
-    {
-      CjsThisUsage::Assign(name)
-    } else {
-      CjsThisUsage::Unknown
+    for prop in &descriptor.properties {
+      // A null prototype cannot supply inherited accessors.
+      let Some(key) = prop
+        .key()
+        .and_then(PropertyKey::static_name)
+        .filter(|key| key != "__proto__" || prop.as_property().is_some_and(|p| p.value.is_null()))
+      else {
+        self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Unknown));
+        return;
+      };
+      if key != "get" && key != "set" {
+        continue;
+      }
+      let target = match prop {
+        ast::ObjectPropertyKind::MethodProperty(m) if m.kind == ast::ObjectMethodKind::Method => {
+          CjsFunction::Inline(m.value.node_id())
+        }
+        ast::ObjectPropertyKind::ObjectProperty(p) if p.value.is_function() => {
+          CjsFunction::Inline(p.value.node_id())
+        }
+        ast::ObjectPropertyKind::ObjectProperty(p)
+          if p.value.is_void()
+            || matches!(&p.value, Expression::Identifier(id) if id.name == "undefined" && self.is_global_identifier_reference(id)) =>
+        {
+          continue;
+        }
+        ast::ObjectPropertyKind::ObjectProperty(p) => p
+          .value
+          .as_identifier()
+          .and_then(|id| self.resolve_symbol_from_reference(id))
+          .map_or(CjsFunction::Unknown, CjsFunction::Local),
+        _ => CjsFunction::Unknown,
+      };
+      self.cjs.function_exports.push((None, self.current_stmt_idx, target));
+    }
+  }
+
+  fn cjs_this_access(&self, this: &ast::ThisExpression) -> CjsThisUsage<'ast> {
+    let Some(member) = self.visit_path.last() else { return CjsThisUsage::Unknown };
+    let Some(member) = member.as_member_expression_kind() else { return CjsThisUsage::Unknown };
+    if member.object().node_id() != this.node_id() {
+      return CjsThisUsage::Unknown;
+    }
+    let idx = self.visit_path.len() - 1;
+    let write = self.member_expr_write_kind(idx).is_some();
+    let call = self.member_expr_is_called(idx);
+    let Some(name) = member.static_property_name().and_then(JSStr::as_str) else {
+      return if write || call { CjsThisUsage::Unknown } else { CjsThisUsage::DynamicRead };
     };
-    self.cjs.this_usage.entry(function.node_id()).or_default().push(access);
+    if name == "__proto__" {
+      CjsThisUsage::Unknown
+    } else if write {
+      CjsThisUsage::Write(name)
+    } else if call {
+      CjsThisUsage::Call(name)
+    } else {
+      CjsThisUsage::Read(name)
+    }
   }
 
   /// Record only stable top-level declarations. A class requires `new` and cannot
@@ -186,15 +261,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
-  /// A live method can read or write sibling exports through `this` (#12429).
-  /// See internal-docs/linking/commonjs-import-calls/implementation.md.
-  pub(super) fn reference_cjs_exports(&mut self) {
-    self.add_referenced_symbol(self.result.namespace_object_ref);
-    self.cjs.has_unknown_writes = true;
-  }
-
   /// A named import can call a CommonJS function as a method only if the property keeps
   /// that function. Check local writes here and access from other modules during linking.
+  /// See internal-docs/linking/commonjs-import-calls/implementation.md.
   pub(super) fn record_cjs_function_exports(&mut self, program: &ast::Program<'ast>) {
     // A file consisting solely of `module.exports = require(...)` passes the object on
     // unchanged. IsCjsReexport alone also covers conditional and partial re-exports.
@@ -231,13 +300,23 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     // Attach dependencies to the assignment. React keeps some declarations
     // alive through prototype writes even when their exports are unused.
     let namespace = self.result.namespace_object_ref;
+    let mut calls = Vec::new();
+    let stmts = &mut self.result.stmt_infos;
+    let mut reference = |stmt: StmtInfoIdx, symbol: SymbolRef| {
+      if only_static_writes {
+        stmts.cjs_receiver_refs.get_or_insert_default().push((stmt, symbol));
+      } else {
+        stmts[stmt].referenced_symbols.push(symbol.into());
+      }
+    };
     for &(export, stmt, target) in &self.cjs.function_exports {
       let binding = match target {
         CjsFunction::Inline(id) => Some(CjsBinding::Function(id)),
         CjsFunction::Local(id) => self.cjs.bindings.get(&id).copied(),
+        CjsFunction::Unknown => None,
       };
       let accesses: &[CjsThisUsage] = match binding {
-        _ if has_direct_eval => &[CjsThisUsage::Unknown],
+        _ if has_direct_eval || may_have_setters => &[CjsThisUsage::Unknown],
         Some(CjsBinding::NonCallable) => continue,
         Some(CjsBinding::Function(id)) => self.cjs.this_usage.get(&id).map_or(&[], Vec::as_slice),
         None => &[CjsThisUsage::Unknown],
@@ -250,26 +329,64 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         }
         continue;
       }
-      let only_assigns = export.is_some()
-        && !may_have_setters
-        && accesses.iter().all(|access| matches!(access, CjsThisUsage::Assign(_)));
-      if only_assigns && !accesses.iter().any(|access| {
-        matches!(access, CjsThisUsage::Assign(name) if self.result.commonjs_exports.contains_key(*name))
-      }) {
-        continue;
+      let mut keep_all = false;
+      for &access in accesses {
+        let name = match access {
+          CjsThisUsage::DynamicRead => {
+            keep_all = true;
+            continue;
+          }
+          CjsThisUsage::Unknown => {
+            self.cjs.has_unknown_writes = true;
+            keep_all = true;
+            break;
+          }
+          CjsThisUsage::Call(name) => {
+            calls.push((stmt, name));
+            continue;
+          }
+          CjsThisUsage::Read(name) | CjsThisUsage::Write(name) => name,
+        };
+        let Some(exports) = self.result.commonjs_exports.get(name) else { continue };
+        for export in exports {
+          let symbol = export.referenced;
+          if !matches!(access, CjsThisUsage::Read(_)) {
+            self.result.constant_export_map.remove(&symbol.symbol);
+            symbol
+              .flags_mut(&mut self.result.symbol_ref_db)
+              .insert(SymbolRefFlags::CjsWrittenViaThis);
+          }
+          reference(stmt, symbol);
+        }
       }
-      self.cjs.has_unknown_writes = true;
-      let stmts = &mut self.result.stmt_infos;
-      if only_assigns && only_static_writes {
-        stmts.cjs_receiver_writes.get_or_insert_default().push((stmt, namespace));
+      if keep_all {
+        reference(stmt, namespace);
+      }
+    }
+
+    // All writers must be known before we follow calls to sibling methods.
+    for (stmt, name) in calls {
+      let target = if let Some([export]) = self.result.commonjs_exports.get(name).map(Vec::as_slice)
+        && !export
+          .referenced
+          .flags(&self.result.symbol_ref_db)
+          .is_some_and(|flags| flags.contains(SymbolRefFlags::CjsWrittenViaThis))
+      {
+        export
+          .referenced
+          .flags_mut(&mut self.result.symbol_ref_db)
+          .insert(SymbolRefFlags::CjsCalledViaThis);
+        export.referenced
       } else {
-        stmts[stmt].referenced_symbols.push(namespace.into());
-      }
+        self.cjs.has_unknown_writes = true;
+        namespace
+      };
+      reference(stmt, target);
     }
   }
 
   pub fn commonjs_export_analyzer(
-    &self,
+    &mut self,
     ident_ref: &IdentifierReference,
     ty: CjsGlobalAssignmentType,
   ) -> Option<CommonJsAstType> {
@@ -346,12 +463,17 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
-  /// Check if the argument is a valid `Object.defineProperty` call expression for `__esModule` flag.
+  /// Recognize the `__esModule` marker and property definitions on the exports object.
   fn check_object_define_property(
-    &self,
+    &mut self,
     call_expr: &ast::CallExpression<'_>,
   ) -> Option<CommonJsAstType> {
-    is_object_define_property_es_module(&self.result.symbol_ref_db.ast_scopes, call_expr)
+    let usage =
+      is_object_define_property_es_module(&self.result.symbol_ref_db.ast_scopes, call_expr)?;
+    if matches!(usage, CommonJsAstType::ExportsPropWrite(_)) {
+      self.record_cjs_accessors(call_expr);
+    }
+    Some(usage)
   }
 
   /// Check if the member expression is a valid assignment target for `__esModule` flag.

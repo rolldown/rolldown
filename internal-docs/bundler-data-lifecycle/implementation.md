@@ -41,7 +41,7 @@ Bundle (per-build, consumed after use)
   │     ├── watch_files (fresh)
   │     ├── module_infos (Arc → bundler-level)
   │     └── transform_dependencies (Arc → bundler-level)
-  ├── warnings
+  ├── warnings, setup_warnings
   └── bundle_span
 ```
 
@@ -71,7 +71,7 @@ Data created fresh for each build and discarded (or consumed) when the build com
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PluginDriver`    | Plugin hooks carry per-build state (e.g. accumulated `watch_files`, per-module transform context). A stale driver from a previous build would leak state. |
 | `watch_files`     | The set of files a build touched. Must be fresh — a file no longer imported shouldn't trigger rebuilds.                                                   |
-| `warnings`        | Diagnostics are per-build output.                                                                                                                         |
+| `warnings`        | Diagnostics are per-build output. A successful build returns them; a failed one sends them to `on_log` itself (`Bundle::emit_warnings_of_failed_build`).  |
 | `bundle_span`     | Tracing span for this specific build.                                                                                                                     |
 | Plugin `contexts` | `PluginContext` instances carry per-build references (resolver, file emitter handles).                                                                    |
 

@@ -2,11 +2,9 @@ use std::{path::Path, sync::Arc};
 
 use arcstr::ArcStr;
 use oxc::allocator::Allocator;
-use oxc::ast::ast::CommentContent;
-use oxc::ast::ast::Program;
 use oxc::ast::ast::{
-  BindingPattern, Declaration, ExportDefaultDeclarationKind, ExportSpecifier, Expression, Function,
-  ImportOrExportKind, ModuleExportName, Statement, VariableDeclarator,
+  BindingPattern, CommentContent, CommentPlacement, ExportSpecifier, Expression, Function,
+  ImportOrExportKind, ModuleExportName, Program, Statement, VariableDeclarator,
 };
 use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::{VisitJs, VisitJsMut, walk_js, walk_js_mut};
@@ -440,61 +438,24 @@ fn run_module_dce<'ast>(
   }
 }
 
-fn function_declaration_stmt_start(stmt: &Statement<'_>) -> Option<u32> {
-  match stmt {
-    Statement::FunctionDeclaration(decl) => Some(decl.span.start),
-    Statement::ExportDeclaration(e) => match &e.declaration {
-      Declaration::FunctionDeclaration(decl) => Some(decl.span.start),
-      _ => None,
-    },
-    Statement::ExportDefaultDeclaration(e) => match &e.declaration {
-      ExportDefaultDeclarationKind::FunctionDeclaration(decl) => Some(decl.span.start),
-      _ => None,
-    },
-    _ => None,
-  }
+struct FunctionDeclarationMatcher {
+  pending: FxHashSet<NodeId>,
+  matched: FxHashSet<NodeId>,
 }
 
-struct FunctionDeclarationStartMatcher {
-  target_statement_starts: FxHashSet<u32>,
-  matched_statement_starts: FxHashSet<u32>,
-  remaining_target_count: usize,
-}
-
-impl FunctionDeclarationStartMatcher {
-  fn new(target_statement_starts: FxHashSet<u32>) -> Self {
-    let remaining_target_count = target_statement_starts.len();
-    Self {
-      target_statement_starts,
-      matched_statement_starts: FxHashSet::default(),
-      remaining_target_count,
-    }
-  }
-}
-
-impl<'ast> VisitJs<'ast> for FunctionDeclarationStartMatcher {
-  fn visit_program(&mut self, program: &Program<'ast>) {
-    for stmt in &program.body {
-      if self.remaining_target_count == 0 {
-        break;
-      }
-      self.visit_statement(stmt);
-    }
-  }
-
+impl<'ast> VisitJs<'ast> for FunctionDeclarationMatcher {
   fn visit_statement(&mut self, stmt: &Statement<'ast>) {
-    if self.remaining_target_count == 0 {
-      return;
-    }
-    if let Some(start) = function_declaration_stmt_start(stmt) {
-      if self.target_statement_starts.contains(&start)
-        && self.matched_statement_starts.insert(start)
-      {
-        self.remaining_target_count -= 1;
-      }
-    }
-    if self.remaining_target_count > 0 {
+    if !self.pending.is_empty() {
       walk_js::walk_statement(self, stmt);
+    }
+  }
+
+  fn visit_function(&mut self, func: &Function<'ast>, flags: ScopeFlags) {
+    if func.is_declaration() && self.pending.remove(&func.node_id()) {
+      self.matched.insert(func.node_id());
+    }
+    if !self.pending.is_empty() {
+      walk_js::walk_function(self, func, flags);
     }
   }
 }
@@ -546,14 +507,20 @@ fn invalid_annotation_warnings(
     return Vec::new();
   }
 
-  let target_statement_starts: FxHashSet<u32> = not_applied_comments
-    .iter()
-    .filter(|comment| comment.content == CommentContent::PureNotApplied)
-    .map(|comment| comment.attached_to)
-    .collect();
-  let mut function_declaration_start_matcher =
-    FunctionDeclarationStartMatcher::new(target_statement_starts);
-  function_declaration_start_matcher.visit_program(program);
+  let mut declarations = FunctionDeclarationMatcher {
+    pending: not_applied_comments
+      .iter()
+      .filter(|comment| {
+        comment.content == CommentContent::PureNotApplied
+          && comment.placement == CommentPlacement::Leading
+      })
+      .filter_map(|comment| comment.node_id.get())
+      .collect(),
+    matched: FxHashSet::default(),
+  };
+  if !declarations.pending.is_empty() {
+    declarations.visit_program(program);
+  }
 
   not_applied_comments
     .into_iter()
@@ -561,9 +528,8 @@ fn invalid_annotation_warnings(
       let span = comment.span;
       let annotation = source[span.start as usize..span.end as usize].to_string();
       let is_before_function_declaration = comment.content == CommentContent::PureNotApplied
-        && function_declaration_start_matcher
-          .matched_statement_starts
-          .contains(&comment.attached_to);
+        && comment.placement == CommentPlacement::Leading
+        && comment.node_id.get().is_some_and(|id| declarations.matched.contains(&id));
       BuildDiagnostic::invalid_annotation(
         resolved_id.to_string(),
         annotation,

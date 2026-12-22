@@ -133,23 +133,24 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
   #[tracing::instrument(name="NormalModuleTask::run", level = "trace", skip_all, fields(module_id = %self.resolved_id.id))]
   pub async fn run(self) {
     let guard = TaskMessageGuard::new(&self.ctx, self.resolved_id.id.clone());
-    if let Err(errs) = self.run_inner().await {
+    let mut warnings = vec![];
+    if let Err(errs) = self.run_inner(&mut warnings).await {
       self
         .ctx
         .plugin_driver
         .mark_context_load_progress(self.resolved_id.id.clone(), ContextLoadProgress::Completed);
       // The send fails only when the build was dropped before this task finished.
       // Then nothing reads the result, so ignore the error.
-      let _ = self
-        .ctx
-        .tx
-        .unbounded_send(ModuleLoaderMsg::BuildErrors(errs.into_vec().into_boxed_slice()));
+      let _ = self.ctx.tx.unbounded_send(ModuleLoaderMsg::BuildErrors {
+        errors: errs.into_vec().into_boxed_slice(),
+        warnings,
+      });
     }
     guard.mark_sent();
   }
 
   #[expect(clippy::too_many_lines)]
-  async fn run_inner(&self) -> BuildResult<()> {
+  async fn run_inner(&self, warnings: &mut Vec<BuildDiagnostic>) -> BuildResult<()> {
     let id = self.resolved_id.id.clone();
 
     // Before anything reads the file: the persistent cache reads it for the module key, and a
@@ -244,8 +245,6 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       )?;
     }
 
-    let mut warnings = vec![];
-
     let CreateEcmaViewReturn { ecma_view, mut ecma_related, raw_import_records, tla_keyword_span } =
       create_ecma_view(
         &mut CreateModuleContext {
@@ -254,7 +253,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
           plugin_driver: &self.ctx.plugin_driver,
           resolved_id: &self.resolved_id,
           options: &self.ctx.options,
-          warnings: &mut warnings,
+          warnings,
           module_type: module_type.clone(),
           replace_global_define_config: self.ctx.meta.replace_global_define_config.clone(),
           flat_options: self.flat_options,
@@ -302,7 +301,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       &self.ctx.plugin_driver,
       &raw_import_records,
       module.ecma_view.source.clone(),
-      &mut warnings,
+      warnings,
       dependency_cache,
     )
     .await?;
@@ -459,7 +458,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       ecma_related,
       resolved_deps,
       raw_import_records,
-      warnings,
+      warnings: std::mem::take(warnings),
       barrel_info,
       tla_keyword_span,
     }));

@@ -13,15 +13,15 @@ On an export symbol, `CjsFunctionNeverReadsThis` records the scanner's proof tha
 
 ## Tree shaking methods on the exports object
 
-A live `exports.get = get` can read sibling exports through `this`. Attach this dependency to the assignment. A prototype write can keep the declaration alive even if the export is unused.
+In `exports.get = get`, a read of `this._cfg` makes the assignment depend on `exports._cfg`. Calls such as `this.getConfig()` follow the same rule transitively, including cycles. A prototype write can keep the declaration alive even if the export is unused.
 
 Each `this` belongs to the nearest ordinary function. Arrows inherit the receiver. Nested methods have their own receiver, even in a shared statement. A conditional assignment does not prove which function a named import calls.
 
 A native class requires `new`. Only its definition can capture the outer receiver, for example in `extends this.Base` or a computed key. The scanner also recognizes stable non-callable values such as `Symbol.for(...)`.
 
-The scanner checks field writes against all exports. This lets React's constructors write instance fields like `this.props` without retaining unrelated exports. A write to an exported field prevents [constant inlining](../../inline-const/design.md). In modules with only static export assignments, the linker skips the namespace dependency for simple writes if all consumers use named imports. For example, `new Server(1)` writes to the instance while `ns.Server(1)` can write to the namespace.
+The scanner checks field writes against all exports. This lets React's constructors write instance fields like `this.props` without retaining unrelated exports. A write to an exported field prevents [constant inlining](../../inline-const/design.md) for that property. In modules with only static export assignments, the linker skips the property dependency for simple writes if all consumers use named imports. For example, `new Server(1)` writes to the instance while `ns.Server(1)` can write to the namespace.
 
-Reads, unknown values and escaping receivers keep the namespace. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
+A dynamic read keeps all exports but allows inlining. Dynamic writes, escaping receivers, unknown values and calls to missing or replaced methods also invalidate constants. Inlining runs before tree shaking, but only live calls keep the namespace. This avoids retaining a whole `export *` barrel for a dead call. See [#12429](https://github.com/rolldown/rolldown/issues/12429) and the [fixture](../../../crates/rolldown/tests/rolldown/tree_shaking/commonjs/).
 
 ## React package calls
 

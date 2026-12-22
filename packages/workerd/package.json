@@ -1,7 +1,6 @@
 {
   "name": "@rolldown/workerd",
   "version": "0.0.0",
-  "private": true,
   "description": "Rolldown on single-thread WebAssembly, for runtimes without WebAssembly threads, such as workerd (Cloudflare Workers) and web pages without cross-origin isolation.",
   "keywords": [
     "bundler",

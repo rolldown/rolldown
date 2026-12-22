@@ -244,6 +244,9 @@ native package must be built too (`just build-rolldown`).
 The `Emscripten` CI job (`.github/workflows/reusable-emscripten.yml`) builds
 the package and runs both; it builds the CLI of napi-rs/napi-rs#3781 at the
 revision `.cargo/emscripten.toml` pins until that CLI is released.
+`publish-workerd.yml` and `publish-to-pkg.pr.new.yml` run the same job without
+caches and publish the `dist` it tested (`upload-dist`). See `MAINTENANCE.md`
+for the release steps.
 
 ## Related
 

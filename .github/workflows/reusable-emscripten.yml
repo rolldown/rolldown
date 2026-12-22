@@ -8,6 +8,10 @@ on:
       changed:
         required: true
         type: boolean
+      upload-dist:
+        description: Upload the tested `packages/workerd/dist` as `workerd-artifact`
+        default: false
+        type: boolean
 
 jobs:
   run:
@@ -44,7 +48,9 @@ jobs:
         with:
           tools: just
           cache-key: emscripten-build
-          save-cache: ${{ github.ref_name == 'main' }}
+          # No caching to avoid cache poisoning in release artifacts
+          restore-cache: ${{ !inputs.upload-dist }}
+          save-cache: ${{ github.ref_name == 'main' && !inputs.upload-dist }}
 
       # `build-binding.ts` builds std for this target with `-Zbuild-std`, which needs the std source.
       - name: Add the Emscripten target
@@ -53,7 +59,7 @@ jobs:
       - uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with:
           version: '7.0.4'
-          actions-cache-folder: emsdk-cache
+          actions-cache-folder: ${{ !inputs.upload-dist && 'emsdk-cache' || '' }}
 
       # `build.ts` bundles `@rolldown/workerd` with Rolldown itself, and the tests compare it with native Rolldown.
       - name: Build Rolldown
@@ -80,3 +86,11 @@ jobs:
         timeout-minutes: 10
         working-directory: packages/workerd-tests
         run: node web.mjs
+
+      - name: Upload `@rolldown/workerd` Artifacts
+        if: ${{ inputs.upload-dist }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: error
+          name: workerd-artifact
+          path: packages/workerd/dist/**

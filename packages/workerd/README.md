@@ -6,6 +6,8 @@ In Node.js, use [`rolldown`](https://www.npmjs.com/package/rolldown).
 
 The package has the entries of `rolldown` that work without Node.js, with the same exports: `@rolldown/workerd`, `/experimental`, `/utils`, `/parseAst`, `/filter`, `/plugins` and `/getLogFilter`.
 
+The package is in testing and has its own `0.x` versions, which can contain breaking changes. The exported `VERSION` is the Rolldown version in it.
+
 ## In workerd
 
 ```js

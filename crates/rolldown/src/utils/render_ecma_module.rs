@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use rustc_hash::FxHashSet;
+
 use oxc::{
   allocator::{Allocator, Vec as ArenaVec},
   ast::{
@@ -10,6 +12,7 @@ use oxc::{
   ast_visit::VisitJs,
   semantic::NodeId,
 };
+
 use rolldown_common::{
   AttachDebugInfo, ModuleRenderOutput, NormalModule, NormalizedBundlerOptions, RenderedModuleCode,
   SourcemapChainElement,
@@ -19,7 +22,6 @@ use rolldown_sourcemap::{
   SharedSourceMapSource, Source, SourceMap, collapse_sourcemaps_traced, empty_sourcemap,
 };
 use rolldown_utils::concat_string;
-use rustc_hash::FxHashSet;
 
 pub struct RenderEcmaModuleOutput {
   pub code: RenderedModuleCode,

@@ -62,12 +62,14 @@ impl LinkStage<'_> {
           update_module_default_export_info(module, stmt_infos, default_symbol_ref);
           None
         };
-        if let Some(export_bytes) = export_bytes {
+        if let Some(export_bytes) = export_bytes
+          && ast.arena_spare_bytes() < export_bytes
+        {
           // Turning keys into exports can take more memory than the JSON itself. Copy even an
-          // unshared AST, because its arena would grow to three times its size.
+          // unshared AST then, because its arena would grow to three times its size.
           *ast = Arc::new(ast.clone_with_extra_capacity(export_bytes));
         } else {
-          make_ecma_ast_unique(ast, JSON_WRAPPER_BYTES);
+          make_ecma_ast_unique(ast, export_bytes.unwrap_or(JSON_WRAPPER_BYTES));
         }
         lazy_modules.push(LazyModuleInfo {
           idx: module.idx,
@@ -485,6 +487,13 @@ mod tests {
         }
       }
     }
+  }
+
+  #[test]
+  fn exports_of_a_large_file_with_few_keys_fit_without_a_copy() {
+    let source = serde_json::json!({ "version": 1, "data": vec![0; 10_000] }).to_string();
+    let ast = parse_json_to_ecma_ast(&source).unwrap();
+    assert!(json_exports_bytes(&ast, false).unwrap() <= ast.arena_spare_bytes());
   }
 
   #[test]

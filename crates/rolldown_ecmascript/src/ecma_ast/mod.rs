@@ -150,6 +150,14 @@ impl EcmaAst {
     self.lock_program().program.0.borrow_owner().allocator.used_bytes()
   }
 
+  /// Bytes that an edit can allocate before the owned arena grows.
+  #[inline]
+  pub fn arena_spare_bytes(&self) -> usize {
+    let guard = self.lock_program();
+    let allocator = &guard.program.0.borrow_owner().allocator;
+    allocator.capacity() - allocator.used_bytes()
+  }
+
   /// Borrows the program cell for an in-place edit.
   ///
   /// # Safety

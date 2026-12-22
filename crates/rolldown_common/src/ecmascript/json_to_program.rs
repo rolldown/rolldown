@@ -119,7 +119,9 @@ impl<'a> VisitJsMut<'a> for JsonNormalizer<'a> {
 pub fn json_value_to_ecma_ast(value: &Value) -> EcmaAst {
   let source = ArcStr::from("");
   // The incremental cache keeps this arena. An arena that grows on demand can end up half empty.
-  let allocator = ast_allocator(json_program_bytes(value) + JSON_WRAPPER_BYTES);
+  // The spare part fits the exports of a large file with few keys, which saves a copy of the file.
+  let program_bytes = json_program_bytes(value);
+  let allocator = ast_allocator(program_bytes + JSON_WRAPPER_BYTES.max(program_bytes / 16));
 
   // SAFETY: Every JSON node is constructed with the supplied allocator.
   unsafe {

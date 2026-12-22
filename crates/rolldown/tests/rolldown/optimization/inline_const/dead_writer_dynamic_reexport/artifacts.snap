@@ -28,15 +28,7 @@ var middle_exports = /* @__PURE__ */ __exportAll({}, 2);
 __reExport(middle_exports, /* @__PURE__ */ __toESM(require_dep()));
 
 // chain-flag.js
-var chain_flag_exports = /* @__PURE__ */ __exportAll({
-	chained: () => chained,
-	enable_chained: () => enable_chained
-}, 2);
-__reExport(chain_flag_exports, middle_exports);
 let chained = false;
-function enable_chained() {
-	chained = true;
-}
 
 // main.js
 const read = () => [flag, chained];

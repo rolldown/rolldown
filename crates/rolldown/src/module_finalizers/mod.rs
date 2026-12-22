@@ -3721,7 +3721,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
 
                 match importee.exports_kind {
                   ExportsKind::Esm => {
-                    if importee_linking_info.has_dynamic_exports {
+                    if importee_linking_info.has_dynamic_exports && self.module_namespace_included {
                       self.debug_assert_namespace_object_is_open();
                       // exports
                       let (importer_namespace_ref, _) = self.finalized_expr_for_symbol_ref(

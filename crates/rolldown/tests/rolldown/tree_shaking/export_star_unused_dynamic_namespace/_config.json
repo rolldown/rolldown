@@ -1,0 +1,10 @@
+{
+  "_comment": "`export *` of a module with dynamic exports becomes `__reExport(ns, importee_ns)`. Nothing reads the namespace of either barrel here, so no call stays. In `lib` the call also kept the getter of `unused`, whose module lazy barrel had skipped, and the build failed with LAZY_BARREL_UNLOADED_BINDING.",
+  "config": {
+    "platform": "node",
+    "experimental": {
+      "lazyBarrel": true
+    }
+  },
+  "configVariants": [{ "strictExecutionOrder": true }]
+}

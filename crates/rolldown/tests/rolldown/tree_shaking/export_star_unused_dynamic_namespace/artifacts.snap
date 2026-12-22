@@ -1,0 +1,74 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// lib/index.js
+const own = () => "own";
+// effect/star.js
+(/* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.effectRuns = (globalThis.effectRuns ?? 0) + 1;
+})))();
+// effect/index.js
+const value = () => "value";
+// main.js
+assert.strictEqual(own(), "own");
+assert.strictEqual(value(), "value");
+assert.strictEqual(globalThis.effectRuns, 1);
+export {};
+
+```
+
+# Variant: [strict_execution_order: true]
+
+## Assets
+
+### main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// lib/index.js
+var own;
+function init_lib() {
+	return (init_lib = __esmMin((() => {
+		own = () => "own";
+	})))();
+}
+// effect/dep.cjs
+var require_dep = /* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.effectRuns = (globalThis.effectRuns ?? 0) + 1;
+}));
+// effect/star.js
+function init_star() {
+	return (init_star = __esmMin((() => {
+		require_dep();
+	})))();
+}
+// effect/index.js
+var value;
+function init_effect() {
+	return (init_effect = __esmMin((() => {
+		init_star();
+		value = () => "value";
+	})))();
+}
+// main.js
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_lib();
+		init_effect();
+		assert.strictEqual(own(), "own");
+		assert.strictEqual(value(), "value");
+		assert.strictEqual(globalThis.effectRuns, 1);
+	})))();
+}
+init_main();
+export {};
+
+```

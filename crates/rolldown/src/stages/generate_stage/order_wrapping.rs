@@ -1786,7 +1786,11 @@ pub(super) fn populate_order_import_overlays(
           init_target.wrapper_ref,
           importer.namespace_object_ref,
           importee.namespace_object_ref,
-          input.linking[importee_idx].has_dynamic_exports,
+          // Without the namespace object of the importer, `export *` has nothing to copy into.
+          input.linking[importee_idx].has_dynamic_exports
+            && input.linking[importer_idx]
+              .stmt_info_included
+              .has_bit(StmtInfos::NAMESPACE_STMT_IDX),
           execution_dependencies.contains(&importee_idx),
           input.code_splitting_disabled,
         );

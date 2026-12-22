@@ -451,6 +451,7 @@ impl LinkStage<'_> {
         },
       );
       include_module(context, module);
+      include_namespaces_copied_by_entry(context, module);
     });
 
     let (included_dynamic_entry, unused_record_idxs) = self.include_dynamic_entries(
@@ -515,6 +516,7 @@ impl LinkStage<'_> {
         })
     });
     let profiler_names = self.options.profiler_names;
+    let stmt_infos = &self.stmt_infos;
     self
       .module_table
       .modules
@@ -531,7 +533,18 @@ impl LinkStage<'_> {
         let eliminated = module.id != RUNTIME_MODULE_ID && !is_module_included_vec.has_bit(idx);
         meta.depended_runtime_helper = depended_helper
           .iter()
-          .filter(|(_, stmt_info_idx)| {
+          .filter(|(helper, stmt_info_idx)| {
+            // An `export *` statement copies into the namespace object only when that is included.
+            if !eliminated
+              && *helper == RuntimeHelper::ReExport
+              && stmt_infos[idx]
+                .get(*stmt_info_idx)
+                .meta
+                .contains(StmtInfoMeta::ReExportDynamicExports)
+              && !is_stmt_info_included_vec[idx].has_bit(StmtInfos::NAMESPACE_STMT_IDX)
+            {
+              return false;
+            }
             eliminated || is_stmt_info_included_vec[idx].has_bit(*stmt_info_idx)
           })
           .map(|(helper, _)| helper)
@@ -722,6 +735,11 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
   if module.idx == ctx.runtime_idx && !module.side_effects.has_side_effects() {
     // Unmodified runtime: statements included only via references.
     return;
+  }
+
+  if ctx.options.preserve_modules {
+    // Each module becomes a file that mirrors its source, so it keeps its `export *` like an entry.
+    include_namespaces_copied_by_export_star(ctx, module_idx);
   }
 
   let forced_no_treeshake = matches!(module.side_effects, DeterminedSideEffects::NoTreeshake);
@@ -1360,6 +1378,10 @@ fn handle_include_statement(
     return;
   }
 
+  if stmt_info_idx == StmtInfos::NAMESPACE_STMT_IDX {
+    include_namespaces_copied_by_export_star(ctx, module_idx);
+  }
+
   let stmt_info = ctx.stmt_infos[module.idx].get(stmt_info_idx);
 
   for &record_idx in &stmt_info.import_records {
@@ -1407,6 +1429,9 @@ fn handle_include_statement(
     &stmt_info.referenced_symbols
   };
   referenced_symbols.iter().for_each(|reference_ref| {
+    if is_export_star_copy_ref(ctx.modules, stmt_info, reference_ref) {
+      return;
+    }
     if let Some(member_expr_resolution) = match reference_ref {
       SymbolOrMemberExprRef::Symbol(_) => None,
       SymbolOrMemberExprRef::MemberExpr(member_expr_ref) => {
@@ -1445,6 +1470,45 @@ fn handle_include_statement(
       push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
     }
   });
+}
+
+/// Whether `reference_ref` is a namespace object that an `export *` statement reads or writes in
+/// `__reExport(ns, importee_ns)`. The call is observable only through the namespace object of the
+/// module, so the statement does not keep either object. That object keeps the copied ones instead,
+/// see [`include_namespaces_copied_by_export_star`].
+fn is_export_star_copy_ref(
+  modules: &IndexModules,
+  stmt_info: &StmtInfo,
+  reference_ref: &SymbolOrMemberExprRef,
+) -> bool {
+  stmt_info.meta.contains(StmtInfoMeta::ReExportDynamicExports)
+    && matches!(reference_ref, SymbolOrMemberExprRef::Symbol(symbol_ref)
+      if modules[symbol_ref.owner].namespace_object_ref() == Some(*symbol_ref))
+}
+
+/// Include the namespace objects that `export *` statements copy into the namespace object of
+/// `module_idx`, which just became used.
+fn include_namespaces_copied_by_export_star(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
+  for (_, stmt_info) in ctx.stmt_infos[module_idx].iter_enumerated_without_namespace_stmt() {
+    for reference_ref in &stmt_info.referenced_symbols {
+      if is_export_star_copy_ref(ctx.modules, stmt_info, reference_ref) {
+        push_symbol_work_item(
+          ctx,
+          *reference_ref.symbol_ref(),
+          SymbolIncludeReason::ReExportDynamicExports,
+        );
+      }
+    }
+  }
+}
+
+/// Include the namespace objects that the `export *` statements of an entry copy. Whether an entry
+/// needs its own namespace object can depend on the chunk layout, and inclusion must not grow after
+/// chunk assignment.
+pub fn include_namespaces_copied_by_entry(ctx: &mut IncludeContext, entry: &NormalModule) {
+  debug_assert!(ctx.pending.is_empty(), "engine queue must be empty between public entry points");
+  include_namespaces_copied_by_export_star(ctx, entry.idx);
+  drain_work_items(ctx);
 }
 
 /// FIXME: bailout for require() import for now

@@ -16,7 +16,7 @@ use crate::stages::link_stage::LinkStage;
 
 use super::include_statements::{
   IncludeContext, StmtInclusionVec, SymbolIncludeReason, include_declaring_statements,
-  include_module, include_symbol_and_check_cjs_bailout,
+  include_module, include_namespaces_copied_by_entry, include_symbol_and_check_cjs_bailout,
 };
 use super::passes::include_cjs_bailout_exports;
 
@@ -116,6 +116,7 @@ impl LinkStage<'_> {
       }
     });
     include_module(context, module);
+    include_namespaces_copied_by_entry(context, module);
     true
   }
 

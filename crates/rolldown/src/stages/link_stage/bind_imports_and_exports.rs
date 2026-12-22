@@ -385,7 +385,6 @@ impl LinkStage<'_> {
         })
         .collect::<FxHashMap<_, _>>();
 
-      let mut module_stack = vec![];
       // Strict initialization routing and retained-path tracking share this star-export origin map.
       let mut star_export_record_by_name =
         self.options.is_strict_execution_order_enabled().then(FxHashMap::default);
@@ -395,8 +394,6 @@ impl LinkStage<'_> {
           &mut resolved_exports,
           star_export_record_by_name.as_mut(),
           module_id,
-          &mut module_stack,
-          None,
           None,
         );
       }
@@ -794,41 +791,58 @@ impl LinkStage<'_> {
     normal_modules: &IndexModules,
     resolve_exports: &mut FxHashMap<CompactStr, ResolvedExport>,
     mut star_export_record_by_name: Option<&mut FxHashMap<CompactStr, ImportRecordIdx>>,
-    module_idx: ModuleIdx,
-    module_stack: &mut Vec<ModuleIdx>,
-    root_record: Option<ImportRecordIdx>,
+    root: ModuleIdx,
     shimmed_exports: Option<&LinkingMetadataVec>,
   ) {
-    if module_stack.contains(&module_idx) {
-      return;
+    enum Step {
+      Enter(ModuleIdx, Option<ImportRecordIdx>),
+      AddExportsOf(ModuleIdx, Option<ImportRecordIdx>),
+      Leave,
     }
-
-    module_stack.push(module_idx);
-
-    let Module::Normal(module) = &normal_modules[module_idx] else {
-      return;
-    };
-
-    let cjs_reexport_modules: Vec<ModuleIdx> =
-      if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
-        module
-          .ecma_view
-          .cjs_reexport_import_record_ids
-          .iter()
-          .filter_map(|&rec_idx| module.import_records[rec_idx].resolved_module)
-          .collect()
-      } else {
-        vec![]
+    // Depth first with an explicit stack, since a long `export *` chain overflows the call stack.
+    let mut module_stack = vec![];
+    let mut steps = vec![Step::Enter(root, None)];
+    while let Some(step) = steps.pop() {
+      let (dep_id, root_record) = match step {
+        Step::Enter(module_idx, root_record) => {
+          if module_stack.contains(&module_idx) {
+            continue;
+          }
+          let Module::Normal(module) = &normal_modules[module_idx] else {
+            continue;
+          };
+          module_stack.push(module_idx);
+          steps.push(Step::Leave);
+          // Only the root module's own records go into its map. A CommonJS re-export edge has no
+          // `export *` record, so names reached through it get none, not a deeper module's record.
+          let is_root = module_stack.len() == 1;
+          let cjs_reexports = module
+            .ast_usage
+            .contains(EcmaModuleAstUsage::IsCjsReexport)
+            .then_some(&module.ecma_view.cjs_reexport_import_record_ids)
+            .into_iter()
+            .flatten()
+            .filter_map(|&rec_idx| module.import_records[rec_idx].resolved_module);
+          let start = steps.len();
+          steps.extend(
+            module
+              .star_export_records()
+              .map(|(rec_idx, dep_id)| (Some(rec_idx), dep_id))
+              .chain(cjs_reexports.map(|dep_id| (None, dep_id)))
+              .map(|(rec_idx, dep_id)| {
+                Step::AddExportsOf(dep_id, if is_root { rec_idx } else { root_record })
+              }),
+          );
+          // Reversed so they are taken in source order.
+          steps[start..].reverse();
+          continue;
+        }
+        Step::AddExportsOf(dep_id, root_record) => (dep_id, root_record),
+        Step::Leave => {
+          module_stack.pop();
+          continue;
+        }
       };
-
-    let star_exports = module
-      .star_export_records()
-      .map(|(rec_idx, module_idx)| (Some(rec_idx), module_idx))
-      .chain(cjs_reexport_modules.into_iter().map(|module_idx| (None, module_idx)));
-    for (rec_idx, dep_id) in star_exports {
-      // Only the root module's own records go into its map. A CommonJS re-export edge has no
-      // `export *` record, so names reached through it get none, not a deeper module's record.
-      let root_record = if module_stack.len() == 1 { rec_idx } else { root_record };
       let Module::Normal(dep_module) = &normal_modules[dep_id] else {
         continue;
       };
@@ -894,18 +908,8 @@ impl LinkStage<'_> {
         }
       }
 
-      Self::add_exports_for_export_star(
-        normal_modules,
-        resolve_exports,
-        star_export_record_by_name.as_deref_mut(),
-        dep_id,
-        module_stack,
-        root_record,
-        shimmed_exports,
-      );
+      steps.push(Step::Enter(dep_id, root_record));
     }
-
-    module_stack.pop();
   }
 
   fn register_shimmed_exports(&mut self) {
@@ -949,8 +953,6 @@ impl LinkStage<'_> {
           &mut exports,
           self.options.is_strict_execution_order_enabled().then_some(&mut records),
           module.idx,
-          &mut vec![],
-          None,
           Some(&self.metas),
         );
         Some((module.idx, exports, records))
@@ -1124,6 +1126,9 @@ impl LinkStage<'_> {
       FxHashSet::default()
     };
     let strict_execution_order = self.options.is_strict_execution_order_enabled();
+    // Same modes as the React rule for named imports in `update_cjs_module_meta`.
+    let allows_react_member_calls =
+      !self.options.preserve_modules && !self.options.is_dev_mode_enabled();
     let resolved_meta_data = self
       .module_table
       .modules
@@ -1521,8 +1526,22 @@ impl LinkStage<'_> {
                     };
 
                     // `import_x.default.foo` can be read as `import_x.foo`, but `import_x` only has
-                    // getters, so a write has to go through `import_x.default`.
+                    // getters, so a write has to go through `import_x.default`. So does a call of
+                    // `foo`, which gets the object it is read from as `this`, unless `foo` is an
+                    // audited React export. See
+                    // internal-docs/linking/commonjs-import-calls/implementation.md.
                     let is_written = member_expr_ref.write_target.is_some();
+                    let call_needs_receiver = |export_idx: usize| {
+                      member_expr_ref.is_callee
+                        && export_idx + 1 == member_expr_ref.prop_and_span_list.len()
+                        && !(allows_react_member_calls
+                          && self.module_table[cjs_idx].as_normal().is_some_and(|cjs_module| {
+                            is_audited_react_cjs_export(
+                              cjs_module,
+                              &member_expr_ref.prop_and_span_list[export_idx].name,
+                            ) == Some(true)
+                          }))
+                    };
 
                     // A default-import alias starts the remaining member chain at the imported value.
                     if default_is_module_exports
@@ -1551,10 +1570,14 @@ impl LinkStage<'_> {
                           // because __copyProps copies them onto the __toESM target, so
                           // import_ns.foo = module.exports.foo.
                         } else {
-                          if !is_written {
+                          // If the access keeps `.default`, `default` stays in the remaining
+                          // properties and the export follows it.
+                          let keeps_default = is_written || call_needs_receiver(cursor + 1);
+                          if !keeps_default {
                             cursor += 1;
                           }
-                          target_commonjs_exported_symbol = Some((property.symbol_ref, is_written));
+                          target_commonjs_exported_symbol =
+                            Some((property.symbol_ref, keeps_default, usize::from(keeps_default)));
                           depended_refs.push(property.symbol_ref);
 
                           if member_expr_ref.is_write {
@@ -1576,8 +1599,11 @@ impl LinkStage<'_> {
                         written_cjs_exports.push(property.symbol_ref);
                       }
                     } else {
-                      target_commonjs_exported_symbol =
-                        Some((m.symbol_ref, is_default || is_written));
+                      target_commonjs_exported_symbol = Some((
+                        m.symbol_ref,
+                        is_default || is_written || call_needs_receiver(cursor),
+                        0,
+                      ));
                     }
                     depended_refs.push(m.symbol_ref);
                     // If this member expression is a write (e.g. `cjs.c = 'abcd'`), the

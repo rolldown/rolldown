@@ -1,0 +1,18 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// main.js
+var import_cjs = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.foo = "foo";
+	exports.bar = exports.foo;
+})))();
+assert.equal(import_cjs.bar, "foo");
+
+```

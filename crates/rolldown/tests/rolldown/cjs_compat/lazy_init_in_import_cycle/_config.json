@@ -1,0 +1,4 @@
+{
+  "_comment": "`c.js` and `d.js` import each other, and `d.js` runs first. It calls `g`, which loads `w1.js` with `require()`, so the wrapper of `w1.js` must still load `lib1.cjs` itself. Only `main.js` loads `w2.js`, at the end, but `c.js` imports `lib2.cjs` before `e.js`, so `lib2.cjs` must still run before `e.js`.",
+  "config": {}
+}

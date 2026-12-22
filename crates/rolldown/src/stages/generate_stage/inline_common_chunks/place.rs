@@ -1,7 +1,7 @@
 use std::collections::{VecDeque, hash_map::Entry};
 
 use oxc_index::IndexVec;
-use petgraph::{algo::tarjan_scc, prelude::DiGraphMap};
+use petgraph::prelude::DiGraphMap;
 use rolldown_common::ChunkIdx;
 use rolldown_utils::{
   BitSet,
@@ -112,7 +112,7 @@ pub(super) fn compute_placement(
       graph.add_edge(*chunk_idx, *importee, ());
     }
   }
-  let components = tarjan_scc(&graph);
+  let components = rolldown_utils::tarjan_scc(&graph);
   let mut component_of: FxHashMap<ChunkIdx, usize> = FxHashMap::default();
   for (index, component) in components.iter().enumerate() {
     for chunk_idx in component {

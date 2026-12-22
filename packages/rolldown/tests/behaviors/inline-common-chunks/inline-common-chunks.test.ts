@@ -2056,3 +2056,219 @@ test('roots report errors the same way when a shared module throws', async () =>
     if (root !== 'main.js') expect(on.error).toEqual({ kind: 'value', value: 'boom:string' });
   }
 });
+
+describe('cross-record wrapper reachability through re-export chains', () => {
+  const routeOrderFiles = {
+    'order-123.js': `
+      import { load1, load2, load3 } from './main.js';
+      globalThis.__chain = (async () => { await load1(); await load2(); await load3(); })();
+    `,
+    'order-213.js': `
+      import { load1, load2, load3 } from './main.js';
+      globalThis.__chain = (async () => { await load2(); await load1(); await load3(); })();
+    `,
+    'order-312.js': `
+      import { load1, load2, load3 } from './main.js';
+      globalThis.__chain = (async () => { await load3(); await load1(); await load2(); })();
+    `,
+  };
+  const routeOrderRoots = Object.keys(routeOrderFiles);
+
+  const mainThreeRoutes = `
+    export const load1 = () => import('./r1.js');
+    export const load2 = () => import('./r2.js');
+    export const load3 = () => import('./r3.js');
+  `;
+
+  function factoryBody(chunkCode: string, recordId: string): string {
+    const start = chunkCode.indexOf(`("${recordId}", (`);
+    expect(start, `factory for ${recordId}`).toBeGreaterThan(0);
+    return chunkCode.slice(start, chunkCode.indexOf('__share_export(', start));
+  }
+
+  const mixedUnusedReexportModules: Modules = {
+    './main.js': mainThreeRoutes,
+    './og-size.js': `
+      export const OG_IMAGE_WIDTH = { w: 1200 };
+      export const OG_IMAGE_HEIGHT = { h: 630 };
+    `,
+    './og-version.js': `
+      globalThis.__log('og-version');
+      export { OG_IMAGE_WIDTH, OG_IMAGE_HEIGHT } from './og-size.js';
+      export function ogVersion(sig) { return 'v:' + sig; }
+    `,
+    './catalog.js': `
+      export { OG_IMAGE_WIDTH } from './og-version.js';
+      export function fromCatalog() { return 'cat'; }
+    `,
+    './r1.js': `
+      import { fromCatalog } from './catalog.js';
+      import { OG_IMAGE_WIDTH } from './og-size.js';
+      globalThis.__log('r1', fromCatalog(), OG_IMAGE_WIDTH.w);
+    `,
+    './r2.js': `
+      import { fromCatalog } from './catalog.js';
+      globalThis.__log('r2', fromCatalog());
+    `,
+    './r3.js': `
+      import { OG_IMAGE_WIDTH } from './og-size.js';
+      globalThis.__log('r3', OG_IMAGE_WIDTH.w);
+    `,
+  };
+
+  test('unused re-export through a mixed module with overlapping inline records across three lazy routes', async () => {
+    const pair = await differential('reexport-reachability-mixed-unused', {
+      input: { main: './main.js' },
+      inputOptions: { preserveEntrySignatures: 'exports-only' },
+      modules: mixedUnusedReexportModules,
+      files: routeOrderFiles,
+    });
+    compareRoots(pair, routeOrderRoots);
+    expect(runRoot(pair.on, 'order-123.js')).toMatchObject({
+      error: null,
+      logs: [
+        'og-version:string',
+        'r1:string cat:string 1200:number',
+        'r2:string cat:string',
+        'r3:string 1200:number',
+      ],
+    });
+    expectInlined(pair, 'og-size.js');
+    expectInlined(pair, 'catalog.js');
+
+    const ids = recordIds(pair.on);
+    const ogSizeId = ids.find((id) => id.startsWith('og-size-'))!;
+    const catalogId = ids.find((id) => id.startsWith('catalog-'))!;
+    expect(ogSizeId).toBeDefined();
+    expect(catalogId).toBeDefined();
+
+    const r1 = chunkContaining(pair.on, 'r1.js')!;
+    const r2 = chunkContaining(pair.on, 'r2.js')!;
+    expect(r1.moduleIds).toEqual(expect.arrayContaining(['./og-size.js', './catalog.js']));
+    // `r2` only uses `catalog.js`, so it must not carry or bridge `og-size.js`.
+    expect(r2.moduleIds).not.toContain('./og-size.js');
+    expect(r2.code).not.toContain(ogSizeId);
+    // `catalog`'s factory in `r1` must not emit a bridge or bare init call to `og-size`.
+    const r1CatalogFactory = factoryBody(r1.code, catalogId);
+    expect(r1CatalogFactory).not.toContain(ogSizeId);
+    expect(r1CatalogFactory).not.toContain('init_og_size');
+  });
+
+  test('unused re-export through a pure barrel with overlapping inline records across three lazy routes', async () => {
+    const pair = await differential('reexport-reachability-pure-barrel-unused', {
+      input: { main: './main.js' },
+      inputOptions: { preserveEntrySignatures: 'exports-only' },
+      modules: {
+        './main.js': mainThreeRoutes,
+        './og-size.js': `
+          export const OG_IMAGE_WIDTH = { w: 1200 };
+        `,
+        './og-version.js': `
+          globalThis.__log('og-version');
+          export { OG_IMAGE_WIDTH } from './og-size.js';
+          export function ogVersion(sig) { return 'v:' + sig; }
+        `,
+        './barrel.js': `
+          export { OG_IMAGE_WIDTH } from './og-version.js';
+          export { ogVersion } from './og-version.js';
+        `,
+        './r1.js': `
+          import { ogVersion } from './barrel.js';
+          import { OG_IMAGE_WIDTH } from './og-size.js';
+          globalThis.__log('r1', ogVersion('1'), OG_IMAGE_WIDTH.w);
+        `,
+        './r2.js': `
+          import { ogVersion } from './barrel.js';
+          globalThis.__log('r2', ogVersion('2'));
+        `,
+        './r3.js': `
+          import { OG_IMAGE_WIDTH } from './og-size.js';
+          globalThis.__log('r3', OG_IMAGE_WIDTH.w);
+        `,
+      },
+      files: routeOrderFiles,
+    });
+    compareRoots(pair, routeOrderRoots);
+    expect(runRoot(pair.on, 'order-123.js')).toMatchObject({
+      error: null,
+      logs: [
+        'og-version:string',
+        'r1:string v:1:string 1200:number',
+        'r2:string v:2:string',
+        'r3:string 1200:number',
+      ],
+    });
+    expectInlined(pair, 'og-size.js');
+    expectInlined(pair, 'barrel.js');
+
+    const ids = recordIds(pair.on);
+    const ogSizeId = ids.find((id) => id.startsWith('og-size-'))!;
+    const barrelId = ids.find((id) => id.startsWith('barrel-'))!;
+    expect(ogSizeId).toBeDefined();
+    expect(barrelId).toBeDefined();
+
+    const r1 = chunkContaining(pair.on, 'r1.js')!;
+    const r2 = chunkContaining(pair.on, 'r2.js')!;
+    expect(r1.moduleIds).toEqual(expect.arrayContaining(['./og-size.js', './barrel.js']));
+    expect(r2.moduleIds).not.toContain('./og-size.js');
+    expect(r2.code).not.toContain(ogSizeId);
+    const r1BarrelFactory = factoryBody(r1.code, barrelId);
+    expect(r1BarrelFactory).not.toContain(ogSizeId);
+    expect(r1BarrelFactory).not.toContain('init_og_size');
+  });
+
+  test('live re-export across inline records still initializes through a bridge', async () => {
+    const pair = await differential('reexport-reachability-live-bridge', {
+      input: { main: './main.js' },
+      inputOptions: { preserveEntrySignatures: 'exports-only' },
+      modules: {
+        ...mixedUnusedReexportModules,
+        './r1.js': `
+          import { fromCatalog, OG_IMAGE_WIDTH } from './catalog.js';
+          globalThis.__log('r1', fromCatalog(), OG_IMAGE_WIDTH.w);
+        `,
+      },
+      files: routeOrderFiles,
+    });
+    compareRoots(pair, routeOrderRoots);
+    expect(runRoot(pair.on, 'order-123.js')).toMatchObject({
+      error: null,
+      logs: [
+        'og-version:string',
+        'r1:string cat:string 1200:number',
+        'r2:string cat:string',
+        'r3:string 1200:number',
+      ],
+    });
+    expectInlined(pair, 'og-size.js');
+    expectInlined(pair, 'catalog.js');
+
+    const ids = recordIds(pair.on);
+    const ogSizeId = ids.find((id) => id.startsWith('og-size-'))!;
+    const catalogId = ids.find((id) => id.startsWith('catalog-'))!;
+    const r1 = chunkContaining(pair.on, 'r1.js')!;
+    const r1CatalogFactory = factoryBody(r1.code, catalogId);
+    expect(r1CatalogFactory).toContain(ogSizeId);
+    expect(r1CatalogFactory).toMatch(/share_og_size(?:\$\d+)?\.[a-zA-Z_$][\w$]*\(\)/);
+  });
+
+  test('unused re-export to an excluded plain file does not emit an extra init call in a carried record', async () => {
+    const pair = await differential('reexport-reachability-excluded-plain-file', {
+      input: { main: './main.js' },
+      inputOptions: { preserveEntrySignatures: 'exports-only' },
+      inline: { maxSize: 1 << 20, exclude: /og-size\.js$/ },
+      modules: mixedUnusedReexportModules,
+      files: routeOrderFiles,
+    });
+    compareRoots(pair, routeOrderRoots);
+    expectInlined(pair, 'catalog.js');
+
+    const catalogId = recordIds(pair.on).find((id) => id.startsWith('catalog-'))!;
+    const r1 = chunkContaining(pair.on, 'r1.js')!;
+    const r2 = chunkContaining(pair.on, 'r2.js')!;
+    const r1CatalogFactory = factoryBody(r1.code, catalogId);
+    const r2CatalogFactory = factoryBody(r2.code, catalogId);
+    expect(r1CatalogFactory).not.toContain('init_og_size');
+    expect(r1CatalogFactory).toBe(r2CatalogFactory);
+  });
+});

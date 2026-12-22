@@ -1,0 +1,8 @@
+{
+  "config": {
+    "external": ["node:assert/strict"],
+    "minify": false,
+    "optimization": { "inlineConst": false }
+  },
+  "configVariants": [{ "treeshake": false }, { "minify": true, "_snapshot": false }]
+}

@@ -1364,15 +1364,17 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     }
     match self.ctx.linking_info.resolved_member_expr_refs.get(&node_id) {
       Some(resolution) => {
-        if resolution.resolved.is_none()
-          || resolution
-            .target_commonjs_exported_symbol
-            .is_some_and(|(sym, _)| self.ctx.constant_value_map.contains_key(&sym))
-        {
-          resolution.prop_and_related_span_list.len().saturating_sub(1)
+        // Mirrors `try_rewrite_member_expr`: an inlined constant export replaces the props up
+        // to the export.
+        let inlined_props = if resolution.resolved.is_none() {
+          1
         } else {
-          resolution.prop_and_related_span_list.len()
-        }
+          resolution
+            .target_commonjs_exported_symbol
+            .filter(|(sym, _, _)| self.ctx.constant_value_map.contains_key(sym))
+            .map_or(0, |(_, _, export_prop_idx)| export_prop_idx + 1)
+        };
+        resolution.prop_and_related_span_list.len().saturating_sub(inlined_props)
       }
       None => member_chain_depth(expr),
     }

@@ -13,7 +13,7 @@ use oxc_str::CompactStr;
 use rolldown_common::{
   EcmaModuleAstUsage, ExportsKind, GetLocalDbMut, LocalExport, Module, ModuleIdx, ModuleType,
   NormalModule, StmtInfo, StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef, SymbolRef,
-  SymbolRefDbForModule, TaggedSymbolRef, WrapKind,
+  SymbolRefDbForModule, TaggedSymbolRef, WrapKind, json_exports_bytes,
 };
 use rolldown_ecmascript::EcmaAst;
 use rolldown_ecmascript_utils::{ExpressionFactoryExt as _, StatementFactoryExt as _};
@@ -125,36 +125,26 @@ enum LazyExportWrap {
 }
 
 /// Estimates the bytes that the edits below allocate in the arena of a lazy module.
-///
-/// `json_object_expr_to_esm` turns each top-level key into a `var` declaration, a reference, and an
-/// export specifier. These nodes take about 360 bytes and copy the key up to five times.
 fn lazy_export_edit_bytes(ecma_ast: &EcmaAst) -> usize {
-  const WRAPPER_BYTES: usize = 1024;
-  const NODE_BYTES_PER_KEY: usize = 360;
-  const COPIES_PER_KEY: usize = 5;
-
   // SAFETY: This function only reads the shape and the keys of the program.
   let program = unsafe { ecma_ast.program_shared() };
-  let Some(Statement::ExpressionStatement(stmt)) = program.body.first() else {
-    return WRAPPER_BYTES;
+  let object = match program.body.first() {
+    Some(Statement::ExpressionStatement(stmt)) => match stmt.expression.without_parentheses() {
+      Expression::ObjectExpression(object) => Some(object),
+      _ => None,
+    },
+    _ => None,
   };
-  let Expression::ObjectExpression(object) = stmt.expression.without_parentheses() else {
-    return WRAPPER_BYTES;
-  };
-  let key_bytes = object.properties.iter().map(|property| match property {
-    ast::ObjectPropertyKind::ObjectProperty(property) => {
-      let key_len = match &property.key {
-        ast::PropertyKey::StringLiteral(key) | ast::PropertyKey::StaticStringLiteral(key) => {
-          key.value.len()
-        }
-        ast::PropertyKey::StaticIdentifier(key) => key.name.len(),
-        _ => 0,
-      };
-      NODE_BYTES_PER_KEY + COPIES_PER_KEY * key_len
+  json_exports_bytes(object.into_iter().flat_map(|object| &object.properties).map(|property| {
+    let ast::ObjectPropertyKind::ObjectProperty(property) = property else { return 0 };
+    match &property.key {
+      ast::PropertyKey::StringLiteral(key) | ast::PropertyKey::StaticStringLiteral(key) => {
+        key.value.len()
+      }
+      ast::PropertyKey::StaticIdentifier(key) => key.name.len(),
+      _ => 0,
     }
-    _ => 0,
-  });
-  WRAPPER_BYTES + key_bytes.sum::<usize>()
+  }))
 }
 
 /// `generate_lazy_export` made the AST of each lazy module unique before the edits.

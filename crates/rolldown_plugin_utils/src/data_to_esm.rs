@@ -104,7 +104,7 @@ fn json_with_surrogates_to_esm(
   source: &str,
   named_exports: bool,
 ) -> Result<String, serde_json::Error> {
-  let mut parsed = parse_json_to_ecma_ast(source)?;
+  let mut parsed = parse_json_to_ecma_ast(source, false)?;
   // SAFETY: Replacement identifiers and their names use the program allocator.
   Ok(unsafe { parsed.program_cell_mut() }.with_mut(|fields| {
     let builder = AstBuilder::from_program(fields.allocator, fields.program);

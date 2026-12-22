@@ -136,7 +136,9 @@ pub use crate::{
       EcmaViewMeta, ExportOrigin, ImportDeferScan, NewUrlReference, RolldownFileUrlReference,
       ThisExprReplaceKind, generate_replace_this_expr_map,
     },
-    json_to_program::{json_value_to_ecma_ast, json_value_to_expression, parse_json_to_ecma_ast},
+    json_to_program::{
+      json_exports_bytes, json_value_to_ecma_ast, json_value_to_expression, parse_json_to_ecma_ast,
+    },
     module_idx::ModuleIdx,
   },
   file_emitter::{

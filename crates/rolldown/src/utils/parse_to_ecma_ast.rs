@@ -87,7 +87,9 @@ pub async fn parse_to_ecma_ast(
 
   let mut ecma_ast = match module_type {
     ModuleType::Json => {
-      parse_json_to_ecma_ast(&source).map_err(|e| {
+      // The link stage edits this AST in place, or a copy if the incremental cache keeps it.
+      let room_for_exports = !options.experimental.is_incremental_build_enabled();
+      parse_json_to_ecma_ast(&source, room_for_exports).map_err(|e| {
         let line = e.line() - 1;
         // Convert to 0-indexed column. serde_json returns 1-indexed columns (though possibly 0 in some edge cases).
         // See: https://docs.rs/serde_json/1.0.132/serde_json/struct.Error.html#method.column

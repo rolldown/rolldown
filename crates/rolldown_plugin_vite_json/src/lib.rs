@@ -57,7 +57,7 @@ impl Plugin for ViteJsonPlugin {
           Err(_) => {
             // Validate lone-surrogate JSON without forcing its strings through UTF-8. Keeping
             // the raw text lets JSON.parse preserve every UTF-16 code unit at runtime.
-            parse_json_to_ecma_ast(code)?;
+            parse_json_to_ecma_ast(code, false)?;
             Cow::Borrowed(code)
           }
         }

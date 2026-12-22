@@ -10,9 +10,24 @@ use rustc_hash::FxHashMap;
 use serde_json::Value;
 
 /// Parses a JSON module into its expression statement.
-pub fn parse_json_to_ecma_ast(source: &str) -> Result<EcmaAst, serde_json::Error> {
-  match serde_json::from_str(source) {
-    Ok(value) => Ok(json_value_to_ecma_ast(&value)),
+///
+/// Set `room_for_exports` if the caller turns the top-level keys of this AST into exports in place.
+/// Leave it unset if the AST is kept or copied first, because the room would stay unused.
+pub fn parse_json_to_ecma_ast(
+  source: &str,
+  room_for_exports: bool,
+) -> Result<EcmaAst, serde_json::Error> {
+  match serde_json::from_str::<Value>(source) {
+    Ok(value) => {
+      let extra_bytes = if room_for_exports {
+        json_exports_bytes(
+          value.as_object().into_iter().flat_map(|obj| obj.keys().map(String::len)),
+        )
+      } else {
+        0
+      };
+      Ok(json_value_to_sized_ecma_ast(&value, extra_bytes))
+    }
     Err(error) => parse_json_with_surrogates(source, error),
   }
 }
@@ -117,8 +132,13 @@ impl<'a> VisitJsMut<'a> for JsonNormalizer<'a> {
 /// let ast = json_value_to_ecma_ast(&value);
 /// ```
 pub fn json_value_to_ecma_ast(value: &Value) -> EcmaAst {
+  json_value_to_sized_ecma_ast(value, 0)
+}
+
+fn json_value_to_sized_ecma_ast(value: &Value, extra_bytes: usize) -> EcmaAst {
   let source = ArcStr::from("");
-  let allocator = ast_allocator(0);
+  // The incremental cache keeps this arena. An arena that grows on demand can end up half empty.
+  let allocator = ast_allocator(json_program_bytes(value) + extra_bytes);
 
   // SAFETY: Every JSON node is constructed with the supplied allocator.
   unsafe {
@@ -138,6 +158,47 @@ pub fn json_value_to_ecma_ast(value: &Value) -> EcmaAst {
         &builder,
       )
     })
+  }
+}
+
+/// Estimates the arena bytes that the link stage allocates to turn the top-level keys of a JSON
+/// module into exports.
+///
+/// Each key becomes a `var` declaration, a reference, and an export specifier. These nodes take
+/// about 360 bytes and copy the key up to five times. The module wrapper takes a constant size.
+pub fn json_exports_bytes(key_lens: impl Iterator<Item = usize>) -> usize {
+  const WRAPPER_BYTES: usize = 1024;
+  const NODE_BYTES_PER_KEY: usize = 360;
+  const COPIES_PER_KEY: usize = 5;
+  WRAPPER_BYTES + key_lens.map(|len| NODE_BYTES_PER_KEY + COPIES_PER_KEY * len).sum::<usize>()
+}
+
+/// Returns the arena bytes that `json_value_to_ecma_ast` needs for `value`.
+fn json_program_bytes(value: &Value) -> usize {
+  size_of::<ast::Statement>() + size_of::<ast::ExpressionStatement>() + json_expression_bytes(value)
+}
+
+/// Returns the arena bytes that `json_value_to_expression` allocates for `value`. Each case must
+/// list the same nodes as the conversion.
+fn json_expression_bytes(value: &Value) -> usize {
+  // The next node is aligned to 8 bytes.
+  let string_bytes = |s: &str| size_of::<ast::StringLiteral>() + s.len().next_multiple_of(8);
+  match value {
+    Value::Null => size_of::<ast::NullLiteral>(),
+    Value::Bool(_) => size_of::<ast::BooleanLiteral>(),
+    Value::Number(_) => size_of::<ast::NumericLiteral>(),
+    Value::String(s) => string_bytes(s),
+    Value::Array(arr) => {
+      size_of::<ast::ArrayExpression>()
+        + size_of::<ast::ArrayExpressionElement>() * arr.len()
+        + arr.iter().map(json_expression_bytes).sum::<usize>()
+    }
+    Value::Object(obj) => {
+      let property_bytes = size_of::<ast::ObjectPropertyKind>() + size_of::<ast::ObjectProperty>();
+      size_of::<ast::ObjectExpression>()
+        + property_bytes * obj.len()
+        + obj.iter().map(|(key, val)| string_bytes(key) + json_expression_bytes(val)).sum::<usize>()
+    }
   }
 }
 
@@ -235,7 +296,7 @@ mod tests {
       (r#""\ud83d\ude00""#, vec![0xd83d, 0xde00]),
       (r#""\\ud800""#, "\\ud800".encode_utf16().collect()),
     ] {
-      let mut ast = parse_json_to_ecma_ast(json).unwrap();
+      let mut ast = parse_json_to_ecma_ast(json, false).unwrap();
       let oxc::ast::ast::Statement::ExpressionStatement(statement) = &ast.program().body[0] else {
         panic!("JSON must produce an expression statement");
       };
@@ -250,6 +311,7 @@ mod tests {
   fn test_json_surrogate_keys_and_duplicate_properties() {
     let mut ast = parse_json_to_ecma_ast(
       r#"{"\ud800":1,"kept":true,"\uD800":2,"\u005f_proto__":0,"__proto__":{"text":"\udfff"}}"#,
+      false,
     )
     .unwrap();
     let ast::Statement::ExpressionStatement(statement) = &ast.program().body[0] else {
@@ -279,7 +341,7 @@ mod tests {
   fn test_json_overwritten_surrogate_values() {
     for json in [r#"{"value":"\ud800","value":1}"#, r#"{"value":{"nested":["\udfff"]},"value":1}"#]
     {
-      let mut ast = parse_json_to_ecma_ast(json).unwrap();
+      let mut ast = parse_json_to_ecma_ast(json, false).unwrap();
       assert_eq!(Codegen::new().build(ast.program()).code, "({ \"value\": 1 });\n");
     }
   }
@@ -306,7 +368,7 @@ mod tests {
       r#""\ud800\uD8GG""#,
       "\"\\ud800\n\"",
     ] {
-      assert!(parse_json_to_ecma_ast(json).is_err(), "must reject {json:?}");
+      assert!(parse_json_to_ecma_ast(json, false).is_err(), "must reject {json:?}");
     }
   }
 
@@ -315,9 +377,30 @@ mod tests {
     for value in ["0", r#""\ud800""#] {
       let json = format!("{}{value}{}", "[".repeat(150), "]".repeat(150));
       assert_eq!(
-        parse_json_to_ecma_ast(&json).unwrap_err().to_string(),
+        parse_json_to_ecma_ast(&json, false).unwrap_err().to_string(),
         serde_json::from_str::<Value>(&json).unwrap_err().to_string()
       );
+    }
+  }
+
+  /// The estimate must cover the whole AST, or the arena adds a chunk of twice its size. It must
+  /// also not waste space, because the incremental cache keeps the arena.
+  #[test]
+  fn test_arena_size_matches_the_ast() {
+    let entries = (0..200)
+      .map(|i| (format!("page.title.{i}"), format!("A translated sentence {i}").into()))
+      .collect::<serde_json::Map<_, _>>();
+    for value in [
+      serde_json::json!(null),
+      serde_json::json!([true, false, null, -1, 1.5, "", "a", "12345678", [], {}]),
+      serde_json::json!({ "__proto__": 1, "nested": [{ "id": 1, "tags": ["a", "b"] }], "": "x" }),
+      Value::Object(entries),
+    ] {
+      let used = json_value_to_ecma_ast(&value).arena_used_bytes();
+      let estimate = json_program_bytes(&value);
+      assert!(used <= estimate, "{used} bytes used, {estimate} estimated for {value}");
+      // Only the padding of strings can be left over.
+      assert!(estimate - used <= estimate / 10, "{used} bytes used, {estimate} estimated");
     }
   }
 

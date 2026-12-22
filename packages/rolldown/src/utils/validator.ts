@@ -1023,7 +1023,9 @@ function createSchemas() {
     file: v.pipe(v.optional(v.string()), v.description('Single output file')),
     charset: v.pipe(
       v.optional(v.union([v.literal('ascii'), v.literal('utf8')])),
-      v.description('Character set to use in generated JavaScript'),
+      v.description(
+        `Character set to use in generated JavaScript (ascii, ${styleText('underline', 'utf8')})`,
+      ),
     ),
     exports: v.pipe(
       v.optional(
@@ -1035,7 +1037,9 @@ function createSchemas() {
     ),
     hashCharacters: v.pipe(
       v.optional(v.union([v.literal('base64'), v.literal('base36'), v.literal('hex')])),
-      v.description('Use the specified character set for file hashes'),
+      v.description(
+        `Use the specified character set for file hashes (${styleText('underline', 'base64')}, base36, hex)`,
+      ),
     ),
     format: v.pipe(
       v.optional(ModuleFormatSchema),
@@ -1048,7 +1052,9 @@ function createSchemas() {
     ),
     sourcemap: v.pipe(
       v.optional(v.union([v.boolean(), v.literal('inline'), v.literal('hidden')])),
-      v.description(`Generate sourcemap (\`-s inline\` for inline, or \`-s\` for \`.map\` file)`),
+      v.description(
+        `Generate sourcemap (\`-s inline\` for inline, \`-s hidden\` for a \`.map\` file without a reference comment, or \`-s\` for \`.map\` file)`,
+      ),
     ),
     sourcemapBaseUrl: v.pipe(
       v.optional(v.string()),
@@ -1252,12 +1258,14 @@ function createSchemas() {
   const CliOptionsSchema = v.strictObject({
     config: v.pipe(
       v.optional(v.union([v.string(), v.boolean()])),
-      v.description('Path to the config file (default: `rolldown.config.js`)'),
+      v.description(
+        'Path to the config file (default: `rolldown.config` with a .js, .mjs, .cjs, .ts, .mts or .cts extension)',
+      ),
     ),
     help: v.pipe(v.optional(v.boolean()), v.description('Show help')),
     environment: v.pipe(
       v.optional(v.union([v.string(), v.array(v.string())])),
-      v.description('Pass additional settings to the config file via process.ENV.'),
+      v.description('Pass additional settings to the config file via process.env.'),
     ),
     version: v.pipe(v.optional(v.boolean()), v.description('Show version number')),
     watch: v.pipe(

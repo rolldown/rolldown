@@ -1,0 +1,11 @@
+{
+  "_comment": "Regression test for https://github.com/rolldown/rolldown/issues/12187 - Do not hoist bare external import to the top of a shared chunk when an earlier module in the chunk has side effects.",
+  "config": {
+    "input": [
+      { "name": "e1", "import": "./e1.js" },
+      { "name": "e2", "import": "./e2.js" }
+    ],
+    "external": ["ext"]
+  },
+  "configVariants": [{ "format": "cjs" }]
+}

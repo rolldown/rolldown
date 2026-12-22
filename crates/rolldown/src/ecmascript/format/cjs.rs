@@ -10,13 +10,15 @@ use crate::{
   utils::external_import_interop::{ChunkAssignments, chunk_external_interop_modes},
 };
 use itertools::Either;
-use rolldown_common::{AddonRenderContext, EsModuleFlag, ExportsKind, OutputExports, StaticImport};
+use rolldown_common::{
+  AddonRenderContext, EsModuleFlag, ExportsKind, ModuleIdx, OutputExports, StaticImport,
+};
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
   concat_string,
   ecmascript::{escape_non_ascii, property_access_str_with_ascii, to_ecma_string_literal},
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::utils::{
   external_import_kind, render_chunk_directives, render_modules_with_peek_runtime_module_at_first,
@@ -124,6 +126,8 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
     .iter()
     .map(|(importee_idx, named_imports)| (*importee_idx, named_imports))
     .collect::<FxHashMap<_, _>>();
+  let hoisted_symbol_externals =
+    collect_hoisted_cjs_symbol_externals(ctx, &direct_external_imports);
   // The chunk imports and the external imports in the order of `static_imports`, then the external
   // modules that the chunk takes symbols from without importing them directly. An entry-level
   // `export *` from an external module that the chunk does not import otherwise is not written
@@ -142,7 +146,11 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
             .chunk_graph
             .hoisted_entry_external_imports
             .contains(&(ctx.chunk_idx, importee_idx))
-            .then_some(Either::Right((importee_idx, None, true)))
+            .then_some(Either::Right((
+              importee_idx,
+              None,
+              !hoisted_symbol_externals.contains(&importee_idx),
+            )))
         }),
     })
     .chain(
@@ -150,6 +158,7 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
         .chunk
         .import_symbol_from_external_modules
         .iter()
+        .filter(|importee_idx| !hoisted_symbol_externals.contains(importee_idx))
         .map(|importee_idx| Either::Right((*importee_idx, None, false))),
     )
     .for_each(|import| match import {
@@ -325,6 +334,30 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
 
   s.push_str(&conversions);
   s
+}
+
+fn collect_hoisted_cjs_symbol_externals(
+  ctx: &GenerateContext<'_>,
+  direct_external_imports: &FxHashMap<ModuleIdx, &Vec<(ModuleIdx, rolldown_common::NamedImport)>>,
+) -> FxHashSet<ModuleIdx> {
+  ctx
+    .chunk
+    .static_imports
+    .iter()
+    .filter_map(|static_import| match *static_import {
+      StaticImport::External(importee_idx)
+        if !direct_external_imports.contains_key(&importee_idx)
+          && ctx
+            .chunk_graph
+            .hoisted_entry_external_imports
+            .contains(&(ctx.chunk_idx, importee_idx))
+          && ctx.chunk.import_symbol_from_external_modules.contains(&importee_idx) =>
+      {
+        Some(importee_idx)
+      }
+      _ => None,
+    })
+    .collect()
 }
 
 fn render_cjs_entry_star_require(

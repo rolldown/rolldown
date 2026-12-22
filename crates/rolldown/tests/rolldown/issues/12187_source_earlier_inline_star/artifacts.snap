@@ -1,0 +1,115 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e0.js
+
+```js
+import "./m0.js";
+export * from "x0";
+// m2.js
+const m2_v = "m2";
+export { m2_v };
+
+```
+
+## e3.js
+
+```js
+export { t as m1_v } from "./m0.js";
+export * from "x0";
+
+```
+
+## m0.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// m1.js
+globalThis.count = (globalThis.count || 0) + 1;
+const m1_v = "m1";
+// m0.js
+var m0_exports = /* @__PURE__ */ __exportAll({
+	m0_v: () => "m0",
+	m1_v: () => "m1"
+}, 2);
+import * as import_x1 from "x1";
+__reExport(m0_exports, import_x1);
+export { __exportAll as n, __reExport as r, m1_v as t };
+
+```
+
+# Variant: [format: Cjs]
+
+## Assets
+
+### e0.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+require("./m0.js");
+// m2.js
+const m2_v = "m2";
+exports.m2_v = m2_v;
+var x0 = require("x0");
+Object.keys(x0).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return x0[k];
+		}
+	});
+});
+
+```
+
+### e3.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_m0 = require("./m0.js");
+exports.m1_v = require_m0.m1_v;
+var x0 = require("x0");
+Object.keys(x0).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return x0[k];
+		}
+	});
+});
+
+```
+
+### m0.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// m1.js
+globalThis.count = (globalThis.count || 0) + 1;
+const m1_v = "m1";
+__reExport(/* @__PURE__ */ __exportAll({
+	m0_v: () => "m0",
+	m1_v: () => "m1"
+}, 2), require("x1"));
+Object.defineProperty(exports, "__exportAll", {
+	enumerable: true,
+	get: function() {
+		return __exportAll;
+	}
+});
+Object.defineProperty(exports, "__reExport", {
+	enumerable: true,
+	get: function() {
+		return __reExport;
+	}
+});
+Object.defineProperty(exports, "m1_v", {
+	enumerable: true,
+	get: function() {
+		return m1_v;
+	}
+});
+
+```

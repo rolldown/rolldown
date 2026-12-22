@@ -13,7 +13,7 @@ use rolldown_plugin::{
 };
 use rolldown_plugin_utils::parse_program;
 use rolldown_std_utils::relative_path_as_js_specifier;
-use rolldown_utils::pattern_filter::StringOrRegex;
+use rolldown_utils::{ecmascript::ViteIgnoreComments, pattern_filter::StringOrRegex};
 use sugar_path::SugarPath as _;
 
 pub const DYNAMIC_IMPORT_HELPER: &str = "\0rolldown_dynamic_import_helper.js";
@@ -81,7 +81,7 @@ impl Plugin for ViteDynamicImportVarsPlugin {
         root: ctx.cwd(),
         id: args.id,
         need_helper: false,
-        vite_ignored_starts: Vec::default(),
+        vite_ignore_comments: ViteIgnoreComments::default(),
         async_imports: Vec::default(),
         magic_string: None,
         warnings: Vec::new(),

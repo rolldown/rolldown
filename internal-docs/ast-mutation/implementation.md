@@ -16,6 +16,8 @@ Rolldown's bundling pipeline has three stages that interact with the AST:
 
 Between passes, Rolldown does not hold direct references to AST nodes. Lifetimes and parallel cross-module work make that impractical. The durable identity for a node within one module AST is therefore its `NodeId`.
 
+Oxc records each comment's owner in `comment.node_id` and updates it when semantic analysis renumbers the nodes. The pre-processor, scanner and Vite dynamic import plugin each build their own `ViteIgnoreComments` index for the AST they visit. A leading `@vite-ignore` on an import or its specifier applies to that import. Comments inside the options or a nested import belong to their own nodes. For `new URL()`, only the first argument is checked.
+
 Oxc uses the owner's `NodeId` to print comments. When the finalizer unwraps an export, lowers a class, or hoists a used binding, it records the replacement statement. After the walk it redirects comments through any chain of replacements. This keeps the inner declaration's identity intact.
 
 When the finalizer replaces an identifier reference with a newly built expression, the outer expression inherits the reference's `NodeId`. A rewritten member access (`ns.url`, `ns?.url`, or `import.meta.url` in CommonJS output) inherits the access's `NodeId` after its replacement has been walked, so that the walk does not find the original access's record again. This keeps directives such as `import(/* @vite-ignore */ name)` attached to the specifier even when linking changes its shape.

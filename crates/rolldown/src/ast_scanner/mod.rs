@@ -18,7 +18,7 @@ pub use top_level_import_read::local_tdz_readers;
 
 use arcstr::ArcStr;
 use const_eval::{ConstEvalCtx, eval_can_assign, try_extract_const_literal};
-use oxc::ast::ast::{BindingPattern, Expression, ImportExpression};
+use oxc::ast::ast::{BindingPattern, Expression};
 use oxc::ast::{AstKind, ast};
 use oxc::semantic::{NodeId, Reference, ScopeFlags, Scoping};
 use oxc::span::SPAN;
@@ -52,7 +52,7 @@ use rolldown_error::{
 };
 use rolldown_std_utils::PathExt;
 use rolldown_utils::concat_string;
-use rolldown_utils::ecmascript::{legitimize_identifier_name, to_usv_str};
+use rolldown_utils::ecmascript::{ViteIgnoreComments, legitimize_identifier_name, to_usv_str};
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
@@ -183,7 +183,7 @@ pub struct AstScanner<'me, 'ast> {
   last_nested_this_stmt_idx: Option<StmtInfoIdx>,
   /// Whether the current position is at the top level (all parent scopes are block or top-level).
   is_top_level: bool,
-  current_comment_idx: usize,
+  vite_ignore_comments: ViteIgnoreComments,
   untranspiled_syntax: UntranspiledSyntax,
   /// Symbol IDs of namespace imports (`import * as ns from '...'`).
   /// Used to treat property reads on namespace objects as side-effect-free.
@@ -335,7 +335,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       is_nested_this_inside_class: false,
       last_nested_this_stmt_idx: None,
       is_top_level: false,
-      current_comment_idx: 0,
+      vite_ignore_comments: ViteIgnoreComments::new(comments),
       untranspiled_syntax: UntranspiledSyntax::empty(),
       namespace_object_symbol_ids: FxHashSet::default(),
       deferred_namespace_symbol_ids: FxHashSet::default(),
@@ -1507,21 +1507,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         writer_stmts,
       });
     }
-  }
-
-  fn is_import_expr_ignored_by_comment(&mut self, expr: &ImportExpression<'ast>) -> bool {
-    let mut should_ignore = false;
-    while self.current_comment_idx < self.immutable_ctx.comments.len() {
-      let comment = &self.immutable_ctx.comments[self.current_comment_idx];
-      if comment.attached_to >= expr.span.end {
-        break;
-      }
-      if comment.attached_to >= expr.span.start && comment.is_vite() {
-        should_ignore = true;
-      }
-      self.current_comment_idx += 1;
-    }
-    should_ignore
   }
 }
 

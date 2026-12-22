@@ -242,7 +242,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
 
   fn visit_import_expression(&mut self, expr: &ast::ImportExpression<'ast>) {
     // If a `ImportExpression` is ignored by `/* @vite-ignore */` comment, we should not treat it as a dynamic import
-    if !self.is_import_expr_ignored_by_comment(expr)
+    if !self.vite_ignore_comments.ignores_import(expr)
       && let Some(request) = expr.source.as_static_module_request()
     {
       let is_source_phase = matches!(expr.phase, Some(ast::ImportPhase::Source));

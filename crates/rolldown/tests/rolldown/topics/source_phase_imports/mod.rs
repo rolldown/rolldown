@@ -294,6 +294,7 @@ impl Plugin for WasmTestPlugin {
     if matches!(self, Self::TransformAst) && args.id.ends_with("add.wasm?phase=source") {
       // SAFETY: `fields.allocator` is the program's own arena.
       unsafe { args.ast.program_cell_mut() }.with_mut(|fields| {
+        let builder = AstBuilder::from_program(fields.allocator, fields.program);
         let Statement::ExportDefaultDeclaration(export) = &mut fields.program.body[1] else {
           panic!("expected builtin default-import wrapper");
         };
@@ -301,7 +302,7 @@ impl Plugin for WasmTestPlugin {
           export.declaration.span(),
           "ast override",
           None,
-          &AstBuilder::new(fields.allocator),
+          &builder,
         ));
       });
     }

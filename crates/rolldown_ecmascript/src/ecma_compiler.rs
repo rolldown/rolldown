@@ -12,7 +12,7 @@ use oxc::{
   ast_visit::{VisitJsMut, walk_js_mut},
   codegen::{Codegen, CodegenOptions, CodegenReturn, CommentOptions, LegalComment},
   minifier::{CompressOptions, ManglePropertyCache, Minifier, MinifierOptions},
-  parser::{ParseOptions, Parser},
+  parser::{ParseOptions, Parser, Source},
   semantic::{IsGlobalReference, Scoping},
   span::{GetSpan, SPAN, SourceType},
 };
@@ -75,10 +75,9 @@ impl EcmaCompiler {
     let allocator = allocator_for_source(&source);
     let inner =
       ProgramCell::try_new(ProgramCellOwner { source: source.clone(), allocator }, |owner| {
-        let builder = AstBuilder::new(&owner.allocator);
-        let parser = Parser::new(&owner.allocator, &owner.source, ty)
-          .with_options(ParseOptions { preserve_parens: false, ..ParseOptions::default() });
-        let ret = parser.parse_expression();
+        let builder = AstBuilder::new_fresh(&owner.allocator);
+        let ret = Source::from_str(&owner.source, ty, &owner.allocator)
+          .parse_expression_with_node_ids(builder.counter());
         match ret {
           Ok(expr) => {
             let program = Program::new(
@@ -173,7 +172,7 @@ impl EcmaCompiler {
           ApplyDropOptions {
             options: &options,
             console_scoping: console_scoping.as_ref(),
-            builder: AstBuilder::new(allocator),
+            builder: AstBuilder::from_program(allocator, &program),
           }
           .visit_program(&mut program);
         }
@@ -251,6 +250,15 @@ impl<'a> VisitJsMut<'a> for ApplyDropOptions<'a, '_> {
     }
     walk_js_mut::walk_expression(self, expr);
   }
+}
+
+#[test]
+fn expression_program_shares_node_ids() {
+  let mut ast = EcmaCompiler::parse_expr_as_program("", "42", SourceType::default()).unwrap();
+  let program = ast.program();
+  let Statement::ExpressionStatement(statement) = &program.body[0] else { unreachable!() };
+  assert_ne!(statement.expression.node_id(), statement.node_id());
+  assert!(statement.node_id().index() < program.next_node_id.get() as usize);
 }
 
 #[test]

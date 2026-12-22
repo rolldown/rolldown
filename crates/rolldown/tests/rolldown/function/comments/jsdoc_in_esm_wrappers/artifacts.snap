@@ -8,6 +8,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 import assert from "node:assert";
 // HIDDEN [\0rolldown/runtime.js]
+// esm.js
+a, b, c, d, K, esm_default;
 function init_esm() {
 	return (init_esm = __esmMin((() => {
 		/** jsdoc of a const */

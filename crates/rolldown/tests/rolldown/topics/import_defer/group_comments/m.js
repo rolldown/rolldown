@@ -1,3 +1,4 @@
+/** @fileoverview deferred member */
 /*! legal before a removed import */
 import { helper } from './helper.js';
 
@@ -6,6 +7,7 @@ export function describe() {
   return helper('m');
 }
 
+/*! legal before the assignment */
 export const made = /* @__PURE__ */ make();
 
 function make() {

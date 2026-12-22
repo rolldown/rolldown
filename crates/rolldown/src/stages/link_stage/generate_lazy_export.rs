@@ -192,18 +192,18 @@ fn update_module_default_export_info(
     .declare_symbol_for_stmt(FIRST_TOP_LEVEL_STMT_IDX, TaggedSymbolRef::normal(default_symbol_ref));
 }
 
-/// return true if the json is a ObjectExpression
-fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -> bool {
-  let module = &mut link_staged.module_table[module_idx];
-  let Module::Normal(module) = module else {
-    return false;
-  };
-  let is_default_only_json = module.is_default_only_json_module();
+/// (local, (exported, legal_ident))
+type JsonBindingNames = FxIndexMap<CompactStr, (CompactStr, bool)>;
 
-  let ecma_ast = unique_lazy_ast(&mut link_staged.ast_table[module_idx]);
-  // (local, (exported, legal_ident))
-  let mut declaration_binding_names: FxIndexMap<CompactStr, (CompactStr, bool)> =
-    FxIndexMap::default();
+/// Turns the top-level keys of a JSON object into declarations and exports. Returns `None` and
+/// leaves the program unchanged if the JSON value is not an object.
+///
+/// `json_exports_bytes` estimates what this allocates. Update it if this allocates more.
+fn json_object_to_exports(
+  ecma_ast: &mut EcmaAst,
+  is_default_only_json: bool,
+) -> Option<JsonBindingNames> {
+  let mut declaration_binding_names = JsonBindingNames::default();
   // SAFETY: The export declarations use the program allocator and its existing properties.
   let transformed = unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
     let mut index_map = FxIndexMap::default();
@@ -306,10 +306,22 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
     program.body.extend(stmts);
     true
   });
+  transformed.then_some(declaration_binding_names)
+}
 
-  if !transformed {
+/// return true if the json is a ObjectExpression
+fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -> bool {
+  let module = &mut link_staged.module_table[module_idx];
+  let Module::Normal(module) = module else {
     return false;
-  }
+  };
+  let is_default_only_json = module.is_default_only_json_module();
+
+  let ecma_ast = unique_lazy_ast(&mut link_staged.ast_table[module_idx]);
+  let Some(declaration_binding_names) = json_object_to_exports(ecma_ast, is_default_only_json)
+  else {
+    return false;
+  };
   let original_symbol_ref_db = std::mem::take(link_staged.symbols.local_db_mut(module_idx));
   // recreate semantic data
   let facade_symbol_reserve =
@@ -413,4 +425,51 @@ fn unwrap_json_module(link_staged: &mut LinkStage, module_idx: ModuleIdx) {
   meta.import_defer_tracked_deps = None;
   meta.deferred_self_check = false;
   meta.set_wrap_kind(WrapKind::None);
+}
+
+#[cfg(test)]
+mod tests {
+  use rolldown_common::parse_json_to_ecma_ast;
+  use serde_json::{Map, Value};
+
+  use super::{json_object_to_exports, lazy_export_edit_bytes};
+
+  /// A name and the key at an index.
+  type KeyShape = (&'static str, fn(usize) -> String);
+
+  /// If the edit needs more than the estimate, the arena adds a chunk of twice its size. If it needs
+  /// much less, the build reserves memory that it does not use.
+  #[test]
+  fn json_exports_estimate_matches_the_edit() {
+    let key_shapes: [KeyShape; 8] = [
+      ("short", |i| format!("k{i}")),
+      ("identifier", |i| format!("someReadableIdentifier{i}")),
+      // One byte more than a multiple of the arena alignment wastes the most padding.
+      ("padded identifier", |i| format!("key{i:06}")),
+      ("long identifier", |i| format!("{}{i}", "longIdentifier".repeat(15))),
+      ("renamed", |i| format!("page.section.component.title.{i}")),
+      ("starts with a digit", |i| format!("{i}")),
+      ("long", |i| format!("{}{i}", "a-long-key-".repeat(20))),
+      ("non-ASCII", |i| format!("标题 {i}")),
+    ];
+    for (shape, key) in key_shapes {
+      for count in [1, 1000] {
+        for is_default_only_json in [false, true] {
+          let object = (0..count).map(|i| (key(i), Value::from(i))).collect::<Map<_, _>>();
+          let mut ast = parse_json_to_ecma_ast(&Value::Object(object).to_string(), false).unwrap();
+          let estimate = lazy_export_edit_bytes(&ast);
+          let before = ast.arena_used_bytes();
+          assert!(json_object_to_exports(&mut ast, is_default_only_json).is_some());
+          let edit = ast.arena_used_bytes() - before;
+          let case = format!("{count} {shape} keys, default only: {is_default_only_json}");
+          assert!(edit <= estimate, "{case}: the edit took {edit} bytes of {estimate}");
+          // A few keys leave the constant part unused. JSON with only a default export has no
+          // export specifiers, which the estimate does not know.
+          if count == 1000 && !is_default_only_json {
+            assert!(edit >= estimate / 4 * 3, "{case}: the edit took only {edit} of {estimate}");
+          }
+        }
+      }
+    }
+  }
 }

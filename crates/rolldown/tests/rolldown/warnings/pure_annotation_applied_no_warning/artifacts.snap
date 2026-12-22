@@ -7,6 +7,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // main.js
-console.log(/* @__PURE__ */ (() => 1)());
+console.log(/* #__PURE__ */ (() => 1)());
 
 ```

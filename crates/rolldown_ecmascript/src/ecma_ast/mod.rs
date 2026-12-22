@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use crate::EcmaCompiler;
 use arcstr::ArcStr;
 use oxc::{
-  allocator::{Allocator, CloneIn},
+  allocator::{Allocator, CloneIn, CloneInOptions, CloneInSemanticIds},
   ast::ast::{Program, Statement},
   span::SourceType,
 };
@@ -102,19 +102,19 @@ impl EcmaAst {
     self.program.program().body.iter().map(move |stmt| stmt.clone_in(allocator))
   }
 
-  /// Copies the program and its semantic IDs to an independent arena for caching or finalization.
+  /// Copies the program and its semantic IDs to an independent arena, sized for the copy.
+  /// Strings from the source text are not copied, both programs borrow the same source.
   #[must_use]
   pub fn clone_with_another_arena(&self) -> EcmaAst {
+    let program = self.program.program();
+    let source = self.source().clone();
+    let options = CloneInOptions::new(CloneInSemanticIds::With);
+    let size = program.clone_in_size(&options.share_source_uncloned(&source));
     let program = ProgramCell::new(
-      ProgramCellOwner {
-        source: self.source().clone(),
-        allocator: crate::ast_arena::ast_allocator(
-          self.program.borrow_owner().allocator.used_bytes(),
-        ),
-      },
+      ProgramCellOwner { source, allocator: crate::ast_arena::ast_allocator(size) },
       |owner| {
-        let program = self.program.program().clone_in_with_semantic_ids(&owner.allocator);
-        ProgramCellDependent { program }
+        let options = options.share_source_uncloned(&owner.source);
+        ProgramCellDependent { program: program.clone_in_with_options(&options, &owner.allocator) }
       },
     );
     EcmaAst { program, source_type: self.source_type }

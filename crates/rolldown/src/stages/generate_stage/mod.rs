@@ -17,8 +17,9 @@ use rolldown_std_utils::{
   strip_path_prefix_to_slash,
 };
 use rolldown_utils::{
-  dashmap::FxDashMap, hash_placeholder::HashPlaceholderGenerator, index_vec_ext::IndexVecExt as _,
-  indexmap::FxIndexSet, node_style_absolute, rayon::ParallelIterator as _, url::clean_url,
+  concat_string, dashmap::FxDashMap, hash_placeholder::HashPlaceholderGenerator,
+  index_vec_ext::IndexVecExt as _, indexmap::FxIndexSet, node_style_absolute,
+  rayon::ParallelIterator as _, url::clean_url,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use sugar_path::SugarPath as _;
@@ -142,7 +143,7 @@ pub mod minify_chunks;
 mod order_analysis;
 pub mod order_wrap_state;
 mod order_wrapping;
-mod place_defer_declarations;
+mod place_declarations;
 mod post_banner_footer;
 mod reduced_chunk_graph;
 mod render_chunk_to_assets;
@@ -207,11 +208,18 @@ impl<'a> GenerateStage<'a> {
     self.prepare_inline_common_chunks().await?;
     let mut chunk_graph = self.generate_chunks(&mut used_symbol_refs_builder).await?;
 
+    let cyclic_modules = if self.options.preserve_modules {
+      order_wrapping::synchronous_cycle_modules(&self.link_output.module_table.modules)
+    } else {
+      FxHashSet::default()
+    };
+
     let finalize_chunk_plan::FinalizedChunkPlan {
       mut order_state,
       final_esm_init_metadata,
       mut link_state,
-    } = self.finalize_chunk_plan(&mut chunk_graph, &mut used_symbol_refs_builder)?;
+    } =
+      self.finalize_chunk_plan(&mut chunk_graph, &mut used_symbol_refs_builder, &cyclic_modules)?;
 
     // Order lowering and the unused-runtime sweep have had their last chance to update liveness.
     // Sealing consumes the builder, so nothing downstream can mutate the set.
@@ -254,6 +262,7 @@ impl<'a> GenerateStage<'a> {
       &mut warnings,
       &used_symbol_refs,
       &order_state,
+      &cyclic_modules,
     )?;
     if !warnings.is_empty() {
       self.link_output.diagnostics.extend(warnings);
@@ -286,6 +295,15 @@ impl<'a> GenerateStage<'a> {
       .polyfill_require_for_esm_format_with_node_platform()
       .then(|| self.link_output.runtime.resolve_symbol("__require"));
     debug_span!("deconflict_chunk_symbols").in_scope(|| {
+      // Resolve each recorded default binding to its current canonical symbol after per-chunk
+      // external source import merging (`merge_external_import_symbols`), so the renamer protects
+      // the merged root binding from nested-scope shadowing too.
+      let direct_same_chunk_source_phase_defaults = chunk_graph
+        .direct_same_chunk_source_phase_defaults
+        .values()
+        .chain(chunk_graph.direct_wasm_source_same_chunk_defaults.values())
+        .map(|&default_ref| self.link_output.symbol_db.canonical_ref_for(default_ref))
+        .collect::<FxHashSet<_>>();
       // Borrow the chunk table mutably alongside the assignment tables it does not touch, so
       // deconflicting can attribute recorded external interop to the chunk it belongs to.
       let ChunkGraph {
@@ -312,6 +330,7 @@ impl<'a> GenerateStage<'a> {
             &index_chunk_id_to_name,
             chunk_assignments,
             finalized_cjs_ns_map_idx_vec,
+            &direct_same_chunk_source_phase_defaults,
             inline_naming_inputs.get(&chunk_idx),
           )?;
           Some((chunk_idx, names))
@@ -335,7 +354,7 @@ impl<'a> GenerateStage<'a> {
     }
 
     let resolved_file_urls = self.resolve_file_urls(&chunk_graph).await?;
-    let defer_placements = self.plan_defer_declarations(&mut chunk_graph, &order_state);
+    let placements = self.plan_declarations(&mut chunk_graph, &order_state);
     self.group_deferred_modules(&mut chunk_graph, &final_esm_init_metadata);
     let printed_modules = self.finalize_modules(
       &mut chunk_graph,
@@ -357,7 +376,7 @@ impl<'a> GenerateStage<'a> {
         }
       }
     }
-    Self::place_defer_declarations(&mut chunk_graph, defer_placements);
+    Self::place_declarations(&mut chunk_graph, placements);
     self.detect_ineffective_dynamic_imports(&chunk_graph);
     self
       .render_chunk_to_assets(&chunk_graph, printed_modules, &used_symbol_refs, &order_state)
@@ -689,18 +708,21 @@ impl<'a> GenerateStage<'a> {
     warnings: &mut Vec<BuildDiagnostic>,
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &order_wrap_state::OrderWrapState,
+    cyclic_modules: &FxHashSet<ModuleIdx>,
   ) -> BuildResult<()> {
-    let cyclic_modules = if self.options.preserve_modules {
-      order_wrapping::synchronous_cycle_modules(&self.link_output.module_table.modules)
-    } else {
-      FxHashSet::default()
-    };
-
     // Collect all the chunk data we need first
     let mut chunk_export_data = Vec::new();
     for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
-      if let Some(entry_module) = self.export_mode_module(chunk, &cyclic_modules) {
-        let export_names = get_chunk_export_names(chunk, self.link_output);
+      if let Some(entry_module) = self.export_mode_module(chunk, cyclic_modules) {
+        let mut export_names = get_chunk_export_names(chunk, self.link_output);
+        // Like Rollup, each external that the entry re-exports with `export *` counts as an
+        // export named `*<id>`, so the chunk keeps an `exports` object for its keys.
+        export_names.extend(chunk.entry_level_external_module_idx.iter().map(|&idx| {
+          let external =
+            self.link_output.module_table[idx].as_external().expect("should be external module");
+          CompactStr::from(concat_string!("*", external.stable_id.as_str()))
+        }));
+        export_names.sort_unstable();
         chunk_export_data.push((chunk_idx, entry_module, export_names));
       }
     }
@@ -733,7 +755,7 @@ impl<'a> GenerateStage<'a> {
 
     // Set common chunks to Named
     for chunk in chunk_graph.chunk_table.iter_mut() {
-      if self.export_mode_module(chunk, &cyclic_modules).is_none() {
+      if self.export_mode_module(chunk, cyclic_modules).is_none() {
         chunk.output_exports = OutputExports::Named;
       }
     }

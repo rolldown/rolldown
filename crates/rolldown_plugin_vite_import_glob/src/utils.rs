@@ -3,6 +3,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use globstar::escape;
+use globstar_walk::{Walk, WalkOptions};
 use oxc::ast::ast::{
   self, Argument, ArrayExpressionElement, Expression, ObjectPropertyKind, PropertyKey,
 };
@@ -64,6 +66,7 @@ pub struct GlobCall {
 #[derive(Debug, Default)]
 pub struct ImportGlobOptions {
   eager: bool,
+  defer: bool,
   exhaustive: bool,
   base: Option<String>,
   query: Option<String>,
@@ -91,17 +94,18 @@ impl<'a> PathWithGlob<'a> {
     Self { path, glob: &glob[glob.len() - i..] }
   }
 
-  /// `path` is literal, so its glob syntax is escaped, like vite's `globSafeResolvedPath`.
-  pub fn to_absolute_glob(&self) -> String {
-    let mut glob = String::with_capacity(self.path.len() + self.glob.len());
-    for char in self.path.chars() {
-      if matches!(char, '\\' | '*' | '?' | '[' | ']' | '{' | '}') {
-        glob.push('\\');
-      }
-      glob.push(char);
-    }
-    glob.push_str(self.glob);
-    glob
+  /// The glob below `base`. The literal path is escaped, and so is a `!` the glob starts with,
+  /// which would otherwise read as a negation.
+  pub fn to_glob_below(&self, base: &Path) -> Option<String> {
+    let rest = Path::new(&self.path).strip_prefix(base).ok()?.to_slash_lossy();
+    let glob = self.glob.trim_start_matches('/');
+    Some(if !rest.is_empty() {
+      format!("{}/{glob}", escape(&rest))
+    } else if glob.starts_with('!') {
+      format!("\\{glob}")
+    } else {
+      glob.to_owned()
+    })
   }
 
   fn find_glob_syntax(path: &str) -> usize {
@@ -135,42 +139,18 @@ impl<'a> PathWithGlob<'a> {
   }
 }
 
-// `walkdir` resolves a root that is a symlink itself, so a linked directory's entries are still walked under the link's path.
-fn walk_files(root: PathBuf, exhaustive: bool) -> impl Iterator<Item = walkdir::DirEntry> {
-  walkdir::WalkDir::new(root)
-    .sort_by(|a, b| a.file_name().cmp(b.file_name()))
-    .into_iter()
-    .filter_entry(move |entry| {
-      exhaustive || entry.depth() == 0 || {
-        let path = entry.file_name();
-        if path.as_encoded_bytes().first() == Some(&b'.') {
-          return false;
-        }
-        path.to_str().is_none_or(|s| s != "node_modules")
-      }
-    })
-    .filter_map(Result::ok)
-    .filter(|entry| !entry.file_type().is_dir())
-}
-
-/// The directories this branch walked, as canonical `(root, left through)` pairs, extended with the walk `link` opens.
-/// `None` when following `link` would walk in circles.
-fn follow_link(link: &Path, walked: &[(PathBuf, PathBuf)]) -> Option<Vec<(PathBuf, PathBuf)>> {
-  let target = std::fs::canonicalize(link).ok()?;
-  let exit = link.parent().and_then(|dir| std::fs::canonicalize(dir).ok())?;
-
-  let mut walked = walked.to_vec();
-  if let Some((_, last_exit)) = walked.last_mut() {
-    *last_exit = exit;
+/// The deepest directory all `globs` lie in, like vite's `getCommonBase`, so it can be a root:
+/// `/`, or `C:/` on Windows. `None` when there are no globs, or when they lie on different
+/// Windows drives, where no one walk reaches them all.
+fn get_common_base<'a>(globs: &'a [PathWithGlob]) -> Option<&'a Path> {
+  let (head, tail) = globs.split_first()?;
+  let mut base = Path::new(&head.path);
+  for glob in tail {
+    while !Path::new(&glob.path).starts_with(base) {
+      base = base.parent()?;
+    }
   }
-
-  // This is `walkdir`'s loop check: every walked pair spans the directories one walk descended through, and re-entering any of them repeats that tree.
-  if walked.iter().any(|(root, exit)| target.starts_with(root) && exit.starts_with(&target)) {
-    return None;
-  }
-
-  walked.push((target.clone(), target));
-  Some(walked)
+  Some(base)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -257,6 +237,16 @@ impl<'ast> GlobImportVisit<'_> {
 
   pub fn transform(&mut self) {
     for (call_index, call) in std::mem::take(&mut self.glob_calls).into_iter().enumerate() {
+      if call.options.eager
+        && call.options.defer
+        && call.options.import.as_deref().is_some_and(|import| import != "*")
+      {
+        self.errors.push(anyhow::anyhow!(
+          "Invalid glob import options: `phase: \"defer\"` with `eager: true` cannot be used with named `import`"
+        ));
+        continue;
+      }
+
       let mut files: Vec<ImportGlobFileData> = vec![];
 
       // {
@@ -352,21 +342,23 @@ impl<'ast> GlobImportVisit<'_> {
           }
         };
 
-        self
-          .import_decls
-          .push(format!("import {module_specifier} from {formatted_file}{import_attributes};"));
+        let import_keyword = if options.defer { "import defer" } else { "import" };
+        self.import_decls.push(format!(
+          "{import_keyword} {module_specifier} from {formatted_file}{import_attributes};"
+        ));
 
         Cow::Owned(name)
       } else {
-        // () => import('./dir/bar.js') or () => import('./dir/foo.js').then((m) => m.setup)
+        // () => import('./dir/bar.js') or () => import.defer('./dir/bar.js')
+        let import_callee = if options.defer { "import.defer" } else { "import" };
         Cow::Owned(match options.import.as_deref() {
           Some(import) if import != "*" => {
             format!(
-              "() => import({formatted_file}{import_attributes}).then((m) => m[{}])",
+              "() => {import_callee}({formatted_file}{import_attributes}).then((m) => m[{}])",
               to_string_literal(import)
             )
           }
-          _ => format!("() => import({formatted_file}{import_attributes})"),
+          _ => format!("() => {import_callee}({formatted_file}{import_attributes})"),
         })
       };
 
@@ -479,51 +471,16 @@ impl GlobImportVisit<'_> {
     }
   }
 
-  fn get_common_base(&self, globs: &[PathWithGlob]) -> Cow<'_, str> {
-    let Some((head, tail)) = globs.split_first() else {
-      return self.root.to_slash_lossy();
-    };
-
-    let first = head.path.as_bytes();
-    let mut end = first.len();
-    for PathWithGlob { path, .. } in tail {
-      let bytes = path.as_bytes();
-      let max_len = end.min(bytes.len());
-
-      let mut i = 0;
-      let mut last_slash = 0;
-      while i < max_len && first[i] == bytes[i] {
-        if first[i] == b'/' {
-          last_slash = i;
-        }
-        i += 1;
-      }
-
-      // If the walk finished at `max_len` (not a byte mismatch), `i` itself
-      // may already be a deeper boundary than any separator we recorded —
-      // e.g. when one path fully matched the other up to a segment split.
-      if i == max_len
-        && (i == first.len() || first[i] == b'/')
-        && (i == bytes.len() || bytes[i] == b'/')
-      {
-        last_slash = i;
-      }
-
-      end = last_slash;
-      if end == 0 {
-        break;
-      }
-    }
-
-    if end == 0 { self.root.to_slash_lossy() } else { Cow::Owned(head.path[..end].to_string()) }
-  }
-
   fn eval_glob_expr(
     &mut self,
     values: &[String],
     files: &mut Vec<ImportGlobFileData>,
     options: &ImportGlobOptions,
   ) -> Option<()> {
+    if values.is_empty() {
+      return Some(());
+    }
+
     let root = Path::new(&self.root);
     let is_virtual_module = self.is_virtual_module();
 
@@ -551,37 +508,22 @@ impl GlobImportVisit<'_> {
       }
     }
 
-    let common = self.get_common_base(&positive_globs).into_owned();
+    // The directory the globs share, which vite gives tinyglobby as `cwd`. The walk starts there.
+    let base = get_common_base(&positive_globs).unwrap_or(root);
 
-    let mut negated_globs = vec![];
+    // As in vite, negated globs are read below `base`: a `**` glob starts there, and one that
+    // starts above it leaves nothing out.
+    let mut ignore = vec![];
     for glob in values.iter().filter_map(|value| value.strip_prefix('!')) {
-      // Like the `cwd` vite passes to tinyglobby, a negated `**` glob starts where the walk
-      // starts, which can be outside `root`.
-      negated_globs.push(if glob.starts_with("**") {
-        PathWithGlob::new(path_posix::join(&[&common, glob]).into_owned(), glob)
+      if glob.starts_with("**") {
+        ignore.push(glob.to_owned());
       } else {
-        self.to_absolute_glob(glob, &dir_slash, &root_slash, options.base.as_deref())?
-      });
-    }
-
-    if negated_globs.is_empty() && positive_globs.is_empty() {
-      return Some(());
+        let glob = self.to_absolute_glob(glob, &dir_slash, &root_slash, options.base.as_deref())?;
+        ignore.extend(glob.to_glob_below(base));
+      }
     }
 
     let case_sensitive = options.case_sensitive.unwrap_or(true);
-    // `fast_glob` has no case-insensitive flag, so we approximate it by lowercasing
-    // both the glob (base + pattern) and the candidate path before matching. This
-    // matches picomatch's `nocase` for ASCII; it may diverge on character-class
-    // ranges (e.g. `[A-Z]`) or non-ASCII case folding, which is acceptable here.
-    let insensitive_globs = (!case_sensitive).then(|| {
-      let lower = |globs: &[PathWithGlob]| {
-        globs
-          .iter()
-          .map(|glob| (glob.path.to_lowercase(), glob.glob.to_lowercase()))
-          .collect::<Vec<_>>()
-      };
-      (lower(&negated_globs), lower(&positive_globs))
-    });
 
     if is_virtual_module && is_relative && options.base.as_ref().is_none() {
       self.errors.push(anyhow::anyhow!("In virtual modules, all globs must start with '/'"));
@@ -593,82 +535,49 @@ impl GlobImportVisit<'_> {
       return Some(());
     }
 
-    let common_path = Path::new(&common);
+    // A glob that ends in `/` names a folder, so it imports nothing, as in vite; the walk would
+    // read it as every file below.
+    let patterns: Vec<_> = positive_globs
+      .iter()
+      .filter(|glob| !glob.glob.ends_with('/'))
+      .filter_map(|glob| glob.to_glob_below(base))
+      .collect();
+    if patterns.is_empty() {
+      return Some(());
+    }
+    // As in vite, `node_modules` is left out below `base`, so one that `base` lies in is kept.
+    if !options.exhaustive {
+      ignore.push("**/node_modules/**".to_owned());
+    }
+    let walk_options = WalkOptions {
+      dot: options.exhaustive,
+      case_insensitive: !case_sensitive,
+      ignore,
+      ..WalkOptions::new(base)
+    };
 
     if self.is_dev_mode {
-      self.watch_walk_root(common_path);
-      let to_absolute_globs =
-        |globs: &[PathWithGlob]| globs.iter().map(PathWithGlob::to_absolute_glob).collect();
-      // A glob that globstar rejects gets no matcher. The walk does not fail on it either.
-      if let Ok(matcher) = GlobMatcher::new(
-        to_absolute_globs(&positive_globs),
-        to_absolute_globs(&negated_globs),
-        options.exhaustive,
-        case_sensitive,
-      ) {
-        self.matchers.push(matcher);
+      for glob in &positive_globs {
+        self.watch_glob_base(Path::new(&glob.path));
       }
+      let matcher = GlobMatcher::new(&patterns, &walk_options)
+        .map_err(|err| self.errors.push(anyhow::anyhow!("Invalid glob import pattern: {err}")))
+        .ok()?;
+      self.matchers.push(matcher);
     }
 
-    let root = std::fs::canonicalize(common_path).unwrap_or_else(|_| common_path.to_path_buf());
-
-    // `walkdir`'s `follow_links` needs `same-file`, which has no wasm implementation, so walk every directory symlink from its own root instead.
-    // See https://github.com/BurntSushi/same-file/issues/68
-    let mut stack =
-      vec![(walk_files(common_path.to_path_buf(), options.exhaustive), vec![(root.clone(), root)])];
-    while !stack.is_empty() {
-      let top = stack.len() - 1;
-      let Some(entry) = stack[top].0.next() else {
-        stack.pop();
-        continue;
-      };
-
-      let file = entry.path();
-
-      // A linked directory is walked right here, so its files keep the position they had while `walkdir` followed links itself.
-      // A link at depth 0 is the root `walkdir` already resolved, so only deeper ones open a walk.
-      if entry.file_type().is_symlink() {
-        let Ok(metadata) = std::fs::metadata(file) else {
-          continue;
-        };
-        if metadata.is_dir() {
-          if entry.depth() > 0 {
-            let walked = follow_link(file, &stack[top].1);
-            if let Some(walked) = walked {
-              stack.push((walk_files(file.to_path_buf(), options.exhaustive), walked));
-            }
-          }
-          continue;
-        }
-      }
-
-      let path = file.to_slash_lossy();
-
-      // Skip the file itself if it matches the glob pattern, to avoid self-importing.
-      if self.id == path {
-        continue;
-      }
-
-      let matches = match &insensitive_globs {
-        None => {
-          let matches_rule = |v: &PathWithGlob| -> bool {
-            path.strip_prefix(&v.path).is_some_and(|path| fast_glob::glob_match(v.glob, path))
-          };
-          !negated_globs.iter().any(matches_rule) && positive_globs.iter().any(matches_rule)
-        }
-        Some((negated, positive)) => {
-          let path = path.to_lowercase();
-          let matches_rule = |(base, glob): &(String, String)| -> bool {
-            path.strip_prefix(base).is_some_and(|path| fast_glob::glob_match(glob, path))
-          };
-          !negated.iter().any(matches_rule) && positive.iter().any(matches_rule)
-        }
-      };
-
-      if !matches {
-        continue;
-      }
-
+    // A folder that cannot be read is skipped, as in tinyglobby. The files are sorted by path,
+    // like vite, and the file itself is left out, to avoid self-importing.
+    let mut found: Vec<_> = Walk::from_patterns(&patterns, walk_options)
+      .map_err(|err| self.errors.push(anyhow::anyhow!("Invalid glob import pattern: {err}")))
+      .ok()?
+      .filter_map(Result::ok)
+      .map(|entry| entry.path().to_slash_lossy().into_owned())
+      .filter(|file| file != self.id)
+      .collect();
+    found.sort_unstable();
+    for file in &found {
+      let file = Path::new(file);
       let file_path = self.relative_path(file, None);
       if is_virtual_module {
         let import_path =
@@ -700,13 +609,13 @@ impl GlobImportVisit<'_> {
     Some(())
   }
 
-  /// A directory is watched with everything below it, so the walk root covers all the walk
-  /// reads. The watcher can only wait for a missing path whose parent exists.
-  fn watch_walk_root(&self, walk_root: &Path) {
+  /// A directory is watched with everything below it, so a glob's base covers every file the
+  /// glob can match. The walk root would not do: it is `/` for globs that share no other
+  /// directory. The watcher can only wait for a missing path whose parent exists.
+  fn watch_glob_base(&self, base: &Path) {
     // The id of a virtual module can make it relative.
-    if walk_root.is_absolute() {
-      let path =
-        walk_root.ancestors().take_while(|path| !path.exists()).last().unwrap_or(walk_root);
+    if base.is_absolute() {
+      let path = base.ancestors().take_while(|path| !path.exists()).last().unwrap_or(base);
       self.ctx.add_watch_file(&path.to_slash_lossy());
     }
   }
@@ -743,6 +652,15 @@ impl GlobImportVisit<'_> {
         "eager" => {
           if let Expression::BooleanLiteral(bool) = &p.value {
             options.eager = bool.value;
+          }
+        }
+        "phase" => {
+          if let Some(phase) = p.value.get_inner_expression().as_static_module_request() {
+            match phase.as_ref() {
+              "defer" => options.defer = true,
+              "evaluation" => options.defer = false,
+              _ => {}
+            }
           }
         }
         "exhaustive" => {

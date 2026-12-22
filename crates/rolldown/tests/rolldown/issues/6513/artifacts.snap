@@ -31,7 +31,7 @@ var import_lib = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.defaultProvider = remoteProvider;
 })))();
 (async () => {
-	const mod = await (0, import_lib.defaultProvider)();
+	const mod = await import_lib.defaultProvider();
 	(0, node_assert.default)(mod.ddd === 100);
 })();
 exports.__esmMin = __esmMin;

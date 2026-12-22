@@ -4,7 +4,7 @@ use arcstr::ArcStr;
 use oxc::span::Span;
 
 use rolldown_common::{
-  FlatOptions, ImportKind, InvalidWasmModule, ModuleId, ModuleIdx, ModuleInfo,
+  EcmaViewMeta, FlatOptions, ImportKind, InvalidWasmModule, ModuleId, ModuleIdx, ModuleInfo,
   ModuleInfoSideEffects, ModuleLoaderMsg, ModuleType, NormalModule, NormalModuleTaskResult,
   ResolvedId, SourceMapGenMsg, SourcemapChainElement, StrOrBytes, UnsupportedWasmSourcePhase,
   WatchPath, side_effects::HookSideEffects, try_extract_lazy_barrel_info,
@@ -14,7 +14,7 @@ use rolldown_error::{
   ExternalModuleConflictImporter, UnloadableDependencyContext, downcast_napi_error_diagnostics,
 };
 use rolldown_plugin::{
-  ModuleCacheRecorder, RecordedAction, RecordedEffects, SharedModuleCacheRecorder,
+  FileStamp, ModuleCacheRecorder, RecordedAction, RecordedEffects, SharedModuleCacheRecorder,
   TransformDependencyObserver,
 };
 use rolldown_utils::ecmascript::legitimize_identifier_name;
@@ -133,24 +133,29 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
   #[tracing::instrument(name="NormalModuleTask::run", level = "trace", skip_all, fields(module_id = %self.resolved_id.id))]
   pub async fn run(self) {
     let guard = TaskMessageGuard::new(&self.ctx, self.resolved_id.id.clone());
-    if let Err(errs) = self.run_inner().await {
+    let mut warnings = vec![];
+    if let Err(errs) = self.run_inner(&mut warnings).await {
       self
         .ctx
         .plugin_driver
         .mark_context_load_progress(self.resolved_id.id.clone(), ContextLoadProgress::Completed);
       // The send fails only when the build was dropped before this task finished.
       // Then nothing reads the result, so ignore the error.
-      let _ = self
-        .ctx
-        .tx
-        .unbounded_send(ModuleLoaderMsg::BuildErrors(errs.into_vec().into_boxed_slice()));
+      let _ = self.ctx.tx.unbounded_send(ModuleLoaderMsg::BuildErrors {
+        errors: errs.into_vec().into_boxed_slice(),
+        warnings,
+      });
     }
     guard.mark_sent();
   }
 
   #[expect(clippy::too_many_lines)]
-  async fn run_inner(&self) -> BuildResult<()> {
+  async fn run_inner(&self, warnings: &mut Vec<BuildDiagnostic>) -> BuildResult<()> {
     let id = self.resolved_id.id.clone();
+
+    // Before anything reads the file: the persistent cache reads it for the module key, and a
+    // `load` hook can read it long before it returns.
+    let read_stamp = self.stamp_module_file();
 
     let cache = self.ctx.persistent_cache.clone();
     let CacheLookup { key: cache_key, contents: preloaded, saved: saved_result } =
@@ -195,6 +200,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
           &mut sourcemap_chain,
           &mut hook_side_effects,
           &mut declared_module_size,
+          read_stamp,
         )
         .await?
     } else {
@@ -206,6 +212,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
           self.magic_string_tx.clone(),
           cache_recorder.as_ref(),
           preloaded,
+          read_stamp,
         )
         .await?
     };
@@ -219,6 +226,14 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       action_count: recorder.action_count(),
     });
 
+    // After the transform hooks, the chain is read only when sourcemaps are rendered.
+    // Incremental builds keep it.
+    if !self.ctx.options.is_sourcemap_enabled()
+      && !self.ctx.options.experimental.is_incremental_build_enabled()
+    {
+      sourcemap_chain = Vec::new();
+    }
+
     let stable_id = id.stabilize(&self.ctx.options.cwd);
 
     if matches!(module_type, ModuleType::Css) {
@@ -230,9 +245,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       )?;
     }
 
-    let mut warnings = vec![];
-
-    let CreateEcmaViewReturn { ecma_view, ecma_related, raw_import_records, tla_keyword_span } =
+    let CreateEcmaViewReturn { ecma_view, mut ecma_related, raw_import_records, tla_keyword_span } =
       create_ecma_view(
         &mut CreateModuleContext {
           stable_id: &stable_id,
@@ -240,7 +253,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
           plugin_driver: &self.ctx.plugin_driver,
           resolved_id: &self.resolved_id,
           options: &self.ctx.options,
-          warnings: &mut warnings,
+          warnings,
           module_type: module_type.clone(),
           replace_global_define_config: self.ctx.meta.replace_global_define_config.clone(),
           flat_options: self.flat_options,
@@ -256,7 +269,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       repr_name,
       stable_id,
       id,
-      debug_id: self.resolved_id.debug_id(&self.ctx.options.cwd),
+      debug_id: self.resolved_id.output_debug_id(&self.ctx.options.cwd),
       idx: self.module_idx,
       exec_order: u32::MAX,
       module_type: module_type.clone(),
@@ -288,7 +301,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       &self.ctx.plugin_driver,
       &raw_import_records,
       module.ecma_view.source.clone(),
-      &mut warnings,
+      warnings,
       dependency_cache,
     )
     .await?;
@@ -343,6 +356,18 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       }
     }
 
+    if source_phase::is_builtin_external_wasm_source_wrapper(
+      &module,
+      &mut ecma_related.ast,
+      &raw_import_records,
+      &resolved_deps,
+      hook_side_effects,
+      &self.ctx.plugin_driver.file_emitter,
+      &self.ctx.options,
+    ) {
+      module.ecma_view.meta.insert(EcmaViewMeta::BuiltinWasmSourceWrapper);
+    }
+
     let mut static_ids = FxIndexSet::default();
     let mut dynamic_ids = FxIndexSet::default();
     for (record, info) in raw_import_records.iter().zip(&resolved_deps) {
@@ -350,12 +375,9 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         ImportKind::Import | ImportKind::Require => {
           static_ids.insert(info.id.clone());
         }
-        ImportKind::NewUrl => {}
+        ImportKind::NewUrl | ImportKind::HotAccept => {}
         ImportKind::DynamicImport => {
           dynamic_ids.insert(info.id.clone());
-        }
-        ImportKind::HotAccept => {
-          module.ecma_view.hmr_info.deps.insert(info.id.clone());
         }
         // for a none css module, we should not have `at-import` or `url-import`
         ImportKind::AtImport | ImportKind::UrlImport => unreachable!(),
@@ -436,7 +458,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       ecma_related,
       resolved_deps,
       raw_import_records,
-      warnings,
+      warnings: std::mem::take(warnings),
       barrel_info,
       tla_keyword_span,
     }));
@@ -448,32 +470,37 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     Ok(())
   }
 
-  /// Watches the module file and the tsconfig that governs the module. The module file is watched
-  /// when Rolldown read it from disk, or when a `load` hook gave the code and the module id is the
-  /// path of a file: the hook result goes stale when the file changes.
-  /// The tsconfig is also a transform dependency: it affects `resolveId` and the
+  /// Watches the module file, the tsconfig that governs the module, and the files that tsconfig
+  /// extends. The module file is watched when Rolldown read it from disk, or when a `load` hook
+  /// gave the code and the module id is the path of a file: the hook result goes stale when the
+  /// file changes.
+  /// The tsconfig files are also transform dependencies: they affect `resolveId` and the
   /// `transform` hooks, which a restart with the persistent cache skips. This is done also
   /// without the cache, so that a build with the cache watches the same files as one without it.
   /// `records` is true when the task records its hooks to save a result. `has_module_key` is true
-  /// when the persistent cache made a module key, which it does only for a file.
+  /// when the persistent cache made a module key, which it does only for a file. `read_stamp` is
+  /// the stamp `stamp_module_file` took before the file was read.
   /// See internal-docs/watch-mode/implementation.md.
-  fn watch_module_files(&self, is_read_from_disk: bool, records: bool, has_module_key: bool) {
+  fn watch_module_files(
+    &self,
+    is_read_from_disk: bool,
+    records: bool,
+    has_module_key: bool,
+    read_stamp: Option<FileStamp>,
+  ) {
     if is_read_from_disk || self.is_file_path_id() {
-      let raw_id = self.resolved_id.id.raw_id();
-      let watch_id = if raw_id.len() == self.resolved_id.id.as_str().len() {
-        self.resolved_id.id.as_arc_str().clone()
-      } else {
-        raw_id.into()
-      };
+      let watch_id = self.module_file_watch_id();
       let watch_files = &self.ctx.plugin_driver.watch_files;
-      if is_read_from_disk || has_module_key {
+      if let Some(stamp @ FileStamp::File { .. }) = read_stamp {
+        watch_files.insert_with_stamp(watch_id, stamp);
+      } else if is_read_from_disk || has_module_key {
         watch_files.insert(watch_id);
       } else {
         // Checked when the watch files are read, so a build that nothing watches makes no stat.
         watch_files.insert_if_file(watch_id);
       }
     }
-    if let Some(tsconfig_path) = self.governing_tsconfig() {
+    for tsconfig_path in self.governing_tsconfig_files() {
       if records && let Some(session) = &self.ctx.persistent_cache {
         session.register_dependency(&self.ctx.fs, self.resolved_id.id.as_arc_str(), &tsconfig_path);
       }
@@ -485,6 +512,25 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         WatchPath::new(tsconfig_path.as_str(), &self.ctx.options.cwd),
       );
     }
+  }
+
+  /// The module id without import attributes.
+  fn module_file_watch_id(&self) -> ArcStr {
+    let raw_id = self.resolved_id.id.raw_id();
+    if raw_id.len() == self.resolved_id.id.as_str().len() {
+      self.resolved_id.id.as_arc_str().clone()
+    } else {
+      raw_id.into()
+    }
+  }
+
+  /// The stamp of the module file before the task reads it, if the watch files keep stamps and
+  /// the id names a file. See `WatchFiles::stamp`.
+  fn stamp_module_file(&self) -> Option<FileStamp> {
+    if !self.is_file_path_id() {
+      return None;
+    }
+    self.ctx.plugin_driver.watch_files.stamp(self.module_file_watch_id().as_str())
   }
 
   /// Whether the module id, without import attributes, is an absolute path, so it may name a file.
@@ -526,6 +572,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     sourcemap_chain: &mut Vec<SourcemapChainElement>,
     hook_side_effects: &mut Option<HookSideEffects>,
     declared_module_size: &mut Option<usize>,
+    read_stamp: Option<FileStamp>,
   ) -> BuildResult<(StrOrBytes, ModuleType, bool)> {
     self.ctx.plugin_driver.replay_cache_actions(self.module_idx, saved.actions).await?;
     if let Some(v) = saved.hook_side_effects {
@@ -534,7 +581,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     }
     *sourcemap_chain = saved.sourcemap_chain;
     *declared_module_size = saved.declared_module_size;
-    self.watch_module_files(saved.is_read_from_disk, false, true);
+    self.watch_module_files(saved.is_read_from_disk, false, true, read_stamp);
     Ok((saved.source, saved.module_type, saved.is_read_from_disk))
   }
 
@@ -546,9 +593,13 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     Arc::new(ModuleCacheRecorder::new(self.resolved_id.id.as_arc_str().clone(), observer))
   }
 
-  fn governing_tsconfig(&self) -> Option<ArcStr> {
-    let path = self.resolved_id.id.as_path()?;
-    self.ctx.options.transform_options.discover_tsconfig_file(path)
+  fn governing_tsconfig_files(&self) -> Vec<ArcStr> {
+    self
+      .resolved_id
+      .id
+      .as_path()
+      .map(|path| self.ctx.options.transform_options.discover_tsconfig_files(path))
+      .unwrap_or_default()
   }
 
   fn save_to_cache(
@@ -585,9 +636,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         _ => None,
       })
       .collect();
-    if let Some(tsconfig_path) = self.governing_tsconfig() {
-      dependencies.push(tsconfig_path.to_string());
-    }
+    dependencies.extend(self.governing_tsconfig_files().iter().map(ToString::to_string));
     // A `load` hook reads the module file by itself, after Rolldown read it for the module key.
     let module_file = (!is_read_from_disk).then(|| self.resolved_id.id.raw_id().to_string());
     let saved = SavedResult {
@@ -606,6 +655,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
   }
 
   #[tracing::instrument(level = "debug", skip_all)]
+  #[expect(clippy::too_many_arguments)]
   async fn load_source(
     &self,
     sourcemap_chain: &mut Vec<SourcemapChainElement>,
@@ -614,6 +664,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     magic_string_tx: Option<std::sync::mpsc::Sender<SourceMapGenMsg>>,
     cache_recorder: Option<&SharedModuleCacheRecorder>,
     preloaded: Option<Vec<u8>>,
+    read_stamp: Option<FileStamp>,
   ) -> BuildResult<(StrOrBytes, ModuleType, bool)> {
     let mut is_read_from_disk = true;
     let result = load_source(
@@ -633,7 +684,7 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     // Add watch files as early as possible, so that a rebuild can recover from build errors.
     // Without a saved result, the task records exactly when the cache made a module key.
     let records = cache_recorder.is_some();
-    self.watch_module_files(is_read_from_disk, records, records);
+    self.watch_module_files(is_read_from_disk, records, records, read_stamp);
     let (source, mut module_type) = result.map_err(|err| {
       downcast_napi_error_diagnostics(err).unwrap_or_else(|e| {
         // The builtin source phase loader rejects a strategy that cannot work in the output.

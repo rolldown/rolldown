@@ -4,7 +4,6 @@ import { expect, vi } from 'vitest';
 const onLogFn = vi.fn();
 
 export default defineTest({
-  sequential: true,
   config: {
     output: {
       postBanner: () => '#!/usr/bin/env bun\n/* version 1.0.0 */',

@@ -123,7 +123,7 @@ pub fn json_value_to_ecma_ast(value: &Value) -> EcmaAst {
   // SAFETY: Every JSON node is constructed with the supplied allocator.
   unsafe {
     EcmaAst::from_allocator_and_source(source, allocator, |allocator| {
-      let builder = AstBuilder::new(allocator);
+      let builder = AstBuilder::new_fresh(allocator);
       let expr = json_value_to_expression(value, &builder);
       let stmt = oxc::ast::ast::Statement::new_expression_statement(SPAN, expr, &builder);
 

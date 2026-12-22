@@ -1,6 +1,5 @@
 import * as v from 'valibot';
 import type {
-  CodegenOptions,
   CompressOptions,
   CompressOptionsKeepNames,
   MangleOptions,
@@ -35,6 +34,7 @@ import type {
   PathsFunction,
   PreRenderedAsset,
   SanitizeFileNameFunction,
+  MinifyCodegenOptions,
   MinifyOptions,
   ModuleFormat,
   CodeSplittingOptions,
@@ -46,6 +46,7 @@ import type { RolldownOutputPluginOption, RolldownPluginOption } from '../plugin
 import type { SourcemapIgnoreListOption, SourcemapPathTransformOption } from '../types/misc.ts';
 import type { RenderedChunk } from '../types/rolldown-output.ts';
 import type { AnyFn, StringOrRegExp } from '../types/utils.ts';
+import type { RolldownLog } from '../log/logging.ts';
 import { flattenValibotSchema } from './flatten-valibot-schema.ts';
 import { styleText } from './style-text.ts';
 import type {
@@ -334,6 +335,7 @@ function createSchemas() {
 
   const DecoratorOptionSchema = v.object({
     legacy: v.optional(v.boolean()),
+    lower: v.optional(v.boolean()),
     emitDecoratorMetadata: v.optional(v.boolean()),
     strictNullChecks: v.optional(v.boolean()),
   });
@@ -555,7 +557,7 @@ function createSchemas() {
       ]),
     ),
   });
-  isTypeTrue<IsSchemaSubType<typeof CodegenOptionsSchema, CodegenOptions>>();
+  isTypeTrue<IsSchemaSubType<typeof CodegenOptionsSchema, MinifyCodegenOptions>>();
 
   const MinifyOptionsSchema = v.strictObject({
     compress: v.optional(v.union([v.boolean(), CompressOptionsSchema])),
@@ -659,9 +661,6 @@ function createSchemas() {
       port: v.optional(v.number()),
       host: v.optional(v.string()),
       implement: v.optional(v.string()),
-      // Vite still passes this option for compatibility with older Rolldown versions.
-      // Remove this in a minor version after Vite removes the field
-      skipCommonRuntimeInjection: v.optional(v.boolean()),
       lazy: v.optional(v.boolean()),
       hotUpdate: v.optional(v.boolean()),
     }),
@@ -1025,7 +1024,9 @@ function createSchemas() {
     file: v.pipe(v.optional(v.string()), v.description('Single output file')),
     charset: v.pipe(
       v.optional(v.union([v.literal('ascii'), v.literal('utf8')])),
-      v.description('Character set to use in generated JavaScript'),
+      v.description(
+        `Character set to use in generated JavaScript (ascii, ${styleText('underline', 'utf8')})`,
+      ),
     ),
     exports: v.pipe(
       v.optional(
@@ -1037,7 +1038,9 @@ function createSchemas() {
     ),
     hashCharacters: v.pipe(
       v.optional(v.union([v.literal('base64'), v.literal('base36'), v.literal('hex')])),
-      v.description('Use the specified character set for file hashes'),
+      v.description(
+        `Use the specified character set for file hashes (${styleText('underline', 'base64')}, base36, hex)`,
+      ),
     ),
     format: v.pipe(
       v.optional(ModuleFormatSchema),
@@ -1050,7 +1053,9 @@ function createSchemas() {
     ),
     sourcemap: v.pipe(
       v.optional(v.union([v.boolean(), v.literal('inline'), v.literal('hidden')])),
-      v.description(`Generate sourcemap (\`-s inline\` for inline, or \`-s\` for \`.map\` file)`),
+      v.description(
+        `Generate sourcemap (\`-s inline\` for inline, \`-s hidden\` for a \`.map\` file without a reference comment, or \`-s\` for \`.map\` file)`,
+      ),
     ),
     sourcemapBaseUrl: v.pipe(
       v.optional(v.string()),
@@ -1254,12 +1259,14 @@ function createSchemas() {
   const CliOptionsSchema = v.strictObject({
     config: v.pipe(
       v.optional(v.union([v.string(), v.boolean()])),
-      v.description('Path to the config file (default: `rolldown.config.js`)'),
+      v.description(
+        'Path to the config file (default: `rolldown.config` with a .js, .mjs, .cjs, .ts, .mts or .cts extension)',
+      ),
     ),
     help: v.pipe(v.optional(v.boolean()), v.description('Show help')),
     environment: v.pipe(
       v.optional(v.union([v.string(), v.array(v.string())])),
-      v.description('Pass additional settings to the config file via process.ENV.'),
+      v.description('Pass additional settings to the config file via process.env.'),
     ),
     version: v.pipe(v.optional(v.boolean()), v.description('Show version number')),
     watch: v.pipe(
@@ -1269,6 +1276,10 @@ function createSchemas() {
     configLoader: v.pipe(
       v.optional(v.union([v.literal('bundle'), v.literal('native')])),
       v.description('How to load the config file (bundle, native)'),
+    ),
+    silent: v.pipe(
+      v.optional(v.boolean()),
+      v.description("Don't print warnings, logs or build summaries"),
     ),
     ...InputCliOptionsSchema.entries,
     ...OutputCliOptionsSchema.entries,
@@ -1303,6 +1314,8 @@ export function validateCliOptions<T>(options: T): [T, string[]?] {
 type HelperMsgRecord = Record<string, { ignored?: boolean; issueMsg?: string; help?: string }>;
 const inputHelperMsgRecord: HelperMsgRecord = {
   output: { ignored: true },
+  // `createBundlerOptions` reports it as deprecated.
+  'experimental.strictExecutionOrder': { ignored: true },
   'resolve.tsconfigFilename': {
     issueMsg: 'It is deprecated. Please use the top-level `tsconfig` option instead.',
   },
@@ -1316,58 +1329,75 @@ const outputHelperMsgRecord: HelperMsgRecord = {
   manualChunks: { ignored: true },
 };
 
-export function validateOption<T>(key: 'input' | 'output', options: T): void {
+/**
+ * Returns the warnings about the options: unknown or removed keys (`UNKNOWN_OPTION`), then invalid
+ * values (`INVALID_OPTION`). The caller reports them with `logOptionWarnings`.
+ */
+export function validateOption<T>(key: 'input' | 'output', options: T): RolldownLog[] {
   if (typeof options !== 'object') {
     throw new Error(
       `Invalid ${key} options. Expected an Object but received ${JSON.stringify(options)}.`,
     );
   }
 
-  if (globalThis.process?.env?.ROLLUP_TEST) return;
+  if (globalThis.process?.env?.ROLLUP_TEST) return [];
   const schemas = getSchemas();
-  let parsed = v.safeParse(
+  const parsed = v.safeParse(
     key === 'input' ? schemas.InputOptionsSchema : schemas.OutputOptionsSchema,
     options,
   );
+  if (parsed.success) return [];
 
-  if (!parsed.success) {
-    const errors = parsed.issues
-      .map((issue) => {
-        let issueMsg = issue.message;
-        const issuePaths = issue.path!.map((path) => path.key);
-        // For issue in union type, ref https://valibot.dev/guides/unions/
-        // - the received is not matched with the all the sub typing
-        // - one sub typing is matched, but it is has issue, we need to find the matched sub issue
-        if (issue.type === 'union') {
-          const subIssue = issue.issues?.find(
-            (i) => !(i.type !== issue.received && i.input === issue.input),
-          );
-          if (subIssue) {
-            if (subIssue.path) {
-              issuePaths.push(...subIssue.path.map((path) => path.key));
-            }
-            issueMsg = subIssue.message;
-          }
-        }
-        const stringPath = issuePaths.join('.');
-        const helper =
-          key === 'input' ? inputHelperMsgRecord[stringPath] : outputHelperMsgRecord[stringPath];
-        if (helper && helper.ignored) {
-          return '';
-        }
-        return `- For the "${stringPath}". ${
-          helper?.issueMsg || issueMsg + '.'
-        } ${helper?.help ? `\n  Help: ${helper.help}` : ''}`;
-      })
-      .filter(Boolean);
-    if (errors.length) {
-      console.warn(
-        `\x1b[33mWarning: Invalid ${key} options (${errors.length} issue${
-          errors.length === 1 ? '' : 's'
-        } found)\n${errors.join('\n')}\x1b[0m`,
+  const unknownOptions: string[] = [];
+  const invalidOptions: string[] = [];
+  for (const issue of parsed.issues) {
+    let reportedIssue: v.BaseIssue<unknown> = issue;
+    const issuePaths = issue.path!.map((path) => path.key);
+    // For issue in union type, ref https://valibot.dev/guides/unions/
+    // - the received is not matched with the all the sub typing
+    // - one sub typing is matched, but it is has issue, we need to find the matched sub issue
+    if (issue.type === 'union') {
+      const subIssue = issue.issues?.find(
+        (i) => !(i.type !== issue.received && i.input === issue.input),
       );
+      if (subIssue) {
+        if (subIssue.path) {
+          issuePaths.push(...subIssue.path.map((path) => path.key));
+        }
+        reportedIssue = subIssue;
+      }
     }
+    const stringPath = issuePaths.join('.');
+    const helper =
+      key === 'input' ? inputHelperMsgRecord[stringPath] : outputHelperMsgRecord[stringPath];
+    if (helper && helper.ignored) {
+      continue;
+    }
+    // A key that is not in the schema, or one that a `v.never()` schema marks as removed.
+    const isUnknown = reportedIssue.expected === 'never';
+    (isUnknown ? unknownOptions : invalidOptions).push(
+      `- For the "${stringPath}". ${
+        helper?.issueMsg || reportedIssue.message + '.'
+      } ${helper?.help ? `\n  Help: ${helper.help}` : ''}`,
+    );
   }
+  const warnings: RolldownLog[] = [];
+  if (unknownOptions.length) {
+    warnings.push(logOptionIssues('UNKNOWN_OPTION', `Unknown ${key} options`, unknownOptions));
+  }
+  if (invalidOptions.length) {
+    warnings.push(logOptionIssues('INVALID_OPTION', `Invalid ${key} options`, invalidOptions));
+  }
+  return warnings;
+}
+
+// Not in `log/logs.ts`: the docs load this file with Vite's `native` config loader, which cannot
+// load the imports of `log/logs.ts` (rolldown/rolldown#10994).
+function logOptionIssues(code: string, title: string, issues: string[]): RolldownLog {
+  return {
+    code,
+    message: `${title} (${issues.length} issue${issues.length === 1 ? '' : 's'} found)\n${issues.join('\n')}`,
+  };
 }
 
 export function getInputCliKeys(): string[] {

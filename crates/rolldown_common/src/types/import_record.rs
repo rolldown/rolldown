@@ -70,6 +70,9 @@ bitflags::bitflags! {
     /// Whether the import is a top level import
     const IsTopLevel = 1 << 7;
     const JsonModule = 1 << 8;
+    /// A dynamic `import.source()` of a bundled `.wasm` file redirected directly to the external
+    /// asset placeholder emitted by `builtin:source-phase-wasm` (`preserve` / `default-import`).
+    const DirectWasmSourceDynamicImport = 1 << 9;
     /// The import record is solely for re-export purposes, created by
     /// `export { .. } from '..'` or `export * as ns from '..'`
     const IsReExportOnly = 1 << 10;

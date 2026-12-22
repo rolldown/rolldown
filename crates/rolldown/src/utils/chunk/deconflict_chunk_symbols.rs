@@ -62,6 +62,7 @@ pub fn deconflict_chunk_symbols(
   index_chunk_id_to_name: &FxHashMap<ChunkIdx, ArcStr>,
   chunk_assignments: ChunkAssignments<'_>,
   finalized_cjs_ns_maps: &IndexVec<ChunkIdx, FxHashMap<SymbolRef, SymbolRef>>,
+  direct_same_chunk_source_phase_defaults: &FxHashSet<SymbolRef>,
   inline: Option<&InlineNamingInput>,
 ) -> Option<FileInlineNames> {
   // The modules and chunks whose root-scope declarations land in this file.
@@ -123,6 +124,17 @@ pub fn deconflict_chunk_symbols(
       });
   }
 
+  let binding_kind = |canonical_ref: SymbolRef| {
+    if direct_same_chunk_source_phase_defaults.contains(&canonical_ref)
+      && (modules.contains(&canonical_ref.owner)
+        || link_output.module_table[canonical_ref.owner].is_external())
+    {
+      RootBindingKind::Synthesized
+    } else {
+      root_binding_kind(link_output, canonical_ref)
+    }
+  };
+
   match chunk.kind {
     ChunkKind::EntryPoint { module, .. } => {
       let meta = &link_output.metas[module];
@@ -130,8 +142,7 @@ pub fn deconflict_chunk_symbols(
         |(symbol_ref, came_from_cjs)| {
           if !came_from_cjs {
             let canonical_ref = link_output.symbol_db.canonical_ref_for(*symbol_ref);
-            renamer
-              .add_symbol_in_root_scope(*symbol_ref, root_binding_kind(link_output, canonical_ref));
+            renamer.add_symbol_in_root_scope(*symbol_ref, binding_kind(canonical_ref));
           }
         },
       );
@@ -221,8 +232,7 @@ pub fn deconflict_chunk_symbols(
             {
               continue;
             }
-            renamer
-              .add_symbol_in_root_scope(symbol_ref, root_binding_kind(link_output, canonical_ref));
+            renamer.add_symbol_in_root_scope(symbol_ref, binding_kind(canonical_ref));
           }
         });
     });
@@ -243,7 +253,7 @@ pub fn deconflict_chunk_symbols(
       db.classic_data.iter_enumerated().for_each(|(symbol, _)| {
         let symbol_ref = (*module, symbol).into();
         if link_output.used_external_symbols.contains(&symbol_ref) {
-          renamer.add_symbol_in_root_scope(symbol_ref, RootBindingKind::Authored);
+          renamer.add_symbol_in_root_scope(symbol_ref, binding_kind(symbol_ref));
         }
       });
     });
@@ -269,7 +279,7 @@ pub fn deconflict_chunk_symbols(
 
   // Detect mixed-mode external imports (both ESM node-mode and non-ESM importers needing interop)
   // and IIFE/UMD externals that need both `__toESM` interop and the un-wrapped factory parameter
-  // for non-entry `__reExport`.
+  // for `export *`.
   if matches!(format, OutputFormat::Iife | OutputFormat::Umd | OutputFormat::Cjs) {
     let mut node_mode_names = FxHashMap::default();
     let mut raw_external_ns_names = FxHashMap::default();
@@ -287,6 +297,7 @@ pub fn deconflict_chunk_symbols(
               module,
             )
           })
+          .chain(chunk.entry_level_external_module_idx.iter().copied())
           .collect()
       } else {
         FxHashSet::default()
@@ -336,9 +347,9 @@ pub fn deconflict_chunk_symbols(
         let node_name = renamer.create_conflictless_name(original_name);
         node_mode_names.insert(canonical_ref, node_name);
       }
-      // Keep the raw external parameter untouched when non-entry `__reExport` reads it alongside
-      // `__toESM` interop, so late properties added to the external before `__reExport` runs are
-      // still copied instead of reading the stale `__toESM` wrapper.
+      // Keep the raw external parameter untouched when `export *` reads it alongside `__toESM`
+      // interop, so late properties added to the external before its keys are copied are still
+      // copied instead of reading the stale `__toESM` wrapper.
       if namespace_star_externals.contains(&ext_idx)
         && link_output.used_external_symbols.contains(&ext.namespace_ref)
       {

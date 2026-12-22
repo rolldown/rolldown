@@ -185,6 +185,7 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
     mode: ScanMode<ArcStr>,
     cache: &mut ScanStageCache,
     scan_warnings_mode: crate::ScanWarningsMode,
+    failed_scan_warnings: &mut Vec<BuildDiagnostic>,
   ) -> BuildResult<ScanStageOutput> {
     let fetch_mode = match mode {
       ScanMode::Full => ScanMode::Full,
@@ -237,6 +238,7 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
     if let Some(cache_session) = &cache_session {
       cache_session.finish(&self.fs).await;
     }
+    failed_scan_warnings.append(&mut module_loader.take_failed_scan_warnings());
     let module_loader_output = fetch_result?;
 
     if let Some(handler) = handler {
@@ -465,7 +467,7 @@ mod tests {
       Arc::clone(&bundle.resolver),
       bundle.persistent_cache.clone(),
     )
-    .scan(ScanMode::Full, &mut bundle.cache, ScanWarningsMode::Keep)
+    .scan(ScanMode::Full, &mut bundle.cache, ScanWarningsMode::Keep, &mut vec![])
     .await;
     assert!(result.is_err(), "scan must fail for missing entry");
 
@@ -490,7 +492,7 @@ mod tests {
       Arc::clone(&bundle.resolver),
       bundle.persistent_cache.clone(),
     )
-    .scan(ScanMode::Full, &mut bundle.cache, ScanWarningsMode::Keep)
+    .scan(ScanMode::Full, &mut bundle.cache, ScanWarningsMode::Keep, &mut vec![])
     .await;
     assert!(result.is_err(), "scan must fail when buildStart errors");
 

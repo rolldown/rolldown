@@ -3,16 +3,6 @@
 #![allow(clippy::type_complexity)]
 // Due to the bound of NAPI-RS, we need to use `String` though we only need `&str`.
 #![allow(clippy::needless_pass_by_value)]
-// Most of transmute are just change the lifetime `'a` to `'static`., the annotation, e.g.
-//
-// BindingTransformPluginContext::new(unsafe {
-//   std::mem::transmute::<
-//     &rolldown_plugin::TransformPluginContext<'_>,
-//     &rolldown_plugin::TransformPluginContext<'_>,
-//   >(ctx)
-// }),
-// Looks redundant
-#![allow(clippy::missing_transmute_annotations)]
 // NAPI-RS requires `std::collections::HashMap`/`HashSet` to generate the TypeScript definitions,
 // so the whole binding crate opts out of the `FxHashMap`/`FxHashSet` type ban (the hasher is
 // already `FxBuildHasher` at every use site).

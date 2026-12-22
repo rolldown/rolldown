@@ -78,6 +78,11 @@ pub struct MatchGroup {
   /// Only effective when `entriesAware` is set to `true`.
   pub entries_aware_merge_threshold: Option<f64>,
   /// Filter modules by tags. Only modules with all specified tags are captured.
+  ///
+  /// Tags only select the modules the group captures: with `includeDependenciesRecursively`
+  /// enabled (the default), their dependencies join the group whatever their tags.
+  /// Set it to `false` to keep only the tagged modules.
+  ///
   /// See internal-docs/module-tags/implementation.md
   #[cfg_attr(
     feature = "deserialize_bundler_options",

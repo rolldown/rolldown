@@ -40,14 +40,16 @@ CommonJS is useful when targeting Node.js environments that don't support ES mod
 IIFE stands for ["immediately-invoked function expression"](https://developer.mozilla.org/en-US/docs/Glossary/IIFE). When `output.format: 'iife'` is used, the bundle will be wrapped with an IIFE like this (assuming [`output.name: 'MyLibrary'`](/reference/OutputOptions.name) is set):
 
 ```js
-var MyLibrary = (function () {
+var MyLibrary = (function (exports) {
   function exportedFunction() {
     /* ... */
   }
   let exportedValue = '/* ... */';
 
-  return { exportedFunction, exportedValue };
-})();
+  exports.exportedFunction = exportedFunction;
+  exports.exportedValue = exportedValue;
+  return exports;
+})({});
 ```
 
 When using `<script>` tags without `type="module"`, code executes in the global scope, which means variables from different scripts can conflict with each other. IIFE solves this by creating a private function scope that encapsulates all internal variables, while exposing only a single global variable (e.g., `jQuery`, `_`, `React`).
@@ -65,7 +67,7 @@ IIFE is useful for drop-in scripts and widgets that need to work anywhere with a
     : typeof define === 'function' && define.amd
       ? define(['exports'], factory)
       : ((global = typeof globalThis !== 'undefined' ? globalThis : global || self),
-        factory((global.myBundle = {})));
+        factory((global.MyLibrary = {})));
 })(this, function (exports) {
   function exportedFunction() {
     /* ... */

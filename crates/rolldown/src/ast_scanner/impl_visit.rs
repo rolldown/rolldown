@@ -7,15 +7,15 @@ use oxc::{
     },
   },
   ast_visit::{VisitJs, walk_js},
-  semantic::{ScopeFlags, SymbolId},
+  semantic::{NodeId, ScopeFlags, SymbolId},
   span::{GetSpan, Span},
 };
 use oxc_str::{CompactStr, JSStr};
 use rolldown_common::{
   ConstExportMeta, EcmaModuleAstUsage, EcmaViewMeta, ImportAttributes, ImportKind,
-  ImportRecordMeta, LocalExport, MemberExprObjectReferencedType, MemberExprRef, RUNTIME_MODULE_KEY,
-  RolldownFileUrlReference, StmtInfoIdx, StmtInfoMeta, SymbolRefFlags,
-  dynamic_import_usage::DynamicImportExportsUsage,
+  ImportRecordMeta, LocalExport, MemberExprObjectReferencedType, MemberExprRef,
+  MemberExprWriteKind, RUNTIME_MODULE_KEY, RolldownFileUrlReference, StmtEvalFlags, StmtInfoMeta,
+  SymbolRefFlags, dynamic_import_usage::DynamicImportExportsUsage,
 };
 #[cfg(debug_assertions)]
 use rolldown_ecmascript::ToSourceString;
@@ -27,9 +27,11 @@ use rolldown_utils::ecmascript::to_usv_str;
 use crate::{ast_scanner::cjs_export_analyzer::CommonJsAstType, utils};
 
 use super::{
-  AstScanner, UntranspiledSyntax, cjs_export_analyzer::CjsGlobalAssignmentType,
-  early_var_reads::EarlyVarReads, stmt_eval_analyzer::StmtEvalAnalyzer,
-  top_level_import_read::TopLevelImportReadDetector,
+  AstScanner, StmtInfoSource, UntranspiledSyntax,
+  cjs_export_analyzer::{CjsFunction, CjsGlobalAssignmentType},
+  early_var_reads::EarlyVarReads,
+  stmt_eval_analyzer::StmtEvalAnalyzer,
+  top_level_import_read::TopLevelReads,
 };
 
 impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
@@ -109,87 +111,13 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
       .iter()
       .any(|stmt| stmt.as_module_declaration().is_some_and(ast::ModuleDeclaration::is_export));
     for (idx, stmt) in program.body.iter().enumerate() {
-      // `0` is reserved for Module Namespace Object stmt info
-      #[expect(
-        clippy::cast_possible_truncation,
-        reason = "We don't have a plan to support more than u32 statements in a single module"
-      )]
-      {
-        self.current_stmt_idx = StmtInfoIdx::from_raw_unchecked(idx as u32 + 1);
+      let sources = StmtInfoSource::iter(stmt);
+      if sources.len() > 1 {
+        self.result.stmt_infos.record_multi_declaration(idx, sources.len());
       }
-      self.current_stmt_start = stmt.span().start;
-      let analyzer = StmtEvalAnalyzer::new(
-        &self.result.symbol_ref_db.ast_scopes,
-        self.immutable_ctx.flat_options,
-        self.immutable_ctx.options,
-        None,
-        Some(&self.namespace_object_symbol_ids),
-        // Constants that earlier statements declared. The map grows in statement order, so no read
-        // precedes its declaration.
-        Some(&self.result.constant_export_map),
-      )
-      .with_top_level_return_ends_module(top_level_return_ends_module);
-      let mut stmt_eval_facts = analyzer.analyze_stmt(stmt);
-      // `ExecutionOrderSensitive` is read outside the wrap planner too — it gates which leaf
-      // modules `sort_chunk_modules` may sort by id — so it has to mean the same thing in every
-      // strict plan. Collecting the reasons only for the selective plan left the default weaker.
-      if self.immutable_ctx.options.is_strict_execution_order_enabled()
-        && !self.result.ecma_view_meta.contains(EcmaViewMeta::ExecutionOrderSensitive)
-        && !stmt_eval_facts.is_order_sensitive()
-      {
-        analyzer.add_top_level_eager_order_reasons(stmt, &mut stmt_eval_facts);
+      for source in sources {
+        self.scan_stmt_info(source, top_level_return_ends_module);
       }
-      self.current_stmt_info.eval_flags = stmt_eval_facts.tree_shaking_flags();
-      // A property read of a deferred namespace evaluates the deferred module, so it is not a pure
-      // read. `eval_flags` keeps the result of an eager import. A build that keeps the deferral
-      // uses the saved result. See `EcmaView::import_defer_scan`.
-      if !self.deferred_namespace_symbol_ids.is_empty() {
-        let deferred_flags = analyzer
-          .with_deferred_namespaces(&self.deferred_namespace_symbol_ids)
-          .analyze_stmt(stmt)
-          .tree_shaking_flags();
-        if deferred_flags != self.current_stmt_info.eval_flags {
-          let stmt_idx = self.current_stmt_idx;
-          self
-            .result
-            .import_defer_scan
-            .get_or_insert_default()
-            .eval_flags
-            .push((stmt_idx, deferred_flags));
-        }
-      }
-
-      #[cfg(debug_assertions)]
-      {
-        self.current_stmt_info.debug_label = Some(stmt.to_source_string());
-      }
-
-      self.visit_statement(stmt);
-      if self.last_nested_this_stmt_idx != Some(self.current_stmt_idx) {
-        self.mark_functions_never_reading_this(stmt);
-      }
-      // Tree-shaking side effects / global reads / pure annotations come from the analyzer.
-      // Top-level reads of imported bindings are detected by a separate uniform walk so the
-      // signal is complete by construction (no per-expression-form gaps).
-      if self.immutable_ctx.options.is_strict_execution_order_enabled() {
-        let has_top_level_import_read =
-          self.result.ecma_view_meta.contains(EcmaViewMeta::TopLevelImportRead)
-            || TopLevelImportReadDetector::detect(&self.result.symbol_ref_db.ast_scopes, stmt);
-        if stmt_eval_facts.is_order_sensitive() || has_top_level_import_read {
-          self.result.ecma_view_meta.insert(EcmaViewMeta::ExecutionOrderSensitive);
-        }
-        if has_top_level_import_read {
-          self.result.ecma_view_meta.insert(EcmaViewMeta::TopLevelImportRead);
-        }
-      } else if !self.result.ecma_view_meta.contains(EcmaViewMeta::ExecutionOrderSensitive)
-        && (stmt_eval_facts.is_order_sensitive()
-          || TopLevelImportReadDetector::detect(&self.result.symbol_ref_db.ast_scopes, stmt))
-      {
-        // Preserve the flag-off scanner path: once sensitivity is known, later statements do not
-        // need the strict-only import-read classification and must not pay for another AST walk.
-        self.result.ecma_view_meta.insert(EcmaViewMeta::ExecutionOrderSensitive);
-      }
-      self.result.stmt_infos.add_stmt_info(std::mem::take(&mut self.current_stmt_info));
     }
 
     if self.untranspiled_syntax.contains(UntranspiledSyntax::Jsx) {
@@ -367,13 +295,13 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
             && member_expr.static_property_name().is_some_and(|name| name == "exports")
             && self.is_global_identifier_reference(id)
           {
-            self.cjs_module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
+            self.cjs.module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
             // `module.exports = <value>` replaces the entire exports object,
             // so all prior `exports.xxx` constants are stale.
-            self.has_cjs_exports_reassignment = true;
+            self.cjs.has_unknown_writes = true;
           }
           if id.name == "exports" && self.is_global_identifier_reference(id) {
-            self.cjs_exports_ident.get_or_insert(Span::new(id.span.start, id.span.start + 7));
+            self.cjs.exports_ident.get_or_insert(Span::new(id.span.start, id.span.start + 7));
             // Rolldown stores export names as UTF-8, so a name with a lone surrogate is treated
             // like a computed one.
             if let Some((span, export_name)) = member_expr
@@ -391,13 +319,35 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
 
               self.declare_link_only_symbol_ref(exported_symbol.symbol);
 
-              // Only an unconditional `=` assigns the RHS value to `exports.test`.
-              // Compound and logical assignments also depend on its previous value.
-              if node.operator == ast::AssignmentOperator::Assign
-                && self.is_unconditional_module_level_expr()
+              let assign = node.operator == ast::AssignmentOperator::Assign;
+              let unconditional = assign && self.is_unconditional_module_level_expr();
+              if unconditional
                 && let Some(value) = self.extract_constant_value_from_expr(Some(&node.right))
               {
                 self.add_constant_symbol(exported_symbol.symbol, ConstExportMeta::new(value, true));
+              }
+              // A conditional function can keep siblings alive, but cannot prove
+              // that a named import always calls this particular function.
+              let export = unconditional.then_some(exported_symbol);
+              let stmt = self.current_stmt_idx;
+              // Both properties receive the same value in `exports.parse = exports.decode = decode`.
+              let mut value = super::indirect_value(&node.right);
+              while let Expression::AssignmentExpression(assign) = value
+                && assign.operator == ast::AssignmentOperator::Assign
+              {
+                value = super::indirect_value(&assign.right);
+              }
+              let rhs = if unconditional { value } else { &node.right };
+              if assign && self.is_top_level && value.is_function() {
+                let target = CjsFunction::Inline(value.node_id());
+                self.cjs.function_exports.push((export, stmt, target));
+              } else if unconditional
+                && let Expression::Identifier(id) = value
+                && let Some(local) = self.resolve_symbol_from_reference(id)
+              {
+                self.cjs.function_exports.push((export, stmt, CjsFunction::Local(local)));
+              } else if !self.is_non_callable_cjs_value(rhs) {
+                self.cjs.function_exports.push((export, stmt, CjsFunction::Unknown));
               }
 
               self
@@ -416,7 +366,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
               && module_exports.property.name == "exports"
               && self.is_global_identifier_reference(id)
             {
-              self.cjs_module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
+              self.cjs.module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
               if id.span.source_text(self.immutable_ctx.source) == "module"
                 && module_exports.span.start == id.span.start
                 && module_exports.property.span.source_text(self.immutable_ctx.source) == "exports"
@@ -470,6 +420,9 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     } else {
       self.top_level_this_expr_set.insert(it.node_id());
     }
+    if self.cjs.global_exports_ref_count != 0 {
+      self.record_cjs_this_usage(it);
+    }
     walk_js::walk_this_expression(self, it);
   }
 
@@ -495,25 +448,34 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     if decl.kind == ast::VariableDeclarationKind::AwaitUsing && self.is_valid_tla_scope() {
       self.handle_top_level_await(decl.span());
     }
-    // Record constants only from a module-level statement, which always runs its initializers. A
-    // `var` in a nested statement also declares a root binding, but its initializer can be skipped.
-    if matches!(self.visit_path.as_slice(), [] | [AstKind::ExportDeclaration(_)]) {
-      for declarator in &decl.declarations {
-        if decl.kind == ast::VariableDeclarationKind::Var
-          && let BindingPattern::BindingIdentifier(binding) = &declarator.id
-          && let Some(early_var_reads) = &mut self.early_var_reads
-        {
-          early_var_reads.add_var_declarator(binding.symbol_id(), declarator.span.end);
-        }
-        if let (BindingPattern::BindingIdentifier(binding), Some(init)) =
-          (&declarator.id, &declarator.init)
-          && let Some(value) = self.extract_constant_value_from_expr(Some(init))
-        {
-          self.add_constant_symbol(binding.symbol_id(), ConstExportMeta::new(value, false));
-        }
+    walk_js::walk_variable_declaration(self, decl);
+  }
+
+  fn visit_variable_declarator(&mut self, decl: &ast::VariableDeclarator<'ast>) {
+    // A nested `var` can also declare a root binding, but its initializer can be skipped.
+    let declaration = match *self.visit_path.as_slice() {
+      [AstKind::ExportDeclaration(export), AstKind::VariableDeclaration(var)] => {
+        self.set_esm_export_keyword(Span::new(export.span.start, export.span.start + 6));
+        self.scan_export_declarator(decl);
+        var
+      }
+      [AstKind::VariableDeclaration(var)] => var,
+      _ => return walk_js::walk_variable_declarator(self, decl),
+    };
+    if declaration.kind == ast::VariableDeclarationKind::AwaitUsing {
+      self.handle_top_level_await(declaration.span);
+    }
+    if let BindingPattern::BindingIdentifier(binding) = &decl.id {
+      if declaration.kind == ast::VariableDeclarationKind::Var
+        && let Some(early_var_reads) = &mut self.early_var_reads
+      {
+        early_var_reads.add_var_declarator(binding.symbol_id(), decl.span.end);
+      }
+      if let Some(value) = self.extract_constant_value_from_expr(decl.init.as_ref()) {
+        self.add_constant_symbol(binding.symbol_id(), ConstExportMeta::new(value, false));
       }
     }
-    walk_js::walk_variable_declaration(self, decl);
+    walk_js::walk_variable_declarator(self, decl);
   }
 
   fn visit_declaration(&mut self, it: &ast::Declaration<'ast>) {
@@ -619,6 +581,98 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
 }
 
 impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
+  fn scan_stmt_info(&mut self, stmt: StmtInfoSource<'_, 'ast>, top_level_return_ends_module: bool) {
+    self.current_stmt_idx = self.result.stmt_infos.next_idx();
+    self.current_stmt_start = match stmt {
+      StmtInfoSource::Statement(stmt) => stmt.span().start,
+      StmtInfoSource::Declarator { declarator, .. } => declarator.span.start,
+    };
+    let analyzer = StmtEvalAnalyzer::new(
+      &self.result.symbol_ref_db.ast_scopes,
+      self.immutable_ctx.flat_options,
+      self.immutable_ctx.options,
+      None,
+      Some(&self.namespace_object_symbol_ids),
+      // Constants that earlier statements declared. The map grows in statement order, so no read
+      // precedes its declaration.
+      Some(&self.result.constant_export_map),
+    )
+    .with_top_level_return_ends_module(top_level_return_ends_module);
+    let mut stmt_eval_facts = analyzer.analyze_stmt(stmt);
+    // `ExecutionOrderSensitive` is read outside the wrap planner too — it gates which leaf
+    // modules `sort_chunk_modules` may sort by id — so it has to mean the same thing in every
+    // strict plan. Collecting the reasons only for the selective plan left the default weaker.
+    if self.immutable_ctx.options.is_strict_execution_order_enabled()
+      && !self.result.ecma_view_meta.contains(EcmaViewMeta::ExecutionOrderSensitive)
+      && !stmt_eval_facts.is_order_sensitive()
+    {
+      analyzer.add_top_level_eager_order_reasons(stmt, &mut stmt_eval_facts);
+    }
+    self.current_stmt_info.eval_flags = stmt_eval_facts.tree_shaking_flags();
+    // A property read of a deferred namespace evaluates the deferred module, so it is not a pure
+    // read. `eval_flags` keeps the result of an eager import. A build that keeps the deferral
+    // uses the saved result. See `EcmaView::import_defer_scan`.
+    if !self.deferred_namespace_symbol_ids.is_empty() {
+      let deferred_flags = analyzer
+        .with_deferred_namespaces(&self.deferred_namespace_symbol_ids)
+        .analyze_stmt(stmt)
+        .tree_shaking_flags();
+      if deferred_flags != self.current_stmt_info.eval_flags {
+        let stmt_idx = self.current_stmt_idx;
+        self
+          .result
+          .import_defer_scan
+          .get_or_insert_default()
+          .eval_flags
+          .push((stmt_idx, deferred_flags));
+      }
+    }
+
+    #[cfg(debug_assertions)]
+    {
+      self.current_stmt_info.debug_label = Some(match stmt {
+        StmtInfoSource::Statement(stmt) => stmt.to_source_string(),
+        StmtInfoSource::Declarator { declarator, .. } => declarator.to_source_string(),
+      });
+    }
+
+    stmt.visit(self);
+    if self.last_nested_this_stmt_idx != Some(self.current_stmt_idx) {
+      self.mark_functions_never_reading_this(stmt);
+    }
+    if self.cjs.global_exports_ref_count != 0 {
+      self.record_cjs_binding(stmt);
+    }
+
+    let strict = self.immutable_ctx.options.is_strict_execution_order_enabled();
+    let meta = self.result.ecma_view_meta;
+    let need_import_read = if strict {
+      !meta.contains(EcmaViewMeta::TopLevelImportRead)
+    } else {
+      !stmt_eval_facts.is_order_sensitive() && !meta.contains(EcmaViewMeta::ExecutionOrderSensitive)
+    };
+    let db = &mut self.result.symbol_ref_db;
+    let reads = TopLevelReads::detect(db.ast_scopes.scoping(), stmt, need_import_read);
+    if !reads.tdz.is_empty() {
+      for symbol in reads.tdz {
+        db.flags.entry(symbol).or_default().insert(SymbolRefFlags::ReadBeforeAssigned);
+      }
+      self.current_stmt_info.meta.insert(StmtInfoMeta::MayReadUninitializedBinding);
+      self.current_stmt_info.eval_flags.insert(StmtEvalFlags::UnknownSideEffect);
+      self
+        .result
+        .ecma_view_meta
+        .insert(EcmaViewMeta::MayReadUninitializedBinding | EcmaViewMeta::ExecutionOrderSensitive);
+    }
+    if stmt_eval_facts.is_order_sensitive() || reads.reads_import {
+      self.result.ecma_view_meta.insert(EcmaViewMeta::ExecutionOrderSensitive);
+    }
+    if strict && reads.reads_import {
+      self.result.ecma_view_meta.insert(EcmaViewMeta::TopLevelImportRead);
+    }
+    self.result.stmt_infos.add_stmt_info(std::mem::take(&mut self.current_stmt_info));
+  }
+
   fn handle_top_level_await(&mut self, span: Span) {
     if !self.immutable_ctx.flat_options.keep_esm_import_export_syntax() {
       self.result.errors.push(BuildDiagnostic::invalid_tla_format(
@@ -693,7 +747,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             self.update_ast_usage_for_commonjs_export(v.as_ref());
             // `module.exports.test = ...` writes the same property as `exports.test = ...`.
             if let Some(CommonJsAstType::ExportsPropWrite(prop)) = v {
-              self.cjs_named_exports_usage.entry(prop).or_default().write += 1;
+              self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
             }
           }
           "exports" => {
@@ -707,7 +761,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               .get_reference(ident_ref.reference_id())
               .is_write()
             {
-              self.has_cjs_exports_reassignment = true;
+              self.cjs.has_unknown_writes = true;
             }
             let v =
               self.commonjs_export_analyzer(ident_ref, CjsGlobalAssignmentType::ExportsAssignment);
@@ -715,9 +769,17 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             match v {
               // Do nothing since we need to tree shake `exports.<prop>` access
               Some(CommonJsAstType::ExportsPropWrite(prop)) => {
-                self.cjs_named_exports_usage.entry(prop).or_default().write += 1;
+                self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
               }
-              Some(CommonJsAstType::EsModuleFlag) => {}
+              Some(CommonJsAstType::EsModuleFlag) => {
+                // Object.defineProperty returns its target. Only a discarded result
+                // rules out passing the exports object to a local caller.
+                if let Some(AstKind::CallExpression(call)) = self.visit_path.last()
+                  && self.call_result_is_unused(call.node_id())
+                {
+                  self.cjs.global_exports_ref_count -= 1;
+                }
+              }
               Some(CommonJsAstType::Reexport(_)) => {
                 // This is only usd for `module.exports = require('mod')`
                 // should only reached when `ident_ref` is `module`
@@ -726,14 +788,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               Some(CommonJsAstType::ExportsRead) => {
                 self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
               }
-              None => match self.try_extract_parent_static_member_expr_chain(1) {
-                Some((_node_id, _span, prop)) => {
-                  self.cjs_named_exports_usage.entry(prop[0].name.clone()).or_default().read += 1;
-                }
-                _ => {
+              None => {
+                // With a member parent, this is a write to `exports.__esModule` that is not
+                // `= true`, and `__esModule` is always bailed out.
+                if self.try_extract_parent_static_member_expr_chain(1).is_none() {
                   self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
                 }
-              },
+              }
             }
           }
           "require" => {
@@ -796,6 +857,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               reference_id: ident_ref.reference_id.get(),
               is_write: false,
               write_target: None,
+              assigns_top_level_arrow: false,
+              is_callee: false,
             });
           } else if let Some((node_id, span, props)) =
             // Record the whole chain for every import kind: a default or named import can resolve
@@ -806,19 +869,20 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             if !span.is_unspanned() {
               is_inserted_before = true;
 
+              // The chain holds the nearest ancestors, so its last prop is at this index.
+              let chain_idx = self.visit_path.len() - props.len();
               if matches!(ty, MemberExprObjectReferencedType::Namespace)
-                && is_member_write
                 && props[0].name == "default"
+                && (is_member_write
+                  || (props.len() == 1 && self.has_computed_call(chain_idx, node_id)))
               {
-                // Write through namespace default (e.g. `ns.default.a = value`). Since
-                // `ns.default` is the raw CJS exports object, any property write on it may
-                // affect all `ns.xxx` reads. Mark the symbol so all CJS exports of the target
-                // module are bailed out from constant inlining.
+                // `ns.default.a = value` and `ns.default[key]()` can both mutate the
+                // raw exports object, invalidating subsequent `ns.xxx` reads.
                 let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
                 *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
               }
-              // The chain holds the nearest ancestors, so its last prop is at this index.
-              let write_target = self.member_expr_write_kind(self.visit_path.len() - props.len());
+              let (write_target, assigns_top_level_arrow) =
+                self.record_member_chain_write(chain_idx, node_id);
               self.add_member_expr_reference(MemberExprRef {
                 object_ref: root_symbol_id,
                 prop_and_span_list: props,
@@ -829,18 +893,31 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 // oxc does not flag `delete ns.a?.b` (oxc-project/oxc#27419).
                 is_write: is_member_write || write_target.is_some(),
                 write_target,
+                assigns_top_level_arrow,
+                is_callee: self.member_expr_is_called(chain_idx),
               });
             }
-          } else if is_member_write
-            && matches!(
+          } else {
+            if matches!(
               ty,
               MemberExprObjectReferencedType::Default | MemberExprObjectReferencedType::Namespace
-            )
-          {
-            // Computed member write (e.g. `cjs[name] = value`) where the key is dynamic.
-            // Mark the import symbol so all CJS exports of the target module won't be inlined.
-            let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
-            *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
+            ) && (is_member_write
+              || self.has_computed_call(self.visit_path.len(), ident_ref.node_id()))
+            {
+              // `cjs[key]()` can call a method installed at runtime and write any export.
+              let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
+              *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
+            }
+            if let Some(member_idx) = self.visit_path.len().checked_sub(1)
+              && let Some((computed_node_id, write_kind)) =
+                self.parent_computed_member_write(member_idx, ident_ref.node_id())
+            {
+              self.result.deferred_computed_member_writes.get_or_insert_default().direct.push((
+                root_symbol_id,
+                computed_node_id,
+                write_kind,
+              ));
+            }
           }
         }
         if !is_inserted_before {
@@ -883,6 +960,59 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
+  fn record_member_chain_write(
+    &mut self,
+    chain_idx: usize,
+    node_id: NodeId,
+  ) -> (Option<MemberExprWriteKind>, bool) {
+    if let Some(parent_idx) = chain_idx.checked_sub(1)
+      && let Some(computed_write) = self.parent_computed_member_write(parent_idx, node_id)
+    {
+      self
+        .result
+        .deferred_computed_member_writes
+        .get_or_insert_default()
+        .on_member_chain
+        .insert(node_id, computed_write);
+    }
+    let write_target = self.member_expr_write_kind(chain_idx);
+    // A class field initializer can be top-level but still have its own `this`.
+    // An arrow there can capture the exports object returned by `super()`.
+    let assigns_top_level_arrow = write_target.is_some()
+      && self.is_top_level
+      && matches!(self.visit_path[..chain_idx].last(), Some(AstKind::AssignmentExpression(assign))
+        if assign.operator == ast::AssignmentOperator::Assign
+          && matches!(assign.right, Expression::ArrowFunctionExpression(_)))
+      && !self.is_this_nested();
+    (write_target, assigns_top_level_arrow)
+  }
+
+  fn has_computed_call(&self, base_idx: usize, base_node_id: NodeId) -> bool {
+    base_idx.checked_sub(1).is_some_and(|idx| {
+      matches!(self.visit_path[idx], AstKind::ComputedMemberExpression(expr) if expr.object.node_id() == base_node_id)
+        && self.member_expr_is_called(idx)
+    })
+  }
+
+  /// Returns `(computed_node_id, write_kind)` if `visit_path[member_idx]` is a direct
+  /// `ComputedMemberExpression` write/delete whose object is `base_node_id`.
+  fn parent_computed_member_write(
+    &self,
+    member_idx: usize,
+    base_node_id: NodeId,
+  ) -> Option<(NodeId, MemberExprWriteKind)> {
+    if !self.immutable_ctx.options.experimental.is_import_defer_enabled() {
+      return None;
+    }
+    let AstKind::ComputedMemberExpression(computed) = self.visit_path.get(member_idx)? else {
+      return None;
+    };
+    if computed.object.node_id() != base_node_id {
+      return None;
+    }
+    Some((computed.node_id(), self.member_expr_write_kind(member_idx)?))
+  }
+
   fn process_global_identifier_ref_by_ancestor(
     &mut self,
     ident_ref: &IdentifierReference,
@@ -909,6 +1039,39 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     None
   }
 
+  /// The call itself is the last node on the path. Follow its value until an
+  /// ancestor either consumes it or discards it.
+  fn call_result_is_unused(&self, mut child: NodeId) -> bool {
+    for parent in self.visit_path.iter().rev().skip(1) {
+      match parent {
+        AstKind::ParenthesizedExpression(_) => {}
+        AstKind::UnaryExpression(unary) if unary.operator == ast::UnaryOperator::Void => {
+          return true;
+        }
+        AstKind::SequenceExpression(seq) => {
+          if seq.expressions.last().is_some_and(|last| last.node_id() != child) {
+            return true;
+          }
+        }
+        AstKind::LogicalExpression(expr) if expr.right.node_id() == child => {}
+        AstKind::ConditionalExpression(expr)
+          if expr.consequent.node_id() == child || expr.alternate.node_id() == child => {}
+        AstKind::ForStatement(stmt) => {
+          return stmt
+            .init
+            .as_ref()
+            .and_then(ast::ForStatementInit::as_expression)
+            .is_some_and(|init| init.node_id() == child)
+            || stmt.update.as_ref().is_some_and(|update| update.node_id() == child);
+        }
+        AstKind::ExpressionStatement(_) => return true,
+        _ => return false,
+      }
+      child = parent.node_id();
+    }
+    false
+  }
+
   /// return `bool` represent if it is a global require call
   fn process_global_require_call(&mut self, expr: &ast::CallExpression<'ast>) -> bool {
     let (value, span) = match expr.arguments.first() {
@@ -921,41 +1084,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     };
     let mut init_meta = if span.is_empty() {
       ImportRecordMeta::IsUnspannedImport
+    } else if self.call_result_is_unused(expr.node_id()) {
+      ImportRecordMeta::IsRequireUnused
     } else {
-      let mut is_require_used = true;
-      let mut meta = ImportRecordMeta::empty();
-      // traverse nearest ExpressionStatement and check if there are potential used
-      // skip one for CallExpression it self
-      for ancestor in self.visit_path.iter().rev().skip(1) {
-        match ancestor {
-          AstKind::ParenthesizedExpression(_) => {}
-          AstKind::ExpressionStatement(_) => {
-            meta.insert(ImportRecordMeta::IsRequireUnused);
-            break;
-          }
-          AstKind::SequenceExpression(seq_expr) => {
-            // the child node has require and it is potential used
-            // the state may changed according to the child node position
-            // 1. `1, 2, (1, require('a'))` => since the last child contains `require`, and
-            //    in the last position, it is still used if it meant any other astKind
-            // 2. `1, 2, (1, require('a')), 1` => since the last child contains `require`, but it is
-            //    not in the last position, the state should change to unused
-            let last = seq_expr.expressions.last().expect("should have at least one child");
-
-            if !last.span().is_empty() && !expr.span.is_empty() {
-              is_require_used = last.span().contains_inclusive(expr.span);
-            } else {
-              is_require_used = true;
-            }
-          }
-          _ => {
-            if is_require_used {
-              break;
-            }
-          }
-        }
-      }
-      meta
+      ImportRecordMeta::empty()
     };
     let in_side_try_catch_block = self.in_side_try_catch_block();
     init_meta.set(ImportRecordMeta::InTryCatchBlock, in_side_try_catch_block);

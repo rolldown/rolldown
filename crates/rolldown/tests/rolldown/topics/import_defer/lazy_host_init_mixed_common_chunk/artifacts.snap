@@ -44,7 +44,7 @@ import "./a2.js";
 import "./a.init.js";
 import { t as wLog } from "./w.js";
 import "./a2.init.js";
-import { yLog } from "./y.js";
+import { t as yLog } from "./y.js";
 // b.js
 const value = [wLog, yLog];
 export { value };
@@ -92,7 +92,7 @@ export { wLog as t };
 // y.js
 globalThis.__initLog.push("y");
 const yLog = globalThis.__initLog.join(",");
-export { yLog };
+export { yLog as t };
 
 ```
 

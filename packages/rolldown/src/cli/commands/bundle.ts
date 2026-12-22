@@ -1,13 +1,15 @@
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { version } from '../../../package.json';
-import type { RolldownOptions, RolldownOutput } from '../..';
+import type { InputOptions, RolldownOptions, RolldownOutput } from '../..';
 import { rolldown } from '../../api/rolldown';
+import { getOnLog } from '../../log/logger';
+import { LOG_LEVEL_INFO } from '../../log/logging';
 import { OutputAssetImpl } from '../../types/output-asset-impl';
 import { OutputChunkImpl } from '../../types/output-chunk-impl';
 import { getClearScreenFunction } from '../../utils/clear-screen';
-import { loadConfig } from '../../utils/load-config';
-import { arraify } from '../../utils/misc';
+import { loadConfigForCli } from '../../utils/load-config';
+import { arraify, noop } from '../../utils/misc';
 import { onExit } from '../../utils/signal-exit';
 import { styleText } from '../../utils/style-text';
 import type { NormalizedCliOptions } from '../arguments/normalize';
@@ -23,8 +25,9 @@ export async function bundleWithConfig(
     process.env.ROLLDOWN_WATCH = 'true';
   }
 
-  const config = await loadConfig(configPath, {
+  const config = await loadConfigForCli(configPath, {
     configLoader: cliOptions.configLoader,
+    silent: cliOptions.silent,
   });
   // If config is a function, call it with raw command line arguments
   const resolvedConfig = typeof config === 'function' ? await config(rawArgs) : config;
@@ -56,7 +59,7 @@ export async function bundleWithCliOptions(cliOptions: NormalizedCliOptions): Pr
     process.exit(1);
   }
 
-  await using build = await rolldown(cliOptions.input);
+  await using build = await rolldown(mergeInputOptions({}, cliOptions));
 
   const { output: outputs } = await build.generate(cliOptions.output);
 
@@ -82,8 +85,7 @@ async function watchInner(
 ) {
   let normalizedConfig = arraify(config).map((option) => {
     return {
-      ...option,
-      ...cliOptions.input,
+      ...mergeInputOptions(option, cliOptions),
       output: arraify(option.output || {}).map((output) => {
         return {
           ...output,
@@ -112,7 +114,8 @@ async function watchInner(
     }
   });
 
-  const clearScreen = getClearScreenFunction(normalizedConfig);
+  const { silent } = cliOptions;
+  const clearScreen = silent ? undefined : getClearScreenFunction(normalizedConfig);
   watcher.on('event', async (event) => {
     switch (event.code) {
       case 'START':
@@ -120,7 +123,7 @@ async function watchInner(
         break;
 
       case 'BUNDLE_START':
-        if (changedFile.length > 0) {
+        if (!silent && changedFile.length > 0) {
           logger.log(
             `Found ${styleText(
               'bold',
@@ -133,6 +136,7 @@ async function watchInner(
 
       case 'BUNDLE_END':
         await event.result.close();
+        if (silent) break;
         logger.success(
           `Rebuilt ${styleText('bold', relativeId(event.output[0]))} in ${styleText(
             'green',
@@ -142,12 +146,12 @@ async function watchInner(
         break;
 
       case 'ERROR':
-        await event.result.close();
         logger.error(event.error);
+        await event.result.close();
         break;
 
       case 'END':
-        logger.log('waiting for changes...');
+        if (!silent) logger.log('waiting for changes...');
         break;
 
       default:
@@ -167,7 +171,7 @@ async function bundleInner(
   const configList = arraify(config);
   for (const config of configList) {
     const outputList = arraify(config.output || {});
-    const build = await rolldown({ ...config, ...cliOptions.input });
+    const build = await rolldown(mergeInputOptions(config, cliOptions));
     try {
       for (const output of outputList) {
         // Extract lightweight `{ type, fileName, size }` metadata immediately and drop
@@ -183,6 +187,8 @@ async function bundleInner(
     }
   }
 
+  if (cliOptions.silent) return;
+
   for (const outputEntries of collectedEntries) {
     const outputLayoutSizes = collectOutputLayoutAdjustmentSizes(outputEntries);
     printOutputEntries(outputEntries, outputLayoutSizes, '<DIR>');
@@ -194,6 +200,19 @@ async function bundleInner(
   // If the build time is more than 1s, we should display it in seconds.
 
   logger.success(`rolldown v${version} Finished in ${styleText('green', ms(duration))}`);
+}
+
+function mergeInputOptions<T extends InputOptions>(config: T, cliOptions: NormalizedCliOptions): T {
+  const options = { ...config, ...cliOptions.input };
+  return cliOptions.silent ? withoutLogPrinting(options) : options;
+}
+
+// For `--silent`: every log still reaches plugins' `onLog` hooks and the config's `onLog` and
+// `onwarn`, only the final printing is dropped. Rollup's CLI builds its options the same way.
+// See internal-docs/cli/implementation.md.
+function withoutLogPrinting<T extends InputOptions>(options: T): T {
+  const onLog = getOnLog(options, options.logLevel || LOG_LEVEL_INFO, noop);
+  return { ...options, onLog: (level, log) => onLog(level, log), onwarn: undefined };
 }
 
 type ChunkType = 'chunk' | 'asset';

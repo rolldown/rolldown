@@ -1,4 +1,5 @@
 import type {
+  CodegenOptions as BindingCodegenOptions,
   ManglePropertiesOptions as BindingManglePropertiesOptions,
   MinifyOptions as BindingMinifyOptions,
   PreRenderedChunk,
@@ -114,7 +115,13 @@ export interface ManglePropertiesOptions extends Omit<BindingManglePropertiesOpt
   cache?: Record<string, string | false>;
 }
 
-export type MinifyOptions = Omit<BindingMinifyOptions, 'module' | 'sourcemap' | 'mangleProps'> & {
+export type MinifyCodegenOptions = Omit<BindingCodegenOptions, 'comments'>;
+
+export type MinifyOptions = Omit<
+  BindingMinifyOptions,
+  'module' | 'sourcemap' | 'mangleProps' | 'codegen'
+> & {
+  codegen?: boolean | MinifyCodegenOptions;
   /**
    * Mangle matching property names. This currently requires a single JavaScript output chunk.
    * Rolldown throws an error when this option is used with multiple JavaScript chunks.
@@ -296,8 +303,8 @@ export interface OutputOptions {
    *   output: {
    *     sourcemap: true,
    *     sourcemapPathTransform: (source, sourcemapPath) => {
-   *       // Remove 'src/' prefix from all source paths
-   *       return source.replace(/^src\//, '');
+   *       // Remove '../src/' prefix from all source paths
+   *       return source.replace(/^\.\.\/src\//, '');
    *     },
    *   },
    * });
@@ -436,7 +443,7 @@ export interface OutputOptions {
    */
   chunkFileNames?: string | ChunkFileNamesFunction;
   /**
-   * Whether to enable chunk name sanitization (removal of non-URL-safe characters like `\0`, `?` and `*`).
+   * Whether to enable chunk name sanitization (replacement of non-URL-safe characters like `\0`, `?` and `*` with `_`).
    *
    * Set `false` to disable the sanitization. You can also provide a custom sanitization function.
    *
@@ -470,9 +477,10 @@ export interface OutputOptions {
    * ```
    * ```js
    * // output
-   * var MyBundle = (function () {
+   * var MyBundle = (function (exports) {
    *   // ...
-   * })();
+   *   return exports;
+   * })({});
    * ```
    *
    * {@include ./docs/output-name.md}
@@ -498,10 +506,11 @@ export interface OutputOptions {
    * ```js
    * // input
    * import $ from 'jquery';
+   * $('body');
    * ```
    * ```js
    * // output
-   * var MyBundle = (function ($) {
+   * (function (jquery) {
    *   // ...
    * })($);
    * ```
@@ -825,7 +834,7 @@ export interface OutputOptions {
 /**
  * Built-in module tag names computed by rolldown.
  *
- * - `'$initial'` — the module is statically imported by at least one user-defined entry point, or is part of its static dependency chain.
+ * - `'$initial'` — the module is loaded when a user-defined entry starts, before the entry's own code runs. A module that only `import()` brings in is not `$initial`. Tags are assigned when chunks are planned, so a module stays `$initial` even if a later step, such as inlining a constant, removes the entry's import of it and only an `import()` loads it.
  *
  * @category Code Splitting
  */
@@ -995,8 +1004,8 @@ export type CodeSplittingGroup = {
    * - `moduleX` is used by A, B, C
    * - `moduleY` is used by A, B only
    *
-   * With `entriesAware: false` → one `vendor.js` chunk with both modules; C loads `moduleY` unnecessarily.
-   * With `entriesAware: true`  → `vendor.js` (moduleX, loaded by all) + `vendor2.js` (moduleY, loaded by A and B only).
+   * With `entriesAware: false` → one `vendor` chunk with both modules; C loads `moduleY` unnecessarily.
+   * With `entriesAware: true`  → `vendor~A~B~C` (moduleX, loaded by all) + `vendor~A~B` (moduleY, loaded by A and B only).
    *
    * @default false
    * @since 1.0.0-rc.5
@@ -1036,7 +1045,12 @@ export type CodeSplittingGroup = {
    * are captured by this group. Combines with `test` and other filters —
    * a module must match all criteria.
    *
-   * Built-in tags: `'$initial'` (module is statically imported by a user-defined entry or part of its dependency chain).
+   * Tags only select the modules the group captures: with
+   * {@linkcode CodeSplittingGroup.includeDependenciesRecursively | includeDependenciesRecursively}
+   * enabled (the default), their dependencies join the group whatever their tags.
+   * Set it to `false` to keep only the tagged modules.
+   *
+   * Built-in tags: `'$initial'` (the module is loaded when a user-defined entry starts).
    *
    * @see {@link https://rolldown.rs/in-depth/manual-code-splitting | Manual Code Splitting}
    *

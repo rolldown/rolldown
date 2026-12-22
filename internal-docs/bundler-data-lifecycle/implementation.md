@@ -41,7 +41,7 @@ Bundle (per-build, consumed after use)
   │     ├── watch_files (fresh)
   │     ├── module_infos (Arc → bundler-level)
   │     └── transform_dependencies (Arc → bundler-level)
-  ├── warnings
+  ├── warnings, setup_warnings
   └── bundle_span
 ```
 
@@ -71,7 +71,7 @@ Data created fresh for each build and discarded (or consumed) when the build com
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PluginDriver`    | Plugin hooks carry per-build state (e.g. accumulated `watch_files`, per-module transform context). A stale driver from a previous build would leak state. |
 | `watch_files`     | The set of files a build touched. Must be fresh — a file no longer imported shouldn't trigger rebuilds.                                                   |
-| `warnings`        | Diagnostics are per-build output.                                                                                                                         |
+| `warnings`        | Diagnostics are per-build output. A successful build returns them; a failed one sends them to `on_log` itself (`Bundle::emit_warnings_of_failed_build`).  |
 | `bundle_span`     | Tracing span for this specific build.                                                                                                                     |
 | Plugin `contexts` | `PluginContext` instances carry per-build references (resolver, file emitter handles).                                                                    |
 
@@ -152,7 +152,7 @@ permanently broken:
 | Scoping            | `create_output` / `make_copy` clone `symbol_ref_db` _without_ scoping (a perf optimization) | `merge_immutable_fields_for_cache` reinstates scoping from the link stage |
 | Side-effect writes | `ScanStageCache::apply_module_side_effects_overrides` `take`s the snapshot out              | `set_snapshot` puts it back                                               |
 
-Once a large native build has instantiated its chunks, each module's linking metadata and statement table have had their last reader. Rayon frees them while `renderChunk` hooks and chunk minification run. A non-incremental build releases its symbol scopes in that job too. An incremental build keeps the scopes through generation so it can restore the scan cache even when a render hook fails. Small builds use the ordinary end-of-generation cleanup path.
+`link_stage_output` stays alive through `GenerateStage::generate`. Right after generation finishes — including on a render error, before `renderError` or `generateBundle` runs — `bundle_up` takes `link_stage_output.symbol_db` into `merge_immutable_fields_for_cache`: an incremental build merges the symbol scopes back into `ScanStageCache`, while a non-incremental build drops them immediately (in parallel on Rayon for large native builds, or inline for smaller and wasm builds) rather than deferring them. `bundle_up` then hands the remaining `link_stage_output` (`module_table`, `metas`, `stmt_infos`, etc.) to `defer_drop::spawn_drop`, so the dedicated deferred-drop worker frees it off the critical path on native builds (inline on wasm).
 
 The scan graph and plugin `ModuleInfo` snapshots share immutable slices of dependency IDs. Outgoing IDs keep the order of first import. Incoming IDs are sorted and deduplicated when the scan rebuilds the importer lists. A rebuild replaces the slices and keeps the separate module-index sets used for graph traversal. Full scans rebuild and publish incoming lists in parallel after every `moduleParsed` hook finishes. Dependency resolution updates the published snapshot’s outgoing lists using copy-on-write, so an earlier reader keeps its original view. Full scans with lazy barrel disabled can also update just the incoming lists and entry flag. Partial scans and lazy barrels rebuild the snapshot from the final import records. A plugin that retains its context may keep the module-info map after the build closes. Only its last owner releases the map. For large native graphs, the caller and up to three scoped helpers free disjoint shards, so a JavaScript finalizer can complete independently of other builds on Rayon.
 

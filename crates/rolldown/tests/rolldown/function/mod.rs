@@ -1,5 +1,9 @@
 pub mod asset_dedup_filename;
+#[cfg(not(windows))]
+pub mod asset_escape_backslash;
 pub mod chunk_filenames_function;
+pub mod dynamic_entry_order_emitted_importer;
+pub mod dynamic_entry_order_emitted_root;
 pub mod exports_kind_discovery_order;
 pub mod external_chunk_imports;
 pub mod external_interop_invariants;

@@ -1,6 +1,9 @@
 use oxc::{
-  ast::ast::{
-    AssignmentTarget, Declaration, ExportDefaultDeclarationKind, Expression, Program, Statement,
+  ast::{
+    Comment,
+    ast::{
+      AssignmentTarget, Declaration, ExportDefaultDeclarationKind, Expression, Program, Statement,
+    },
   },
   semantic::{NodeId, Scoping, Semantic, SemanticBuilder},
 };
@@ -40,6 +43,21 @@ impl EcmaAst {
     self.program.program().body.iter().map(|stmt| {
       matches!(stmt, Statement::ExportAllDeclaration(_) | Statement::ExportFromDeclaration(_))
     })
+  }
+
+  /// Whether the body has at least one statement and all of them are `export * from` or
+  /// `export { … } from`.
+  #[inline]
+  pub fn contains_only_direct_reexports(&self) -> bool {
+    let mut flags = self.direct_reexport_flags();
+    flags.len() != 0 && flags.all(|is_reexport| is_reexport)
+  }
+
+  /// Whether the program has directives or legal comments, which must survive in the output.
+  #[inline]
+  pub fn has_directives_or_legal_comments(&self) -> bool {
+    let program = self.program.program();
+    !program.directives.is_empty() || program.comments.iter().any(Comment::is_legal)
   }
 
   /// Includes static imports and reexports, local export clauses, and optionally hoisted functions.

@@ -5,7 +5,6 @@ use std::{
 
 use arcstr::ArcStr;
 use itertools::Itertools;
-use oxc::ast::{Comment, ast::Statement};
 use oxc_index::{IndexVec, index_vec};
 use rolldown_common::StmtInfoMeta;
 use rolldown_common::{
@@ -543,7 +542,7 @@ impl GenerateStage<'_> {
   ) -> Option<ChunkIdx> {
     let module = self.link_output.module_table[module_idx].as_normal()?;
     let meta = &self.link_output.metas[module_idx];
-    let program = self.ast_table[module_idx].as_ref()?.program_ref();
+    let ast = self.ast_table[module_idx].as_ref()?;
     if self.link_output.entries.contains_key(&module_idx)
       || !module.exports_kind.is_esm()
       || matches!(module.side_effects, DeterminedSideEffects::NoTreeshake)
@@ -558,9 +557,8 @@ impl GenerateStage<'_> {
       || meta.canonical_exports(false).any(|(_, export)| {
         self.link_output.symbol_db.canonical_ref_for(export.symbol_ref).owner == module_idx
       })
-      || !program.directives.is_empty()
-      || program.comments.iter().any(Comment::is_legal)
-      || !is_reexport_body(&program.body)
+      || ast.has_directives_or_legal_comments()
+      || !ast.contains_only_direct_reexports()
     {
       return None;
     }
@@ -1142,7 +1140,7 @@ impl GenerateStage<'_> {
                             m.import_records.iter().all(|r| r.resolved_module == Some(module))
                           })
                           .and_then(|m| self.ast_table[m.idx].as_ref())
-                          .is_some_and(|ast| is_reexport_body(&ast.program_ref().body))
+                          .is_some_and(|ast| ast.contains_only_direct_reexports())
                     })
                     && target_chunk.modules.iter().all(|&idx| {
                       let meta = &self.link_output.metas[idx];
@@ -2478,11 +2476,4 @@ impl StaticChunkReachability {
       })
       .has_bit(to)
   }
-}
-
-fn is_reexport_body(body: &[Statement<'_>]) -> bool {
-  !body.is_empty()
-    && body.iter().all(|stmt| {
-      matches!(stmt, Statement::ExportAllDeclaration(_) | Statement::ExportFromDeclaration(_))
-    })
 }

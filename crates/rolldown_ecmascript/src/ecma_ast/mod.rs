@@ -78,17 +78,29 @@ impl EcmaAst {
     &self.program
   }
 
-  /// Shared read of a scanned program. Callers must not rebuild semantic IDs or edit the tree
-  /// through this borrow.
+  /// Reads a program that other owners may share, such as the incremental cache.
+  ///
+  /// The arena is not exposed: anything a reader allocates there would stay in the cached AST.
+  /// Prefer a narrow accessor in `helpers.rs` where one is enough.
+  ///
+  /// # Safety
+  /// While the returned borrow is live, nothing may write the program's semantic IDs, through
+  /// this or any other reference. Rebuilding semantic analysis on the program writes them.
+  ///
+  /// ```compile_fail,E0133
+  /// fn read(ast: &rolldown_ecmascript::EcmaAst) {
+  ///   let _ = ast.program_shared();
+  /// }
+  /// ```
   #[inline]
-  pub fn program_cell_shared(&self) -> &ProgramCell {
-    &self.program
+  pub unsafe fn program_shared(&self) -> &Program<'_> {
+    self.program.program()
   }
 
-  /// Shared read of a scanned program body.
+  /// Bytes in use in the owned arena.
   #[inline]
-  pub fn program_ref(&self) -> &Program<'_> {
-    self.program.program()
+  pub fn arena_used_bytes(&self) -> usize {
+    self.program.borrow_owner().allocator.used_bytes()
   }
 
   /// Borrows the program cell for an in-place edit.
@@ -105,11 +117,6 @@ impl EcmaAst {
   #[inline]
   pub unsafe fn program_cell_mut(&mut self) -> &mut ProgramCell {
     &mut self.program
-  }
-
-  /// The bytes the AST uses in its arena.
-  pub fn arena_used_bytes(&self) -> usize {
-    self.program.borrow_owner().allocator.used_bytes()
   }
 
   /// Clones each statement into the destination arena as the caller consumes it.
@@ -171,5 +178,7 @@ impl Default for EcmaAst {
 unsafe impl Send for EcmaAst {}
 
 // SAFETY: Safe shared operations only read the source, program, and allocator.
-// Raw access to Oxc's interior-mutable IDs and allocator requires an exclusive borrow.
+// Raw access to the allocator requires an exclusive borrow. Raw access to Oxc's
+// interior-mutable IDs requires an exclusive borrow or the unsafe `program_shared`, whose
+// callers promise that nothing writes them.
 unsafe impl Sync for EcmaAst {}

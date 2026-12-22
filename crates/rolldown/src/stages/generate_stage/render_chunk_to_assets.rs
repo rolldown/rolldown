@@ -38,39 +38,14 @@ impl GenerateStage<'_> {
   /// still need their symbol scopes to restore the scan cache, including on a render error.
   /// See internal-docs/bundler-data-lifecycle/implementation.md.
   fn release_link_tables(&mut self) {
-    // Keep small native tables for the final drop. Wasm drops inline either way.
-    const MODULES_PER_BATCH: usize = 256;
-    if cfg!(not(target_family = "wasm")) && self.link_output.metas.len() < 2 * MODULES_PER_BATCH {
-      return;
-    }
-    let metas = std::mem::take(&mut self.link_output.metas);
-    let statements = std::mem::take(&mut self.link_output.stmt_infos);
-    let symbols = (!self.options.experimental.is_incremental_build_enabled())
-      .then(|| std::mem::take(&mut self.link_output.symbol_db));
-    #[cfg(target_family = "wasm")]
-    drop((statements, metas, symbols));
-    #[cfg(not(target_family = "wasm"))]
-    {
-      use rolldown_utils::rayon::IndexedParallelIterator;
-
-      rayon::join(
-        || metas.raw.into_par_iter().with_min_len(MODULES_PER_BATCH).for_each(drop),
-        || {
-          rayon::join(
-            || statements.raw.into_par_iter().with_min_len(MODULES_PER_BATCH).for_each(drop),
-            || {
-              if let Some(symbols) = symbols {
-                symbols
-                  .into_inner()
-                  .raw
-                  .into_par_iter()
-                  .with_min_len(MODULES_PER_BATCH)
-                  .for_each(drop);
-              }
-            },
-          );
-        },
-      );
+    std::mem::take(&mut self.link_output.metas).raw.into_par_iter().for_each(drop);
+    std::mem::take(&mut self.link_output.stmt_infos).raw.into_par_iter().for_each(drop);
+    if !self.options.experimental.is_incremental_build_enabled() {
+      std::mem::take(&mut self.link_output.symbol_db)
+        .into_inner()
+        .raw
+        .into_par_iter()
+        .for_each(drop);
     }
   }
 

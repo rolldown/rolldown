@@ -35,7 +35,9 @@ export default defineTest({
           transformCalls[id] = { rawId, phase };
           if (id === main) {
             // An object id with `phase: 'source'` loads the source module.
-            loadedId = (await this.load({ id: { rawId: wasm, phase: 'source' } })).id;
+            const info = await this.load({ id: { rawId: wasm, phase: 'source' } });
+            loadedId = info.id;
+            expect(info.description).toMatch(/WebAssembly\.Module/);
             // An object importer with `phase: 'source'` reaches `resolveId` as the source module.
             await this.resolve(
               './from-object-importer',

@@ -37,6 +37,12 @@ test('the packed @rolldown/browser bundles in the browser', async () => {
   // the tarball is gitignored build output, so pin the version that actually loaded
   expect(rolldownBrowser.VERSION).toBe(inject('rolldownVersion'));
 
+  const { replacePlugin } = await import('@rolldown/browser/plugins');
+  expect(replacePlugin().meta).toMatchObject({
+    packageName: '@rolldown/browser',
+    version: rolldownBrowser.VERSION,
+  });
+
   // The `browser` condition points at dist/index.browser.mjs; the `default` one pulls in
   // node:worker_threads and the CJS binding. Both entries export the same names, so name the entry
   // that the page actually fetched rather than inferring it from the module's shape.

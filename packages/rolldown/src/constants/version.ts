@@ -1,4 +1,10 @@
-import { version } from '../../package.json';
+import { name, version } from '../../package.json';
+
+// Source builds use the workspace manifest. Packaged builds use the target package's manifest.
+export const rolldownPackage: { name: string; version: string } = import.meta.rolldownPackage ?? {
+  name,
+  version,
+};
 
 /**
  * The version of Rolldown.
@@ -6,4 +12,4 @@ import { version } from '../../package.json';
  *
  * @category Plugin APIs
  */
-export const VERSION: string = version;
+export const VERSION: string = rolldownPackage.version;

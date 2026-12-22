@@ -26,6 +26,8 @@ pub struct SavedResult {
   pub js_meta: JsModuleMeta,
   pub sourcemap_chain: Vec<SourcemapChainElement>,
   pub declared_module_size: Option<usize>,
+  /// Replayed when the cache skips the load hook. See internal-docs/persistent-cache/implementation.md.
+  pub description: Option<ArcStr>,
   pub is_read_from_disk: bool,
   pub resolved: Vec<SavedResolve>,
   /// The actions of the `load` and `transform` hooks. Done again before the module is parsed.
@@ -147,6 +149,7 @@ impl SavedResult {
     });
     e.seq(self.actions.iter(), write_action);
     e.seq(self.resolve_actions.iter(), write_action);
+    e.opt_str(self.description.as_deref());
     e.finish()
   }
 
@@ -170,6 +173,7 @@ impl SavedResult {
       })?,
       actions: d.seq(read_action)?,
       resolve_actions: d.seq(read_action)?,
+      description: d.opt(|d| d.str().map(ArcStr::from))?,
     };
     d.is_empty().then_some(result)
   }
@@ -676,6 +680,7 @@ mod tests {
       js_meta: own.clone(),
       sourcemap_chain: vec![],
       declared_module_size: Some(4096),
+      description: Some("Generated helper".into()),
       is_read_from_disk: true,
       resolved: vec![SavedResolve {
         specifier: "./b.js".to_string(),
@@ -709,6 +714,7 @@ mod tests {
     let decoded = SavedResult::decode(&saved.encode()).expect("should decode");
     assert_eq!(decoded.js_meta, own);
     assert_eq!(decoded.declared_module_size, Some(4096));
+    assert_eq!(decoded.description, saved.description);
     let restored = decoded.resolved[0].resolved.as_ref().expect("a resolve result");
     assert_eq!(restored.js_meta.as_deref(), Some(&resolved));
     assert_eq!(restored.side_effects, Some(HookSideEffects::NoTreeshake));

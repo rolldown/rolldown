@@ -4,4 +4,4 @@ export type PluginItem = { name: string, plugin_id: number,
 /**
  * Whether the plugin's hooks run in JavaScript.
  */
-is_js: boolean, };
+is_js: boolean, package_name?: string, version?: string, description?: string, };

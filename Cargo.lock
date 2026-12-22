@@ -2779,6 +2779,7 @@ name = "rolldown_plugin_asset_module"
 version = "1.5.1"
 dependencies = [
  "anyhow",
+ "arcstr",
  "rolldown_common",
  "rolldown_plugin",
  "rolldown_plugin_utils",

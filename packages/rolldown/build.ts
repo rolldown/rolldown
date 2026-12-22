@@ -171,6 +171,10 @@ function withShared({
       target: 'node22',
       define: {
         'import.meta.browserBuild': String(isBrowserBuild),
+        'import.meta.rolldownPackage': JSON.stringify({
+          name: buildMeta.pkgJson.name,
+          version: buildMeta.pkgJson.version,
+        }),
         __RUNTIME_STRING__: JSON.stringify(readDefaultDevRuntimeSource()),
       },
     },

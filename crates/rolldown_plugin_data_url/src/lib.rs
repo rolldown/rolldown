@@ -25,6 +25,9 @@ pub struct DataUrlPlugin {
 }
 
 impl Plugin for DataUrlPlugin {
+  const META: rolldown_plugin::PluginMeta<'static> =
+    rolldown_plugin::PluginMeta::builtin("Resolves and loads modules imported from data URLs.");
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:data-url")
   }
@@ -98,6 +101,7 @@ impl Plugin for DataUrlPlugin {
 
     Ok(Some(HookLoadOutput {
       code: resolved.data.clone(),
+      description: Some(arcstr::literal!("Module decoded from an inline data URL.")),
       module_type: Some(resolved.module_type.clone()),
       ..Default::default()
     }))

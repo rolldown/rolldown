@@ -32,6 +32,10 @@ impl CopyModulePlugin {
 }
 
 impl Plugin for CopyModulePlugin {
+  const META: rolldown_plugin::PluginMeta<'static> = rolldown_plugin::PluginMeta::builtin(
+    "Copies imported files to the output and rewrites their import paths.",
+  );
+
   fn name(&self) -> Cow<'static, str> {
     Cow::Borrowed("builtin:copy-module")
   }

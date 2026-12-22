@@ -473,13 +473,25 @@ describe('Warnings of a failed build', () => {
     onLog?: (log: RolldownLog) => void;
     output?: OutputOptions;
     write?: boolean;
+    external?: InputOptions['external'];
+    experimental?: InputOptions['experimental'];
   };
 
   // Returns what `onLog` got, followed by the errors of the build.
-  async function failingBuild({ files, plugins, onLog, output, write }: Case) {
+  async function failingBuild({
+    files,
+    plugins,
+    onLog,
+    output,
+    write,
+    external,
+    experimental,
+  }: Case) {
     const events: string[] = [];
     const bundle = await rolldown({
       input: './entry.js',
+      external,
+      experimental,
       onLog(level, log) {
         events.push(`${level} ${log.code ?? log.message.trim().split('\n')[0]}`);
         onLog?.(log);
@@ -606,6 +618,63 @@ describe('Warnings of a failed build', () => {
       },
     });
     expect(events).toStrictEqual(['warn MODULE_LEVEL_DIRECTIVE', 'error MISSING_EXPORT']);
+  });
+
+  test('are sent before buildEnd and closeBundle', async () => {
+    const order: string[] = [];
+    const events = await failingBuild({
+      files: { 'entry.js': `${directive}import './absent.js';\n` },
+      plugins: {
+        name: 'order',
+        buildEnd() {
+          order.push('buildEnd');
+        },
+        closeBundle() {
+          order.push('closeBundle');
+        },
+      },
+      onLog() {
+        order.push('onLog');
+      },
+    });
+    expect(events).toStrictEqual(['warn MODULE_LEVEL_DIRECTIVE', 'error UNRESOLVED_IMPORT']);
+    expect(order).toStrictEqual(['onLog', 'buildEnd', 'closeBundle']);
+  });
+
+  test('are sent before renderError', async () => {
+    const order: string[] = [];
+    const events = await failingBuild({
+      files: valid,
+      plugins: {
+        name: 'order',
+        renderStart() {
+          throw new Error('renderStart failed');
+        },
+        renderError() {
+          order.push('renderError');
+        },
+      },
+      onLog() {
+        order.push('onLog');
+      },
+    });
+    expect(events).toStrictEqual(['warn MODULE_LEVEL_DIRECTIVE', 'error PLUGIN_ERROR']);
+    expect(order).toStrictEqual(['onLog', 'renderError']);
+  });
+
+  test('include the warnings from lowering importDefer before its errors', async () => {
+    const messages: string[] = [];
+    const events = await failingBuild({
+      files: { 'entry.js': "import defer * as ext from 'ext';\next.foo = 1;\n" },
+      external: ['ext'],
+      experimental: { importDefer: true },
+      output: { format: 'iife', name: 'Bundle' },
+      onLog(log) {
+        messages.push(log.message);
+      },
+    });
+    expect(events).toStrictEqual(['warn UNSUPPORTED_FEATURE', 'error ASSIGN_TO_IMPORT']);
+    expect(messages.join('\n')).toContain('The deferred phase is removed here.');
   });
 });
 

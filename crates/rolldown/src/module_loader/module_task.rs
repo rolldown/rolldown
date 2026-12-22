@@ -141,9 +141,10 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         .mark_context_load_progress(self.resolved_id.id.clone(), ContextLoadProgress::Completed);
       // The send fails only when the build was dropped before this task finished.
       // Then nothing reads the result, so ignore the error.
-      let _ = self.ctx.tx.unbounded_send(ModuleLoaderMsg::BuildErrors(
-        errs.into_vec().into_iter().chain(warnings).collect(),
-      ));
+      let _ = self.ctx.tx.unbounded_send(ModuleLoaderMsg::BuildErrors {
+        errors: errs.into_vec().into_boxed_slice(),
+        warnings,
+      });
     }
     guard.mark_sent();
   }

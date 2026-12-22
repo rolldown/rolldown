@@ -145,6 +145,8 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     }
   }
 
+  /// New code that calls `scan_modules` and `bundle_write` directly must call
+  /// `emit_warnings_of_failed_build` after an error, or go through `with_cached_bundle`.
   #[tracing::instrument(level = "debug", skip_all, parent = &self.bundle_span)]
   pub async fn scan_modules(
     &mut self,
@@ -235,6 +237,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
 
     // See internal-docs/import-defer/implementation.md ("Whole-build fallback").
     if let Err(errors) = apply_import_defer_support(&mut scan_stage_output, &self.options) {
+      self.warnings.append(&mut scan_stage_output.warnings);
       // The same hooks as for an error of the scan, where an eager import reports these errors.
       let errors = BatchedBuildDiagnostic::new(errors);
       self.repair_cache_after_failed_build(
@@ -287,7 +290,11 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     Ok(())
   }
 
-  async fn handle_build_error(&self, mut errors: BatchedBuildDiagnostic) -> BatchedBuildDiagnostic {
+  async fn handle_build_error(
+    &mut self,
+    mut errors: BatchedBuildDiagnostic,
+  ) -> BatchedBuildDiagnostic {
+    self.emit_warnings_of_failed_build().await;
     debug_assert!(errors.iter().all(|e| e.severity() == Severity::Error));
     if let Err(error) = self
       .plugin_driver
@@ -617,9 +624,10 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
   }
 
   async fn handle_render_error(
-    &self,
+    &mut self,
     mut errors: BatchedBuildDiagnostic,
   ) -> BatchedBuildDiagnostic {
+    self.emit_warnings_of_failed_build().await;
     debug_assert!(errors.iter().all(|e| e.severity() == Severity::Error));
     if let Err(error) = self
       .plugin_driver

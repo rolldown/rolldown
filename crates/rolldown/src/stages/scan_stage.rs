@@ -238,7 +238,7 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
     if let Some(cache_session) = &cache_session {
       cache_session.finish(&self.fs).await;
     }
-    failed_scan_warnings.append(&mut module_loader.failed_scan_warnings);
+    failed_scan_warnings.append(&mut module_loader.take_failed_scan_warnings());
     let module_loader_output = fetch_result?;
 
     if let Some(handler) = handler {

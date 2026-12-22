@@ -28,6 +28,8 @@ pub struct PreProcessor<'ast, 'a> {
   /// was lowered to a regular import. Read after `visit_program` to emit the
   /// `UNSUPPORTED_FEATURE` warning.
   defer_spans: Vec<DeferPhaseRemoval>,
+  /// Whether the pre-processor added or removed references or bindings.
+  scoping_outdated: bool,
 }
 
 /// An import whose `defer` phase the pre-processor removed.
@@ -57,6 +59,7 @@ impl<'ast, 'a> PreProcessor<'ast, 'a> {
       import_defer,
       vite_ignore_positions: vec![],
       defer_spans: vec![],
+      scoping_outdated: false,
     }
   }
 
@@ -71,15 +74,22 @@ impl<'ast, 'a> PreProcessor<'ast, 'a> {
     std::mem::take(&mut self.defer_spans)
   }
 
+  /// Whether the `Scoping` from before `visit_program` no longer describes the program. Moving
+  /// nodes, such as the hoisted imports, keeps it up to date.
+  pub fn is_scoping_outdated(&self) -> bool {
+    self.scoping_outdated
+  }
+
   /// Replace `it` with an empty statement when it is a `LabeledStatement`
   /// whose label name appears in `drop_labels`. Returns true if a replacement
   /// was performed, so callers can skip walking into the dropped subtree.
-  fn try_drop_labeled(&self, it: &mut Statement<'ast>) -> bool {
+  fn try_drop_labeled(&mut self, it: &mut Statement<'ast>) -> bool {
     let Some(labels) = self.drop_labels else { return false };
     if let Statement::LabeledStatement(stmt) = it
       && labels.contains(stmt.label.name.as_str())
     {
       *it = ast::Statement::new_empty_statement(stmt.span, self);
+      self.scoping_outdated = true;
       return true;
     }
     false
@@ -156,6 +166,7 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
         Some(ast::Expression::ConditionalExpression(_))
       ))
     {
+      self.scoping_outdated = true;
       it.replace_with(|old| {
         let ast::Expression::CallExpression(call_expr) = old else { unreachable!() };
         let Some(ast::Argument::ConditionalExpression(cond_expr)) =

@@ -57,18 +57,13 @@ impl<'a> InnerBindingNames<'a> {
         let collect_slice = |slice: &[(&'a Scoping, bool)]| {
           let mut names = IdentHashSet::default();
           for (scoping, root_is_inner) in slice {
-            // Walk the symbol table rather than each scope's bindings map: it is one contiguous
-            // array, and nearly every symbol is a binding of some scope.
+            // Walk the bindings rather than the symbol table, which also has the facades and the
+            // symbols that module DCE removed.
             let root_scope_id = scoping.root_scope_id();
-            for symbol_id in scoping.symbol_ids() {
-              let name = scoping.symbol_ident(symbol_id);
-              if scoping.symbol_scope_id(symbol_id) == root_scope_id
-                // Facades are created in the root scope but never bound there.
-                && (!root_is_inner || scoping.get_binding(root_scope_id, name) != Some(symbol_id))
-              {
-                continue;
+            for (scope_id, bindings) in scoping.iter_bindings() {
+              if scope_id != root_scope_id || *root_is_inner {
+                names.extend(bindings.keys().copied());
               }
-              names.insert(name);
             }
           }
           names

@@ -275,11 +275,12 @@ impl PreProcessEcmaAst {
 
     // Step 5: Run DCE.
     // Avoid DCE for lazy export.
+    let mut dce_scoping = None;
     if bundle_options.treeshake.is_some() && !has_lazy_export {
       // SAFETY: Compressor uses the program's arena for replacement nodes.
       unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
         let scoping = self.recreate_scoping(&mut scoping, program);
-        run_module_dce(allocator, program, scoping, bundle_options);
+        dce_scoping = Some(run_module_dce(allocator, program, scoping, bundle_options));
       });
     }
 
@@ -297,7 +298,13 @@ impl PreProcessEcmaAst {
         let defer_spans = pre_processor.take_defer_spans();
         let facade_symbol_reserve =
           facade_symbol_reserve(program, bundle_options.is_dev_mode_enabled());
-        (self.build_scoping(program, facade_symbol_reserve), defer_spans, facade_symbol_reserve)
+        // Keep the scoping of the DCE unless it is out of date. The HMR renderer numbers the nodes
+        // of a clone again and must get the ids of the scan, so dev mode always needs ids in
+        // traversal order. See internal-docs/ast-mutation/implementation.md.
+        let scoping = dce_scoping
+          .filter(|_| !pre_processor.is_scoping_outdated() && !bundle_options.is_dev_mode_enabled())
+          .unwrap_or_else(|| self.build_scoping(program, facade_symbol_reserve));
+        (scoping, defer_spans, facade_symbol_reserve)
       });
 
     let is_dev_mode = bundle_options.is_dev_mode_enabled();
@@ -387,7 +394,7 @@ fn run_module_dce<'ast>(
   program: &mut Program<'ast>,
   mut scoping: Scoping,
   options: &NormalizedBundlerOptions,
-) {
+) -> Scoping {
   let mut treeshake = TreeShakeOptions::from(&options.treeshake);
   treeshake.invalid_import_side_effects = true;
   let compress = CompressOptions {
@@ -431,13 +438,23 @@ fn run_module_dce<'ast>(
       &builder,
     ));
   }
-  Compressor::new(allocator).dead_code_elimination_with_scoping(program, scoping, compress);
+  let mut scoping =
+    Compressor::new(allocator).dead_code_elimination_returning_scoping(program, scoping, compress);
   if protect_readers {
-    assert!(
-      matches!(program.body.pop(), Some(Statement::ExportNamedDeclaration(export)) if export.span == SPAN),
-      "module DCE must preserve the trailing export of TDZ readers"
-    );
+    let Some(Statement::ExportNamedDeclaration(export)) = program.body.pop() else {
+      unreachable!("module DCE must preserve the trailing export of TDZ readers")
+    };
+    assert!(export.span == SPAN, "module DCE must preserve the trailing export of TDZ readers");
+    for specifier in &export.specifiers {
+      if let ModuleExportName::IdentifierReference(ident) = &specifier.local {
+        let reference_id = ident.reference_id();
+        if let Some(symbol_id) = scoping.get_reference(reference_id).symbol_id() {
+          scoping.delete_resolved_reference(symbol_id, reference_id);
+        }
+      }
+    }
   }
+  scoping
 }
 
 fn function_declaration_stmt_start(stmt: &Statement<'_>) -> Option<u32> {

@@ -10,7 +10,7 @@ The public oxc type is `oxc::semantic::NodeId`. It is the implementation behind 
 
 Rolldown's bundling pipeline has three stages that interact with the AST:
 
-- **Scan** - `ScanStage::scan` parses each module, runs Rolldown's pre-scan AST tweaks, then rebuilds semantic/scoping information. This final rebuild is what assigns every node — including the nodes the tweaks created — its `NodeId`, so the subsequent read-only walk via `AstScanner` sees stable ids while populating `EcmaView` side tables.
+- **Scan** - `ScanStage::scan` parses each module, runs Rolldown's pre-scan AST tweaks, then settles semantic/scoping information. Module DCE returns a `Scoping` that matches the program, and the scan keeps it. The scan builds a new one when DCE did not run, when `PreProcessor` changed a reference or binding (`is_scoping_outdated`), and always in dev mode, where the HMR path below needs ids in traversal order. A new build assigns every `NodeId` again; otherwise the nodes that DCE and the tweaks created keep the unique ids their builder gave them. Either way the subsequent read-only walk via `AstScanner` sees stable ids while populating `EcmaView` side tables.
 - **Link** - `LinkStage::link` performs cross-module work such as symbol binding, export resolution, tree shaking, and cross-module optimization. It still does not mutate the AST, but it can derive additional side tables from scan-time records.
 - **Generate / Finalize** - `ScopeHoistingFinalizer`, driven from `GenerateStage::generate`, is the main stage that mutates the AST in place. It visits interesting nodes, calls `node_id()`, and queries the side tables to decide what to rewrite.
 
@@ -43,7 +43,7 @@ The shared invariant across passes:
 Important constraints:
 
 - `NodeId` is only unique within a single AST. Any table that combines records from multiple modules must key by `(ModuleIdx, NodeId)`.
-- The parser and builders assign IDs, but semantic analysis may reassign them. Record IDs only after the final semantic build for scan.
+- The parser and builders assign IDs, but semantic analysis may reassign them. Record IDs only after the scan has settled its `Scoping`.
 - Builders attached to the program allocate fresh IDs beyond the scanned range. Detached nodes and plain clones can have `NodeId::DUMMY`; never record these in cross-pass tables.
 - `NodeId::DUMMY` equals `NodeId::ROOT` (both are `0`, the `Program` node's id). `DUMMY` probes from synthesized nodes only miss because no side table records a `Program`-level entry — never add a `Program`-keyed entry to a per-module `NodeId` table.
 - Cloned post-semantic nodes can preserve the original node id unless the clone is reset or semantic information is rebuilt. Treat cloned nodes as identity-sensitive.

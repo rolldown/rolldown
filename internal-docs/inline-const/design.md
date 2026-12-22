@@ -40,7 +40,11 @@ With tree-shaking on, the dead-code removal that runs on each module when it is 
 
 A CommonJS `exports.prop = <literal>` assignment is a property on a mutable object, not an immutable ESM binding. Besides local writes and tracked static ESM member writes (`cjs.prop = …`, `cjs[key] = …`, `ns.default.prop = …`), Rolldown drops a CommonJS module's exports from the constant map whenever its exports object is exposed outside static ESM imports: through a non-`DirectCjsReexport` `require()` whose return value is not discarded (`!ImportRecordMeta::IsRequireUnused`), through `import()`, through an entry point, or under `preserveModules` or dev mode. Exposure follows `DirectCjsReexport` chains (`module.exports = require(…)`), which forward the same object unchanged without exposing it on their own.
 
-Top-level code, an [exported method](../linking/commonjs-import-calls/implementation.md), or a property accessor can change `exports.x` through `this.x`. A write, update, or deletion of `this.x` excludes only `x` from the constant map. A read such as `this[key]` does not invalidate constants. If a write has an unknown key, the receiver escapes, or a call can invoke a replacement method with that receiver, Rolldown excludes all CommonJS exports from that module. This includes a call to `this.hook()` when an importer assigns an unknown function to `lib.hook`. An arrow assigned directly at the top level ignores the call receiver, so only `hook` loses its constant value. Constant propagation runs before tree shaking determines whether the method survives.
+Top-level code, an [exported method](../linking/commonjs-import-calls/implementation.md), or an accessor can change `exports.x` through `this.x`. A write, update or deletion of `this.x` excludes `x` from the constant map. A computed write such as `exports[key] = value` can change any export. Bulk writes and prototype changes can also install a setter for `x` that changes another property. These operations invalidate all constants in the module.
+
+A computed call such as `lib[key]()` can invoke any replacement method. Passing the object to `run(lib)` or `lib.hook.call(lib)` has the same risk. If the module has no replacements or unknown receiver writes, the call alone leaves constants intact. The linker checks for replacements before tree shaking, so an unused installer can still prevent inlining.
+
+With only named imports and no local access that exposes the receiver, an unknown value such as `exports.x = make()` cannot use the exports object as its call receiver.
 
 ## Related
 

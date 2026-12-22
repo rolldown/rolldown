@@ -33,11 +33,7 @@ bitflags::bitflags! {
     const MustStartWithCapitalLetterForJSX = 1 << 2;
     /// If the SymbolRef points to a side-effects-free function
     const SideEffectsFreeFunction = 1 << 3;
-    /// This symbol (a CJS default/namespace import) has a member expression write where the
-    /// specific property cannot be statically determined (e.g. `cjs[name] = value` or
-    /// a possible write by a method called as `cjs[name]()`) or
-    /// where the write goes through the namespace default (e.g. `ns.default.a = value`).
-    /// All CJS exports of the target module should not be inlined as constants.
+    /// A computed write or an operation such as `Object.assign(lib, …)` can mutate any export.
     const HasComputedMemberWrite = 1 << 4;
     /// A "facade symbol" is a synthetic symbol created by the bundler that does
     /// not correspond to any identifier written by the user in the original source.
@@ -81,6 +77,8 @@ bitflags::bitflags! {
     const CjsWrittenViaThis = 1 << 12;
     /// A call to `this.method()` can invoke a replacement supplied by an importer.
     const CjsCalledViaThis = 1 << 13;
+    /// A call such as `lib[key]()` can invoke any replacement method.
+    const HasComputedMemberCall = 1 << 14;
   }
 }
 

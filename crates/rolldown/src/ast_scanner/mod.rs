@@ -471,6 +471,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       .filter_map(|node_id| self.result.imports.get(node_id).copied())
       .collect();
 
+    self.invalidate_annex_b_bindings();
     if exports_kind.is_commonjs() {
       self.record_cjs_function_exports(program);
     }
@@ -489,6 +490,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             }
           }
           if !usage.can_be_inlined() {
+            // A descriptor can replace an otherwise stable exported function.
+            if let Some(flags) =
+              self.result.symbol_ref_db.flags.get_mut(&resolved.referenced.symbol)
+            {
+              flags.remove(SymbolRefFlags::CjsFunctionNeverReadsThis);
+            }
             bailout_inlined_cjs_exports_symbol_ids.insert(resolved.referenced.symbol);
           }
         }

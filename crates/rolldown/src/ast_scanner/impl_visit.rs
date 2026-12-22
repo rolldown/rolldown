@@ -15,7 +15,7 @@ use rolldown_common::{
   ConstExportMeta, EcmaModuleAstUsage, EcmaViewMeta, ImportAttributes, ImportKind,
   ImportRecordMeta, LocalExport, MemberExprObjectReferencedType, MemberExprRef,
   MemberExprWriteKind, RUNTIME_MODULE_KEY, RolldownFileUrlReference, StmtEvalFlags, StmtInfoMeta,
-  SymbolRefFlags, dynamic_import_usage::DynamicImportExportsUsage,
+  SymbolRef, SymbolRefFlags, dynamic_import_usage::DynamicImportExportsUsage,
 };
 #[cfg(debug_assertions)]
 use rolldown_ecmascript::ToSourceString;
@@ -302,11 +302,12 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
           }
           if id.name == "exports" && self.is_global_identifier_reference(id) {
             self.cjs.exports_ident.get_or_insert(Span::new(id.span.start, id.span.start + 7));
-            // Rolldown stores export names as UTF-8, so a name with a lone surrogate is treated
-            // like a computed one.
-            if let Some((span, export_name)) = member_expr
-              .static_property_info()
-              .and_then(|(span, name)| Some((span, name.as_str()?)))
+            let property = member_expr.static_property_info();
+            let unconditional = property.is_some()
+              && node.operator == ast::AssignmentOperator::Assign
+              && self.is_unconditional_module_level_expr(&self.visit_path);
+            if let Some((span, export_name)) =
+              property.and_then(|(span, name)| Some((span, name.as_str()?)))
             {
               // `exports.test = ...`
               if id.span.source_text(self.immutable_ctx.source) == "exports"
@@ -319,9 +320,6 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
 
               self.declare_link_only_symbol_ref(exported_symbol.symbol);
 
-              let assign = node.operator == ast::AssignmentOperator::Assign;
-              let unconditional =
-                assign && self.is_unconditional_module_level_expr(&self.visit_path);
               if export_name == "__esModule" {
                 self.cjs.interop.has_unconditional_marker = unconditional
                   && matches!(&node.right, Expression::BooleanLiteral(value) if value.value);
@@ -333,36 +331,16 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
               {
                 self.add_constant_symbol(exported_symbol.symbol, ConstExportMeta::new(value, true));
               }
-              // A conditional function can keep siblings alive, but cannot prove
-              // that a named import always calls this particular function.
-              let export = unconditional.then_some(exported_symbol);
-              let stmt = self.current_stmt_idx;
-              // Both properties receive the same value in `exports.parse = exports.decode = decode`.
-              let mut value = super::indirect_value(&node.right);
-              while let Expression::AssignmentExpression(assign) = value
-                && assign.operator == ast::AssignmentOperator::Assign
-              {
-                value = super::indirect_value(&assign.right);
-              }
-              let rhs = if unconditional { value } else { &node.right };
-              if assign && self.is_top_level && value.is_function() {
-                let target = CjsFunction::Inline(value.node_id());
-                self.cjs.function_exports.push((export, stmt, target));
-              } else if unconditional
-                && let Expression::Identifier(id) = value
-                && let Some(local) = self.resolve_symbol_from_reference(id)
-              {
-                self.cjs.function_exports.push((export, stmt, CjsFunction::Local(local)));
-              } else if !self.is_non_callable_cjs_value(rhs) {
-                self.cjs.function_exports.push((export, stmt, CjsFunction::Unknown));
-              }
-
+              self.record_cjs_export_value(node, Some(exported_symbol), unconditional);
               self
                 .result
                 .commonjs_exports
                 .entry(export_name.into())
                 .or_default()
                 .push(LocalExport { referenced: exported_symbol, span, came_from_commonjs: true });
+            } else if property.is_some() {
+              // A lone surrogate cannot name a UTF-8 export, but its method can use `this`.
+              self.record_cjs_export_value(node, None, unconditional);
             }
           }
         }
@@ -704,6 +682,38 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     Some(symbol_id)
   }
 
+  fn record_cjs_export_value(
+    &mut self,
+    node: &ast::AssignmentExpression<'ast>,
+    symbol: Option<SymbolRef>,
+    unconditional: bool,
+  ) {
+    // A conditional assignment can keep siblings alive but cannot prove which function runs.
+    let export = symbol.filter(|_| unconditional);
+    let stmt = self.current_stmt_idx;
+    let assign = node.operator == ast::AssignmentOperator::Assign;
+    // Both properties receive the same value in `exports.parse = exports.decode = decode`.
+    let mut value = super::indirect_value(&node.right);
+    while let Expression::AssignmentExpression(assign) = value
+      && assign.operator == ast::AssignmentOperator::Assign
+    {
+      value = super::indirect_value(&assign.right);
+    }
+    let rhs = if unconditional { value } else { &node.right };
+    if assign && self.is_top_level && value.is_function() {
+      let target = CjsFunction::Inline(value.node_id());
+      self.cjs.function_exports.push((export, stmt, target));
+    } else if assign
+      && self.is_top_level
+      && let Expression::Identifier(id) = value
+      && let Some(local) = self.resolve_symbol_from_reference(id)
+    {
+      self.cjs.function_exports.push((export, stmt, CjsFunction::Local(local)));
+    } else if !self.is_non_callable_cjs_value(rhs) {
+      self.cjs.function_exports.push((export, stmt, CjsFunction::Unknown));
+    }
+  }
+
   /// Returns whether the expression being visited runs whenever its module runs: no top-level
   /// `return` comes before it, and it is the expression of a module-level statement, nested only in
   /// sequences, parentheses and assignments that always evaluate their right side.
@@ -849,7 +859,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               reference_id: ident_ref.reference_id.get(),
               is_write: false,
               write_target: None,
-              assigns_top_level_arrow: false,
+              ignores_receiver: false,
               is_callee: false,
             });
           } else if let Some((node_id, span, props)) =
@@ -865,15 +875,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               let chain_idx = self.visit_path.len() - props.len();
               if matches!(ty, MemberExprObjectReferencedType::Namespace)
                 && props[0].name == "default"
-                && (is_member_write
-                  || (props.len() == 1 && self.has_computed_call(chain_idx, node_id)))
+                && (is_member_write || props.len() == 1)
               {
-                // `ns.default.a = value` and `ns.default[key]()` can both mutate the
-                // raw exports object, invalidating subsequent `ns.xxx` reads.
-                let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
-                *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
+                self.record_cjs_object_use(root_symbol_id, chain_idx, node_id, is_member_write);
               }
-              let (write_target, assigns_top_level_arrow) =
+              let (write_target, ignores_receiver) =
                 self.record_member_chain_write(chain_idx, node_id);
               self.add_member_expr_reference(MemberExprRef {
                 object_ref: root_symbol_id,
@@ -885,21 +891,19 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 // oxc does not flag `delete ns.a?.b` (oxc-project/oxc#27419).
                 is_write: is_member_write || write_target.is_some(),
                 write_target,
-                assigns_top_level_arrow,
+                ignores_receiver,
                 is_callee: self.member_expr_is_called(chain_idx),
               });
             }
           } else {
-            if matches!(
-              ty,
-              MemberExprObjectReferencedType::Default | MemberExprObjectReferencedType::Namespace
-            ) && (is_member_write
-              || self.has_computed_call(self.visit_path.len(), ident_ref.node_id()))
-            {
-              // `cjs[key]()` can call a method installed at runtime and write any export.
-              let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
-              *symbol_ref_flags |= SymbolRefFlags::HasComputedMemberWrite;
-            }
+            // A named import can be a re-export of a CommonJS default.
+            // The linker checks which bindings actually reference the object.
+            self.record_cjs_object_use(
+              root_symbol_id,
+              self.visit_path.len(),
+              ident_ref.node_id(),
+              is_member_write,
+            );
             if let Some(member_idx) = self.visit_path.len().checked_sub(1)
               && let Some((computed_node_id, write_kind)) =
                 self.parent_computed_member_write(member_idx, ident_ref.node_id())
@@ -968,22 +972,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         .insert(node_id, computed_write);
     }
     let write_target = self.member_expr_write_kind(chain_idx);
-    // A class field initializer can be top-level but still have its own `this`.
-    // An arrow there can capture the exports object returned by `super()`.
-    let assigns_top_level_arrow = write_target.is_some()
-      && self.is_top_level
-      && matches!(self.visit_path[..chain_idx].last(), Some(AstKind::AssignmentExpression(assign))
+    let ignores_receiver = write_target.is_some()
+      && matches!(self.visit_path[..chain_idx].last().copied(), Some(AstKind::AssignmentExpression(assign))
         if assign.operator == ast::AssignmentOperator::Assign
-          && matches!(assign.right, Expression::ArrowFunctionExpression(_)))
-      && !self.is_this_nested();
-    (write_target, assigns_top_level_arrow)
-  }
-
-  fn has_computed_call(&self, base_idx: usize, base_node_id: NodeId) -> bool {
-    base_idx.checked_sub(1).is_some_and(|idx| {
-      matches!(self.visit_path[idx], AstKind::ComputedMemberExpression(expr) if expr.object.node_id() == base_node_id)
-        && self.member_expr_is_called(idx)
-    })
+          && self.replacement_ignores_receiver(node_id, &assign.right));
+    (write_target, ignores_receiver)
   }
 
   /// Returns `(computed_node_id, write_kind)` if `visit_path[member_idx]` is a direct

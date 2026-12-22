@@ -1,10 +1,8 @@
 import path from 'node:path';
 import { defineTest } from 'rolldown-tests';
 import { viteDynamicImportVarsPlugin } from 'rolldown/experimental';
-import { expect } from 'vitest';
 
 export default defineTest({
-  sequential: true,
   config: {
     plugins: [
       viteDynamicImportVarsPlugin({
@@ -16,7 +14,7 @@ export default defineTest({
       }),
     ],
   },
-  async afterTest(output) {
+  async afterTest(output, { expect }) {
     for (const chunk of output.output) {
       if (chunk.type === 'chunk') {
         await expect(chunk.code).toMatchFileSnapshot(

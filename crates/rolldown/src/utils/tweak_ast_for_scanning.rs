@@ -10,6 +10,8 @@ use rustc_hash::FxHashSet;
 /// Pre-process is a essential step to make rolldown generate correct and efficient code.
 pub struct PreProcessor<'ast, 'a> {
   ast_builder: AstBuilder<'ast>,
+  /// used to store none_hoisted statements.
+  top_level_stmt_temp_storage: Vec<Statement<'ast>>,
   /// Labels listed in `transform.dropLabels`. When non-empty, any matching
   /// `LabeledStatement` is replaced with an empty statement before scanning,
   /// so dynamic imports nested inside the dropped block never enter the
@@ -20,9 +22,8 @@ pub struct PreProcessor<'ast, 'a> {
   /// `import.defer()` whose specifier is not a static string or that has a
   /// `/* @vite-ignore */` comment.
   import_defer: bool,
-  /// True whenever `PreProcessor` performs a mutation that changes AST shape,
-  /// statement order, bindings, or creates nodes with `NodeId::DUMMY` (everything
-  /// except clearing `ImportPhase::Defer`, which `oxc_semantic` never reads).
+  /// True when the pass changed the AST shape, the statement order or the bindings.
+  /// Clearing `ImportPhase::Defer` does not count, `oxc_semantic` never reads it.
   invalidated_scoping: bool,
   /// The positions that the `/* @vite-ignore */` comments attach to, in order.
   vite_ignore_positions: Vec<u32>,
@@ -54,6 +55,7 @@ impl<'ast, 'a> PreProcessor<'ast, 'a> {
   ) -> Self {
     Self {
       ast_builder: AstBuilder::from_program(alloc, program),
+      top_level_stmt_temp_storage: vec![],
       drop_labels: drop_labels.filter(|set| !set.is_empty()),
       import_defer,
       invalidated_scoping: false,
@@ -110,39 +112,26 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
       .map(|comment| comment.attached_to)
       .collect();
     self.vite_ignore_positions.sort_unstable();
-
-    let needs_hoisting = program
-      .body
-      .iter()
-      .skip_while(|stmt| stmt.is_module_declaration_with_source())
-      .any(StatementExt::is_module_declaration_with_source);
-    if !needs_hoisting {
-      for stmt in &mut program.body {
-        self.visit_statement(stmt);
-      }
-      return;
-    }
-
-    self.invalidated_scoping = true;
     let original_body = program.body.take_in(self);
     program.body.reserve_exact(original_body.len());
-    let mut top_level_stmt_temp_storage = Vec::with_capacity(
+    self.top_level_stmt_temp_storage = Vec::with_capacity(
       original_body.iter().filter(|stmt| !stmt.is_module_declaration_with_source()).count(),
     );
 
     for mut stmt in original_body {
       if self.try_drop_labeled(&mut stmt) {
-        top_level_stmt_temp_storage.push(stmt);
+        self.top_level_stmt_temp_storage.push(stmt);
         continue;
       }
       walk_js_mut::walk_statement(self, &mut stmt);
       if stmt.is_module_declaration_with_source() {
+        self.invalidated_scoping |= !self.top_level_stmt_temp_storage.is_empty();
         program.body.push(stmt);
       } else {
-        top_level_stmt_temp_storage.push(stmt);
+        self.top_level_stmt_temp_storage.push(stmt);
       }
     }
-    program.body.extend(top_level_stmt_temp_storage);
+    program.body.extend(std::mem::take(&mut self.top_level_stmt_temp_storage));
   }
 
   fn visit_statement(&mut self, it: &mut Statement<'ast>) {

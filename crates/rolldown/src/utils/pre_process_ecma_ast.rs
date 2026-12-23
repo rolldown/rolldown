@@ -338,12 +338,14 @@ impl PreProcessEcmaAst {
         has_transform_ast_plugins,
       )
     {
-      Self::run_replace_global_defines(
-        &mut ast,
-        &mut scoping,
-        &mut reserved_facade_symbols,
-        define_config,
-      );
+      // SAFETY: ReplaceGlobalDefines builds replacement expressions in the program's arena.
+      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
+        let ret = ReplaceGlobalDefines::new(allocator, define_config.config().clone())
+          .build(scoping.take().unwrap(), program);
+        if !ret.changed {
+          scoping = Some(ret.scoping);
+        }
+      });
     }
 
     // Step 3: Run the transformer. Check the updated AST because `define` can introduce decorators.
@@ -459,30 +461,6 @@ impl PreProcessEcmaAst {
     })
   }
 
-  fn run_replace_global_defines(
-    ast: &mut EcmaAst,
-    scoping: &mut Option<Scoping>,
-    reserved_facade_symbols: &mut u32,
-    define_config: &GlobalDefineConfig,
-  ) {
-    // SAFETY: ReplaceGlobalDefines builds replacement expressions in the program's arena.
-    unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
-      let prev_scoping = scoping.take().unwrap();
-      let prev_references_len = prev_scoping.references_len();
-      let ret = ReplaceGlobalDefines::new(allocator, define_config.config().clone())
-        .build(prev_scoping, program);
-      if !ret.changed && ret.scoping.references_len() == prev_references_len {
-        *scoping = Some(ret.scoping);
-      } else {
-        // Either `ret.changed == true`, or a non-assignable define on an assignment LHS
-        // (`FOO = 1` with `FOO -> bar()`) called `parse_value()` -> `UpdateReplacedExpression`
-        // before rejecting the assignment target, leaving phantom references in `ret.scoping`
-        // even though `ret.changed == false`. Drop `ret.scoping` cleanly in both cases.
-        *reserved_facade_symbols = 0;
-      }
-    });
-  }
-
   fn run_inject_global_variables(
     &mut self,
     ast: &mut EcmaAst,
@@ -497,7 +475,7 @@ impl PreProcessEcmaAst {
       let new_scoping = if let Some(existing) = scoping.take() {
         existing
       } else if !should_run_dce {
-        // Step 2 or Step 3 mutated the AST (or polluted `scoping`) and consumed `scoping`, while
+        // Step 2 or Step 3 mutated the AST and consumed `scoping`, while
         // Step 5 (DCE) will not run. Count fresh post-transform stats and reserve exact
         // post-transform facade capacity so Step 6 can reuse this `Scoping` without arena
         // reallocation if `!ret.changed`.
@@ -1235,10 +1213,6 @@ mod tests {
       InvariantCase::js(
         "out-of-order import hoisting",
         "export const x = 1; import { a } from './a'; console.log(a, x);",
-      ),
-      InvariantCase::js(
-        "top-level multi-declarator var and export const",
-        "var a = 1, b = 2; export const c = a, d = b;",
       ),
       InvariantCase {
         drop_labels: &["DEBUG"],

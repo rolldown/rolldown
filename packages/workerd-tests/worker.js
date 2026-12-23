@@ -100,6 +100,7 @@ async function run(op, options) {
     case 'unsupported':
       return {
         watch: await message(Promise.resolve().then(() => watch(options))),
+        write: await message(build({ plugins, ...options })),
         magicString: await message(Promise.resolve().then(() => new RolldownMagicString('a'))),
         memfs: typeof memfs,
       };
@@ -210,6 +211,20 @@ async function run(op, options) {
       } finally {
         await other.dispose();
       }
+    }
+    case 'end-while-other-active': {
+      instance ??= await createInstance(wasmModule);
+      let release;
+      const released = new Promise((resolve) => (release = resolve));
+      let reached;
+      const waiting = new Promise((resolve) => (reached = resolve));
+      const holds = { name: 'holds', buildStart: () => (reached(), released) };
+      const onDefault = buildOutput({ ...options, plugins: [holds, ...plugins] });
+      await waiting;
+      return withInstance(instance, async () => {
+        release();
+        return { output: await onDefault };
+      });
     }
     case 'outlive-instance': {
       // A build on the default instance waits in a `load` hook, with its tasks on the async

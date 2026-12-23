@@ -168,6 +168,13 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
    which workerd does not cancel when a request returns, so the operation ends
    with the build. A timer there would be cancelled with the request and leave
    the operation open.
+9. **Outputs stay with their instance.** `trackOutputExternalMemory()` takes the
+   outputs of a build, and only the instance that ran the build can unwrap them.
+   Another instance can be in use when the build ends, so the proxy makes this
+   call a no-op. emnapi only counts the size it reports.
+10. **No file output.** `RolldownBuild.write()` throws. Emscripten's in-memory
+    file system would keep the files, and builds of other requests could read
+    them.
 
 ## Traps
 

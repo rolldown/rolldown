@@ -47,6 +47,9 @@ function binding(name: string): any {
 export function startAsyncRuntime(): void {}
 export function shutdownAsyncRuntime(): void {}
 
+// Only the instance that ran the build can unwrap its outputs, and emnapi only counts their size here.
+export function trackOutputExternalMemory(): void {}
+
 /**
  * A stand-in for binding export `name` that forwards every use to the active instance. One shape
  * serves functions, classes and enum objects: the `function` target makes both `apply` and

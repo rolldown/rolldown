@@ -114,10 +114,11 @@ test('this.parse() and meta.magicString in a plugin', async (t) => {
   });
 });
 
-test('watch() and RolldownMagicString throw, and memfs is undefined', async (t) => {
+test('watch(), file output and RolldownMagicString throw, and memfs is undefined', async (t) => {
   const call = startWorker(t);
   const result = ok(await call('unsupported', buildOptions));
   assert.match(result.watch, /no watch mode/);
+  assert.match(result.write, /cannot write files/);
   assert.match(result.magicString, /no native MagicString/);
   assert.equal(result.memfs, 'undefined');
 });
@@ -162,6 +163,11 @@ test('a call on another instance rejects while one is active', async (t) => {
   const result = ok(await call('two-instances', buildOptions));
   assert.match(result.blocked, /currently active/);
   assert.deepEqual(result.output, nativeOutput);
+});
+
+test('a build on the default instance ends while another instance is active', async (t) => {
+  const call = startWorker(t);
+  assert.deepEqual(ok(await call('end-while-other-active', buildOptions)).output, nativeOutput);
 });
 
 test(

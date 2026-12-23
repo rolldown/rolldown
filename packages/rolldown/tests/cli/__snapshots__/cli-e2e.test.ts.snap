@@ -125,8 +125,6 @@ OPTIONS
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
-  --transform.typescript.declaration.sourcemap .
-  --transform.typescript.declaration.stripInternal .
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
@@ -283,8 +281,6 @@ OPTIONS
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
-  --transform.typescript.declaration.sourcemap .
-  --transform.typescript.declaration.stripInternal .
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
@@ -441,8 +437,6 @@ OPTIONS
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
-  --transform.typescript.declaration.sourcemap .
-  --transform.typescript.declaration.stripInternal .
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
@@ -599,8 +593,6 @@ OPTIONS
   --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
-  --transform.typescript.declaration.sourcemap .
-  --transform.typescript.declaration.stripInternal .
   --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
   --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .

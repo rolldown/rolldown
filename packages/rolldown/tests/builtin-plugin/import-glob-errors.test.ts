@@ -21,7 +21,7 @@ function virtualEntry(code: string) {
   };
 }
 
-async function globError(code: string): Promise<string> {
+async function globError(code: string): Promise<unknown> {
   let error: unknown;
   try {
     const build = await rolldown({
@@ -33,7 +33,7 @@ async function globError(code: string): Promise<string> {
     error = e;
   }
   expect(error, `expected \`${code}\` to fail the build`).toBeDefined();
-  return String(error);
+  return error;
 }
 
 // vite reports these through the transform hook; the native plugin reports them
@@ -64,11 +64,11 @@ const errorCases: [code: string, expected: string][] = [
   // second argument
   [
     'import.meta.glob("./a.js", name)',
-    'Invalid glob import syntax: Expected the second argument to be an object literal, but got "Identifier"',
+    'Invalid glob import syntax: Expected the second argument to be an object literal',
   ],
   [
     'import.meta.glob("./a.js", [])',
-    'Invalid glob import syntax: Expected the second argument to be an object literal, but got "ArrayExpression"',
+    'Invalid glob import syntax: Expected the second argument to be an object literal',
   ],
   // unknown option / not static
   // spellchecker:ignore-next-line
@@ -130,7 +130,56 @@ const errorCases: [code: string, expected: string][] = [
 ];
 
 test.each(errorCases)('errors on `%s`', async (code, expected) => {
-  expect(await globError(code)).toContain(expected);
+  expect(String(await globError(code))).toContain(expected);
+});
+
+test('an error points at the wrong option', async () => {
+  const code = 'const a = 1;\nimport.meta.glob("/*.js", { import: "a", eager: a });';
+  expect(await globError(code)).toMatchObject({
+    errors: [{ id: 'virtual:entry', pos: code.indexOf('eager'), loc: { line: 2, column: 41 } }],
+  });
+});
+
+async function transformGlob(args: string): Promise<string> {
+  let transformed = '';
+  const build = await rolldown({
+    input: 'virtual:entry.ts',
+    plugins: [
+      {
+        name: 'virtual-entry',
+        resolveId: (id) => id,
+        load: () => `import.meta.glob(${args});`,
+      },
+      viteImportGlobPlugin({
+        root: nodePath.join(import.meta.dirname, '../fixtures/builtin-plugin/import-glob/query'),
+      }),
+      {
+        name: 'read-transformed',
+        transform(code, id) {
+          if (id !== 'virtual:entry.ts') return;
+          transformed = code;
+          return '';
+        },
+      },
+    ],
+  });
+  await build.generate({ format: 'esm' });
+  expect(transformed).toContain('/dir/');
+  return transformed;
+}
+
+const staticCases: [args: string, same: string][] = [
+  // minified booleans
+  ['"/dir/*.js", { eager: !0 }', '"/dir/*.js", { eager: true }'],
+  ['"/dir/*.js", { eager: !1 }', '"/dir/*.js", { eager: false }'],
+  ['"/dir/*.js", { query: { a: -1 } }', '"/dir/*.js", { query: "?a=-1" }'],
+  // tsdown runs the plugin on TypeScript source
+  ['["/dir/*.js" as string] as const', '"/dir/*.js"'],
+  ['"/dir/*.js", { eager: true } as const', '"/dir/*.js", { eager: true }'],
+];
+
+test.each(staticCases)('`%s` is the same as `%s`', async (args, same) => {
+  expect(await transformGlob(args)).toBe(await transformGlob(same));
 });
 
 // Unlike vite, a glob that does not resolve to an absolute path is a warning, not

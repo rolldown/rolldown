@@ -31,7 +31,8 @@ The `transform` hook runs in three steps. It copies each `import.meta.glob` call
 `collect_glob_call` validates each call like vite's `parseImportGlob` / `parseGlobOptions`, in
 vite's order: 1-2 arguments, literal glob strings, a literal options object with known options of
 the right types, `base` starting with `/`, `./` or `../`, and the `as` / `query` / `import`
-combinations. A failed check is a transform error carrying vite's message, not a silent skip.
+combinations. A failed check is a transform error with vite's message that points at the wrong
+argument or option, not a silent skip.
 `as` is deprecated but still converted to `query` (with a warning, like vite); `with` and `phase`
 stay rolldown extensions vite's JS plugin does not know.
 
@@ -40,9 +41,10 @@ warning and the call is left untransformed, although vite's `toAbsoluteGlob` thr
 chose that so tsdown builds don't fail — tsdown enables the plugin by default and libraries in
 the wild carry such globs (`import.meta.glob('*.js')` from #6033).
 
-Where vite `evalValue`s the options object, the plugin matches literal AST nodes instead (parens
-and TS wrappers are unwrapped), so a computed-but-static expression like `eager: !false` is "not
-static" here although vite would accept it.
+Where vite `evalValue`s the options object, `StaticValue` only reads literals, and `!` or `-` on
+one, since minifiers write `true` as `!0`. Other expressions that vite can evaluate, like
+`'?' + 'raw'`, are "not static" here. TypeScript syntax like `as const` is skipped, because tsdown
+runs the plugin on TypeScript source.
 
 `eval_glob_expr` turns every glob of a call into a `PathWithGlob`, a `(path, glob)` pair. `path` is
 the literal part, up to the last `/` before the first glob syntax. `glob` is the rest, so `path` and

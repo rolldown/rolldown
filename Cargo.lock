@@ -3008,7 +3008,6 @@ dependencies = [
 name = "rolldown_plugin_vite_import_glob"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "arcstr",
  "futures",
  "globstar",
@@ -3018,6 +3017,7 @@ dependencies = [
  "path-posix",
  "rolldown_common",
  "rolldown_ecmascript_utils",
+ "rolldown_error",
  "rolldown_plugin",
  "rolldown_plugin_utils",
  "rolldown_std_utils",

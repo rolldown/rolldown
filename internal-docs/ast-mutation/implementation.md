@@ -48,7 +48,7 @@ Important constraints:
 - `NodeId::DUMMY` equals `NodeId::ROOT` (both are `0`, the `Program` node's id). `DUMMY` probes from synthesized nodes only miss because no side table records a `Program`-level entry — never add a `Program`-keyed entry to a per-module `NodeId` table.
 - Cloned post-semantic nodes can preserve the original node id unless the clone is reset or semantic information is rebuilt. Treat cloned nodes as identity-sensitive.
 
-The scanned AST is usually a clone itself. After `AstScanner` has run, `create_ecma_view` copies the AST with `EcmaAst::clone_with_another_arena` into an allocator sized for it and drops the parse arena, which also holds free space and dead nodes. The copy keeps every scan-time id. A module with more than 256 KiB of source keeps its parse arena, because both arenas are alive during the copy.
+The scanned AST is usually a clone itself. After `AstScanner` has run, `create_ecma_view` copies the AST with `EcmaAst::clone_with_another_arena` into an allocator sized for it and drops the parse arena, which also holds free space and dead nodes. The copy keeps every scan-time id. A module with more than 256 KiB of source keeps its parse arena, because both arenas are alive during the copy. A JSON module also keeps its arena, which `json_value_to_ecma_ast` sizes for the AST and its exports.
 
 The scanned AST is shared through `Arc<EcmaAst>`. A cache handoff (`NormalizedScanStageOutput::make_copy`, `ScanStageCache::create_output`) clones the `Arc`, not the tree. A writer copies the tree with `EcmaAst::clone_with_another_arena` only while something else holds it, and otherwise edits it in place. Two paths finalize such a tree, and they satisfy the "same post-semantic AST" guarantee through different mechanisms:
 

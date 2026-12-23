@@ -227,6 +227,7 @@ impl<'a> GenerateStage<'a> {
     self.compute_retained_export_symbols(&used_symbol_refs);
 
     let mut ast_table = std::mem::take(&mut self.ast_table);
+    let ast_bytes = ast_table.iter().flatten().map(|ast| ast.arena_used_bytes()).sum();
     self.drop_unused_ecma_asts(&mut ast_table, &chunk_graph, &order_state);
 
     // Cross-chunk linking in two halves. `inlineChunks` decides on the derived
@@ -358,8 +359,6 @@ impl<'a> GenerateStage<'a> {
     let resolved_file_urls = self.resolve_file_urls(&chunk_graph).await?;
     let placements = self.plan_declarations(&mut chunk_graph, &order_state);
     self.group_deferred_modules(&mut chunk_graph, &final_esm_init_metadata);
-    let ast_bytes =
-      ast_table.iter().flatten().map(rolldown_ecmascript::EcmaAst::arena_used_bytes).sum();
     let printed_modules = self.finalize_modules(
       &mut chunk_graph,
       ast_table,
@@ -368,7 +367,8 @@ impl<'a> GenerateStage<'a> {
       &order_state,
       &final_esm_init_metadata,
     )?;
-    // `finalize_modules` took `ast_table`, so the build's module ASTs are dropped by now.
+    // `finalize_modules` took `ast_table`, so the build has dropped its module ASTs by now, or its
+    // copies of the ones that the incremental cache holds.
     crate::utils::build_activity::notify_asts_dropped(ast_bytes);
     if node_require_ref.is_some() {
       for chunk in chunk_graph.chunk_table.iter_mut() {

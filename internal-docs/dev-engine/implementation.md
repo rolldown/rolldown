@@ -575,9 +575,11 @@ itself lands on the stale-access regeneration path (§13).
 Before HMR generation, the bundling task upgrades itself to a full build
 in three cases, which no patch or partial scan can express:
 
-- **A changed file is a known tsconfig**, or a file that one extends. Such
-  an edit changes how every module the tsconfig governs is transformed. The
-  task first clears the resolver cache and the transform tsconfig cache.
+- **A changed file is a known tsconfig** (the governing tsconfig, one it
+  extends or references, a skipped nearer tsconfig, or a missing tsconfig
+  candidate that just appeared). Such an edit changes how every module the
+  tsconfig governs is transformed. The task first clears the resolver cache and
+  the transform tsconfig cache.
 - **An earlier HMR update was lost** (`Bundler::has_lost_hmr_update`, any
   task kind). The update merged its edit into the graph and then failed,
   for example in `apply_module_side_effects_overrides`, so no client

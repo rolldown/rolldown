@@ -1841,9 +1841,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_resolver_napi"
-version = "11.25.0"
+version = "11.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78ade5b9eee09551f5a80137190ca2f6f68582880e574696527be9258fb90ef4"
+checksum = "1c1180215789e288fd38aff6708cab21d9935e7babc98f5af9b7732834872479"
 dependencies = [
  "indexmap",
  "napi",

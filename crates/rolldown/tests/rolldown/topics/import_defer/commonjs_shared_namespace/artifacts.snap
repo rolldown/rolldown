@@ -335,6 +335,7 @@ Object.defineProperty(exports, "x_deferred$1", {
 ### other.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_main = require("./main2.js");
 // other.js
 const getOne = () => require_main.x_deferred;

@@ -557,6 +557,7 @@ Object.defineProperty(exports, "__toESM", {
 ### route.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 require("./main2.js");
 const require_clone_deep = require("./clone-deep.js");

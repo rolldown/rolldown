@@ -25,6 +25,7 @@ Object.defineProperty(exports, "default", {
 ## internal.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // internal.js
 const value = 42;
 var internal_default = "hello";

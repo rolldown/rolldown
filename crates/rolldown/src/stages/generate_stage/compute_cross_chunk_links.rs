@@ -661,6 +661,9 @@ impl GenerateStage<'_> {
         return ChunkImportRanks::default();
       }
     }
+    if loads_cjs_cycle && self.options.is_strict_execution_order_enabled() {
+      Self::keep_cycle_execution_order(chunk_graph, &imports[chunk_idx], &mut ranks);
+    }
     // Only an unranked direct import can be a shortcut around a kept barrel (#12162).
     let barrel_by_owner = if !self.options.is_strict_execution_order_enabled()
       && ranks.len() + external_ranks.len() > 1
@@ -672,6 +675,35 @@ impl GenerateStage<'_> {
       FxHashMap::default()
     };
     ChunkImportRanks { chunks: ranks, externals: external_ranks, loads_cjs_cycle, barrel_by_owner }
+  }
+
+  /// Loading a CommonJS facade in source order must not change which member of a different
+  /// cycle loads first. Give each ESM or mixed cycle its own source positions in `exec_order`.
+  /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
+  fn keep_cycle_execution_order(
+    chunk_graph: &ChunkGraph,
+    imports: &FxHashSet<ChunkIdx>,
+    ranks: &mut FxHashMap<ChunkIdx, u32>,
+  ) {
+    let mut cycles = FxHashMap::<ModuleIdx, Vec<_>>::default();
+    for (&idx, rank) in ranks {
+      let chunk = &chunk_graph.chunk_table[idx];
+      if imports.contains(&idx)
+        && let Some(module) = chunk.entry_module_idx().or_else(|| chunk.modules.first().copied())
+        && let Some(&cycle) = chunk_graph.preserved_cycle_by_module.get(&module)
+        && !chunk_graph.preserved_cjs_cycles.contains(&module)
+      {
+        cycles.entry(cycle).or_default().push((chunk.exec_order, rank));
+      }
+    }
+    for mut members in cycles.into_values().filter(|members| members.len() > 1) {
+      let mut slots = members.iter().map(|(_, rank)| **rank).collect_vec();
+      slots.sort_unstable();
+      members.sort_unstable_by_key(|&(order, _)| order);
+      for ((_, rank), slot) in members.into_iter().zip(slots) {
+        *rank = slot;
+      }
+    }
   }
 
   /// The earliest barrel for each direct import that the source order walk missed.
@@ -3225,7 +3257,6 @@ impl GenerateStage<'_> {
     chunk_graph: &ChunkGraph,
     used_symbol_refs: UsedSymbolRefsView<'_>,
     order_state: &super::order_wrap_state::OrderWrapState,
-    cyclic_modules: &FxHashSet<ModuleIdx>,
   ) {
     for meta in &mut self.link_output.metas {
       meta.native_chunk_namespace = false;
@@ -3315,7 +3346,8 @@ impl GenerateStage<'_> {
           // Importers build the namespace from the `require()` result, which on a cycle can be the
           // `exports` object that `module.exports = value` replaces later.
           OutputExports::Default
-            if export_names().eq(["default"]) && !cyclic_modules.contains(&module_idx) => {}
+            if export_names().eq(["default"])
+              && !chunk_graph.preserved_cycle_by_module.contains_key(&module_idx) => {}
           _ => continue,
         }
       }

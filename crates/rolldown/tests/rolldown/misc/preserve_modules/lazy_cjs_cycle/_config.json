@@ -1,0 +1,9 @@
+{
+  "config": {
+    "input": [{ "name": "main", "import": "./main.mjs" }],
+    "platform": "node",
+    "preserveModules": true
+  },
+  "configVariants": [{ "strictExecutionOrder": true }],
+  "snapshot": false
+}

@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+  borrow::Cow,
+  path::{Path, PathBuf},
+};
 
 use arcstr::ArcStr;
 use futures::future::try_join_all;
@@ -206,15 +209,13 @@ impl<'a> GenerateStage<'a> {
   ) -> BuildResult<BundleOutput> {
     self.plugin_driver.render_start(self.options).await?;
     self.prepare_inline_common_chunks().await?;
-    let (mut chunk_graph, cyclic_modules) =
-      self.generate_chunks(&mut used_symbol_refs_builder).await?;
+    let mut chunk_graph = self.generate_chunks(&mut used_symbol_refs_builder).await?;
 
     let finalize_chunk_plan::FinalizedChunkPlan {
       mut order_state,
       final_esm_init_metadata,
       mut link_state,
-    } =
-      self.finalize_chunk_plan(&mut chunk_graph, &mut used_symbol_refs_builder, &cyclic_modules)?;
+    } = self.finalize_chunk_plan(&mut chunk_graph, &mut used_symbol_refs_builder)?;
 
     // Order lowering and the unused-runtime sweep have had their last chance to update liveness.
     // Sealing consumes the builder, so nothing downstream can mutate the set.
@@ -257,7 +258,6 @@ impl<'a> GenerateStage<'a> {
       &mut warnings,
       &used_symbol_refs,
       &order_state,
-      &cyclic_modules,
     )?;
     if !warnings.is_empty() {
       self.link_output.diagnostics.extend(warnings);
@@ -379,6 +379,23 @@ impl<'a> GenerateStage<'a> {
     self
       .render_chunk_to_assets(&chunk_graph, printed_modules, &used_symbol_refs, &order_state)
       .await
+  }
+
+  /// Node resolves `__dirname` and `createRequire(import.meta.url)` from the wrapper file.
+  /// Reuse the facade's directory after applying `preserveModulesRoot` and sanitization.
+  /// See internal-docs/code-splitting/implementation.md.
+  fn name_preserved_cjs_wrappers(
+    chunk_graph: &mut ChunkGraph,
+    names: &mut IndexVec<ChunkIdx, PreGeneratedChunkName>,
+  ) {
+    for &module in &chunk_graph.preserved_cjs_cycles {
+      let Some(host) = chunk_graph.module_to_chunk[module] else { continue };
+      let facade = chunk_graph.entry_module_to_entry_chunk[&module];
+      let name = ArcStr::from(concat_string!(names[facade].chunk_name, ".require"));
+      names[host].chunk_name = name.clone();
+      // Unnamed common chunks would get the virtual directory prefix.
+      chunk_graph.chunk_table[host].name = Some(name);
+    }
   }
 
   /// Notices:
@@ -526,6 +543,7 @@ impl<'a> GenerateStage<'a> {
 
     let mut index_pre_generated_names: IndexVec<ChunkIdx, PreGeneratedChunkName> =
       try_join_all(index_pre_generated_names_futures).await?.into();
+    Self::name_preserved_cjs_wrappers(chunk_graph, &mut index_pre_generated_names);
     Self::name_lazy_host_init_chunks(chunk_graph, &mut index_pre_generated_names);
     let lazy_host_init_reserved_names = self.lazy_host_init_reserved_names(chunk_graph);
     let index_record_module_ids: FxHashMap<ChunkIdx, Vec<rolldown_common::ModuleId>> = self
@@ -548,7 +566,17 @@ impl<'a> GenerateStage<'a> {
     let mut record_ids = Vec::new();
     let mut taken_record_ids = FxHashSet::default();
 
-    for chunk_id in &chunk_graph.sorted_chunk_idx_vec {
+    // A real module such as a.require.cjs gets its public filename before the wrapper for a.cjs.
+    let mut naming_order = Cow::Borrowed(chunk_graph.sorted_chunk_idx_vec.as_slice());
+    if !chunk_graph.preserved_cjs_cycles.is_empty() {
+      naming_order.to_mut().sort_by_key(|&idx| {
+        chunk_graph.chunk_table[idx]
+          .modules
+          .first()
+          .is_some_and(|module| chunk_graph.preserved_cjs_cycles.contains(module))
+      });
+    }
+    for chunk_id in naming_order.iter() {
       let chunk = &mut chunk_graph.chunk_table[*chunk_id];
       if chunk.preliminary_filename.is_some() {
         continue;
@@ -706,12 +734,13 @@ impl<'a> GenerateStage<'a> {
     warnings: &mut Vec<BuildDiagnostic>,
     used_symbol_refs: &UsedSymbolRefs,
     order_state: &order_wrap_state::OrderWrapState,
-    cyclic_modules: &FxHashSet<ModuleIdx>,
   ) -> BuildResult<()> {
     // Collect all the chunk data we need first
     let mut chunk_export_data = Vec::new();
     for (chunk_idx, chunk) in chunk_graph.chunk_table.iter_enumerated() {
-      if let Some(entry_module) = self.export_mode_module(chunk, cyclic_modules) {
+      if let Some(entry_module) =
+        self.export_mode_module(chunk, &chunk_graph.preserved_cycle_by_module)
+      {
         let mut export_names = get_chunk_export_names(chunk, self.link_output);
         // Like Rollup, each external that the entry re-exports with `export *` counts as an
         // export named `*<id>`, so the chunk keeps an `exports` object for its keys.
@@ -753,7 +782,7 @@ impl<'a> GenerateStage<'a> {
 
     // Set common chunks to Named
     for chunk in chunk_graph.chunk_table.iter_mut() {
-      if self.export_mode_module(chunk, cyclic_modules).is_none() {
+      if self.export_mode_module(chunk, &chunk_graph.preserved_cycle_by_module).is_none() {
         chunk.output_exports = OutputExports::Named;
       }
     }
@@ -783,7 +812,7 @@ impl<'a> GenerateStage<'a> {
   fn export_mode_module(
     &self,
     chunk: &Chunk,
-    cyclic_modules: &FxHashSet<ModuleIdx>,
+    preserved_cycle_by_module: &FxHashMap<ModuleIdx, ModuleIdx>,
   ) -> Option<&NormalModule> {
     if let Some(module) = chunk.user_defined_entry_module(&self.link_output.module_table) {
       return Some(module);
@@ -792,7 +821,9 @@ impl<'a> GenerateStage<'a> {
       return None;
     }
     let module = chunk.entry_module(&self.link_output.module_table)?;
-    if module.idx == self.link_output.runtime.id() || cyclic_modules.contains(&module.idx) {
+    if module.idx == self.link_output.runtime.id()
+      || preserved_cycle_by_module.contains_key(&module.idx)
+    {
       return None;
     }
     if !chunk.entry_level_external_module_idx.is_empty() {

@@ -61,7 +61,7 @@ impl GenerateStage<'_> {
   pub async fn generate_chunks(
     &mut self,
     used_symbol_refs_builder: &mut UsedSymbolRefsBuilder,
-  ) -> BuildResult<(ChunkGraph, FxHashSet<ModuleIdx>)> {
+  ) -> BuildResult<ChunkGraph> {
     // Count total entry points (not unique modules) to handle duplicates correctly
     let entries_len: u32 = self
       .link_output
@@ -87,7 +87,6 @@ impl GenerateStage<'_> {
         .get_common_dir_of_all_modules(self.link_output.module_table.modules.as_vec())
         .unwrap_or_default(),
     );
-    let mut cyclic_modules = FxHashSet::default();
     if self.options.preserve_modules {
       for component in
         crate::utils::synchronous_cycles(&self.link_output.module_table.modules, |_, _| true)
@@ -98,7 +97,10 @@ impl GenerateStage<'_> {
         {
           chunk_graph.preserved_cjs_cycles.extend(component.iter().copied());
         }
-        cyclic_modules.extend(component);
+        let representative = component[0];
+        chunk_graph
+          .preserved_cycle_by_module
+          .extend(component.into_iter().map(|m| (m, representative)));
       }
       let modules_len = self
         .link_output
@@ -213,7 +215,7 @@ impl GenerateStage<'_> {
     self.assign_chunk_exec_orders(&mut chunk_graph);
     chunk_graph.rebuild_sorted_chunk_idx_vec(false);
 
-    Ok((chunk_graph, cyclic_modules))
+    Ok(chunk_graph)
   }
 
   /// Assign each live chunk a render `exec_order` from the execution order of its lead module, so

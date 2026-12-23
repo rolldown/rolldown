@@ -79,6 +79,8 @@ bitflags::bitflags! {
     const CjsCalledViaThis = 1 << 13;
     /// A call such as `lib[key]()` can invoke any replacement method.
     const HasComputedMemberCall = 1 << 14;
+    /// A use such as `install(lib)` can either replace a method or invoke one.
+    const CjsObjectEscapes = 1 << 15;
   }
 }
 

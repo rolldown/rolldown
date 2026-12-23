@@ -19,6 +19,9 @@ import attached from './attached.cjs';
 import surrogate from './surrogate.cjs';
 import custom from './custom.cjs';
 import internal from './internal.cjs';
+import aliased from './aliased.cjs';
+import passed from './passed.cjs';
+import self from './self.cjs';
 
 assert.equal(direct.hook(), 42);
 assert.equal(direct.n, 2);
@@ -123,3 +126,18 @@ internal.install(function () {
 });
 internal.run();
 assert.equal(internal.n, 2);
+
+const alias = aliased;
+alias.hook = function () {
+  this.n++;
+};
+const hook = ['hook'].pop();
+aliased[hook]();
+assert.equal(aliased.n, 2);
+
+// Another importer installed this method through a function argument.
+passed[hook]();
+assert.equal(passed.n, 2);
+
+self[hook]();
+assert.equal(self.n, 2);

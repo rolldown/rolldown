@@ -1854,6 +1854,7 @@ impl LinkStage<'_> {
     let mut receivers = unknown_receivers.into_iter().collect::<FxHashSet<_>>();
     let called = called_exports.into_iter().collect::<FxHashSet<_>>();
     let mut computed_calls = IndexBitSet::new(self.module_table.modules.len());
+    let mut escaped = IndexBitSet::new(self.module_table.modules.len());
     for meta in &self.metas {
       for (symbol, &idx) in
         meta.named_import_to_cjs_module.iter().chain(&meta.import_record_ns_to_cjs_module)
@@ -1874,7 +1875,18 @@ impl LinkStage<'_> {
         if flags.contains(SymbolRefFlags::HasComputedMemberCall) {
           self.expose_cjs_receiver(&mut computed_calls, idx);
         }
+        if flags.contains(SymbolRefFlags::CjsObjectEscapes) {
+          self.expose_cjs_receiver(&mut escaped, idx);
+        }
       }
+    }
+    // `install(lib)` can supply a replacement to a static or computed call in
+    // another importer. Conversely, `run(lib)` can call a known replacement.
+    if !escaped.is_empty() {
+      receivers
+        .extend(called.iter().map(|symbol| symbol.owner).filter(|&idx| escaped.has_bit(idx)));
+      receivers.extend(escaped.index_of_one().filter(|&idx| computed_calls.has_bit(idx)));
+      computed_calls.union(&escaped);
     }
     // A new or multiply assigned property has no export symbol to match.
     // The write already keeps the namespace. A computed call on the same
@@ -2347,7 +2359,9 @@ impl BindImportsAndExportsContext<'_> {
             && let Some(flags) = imported_as_ref.flags(self.symbol_db)
           {
             let uses = *flags
-              & (SymbolRefFlags::HasComputedMemberWrite | SymbolRefFlags::HasComputedMemberCall);
+              & (SymbolRefFlags::HasComputedMemberWrite
+                | SymbolRefFlags::HasComputedMemberCall
+                | SymbolRefFlags::CjsObjectEscapes);
             if !uses.is_empty() {
               namespace_ref.flags_mut(self.symbol_db).insert(uses);
             }

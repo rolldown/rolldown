@@ -42,7 +42,9 @@ A CommonJS `exports.prop = <literal>` assignment is a property on a mutable obje
 
 Top-level code, an [exported method](../linking/commonjs-import-calls/implementation.md), or an accessor can change `exports.x` through `this.x`. A write, update or deletion of `this.x` excludes `x` from the constant map. A computed write such as `exports[key] = value` can change any export. Bulk writes and prototype changes can also install a setter for `x` that changes another property. These operations invalidate all constants in the module.
 
-A computed call such as `lib[key]()` can invoke any replacement method. Passing the object to `run(lib)` or `lib.hook.call(lib)` has the same risk. If the module has no replacements or unknown receiver writes, the call alone leaves constants intact. The linker checks for replacements before tree shaking, so an unused installer can still prevent inlining.
+A write through a local alias such as `const alias = lib` or `var self = exports` can change any export. The scanner checks the alias binding for property writes. A deferred namespace rejects writes, but its default value can still be mutable.
+
+Passing the object to `install(lib)` can replace a method that another importer calls with `lib.hook()` or `lib[key]()`. Conversely, `run(lib)` can call a method that an importer replaced. The linker matches these uses across importers and re-exports before tree shaking. A computed call alone leaves constants intact if there are no replacements or unknown receiver writes. See the [receiver update cases](../../crates/rolldown/tests/rolldown/tree_shaking/commonjs_receiver_updates/).
 
 With only named imports and no local access that exposes the receiver, an unknown value such as `exports.x = make()` cannot use the exports object as its call receiver.
 

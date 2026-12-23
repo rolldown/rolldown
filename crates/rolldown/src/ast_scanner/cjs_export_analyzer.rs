@@ -369,6 +369,18 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
+  // A write through `const alias = lib` need not mention the original binding again.
+  fn cjs_alias_has_member_write(&self, parent: &AstKind<'ast>) -> bool {
+    let AstKind::VariableDeclarator(decl) = parent else { return false };
+    let ast::BindingPattern::BindingIdentifier(id) = &decl.id else { return false };
+    self
+      .result
+      .symbol_ref_db
+      .scoping()
+      .get_resolved_references(id.symbol_id())
+      .any(|reference| reference.flags().is_member_write_target())
+  }
+
   pub(super) fn record_cjs_object_use(
     &mut self,
     symbol: SymbolRef,
@@ -377,9 +389,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     write: bool,
   ) {
     let parent = self.visit_path[..idx].last();
-    // A computed read doesn't expose the object. Both `lib[key]()` and
-    // `run(lib)` can invoke a replacement installed on it.
-    let flag = if write {
+    // An alias of a deferred namespace rejects writes. Its `ns.default` can
+    // still refer to the mutable exports object.
+    let alias_write = parent.is_some_and(|kind| self.cjs_alias_has_member_write(kind))
+      && (idx < self.visit_path.len()
+        || !self.result.import_records[self.result.named_imports[&symbol].record_idx]
+          .is_defer_phase());
+    let flag = if write || alias_write {
       SymbolRefFlags::HasComputedMemberWrite
     } else if let Some(AstKind::ComputedMemberExpression(expr)) = parent
       && expr.object.node_id() == node
@@ -406,7 +422,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     {
       SymbolRefFlags::HasComputedMemberWrite
     } else {
-      SymbolRefFlags::HasComputedMemberCall
+      SymbolRefFlags::CjsObjectEscapes
     };
     symbol.flags_mut(&mut self.result.symbol_ref_db).insert(flag);
   }
@@ -619,6 +635,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             return None;
           }
           let parent_parent_kind = self.visit_path.get(cursor - 1)?;
+          if self.cjs_alias_has_member_write(parent_parent_kind) {
+            return Some(CommonJsAstType::DynamicWrite);
+          }
           match parent_parent_kind {
             parent_parent_kind if parent_parent_kind.is_member_expression_kind() => {
               let parent_parent = parent_parent_kind.as_member_expression_kind().unwrap();
@@ -656,6 +675,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           self.classify_cjs_property(&member_expr, cursor, ident_ref.node_id())
         }
       },
+      _ if matches!(ty, CjsGlobalAssignmentType::ExportsAssignment)
+        && self.cjs_alias_has_member_write(parent) =>
+      {
+        Some(CommonJsAstType::DynamicWrite)
+      }
       AstKind::CallExpression(call_expr)
         if call_expr.arguments.first().is_some_and(|arg| arg.node_id() == ident_ref.node_id()) =>
       {

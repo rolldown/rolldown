@@ -378,8 +378,8 @@ of its modules (50 at least) against the pinned build, the scan prints `KEEP`.
 - **The attribution build works around a rolldown limit (rolldown#11348).** With `preserveModules` every
   CommonJS file ends with an eager `export default require_x()`, and a require cycle reaches
   a wrapper before its own file ran (`require_x is not a function`). The config shim drops
-  that line in the attribution build only; its importers use the named wrapper. If an import
-  still fails, `worker-attrib` says so and marks its rows partial.
+  that line in the attribution build only, and keeps it where another file imports the default
+  export. If an import still fails, `worker-attrib` says so and marks its rows partial.
 
 ## Field mode (a deployed site)
 

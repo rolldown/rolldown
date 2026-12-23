@@ -111,13 +111,20 @@ export default async (env: any) => {
           // rolldown's preserveModules output ends every CommonJS file with an eager
           // \`export default require_x();\`. In a require cycle that call reaches a wrapper whose
           // file has not run yet ("require_x is not a function"), and the attribution build
-          // throws at import (rolldown#11348). Its importers use the named wrapper, so this build drops the eager
-          // line; the cycle then resolves at the require site, as in node. The line is the last
-          // one of the file, so the sourcemap of the lines above stays right. The entry keeps
+          // throws at import (rolldown#11348). Most importers use the named wrapper, so this build drops the eager
+          // line where no file imports the default export; the cycle then resolves at the require site, as in node.
+          // The line is the last one of the file, so the sourcemap of the lines above stays right. The entry keeps
           // its default export: that is the Worker's interface, and perf-kit imports it.
           if (!attrib) return;
+          const chunks = Object.values(bundle).filter((file) => file.type === 'chunk');
+          const defaultUsed = new Set<string>(chunks.flatMap((chunk) => chunk.dynamicImports));
+          for (const file of chunks.flatMap((chunk) => chunk.imports)) defaultUsed.delete(file);
+          for (const { fileName, code } of chunks) {
+            for (const [, from] of code.matchAll(/^import [^"{*].* from "(.+)";$/gm))
+              defaultUsed.add(path.posix.join(path.posix.dirname(fileName), from));
+          }
           for (const chunk of Object.values(bundle)) {
-            if (chunk.type !== 'chunk' || chunk.isEntry) continue;
+            if (chunk.type !== 'chunk' || chunk.isEntry || defaultUsed.has(chunk.fileName)) continue;
             const code = chunk.code.replace(/^export default require_[\\w$]+\\(\\);\\n?/m, '');
             if (code !== chunk.code) chunk.code = code;
           }

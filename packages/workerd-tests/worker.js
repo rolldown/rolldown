@@ -1,4 +1,6 @@
 // The worker the suite runs in workerd, bundled like Wrangler does. The suite serves `./files.js`.
+// Imported first: `TsconfigCache` must load even before the default instance is ready.
+import { minify, transform, TsconfigCache } from '@rolldown/workerd/utils';
 import {
   build,
   createInstance,
@@ -7,7 +9,6 @@ import {
   withInstance,
 } from '@rolldown/workerd';
 import { parseAst } from '@rolldown/workerd/parseAst';
-import { minify, transform } from '@rolldown/workerd/utils';
 import wasmModule from '@rolldown/workerd/rolldown.wasm';
 import files from './files.js';
 import { plainOutput, virtualFiles } from './virtual-files.js';
@@ -76,6 +77,7 @@ async function run(op, options) {
         transformed: (await transform('/input.tsx', files['/src/app.tsx'], options.transform)).code,
         minified: (await minify('/input.js', files['/src/util.js'], options.minify)).code,
         astType: parseAst(files['/src/util.js']).type,
+        isTsconfigCache: new TsconfigCache() instanceof TsconfigCache,
       };
     case 'plugin-helpers': {
       const seen = {};

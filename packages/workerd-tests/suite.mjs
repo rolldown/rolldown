@@ -101,6 +101,7 @@ test('rolldown/utils and rolldown/parseAst', async (t) => {
   assert.doesNotMatch(result.transformed, /: string/);
   assert.ok(result.minified.length < files['/src/util.js'].length);
   assert.equal(result.astType, 'Program');
+  assert.equal(result.isTsconfigCache, true);
 });
 
 // There is no native MagicString here, so a plugin that checks `meta.magicString` falls back.

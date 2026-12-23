@@ -1,5 +1,8 @@
 // Builds with `@rolldown/workerd` in a web page or a Web Worker. web.mjs serves it.
 import { build, createInstance, withInstance } from './dist/index.mjs';
+// These entries must load without an instance too.
+import './dist/experimental-index.mjs';
+import './dist/utils-index.mjs';
 import { plainOutput, virtualFiles } from './virtual-files.js';
 
 export async function run(files, options) {

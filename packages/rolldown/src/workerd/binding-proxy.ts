@@ -54,14 +54,20 @@ export function shutdownAsyncRuntime(): void {}
 /**
  * A stand-in for binding export `name` that forwards every use to the active instance. One shape
  * serves functions, classes and enum objects: the `function` target makes both `apply` and
- * `construct` reachable, and its writable `prototype` lets the `get` trap return the real one, so
- * `instanceof` works.
+ * `construct` reachable. `prototype` is the target's own: `class extends` reads it while the bundle
+ * loads, when there may be no instance yet, and the real one would keep its instance alive after
+ * `dispose()`. `instanceof` asks the active instance's class instead.
  */
 export function lazyExport(name: string): any {
   return new Proxy(function () {}, {
     apply: (_target, _thisArg, args) => Reflect.apply(binding(name), undefined, args),
     construct: (_target, args) => Reflect.construct(binding(name), args),
-    get: (_target, property) => Reflect.get(binding(name), property),
+    get: (target, property) => {
+      if (property === 'prototype') return target.prototype;
+      if (property === Symbol.hasInstance)
+        return (value: unknown) => value instanceof binding(name);
+      return Reflect.get(binding(name), property);
+    },
     has: (_target, property) => Reflect.has(binding(name), property),
   });
 }

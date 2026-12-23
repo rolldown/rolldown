@@ -1752,6 +1752,105 @@ test(
   },
 );
 
+test(
+  'lazy dev payloads tag __toESM only when a namespace binding is read or exported',
+  { timeout: TEST_TIMEOUT },
+  async ({ onTestFinished }) => {
+    const uniqueId = crypto.randomUUID().slice(0, 8);
+    const dir = path.join(import.meta.dirname, 'temp', `dev-lazy-dead-namespace-${uniqueId}`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}\n');
+    fs.writeFileSync(
+      path.join(dir, 'dep.cjs'),
+      [
+        'exports.value = 42;',
+        'Object.defineProperty(exports, "__esModule", { value: true });',
+        'Object.defineProperty(exports, "default", {',
+        '  enumerable: true,',
+        '  get() { return Object.prototype.toString.call(this); },',
+        '});',
+      ].join('\n'),
+    );
+    fs.writeFileSync(
+      path.join(dir, 'lazy-unused.js'),
+      `import d, * as unused from './dep.cjs';\nexport const readDefault = () => d;\n`,
+    );
+    fs.writeFileSync(
+      path.join(dir, 'lazy-live.js'),
+      `import d, * as ns from './dep.cjs';\nexport const read = () => ({ nsTag: Object.prototype.toString.call(ns), value: ns.value, d });\n`,
+    );
+    fs.writeFileSync(
+      path.join(dir, 'lazy-export.js'),
+      `import * as ns from './dep.cjs';\nexport { ns };\n`,
+    );
+    fs.writeFileSync(path.join(dir, 'lazy-star-as.js'), `export * as ns from './dep.cjs';\n`);
+    fs.writeFileSync(
+      path.join(dir, 'main.js'),
+      [
+        `export const loadUnused = () => import('./lazy-unused.js');`,
+        `export const loadLive = () => import('./lazy-live.js');`,
+        `export const loadExport = () => import('./lazy-export.js');`,
+        `export const loadStarAs = () => import('./lazy-star-as.js');`,
+      ].join('\n'),
+    );
+
+    const engine = await dev(
+      {
+        input: path.join(dir, 'main.js'),
+        experimental: { devMode: { lazy: true, implement: '' } },
+      },
+      { dir: path.join(dir, 'dist'), format: 'esm', generatedCode: { symbols: true } },
+      {},
+    );
+
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    const mainCode = readBuild(dir);
+
+    const runLazy = async (file: string) => {
+      const chunk = await compileChunk(engine, await lazyQuery(mainCode, file));
+      const runtime = await createDevRuntime();
+      runInRuntime(chunk.code, runtime);
+      const realId = new RegExp(`registerFactory\\("([^"]*${file.replace('.', '\\.')})"`).exec(
+        chunk.code,
+      )![1];
+      const ns = await runtime.requestLazy(realId, 0);
+      return { code: chunk.code, ns };
+    };
+
+    const unused = await runLazy('lazy-unused.js');
+    expect(unused.ns.readDefault()).toBe('[object Object]');
+    expect(unused.code).toMatch(
+      /__rolldown_runtime__\.__toESM\(__rolldown_runtime__\.loadExports\("[^"]*dep\.cjs"\)\)/,
+    );
+    expect(unused.code).not.toMatch(/__toESM\([^)]*dep\.cjs[^)]*,\s*[23]\)/);
+
+    const live = await runLazy('lazy-live.js');
+    expect(live.ns.read()).toEqual({
+      nsTag: '[object Module]',
+      value: 42,
+      d: '[object Module]',
+    });
+    expect(live.code).toMatch(
+      /__rolldown_runtime__\.__toESM\(__rolldown_runtime__\.loadExports\("[^"]*dep\.cjs"\),\s*2\)/,
+    );
+
+    const exported = await runLazy('lazy-export.js');
+    expect(Object.prototype.toString.call(exported.ns.ns)).toBe('[object Module]');
+    expect(exported.ns.ns.value).toBe(42);
+
+    const starAs = await runLazy('lazy-star-as.js');
+    expect(Object.prototype.toString.call(starAs.ns.ns)).toBe('[object Module]');
+    expect(starAs.ns.ns.value).toBe(42);
+  },
+);
+
 // After an HMR patch the module is evicted and its factory replaced. A repeat `import()` re-runs
 // it, and the new registration must carry the CommonJS flag again.
 test('a lazily imported CommonJS module keeps its ESM view after an HMR update', async () => {

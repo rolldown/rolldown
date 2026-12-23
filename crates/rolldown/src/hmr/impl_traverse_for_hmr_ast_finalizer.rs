@@ -82,21 +82,37 @@ impl<'ast> Traverse<'ast, ()> for HmrAstFinalizer<'_, 'ast> {
     //
     // An external needs no `initModule`. Its `import * as` binding is hoisted, so it is always
     // ready to copy.
-    let mut load_exports_stmts = std::mem::take(&mut self.generated_load_exports_stmts);
+    // Mark namespace bindings exposed via `export { ns }` or direct `eval` before materializing
+    // `loadExports` calls so `__toESM` gets bit 2 only when the namespace object is actually read
+    // or exported.
+    for named_export in self.named_exports.values() {
+      if let Some(&importee_idx) = self.namespace_import_bindings.get(&named_export.local_binding) {
+        self.exposed_namespace_importees.insert(importee_idx);
+      }
+    }
+    if self.module.meta.has_eval() {
+      self.exposed_namespace_importees.extend(self.namespace_import_bindings.values().copied());
+    }
+
+    let mut load_exports_bindings = std::mem::take(&mut self.load_exports_bindings);
     let mut dependencies_init_fn_stmts: Vec<ast::Statement<'ast>> = Vec::new();
     let mut initialized = FxHashSet::default();
     let mut next_copy = 0;
     for dep in &self.dependencies {
       let module = &self.modules[*dep];
-      if module.as_normal().is_some() {
+      if let Some(normal_module) = module.as_normal() {
         dependencies_init_fn_stmts.push(ast::Statement::new_expression_statement(
           SPAN,
           self.make_init_module_call(module),
           self,
         ));
-      }
-      if let Some(stmt) = load_exports_stmts.remove(dep) {
-        dependencies_init_fn_stmts.push(stmt);
+        if let Some((binding_name, span)) = load_exports_bindings.remove(dep) {
+          dependencies_init_fn_stmts.push(self.create_load_exports_call_stmt(
+            normal_module,
+            &binding_name,
+            span,
+          ));
+        }
       }
       initialized.insert(*dep);
       while let Some(source) = self.re_export_all_dependencies.get_index(next_copy) {
@@ -110,7 +126,7 @@ impl<'ast> Traverse<'ast, ()> for HmrAstFinalizer<'_, 'ast> {
     }
     // Every binding is created next to a `self.dependencies.insert`, so the loop above emits all
     // of them.
-    debug_assert!(load_exports_stmts.is_empty());
+    debug_assert!(load_exports_bindings.is_empty());
 
     let runtime_module_register = self.generate_runtime_module_register_for_hmr(ctx.scoping());
 
@@ -334,7 +350,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
   /// name (`__rolldown_exports__` / `__rolldown_module__`), or an import-binding
   /// identifier to its generated binding name.
   fn rewrite_identifier_reference(
-    &self,
+    &mut self,
     ident: &mut ast::IdentifierReference<'ast>,
     ctx: &oxc_traverse::TraverseCtx<'ast, ()>,
   ) {
@@ -344,6 +360,9 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
     let reference = ctx.scoping().get_reference(reference_id);
     if let Some(symbol_id) = reference.symbol_id() {
       if let Some(binding_name) = self.import_bindings.get(&symbol_id) {
+        if let Some(&importee_idx) = self.namespace_import_bindings.get(&symbol_id) {
+          self.exposed_namespace_importees.insert(importee_idx);
+        }
         ident.name = oxc::ast::ast::Str::from_str_in(binding_name.as_str(), self).into();
       }
     } else if ident.name == CJS_EXPORTS_REF_STR {

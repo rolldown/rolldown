@@ -148,6 +148,10 @@ pub struct IncludeContext<'a> {
   pub bailout_cjs_tree_shaking_modules: FxHashSet<ModuleIdx>,
   /// Cache for [`external_importer_modes`], keyed by external module.
   pub external_importer_modes: FxHashMap<ModuleIdx, ExternalInteropUse>,
+  /// Per-module index of lazy external `ImportRecord::namespace_ref`s (with `ImportsNamespace`)
+  /// inside `wrapped_by_import_defer` modules in CommonJS output, built once per owner module so
+  /// checking live locals stays O(1) instead of rescanning `import_records`.
+  pub deferred_external_namespace_refs: FxHashMap<ModuleIdx, FxHashSet<SymbolRef>>,
   /// Cache for whether the module that declares an inlined constant, or one of its dependencies,
   /// has side effects (see [`handle_include_symbol`]), keyed by that module.
   pub inlined_constant_owner_side_effects: FxHashMap<ModuleIdx, bool>,
@@ -232,6 +236,7 @@ impl<'a> IncludeContext<'a> {
       normal_symbol_exports_chain_map,
       bailout_cjs_tree_shaking_modules: FxHashSet::default(),
       external_importer_modes: FxHashMap::default(),
+      deferred_external_namespace_refs: FxHashMap::default(),
       inlined_constant_owner_side_effects: FxHashMap::default(),
       kept_inlined_constant_reads: FxHashSet::default(),
       inlined_constant_folded_owners: FxHashMap::default(),
@@ -939,7 +944,10 @@ fn handle_include_symbol(
 
   let alias_holder_ref = canonical_ref;
   follow_cjs_namespace_alias(ctx, &mut canonical_ref);
-  if alias_holder_ref == canonical_ref && is_import_record_namespace_ref(ctx, canonical_ref) {
+  if ctx.options.generated_code.symbols
+    && alias_holder_ref == canonical_ref
+    && is_import_record_namespace_ref(ctx, canonical_ref)
+  {
     ctx.exposed_import_record_namespaces.insert(canonical_ref);
   }
 
@@ -1120,20 +1128,33 @@ fn drain_body_demand_stmts(ctx: &mut IncludeContext, canonical_ref: SymbolRef) {
 /// call needs bit `2` (`Symbol.toStringTag: 'Module'`) when reached directly (not via a property
 /// `namespace_alias`): bundled CJS import records and lazy external import records inside an
 /// `import defer` closure in CommonJS output.
-fn is_import_record_namespace_ref(ctx: &IncludeContext, canonical_ref: SymbolRef) -> bool {
-  let owner_meta = &ctx.metas[canonical_ref.owner];
+fn is_import_record_namespace_ref(ctx: &mut IncludeContext, canonical_ref: SymbolRef) -> bool {
+  let owner = canonical_ref.owner;
+  let owner_meta = &ctx.metas[owner];
   if owner_meta.import_record_ns_to_cjs_module.contains_key(&canonical_ref) {
     return true;
   }
-  matches!(ctx.options.format, rolldown_common::OutputFormat::Cjs)
-    && owner_meta.wrapped_by_import_defer
-    && ctx.modules[canonical_ref.owner].as_normal().is_some_and(|module| {
-      module.import_records.iter().any(|rec| {
+  if !matches!(ctx.options.format, rolldown_common::OutputFormat::Cjs)
+    || !owner_meta.wrapped_by_import_defer
+  {
+    return false;
+  }
+  let refs = ctx.deferred_external_namespace_refs.entry(owner).or_insert_with(|| {
+    let Some(module) = ctx.modules[owner].as_normal() else {
+      return FxHashSet::default();
+    };
+    module
+      .import_records
+      .iter()
+      .filter(|rec| {
         !rec.is_defer_phase()
-          && rec.namespace_ref == canonical_ref
+          && rec.meta.contains(ImportRecordMeta::ImportsNamespace)
           && rec.resolved_module.is_some_and(|idx| ctx.modules[idx].is_external())
       })
-    })
+      .map(|rec| rec.namespace_ref)
+      .collect()
+  });
+  refs.contains(&canonical_ref)
 }
 
 /// Follow the CJS-interop alias: the canonical of `import { a } from './cjs.js'` points at the

@@ -24,7 +24,7 @@ use rolldown_utils::{
   ecmascript::{is_validate_identifier_name, property_access_str},
   indexmap::{FxIndexMap, FxIndexSet},
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::Write as _;
 
 use crate::hmr::utils::{HmrAstBuilder, MODULE_EXPORTS_NAME_FOR_ESM, create_request_lazy_call};
@@ -55,10 +55,18 @@ pub struct HmrAstFinalizer<'me, 'ast> {
   /// const import_foo_1 = __rolldown_runtime__.loadExports('./foo.js');
   /// ```
   pub import_bindings: FxHashMap<SymbolId, String>,
+  /// Local `SymbolId` of each `import * as ns from '...'` mapped to its resolved importee, so
+  /// traversal and `named_exports` can record which importees actually have their namespace read
+  /// or exported before emitting `var import_x = __toESM(loadExports(...), flags)`.
+  pub namespace_import_bindings: FxHashMap<SymbolId, ModuleIdx>,
+  pub exposed_namespace_importees: FxHashSet<ModuleIdx>,
   pub exports: oxc::allocator::Vec<'ast, ObjectPropertyKind<'ast>>,
   pub re_export_all_dependencies: FxIndexSet<ModuleIdx>,
   pub dependencies: FxIndexSet<ModuleIdx>,
-  pub generated_load_exports_stmts: FxHashMap<ModuleIdx, ast::Statement<'ast>>,
+  /// Pending `loadExports` bindings (`importee_idx -> (binding_name, span)`), materialized in
+  /// `exit_program` once all body reads and exports have been recorded in
+  /// `exposed_namespace_importees`.
+  pub load_exports_bindings: FxHashMap<ModuleIdx, (String, Span)>,
   pub generated_static_import_infos: FxHashMap<ModuleIdx, String>,
   // We need to store the static import statements for external separately, so we could put them outside of the `try` block.
   pub generated_static_import_stmts_from_external: FxIndexMap<ModuleIdx, ast::Statement<'ast>>,
@@ -74,46 +82,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
   ) {
     match node {
       ast::Statement::ImportDeclaration(import_decl) => {
-        // Transform
-        // ```js
-        // import foo, { bar } from './foo.js';
-        // console.log(foo, bar);
-        // ```
-        // to
-        // ```js
-        // const import_foo = __rolldown_runtime__.loadExports('./foo.js');
-        // console.log(import_foo.default, import_foo.bar);
-        // ```
-        let rec_id = self.module.imports[&import_decl.node_id()];
-        let rec = &self.module.import_records[rec_id];
-        let Some(importee_idx) = rec.resolved_module else { return };
-        let importee = &self.modules[importee_idx];
-        self.dependencies.insert(importee_idx);
-        let binding_name = self.ensure_static_import_info(importee_idx, rec_id).to_string();
-        import_decl.specifiers.as_ref().inspect(|specifiers| {
-          specifiers.iter().for_each(|spec| match spec {
-            ast::ImportDeclarationSpecifier::ImportSpecifier(import_specifier) => {
-              self.import_bindings.insert(
-                import_specifier.local.symbol_id(),
-                property_access_str(&binding_name, &import_specifier.imported.name()),
-              );
-            }
-            ast::ImportDeclarationSpecifier::ImportDefaultSpecifier(import_default_specifier) => {
-              self.import_bindings.insert(
-                import_default_specifier.local.symbol_id(),
-                format!("{binding_name}.default"),
-              );
-            }
-            ast::ImportDeclarationSpecifier::ImportNamespaceSpecifier(
-              import_namespace_specifier,
-            ) => {
-              self
-                .import_bindings
-                .insert(import_namespace_specifier.local.symbol_id(), binding_name.clone());
-            }
-          });
-        });
-        self.record_importee_binding(importee, &binding_name, import_decl.span);
+        self.handle_import_declaration(&import_decl);
       }
       ast::Statement::ExportFromDeclaration(decl) => {
         // export {} from '...'
@@ -288,6 +257,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
           // single export name. It must not go through `__reExport`, which copies the
           // importee's own exports onto this module - that is `export * from './dep.js'`,
           // a different statement that happens to share this AST node.
+          self.exposed_namespace_importees.insert(importee_idx);
           let exported_name = exported.name();
           self.exports.push(ObjectPropertyKind::new_lazy_export_property(
             &exported_name,
@@ -307,6 +277,46 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
         program_body.push(node);
       }
     }
+  }
+
+  fn handle_import_declaration(&mut self, import_decl: &ast::ImportDeclaration<'ast>) {
+    // Transform
+    // ```js
+    // import foo, { bar } from './foo.js';
+    // console.log(foo, bar);
+    // ```
+    // to
+    // ```js
+    // const import_foo = __rolldown_runtime__.loadExports('./foo.js');
+    // console.log(import_foo.default, import_foo.bar);
+    // ```
+    let rec_id = self.module.imports[&import_decl.node_id()];
+    let rec = &self.module.import_records[rec_id];
+    let Some(importee_idx) = rec.resolved_module else { return };
+    let importee = &self.modules[importee_idx];
+    self.dependencies.insert(importee_idx);
+    let binding_name = self.ensure_static_import_info(importee_idx, rec_id).to_string();
+    import_decl.specifiers.as_ref().inspect(|specifiers| {
+      specifiers.iter().for_each(|spec| match spec {
+        ast::ImportDeclarationSpecifier::ImportSpecifier(import_specifier) => {
+          self.import_bindings.insert(
+            import_specifier.local.symbol_id(),
+            property_access_str(&binding_name, &import_specifier.imported.name()),
+          );
+        }
+        ast::ImportDeclarationSpecifier::ImportDefaultSpecifier(import_default_specifier) => {
+          self
+            .import_bindings
+            .insert(import_default_specifier.local.symbol_id(), format!("{binding_name}.default"));
+        }
+        ast::ImportDeclarationSpecifier::ImportNamespaceSpecifier(import_namespace_specifier) => {
+          let symbol_id = import_namespace_specifier.local.symbol_id();
+          self.import_bindings.insert(symbol_id, binding_name.clone());
+          self.namespace_import_bindings.insert(symbol_id, importee_idx);
+        }
+      });
+    });
+    self.record_importee_binding(importee, &binding_name, import_decl.span);
   }
 
   pub fn ensure_static_import_info(
@@ -372,7 +382,9 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
   /// `generated_static_import_stmts_from_external`, which is emitted outside the wrapper.
   fn record_importee_binding(&mut self, importee: &Module, binding_name: &str, span: Span) {
     match importee {
-      Module::Normal(importee) => self.create_load_exports_call_stmt(importee, binding_name, span),
+      Module::Normal(importee) => {
+        self.load_exports_bindings.entry(importee.idx).or_insert((binding_name.to_string(), span));
+      }
       Module::External(importee) => {
         self.create_static_import_stmt_from_external_module(importee, binding_name, span);
       }
@@ -381,24 +393,17 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
 
   /// Takes a `&NormalModule` rather than a `&Module` on purpose: asking the registry for an
   /// external is the defect this pairing exists to prevent, so it should not be expressible.
-  fn create_load_exports_call_stmt(
-    &mut self,
+  pub(super) fn create_load_exports_call_stmt(
+    &self,
     importee: &NormalModule,
     binding_name: &str,
     span: Span,
-  ) {
-    if self.generated_load_exports_stmts.contains_key(&importee.idx) {
-      return;
-    }
-
+  ) -> ast::Statement<'ast> {
     // Use stable module ID for consistent runtime lookup
     let id = importee.stable_id.as_ref();
     let interop = self.module.interop(importee);
-    let to_string_tag = self.generated_code_symbols
-      && self.module.import_records.iter().any(|rec| {
-        rec.resolved_module == Some(importee.idx)
-          && rec.meta.contains(ImportRecordMeta::ImportsNamespace)
-      });
+    let to_string_tag =
+      self.generated_code_symbols && self.exposed_namespace_importees.contains(&importee.idx);
     let call_expr = Expression::new_call_with_arg(
       Expression::new_member_access_expr("__rolldown_runtime__", "loadExports", self),
       ast::Expression::new_string_literal(SPAN, Str::from_str_in(id, self), None, self),
@@ -407,7 +412,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
     );
 
     // var [binding_name] = [__toESM-wrapped loadExports call];
-    let stmt = Statement::new_variable_declaration(
+    Statement::new_variable_declaration(
       span,
       ast::VariableDeclarationKind::Var,
       [ast::VariableDeclarator::new(
@@ -430,8 +435,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
       )],
       false,
       self,
-    );
-    self.generated_load_exports_stmts.insert(importee.idx, stmt);
+    )
   }
 
   fn create_static_import_stmt_from_external_module(

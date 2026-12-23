@@ -408,10 +408,18 @@ function toInterpolatedDot(parsed: ParsedDsl): string {
   const darkTextColor = getThemeColor('dark').text;
   const textColor = mergeThemeValues(`"${lightTextColor}"`, `"${darkTextColor}"`);
 
+  const clusterNames = Array.from(
+    new Set(clusterEdges.map((edge) => groupByNode.get(edge.from) as string)),
+  );
+  const clusterNameSet = new Set(clusterNames);
+
   const lines: string[] = [];
   lines.push('digraph {');
   lines.push('    bgcolor="transparent";');
   lines.push('    rankdir=TB;');
+  if (clusterNames.length) {
+    lines.push('    compound=true;');
+  }
   lines.push(
     `    node [shape=box, style=filled, fontname="Arial", margin="0.2,0.1", color=${textColor}, fontcolor=${textColor}];`,
   );
@@ -424,10 +432,6 @@ function toInterpolatedDot(parsed: ParsedDsl): string {
     lines.push(`    ${id} [${attrText}];`);
   }
 
-  const clusterNames = Array.from(
-    new Set(clusterEdges.map((edge) => groupByNode.get(edge.from) as string)),
-  );
-
   const formatEdge = (edge: EdgeDef, indent: string) => {
     const attrs: Record<string, string> = {};
     if (edge.label) {
@@ -439,6 +443,14 @@ function toInterpolatedDot(parsed: ParsedDsl): string {
     }
     if (edge.constraint === false) {
       attrs.constraint = 'false';
+    }
+    const fromGroup = groupByNode.get(edge.from);
+    const toGroup = groupByNode.get(edge.to);
+    if (fromGroup && fromGroup !== toGroup && clusterNameSet.has(fromGroup)) {
+      attrs.ltail = `cluster_${slugify(fromGroup)}`;
+    }
+    if (toGroup && fromGroup !== toGroup && clusterNameSet.has(toGroup)) {
+      attrs.lhead = `cluster_${slugify(toGroup)}`;
     }
     attrs.penwidth = '2';
     const attrText = formatAttributes(attrs);

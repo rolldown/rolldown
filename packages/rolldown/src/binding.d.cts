@@ -2313,6 +2313,11 @@ export declare class BindingWatcherChangeData {
 export declare class BindingWatcherEvent {
   eventKind(): string
   bundleEventKind(): string
+  /**
+   * The index of the watch task that produced this event, or `null` for events that are not tied
+   * to one task.
+   */
+  taskIndex(): number | null
   bundleEndData(): BindingBundleEndEventData
   bundleErrorData(): BindingBundleErrorEventData
   watchChangeData(): BindingWatcherChangeData

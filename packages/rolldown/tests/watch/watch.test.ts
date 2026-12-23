@@ -823,6 +823,57 @@ test.concurrent(
 );
 
 test.concurrent(
+  'watch BUNDLE_END event result.generate() and write()',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, dir } = createTestInputAndOutput(
+      'watch-event-result-generate',
+      retryCount,
+      `export const value = 42; console.log(value);`,
+    );
+    const watcher = watch({
+      input,
+      watch: {
+        skipWrite: true,
+      },
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    let resultDone:
+      | Promise<{ generatedCode: string; writtenCode: string; writtenFile: string }>
+      | undefined;
+    watcher.on('event', (event) => {
+      if (event.code === 'BUNDLE_END') {
+        resultDone = (async () => {
+          const generated = await event.result.generate({});
+          const writtenFile = path.join(dir, 'generated.js');
+          const written = await event.result.write({ file: writtenFile });
+          await event.result.close();
+          return {
+            generatedCode: generated.output[0].code,
+            writtenCode: written.output[0].code,
+            writtenFile,
+          };
+        })();
+      }
+    });
+
+    await waitBuildFinished(watcher);
+    await expect.poll(() => resultDone).toBeDefined();
+    const result = await resultDone!;
+    expect(result.generatedCode).toContain('console.log(');
+    expect(result.writtenCode).toContain('console.log(');
+    expect(fs.readFileSync(result.writtenFile, 'utf8')).toContain('console.log(');
+  },
+);
+
+test.concurrent(
   '#5260',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
   async ({ task, onTestFinished }) => {

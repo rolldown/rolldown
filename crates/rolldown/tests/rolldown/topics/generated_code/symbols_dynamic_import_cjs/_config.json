@@ -1,8 +1,0 @@
-{
-  "config": {
-    "format": "cjs",
-    "entryFilenames": "[name].cjs",
-    "chunkFilenames": "[name].cjs",
-    "external": ["node:path"]
-  }
-}

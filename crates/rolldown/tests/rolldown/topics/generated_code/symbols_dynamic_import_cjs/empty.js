@@ -1,2 +1,0 @@
-globalThis.emptyLoaded = true;
-export {};

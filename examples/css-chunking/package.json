@@ -1,0 +1,12 @@
+{
+  "name": "@example/css-chunking",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "rolldown -c",
+    "test": "node --test test.js"
+  },
+  "devDependencies": {
+    "rolldown": "workspace:*"
+  }
+}

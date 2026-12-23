@@ -527,6 +527,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/rolldown
 
+  examples/css-chunking:
+    devDependencies:
+      rolldown:
+        specifier: workspace:*
+        version: link:../../packages/rolldown
+
   examples/hmr-raw:
     dependencies:
       react:

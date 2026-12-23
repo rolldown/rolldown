@@ -168,7 +168,7 @@ The first hook of the output generation phase is [`renderStart`](/reference/Inte
 
 Additionally, [`closeBundle`](/reference/Interface.Plugin#closebundle) can be called as the very last hook, but it is the responsibility of the User to manually call [`bundle.close()`](/reference/Interface.RolldownBuild#close) to trigger this. The CLI will always make sure this is the case.
 
-`renderBundle` runs once per output, after `renderChunk` has finished for every chunk.
+`renderBundle` runs once per output, after `renderChunk` has finished for every chunk. The [CSS chunking example](https://github.com/rolldown/rolldown/tree/main/examples/css-chunking) uses it to compare import order across entries before emitting shared stylesheets.
 
 ```dot+hooks-graph
 # config

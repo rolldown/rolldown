@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>CSS chunking with Rolldown</title>
+    <script type="module" src="./dist/main.js"></script>
+  </head>
+  <body>
+    <h1>CSS chunking with Rolldown</h1>
+    <nav><a href="?page=sale">Sale</a> · <a href="?page=signup">Sign up</a></nav>
+    <p>The first button changes color between pages. The disabled button should always be gray.</p>
+    <main hidden>
+      <button class="action">Continue</button>
+      <button class="action disabled" disabled>Unavailable</button>
+    </main>
+    <h2>Stylesheets in cascade order</h2>
+    <ol></ol>
+  </body>
+</html>

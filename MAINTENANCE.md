@@ -45,10 +45,10 @@ The changelog covers the commits since the last tag reachable from the target br
 
 ## perf-kit
 
-`@rolldown/perf-kit` is versioned independently and only released from `main`. Its tags are `perf-kit@x.y.z` and its changelog is `packages/perf-kit/CHANGELOG.md`.
+`@rolldown/perf-kit` is versioned independently and only released from `main`. Its tags are `@rolldown/perf-kit@x.y.z` and its changelog is `packages/perf-kit/CHANGELOG.md`.
 
 1. Run the [Prepare perf-kit Release](https://github.com/rolldown/rolldown/actions/workflows/prepare-perf-kit-release.yml) workflow from `main` with the version to release.
-2. Review the generated `release: perf-kit@x.y.z` pull request and squash-merge it without changing the title.
+2. Review the generated `release: @rolldown/perf-kit@x.y.z` pull request and squash-merge it without changing the title.
 3. Approve the `release` environment deployment in the [Publish perf-kit](https://github.com/rolldown/rolldown/actions/workflows/publish-perf-kit.yml) run.
 
 ## workerd

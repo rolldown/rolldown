@@ -299,6 +299,15 @@ impl GenerateStage<'_> {
       })
       .collect::<Vec<_>>();
 
+    let cycle_paths = if is_strict_execution_order && !chunk_graph.preserved_cjs_cycles.is_empty() {
+      Self::strict_cycle_paths(chunk_graph, &index_cross_chunk_imports, &index_importee_ranks)
+    } else {
+      FxHashMap::default()
+    };
+    let sort_imports = |idx: ChunkIdx, importees: &mut [ChunkIdx]| {
+      sort_chunk_importees(chunk_graph, importees, index_importee_ranks[idx.index()], &cycle_paths);
+    };
+
     let index_sorted_cross_chunk_imports = index_cross_chunk_imports
       .par_iter_enumerated()
       .map(|(chunk_idx, cross_chunk_imports)| {
@@ -310,11 +319,7 @@ impl GenerateStage<'_> {
           .copied()
           .chain(chunk_graph.chunk_table[chunk_idx].imports_from_other_chunks.keys().copied())
           .collect::<Vec<_>>();
-        sort_chunk_importees(
-          chunk_graph,
-          &mut cross_chunk_imports,
-          index_importee_ranks[chunk_idx.index()],
-        );
+        sort_imports(chunk_idx, &mut cross_chunk_imports);
         cross_chunk_imports
       })
       .collect::<Vec<_>>();
@@ -333,7 +338,7 @@ impl GenerateStage<'_> {
           importee_map.entry(*idx).or_default().extend_from_slice(items);
         }
         let mut importees = importee_map.keys().copied().collect::<Vec<_>>();
-        sort_chunk_importees(chunk_graph, &mut importees, index_importee_ranks[chunk_idx.index()]);
+        sort_imports(chunk_idx, &mut importees);
         importees
           .into_iter()
           .map(|importee| {
@@ -661,9 +666,6 @@ impl GenerateStage<'_> {
         return ChunkImportRanks::default();
       }
     }
-    if loads_cjs_cycle && self.options.is_strict_execution_order_enabled() {
-      Self::keep_cycle_execution_order(chunk_graph, &imports[chunk_idx], &mut ranks);
-    }
     // Only an unranked direct import can be a shortcut around a kept barrel (#12162).
     let barrel_by_owner = if !self.options.is_strict_execution_order_enabled()
       && ranks.len() + external_ranks.len() > 1
@@ -675,35 +677,6 @@ impl GenerateStage<'_> {
       FxHashMap::default()
     };
     ChunkImportRanks { chunks: ranks, externals: external_ranks, loads_cjs_cycle, barrel_by_owner }
-  }
-
-  /// Loading a CommonJS facade in source order must not change which member of a different
-  /// cycle loads first. Give each ESM or mixed cycle its own source positions in `exec_order`.
-  /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
-  fn keep_cycle_execution_order(
-    chunk_graph: &ChunkGraph,
-    imports: &FxHashSet<ChunkIdx>,
-    ranks: &mut FxHashMap<ChunkIdx, u32>,
-  ) {
-    let mut cycles = FxHashMap::<ModuleIdx, Vec<_>>::default();
-    for (&idx, rank) in ranks {
-      let chunk = &chunk_graph.chunk_table[idx];
-      if imports.contains(&idx)
-        && let Some(module) = chunk.entry_module_idx().or_else(|| chunk.modules.first().copied())
-        && let Some(&cycle) = chunk_graph.preserved_cycle_by_module.get(&module)
-        && !chunk_graph.preserved_cjs_cycles.contains(&module)
-      {
-        cycles.entry(cycle).or_default().push((chunk.exec_order, rank));
-      }
-    }
-    for mut members in cycles.into_values().filter(|members| members.len() > 1) {
-      let mut slots = members.iter().map(|(_, rank)| **rank).collect_vec();
-      slots.sort_unstable();
-      members.sort_unstable_by_key(|&(order, _)| order);
-      for ((_, rank), slot) in members.into_iter().zip(slots) {
-        *rank = slot;
-      }
-    }
   }
 
   /// The earliest barrel for each direct import that the source order walk missed.
@@ -859,6 +832,33 @@ impl GenerateStage<'_> {
         Self::push_static_import_targets(modules, idx, &mut pending);
       }
     }
+  }
+
+  /// Share the walk over the emitted imports across all importers of a CommonJS facade.
+  /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
+  fn strict_cycle_paths(
+    chunk_graph: &ChunkGraph,
+    imports: &IndexCrossChunkImports,
+    ranks: &[Option<&ChunkImportRanks>],
+  ) -> FxHashMap<ChunkIdx, bool> {
+    let mut paths = FxHashMap::default();
+    // The wrapper cycle itself is safe to enter in either order. A path to just those
+    // declarations, for example a CommonJS observer, must keep its source position too.
+    for &module in &chunk_graph.preserved_cjs_cycles {
+      if let Some(host) = chunk_graph.module_to_chunk[module] {
+        paths.insert(host, false);
+      }
+    }
+    for (idx, importees) in imports.iter_enumerated() {
+      if ranks[idx.index()].is_some_and(|ranks| ranks.loads_cjs_cycle) {
+        for &target in
+          importees.iter().chain(chunk_graph.chunk_table[idx].imports_from_other_chunks.keys())
+        {
+          Self::reaches_static_cycle(chunk_graph, imports, target, &mut paths);
+        }
+      }
+    }
+    paths
   }
 
   // Delaying a direct import can change the entry into any static cycle it reaches.
@@ -3257,6 +3257,7 @@ impl GenerateStage<'_> {
     chunk_graph: &ChunkGraph,
     used_symbol_refs: UsedSymbolRefsView<'_>,
     order_state: &super::order_wrap_state::OrderWrapState,
+    cyclic_modules: &FxHashSet<ModuleIdx>,
   ) {
     for meta in &mut self.link_output.metas {
       meta.native_chunk_namespace = false;
@@ -3346,8 +3347,7 @@ impl GenerateStage<'_> {
           // Importers build the namespace from the `require()` result, which on a cycle can be the
           // `exports` object that `module.exports = value` replaces later.
           OutputExports::Default
-            if export_names().eq(["default"])
-              && !chunk_graph.preserved_cycle_by_module.contains_key(&module_idx) => {}
+            if export_names().eq(["default"]) && !cyclic_modules.contains(&module_idx) => {}
           _ => continue,
         }
       }
@@ -4053,12 +4053,23 @@ fn sort_chunk_importees(
   chunk_graph: &ChunkGraph,
   importees: &mut [ChunkIdx],
   ranks: Option<&ChunkImportRanks>,
+  cycle_paths: &FxHashMap<ChunkIdx, bool>,
 ) {
-  sort_chunk_importees_by(
-    importees,
-    |chunk_idx| chunk_graph.chunk_table[chunk_idx].exec_order,
-    ranks,
-  );
+  let exec_order = |idx: ChunkIdx| chunk_graph.chunk_table[idx].exec_order;
+  sort_chunk_importees_by(importees, exec_order, ranks);
+
+  // A barrel and an unranked shortcut to its binding can both enter a cycle. Restore the
+  // relative order of every such path after the source sort, keeping facade positions intact.
+  if !cycle_paths.is_empty() && ranks.is_some_and(|ranks| ranks.loads_cjs_cycle) {
+    let needs_exec_order = |idx: ChunkIdx| cycle_paths.get(&idx) == Some(&true);
+    let mut ordered = importees.iter().copied().filter(|&idx| needs_exec_order(idx)).collect_vec();
+    if ordered.len() > 1 {
+      ordered.sort_unstable_by_key(|&idx| exec_order(idx));
+      for (slot, idx) in importees.iter_mut().filter(|idx| needs_exec_order(**idx)).zip(ordered) {
+        *slot = idx;
+      }
+    }
+  }
 }
 
 /// The sort of `sort_chunk_importees` with any order key in the place of `exec_order`. The runtime

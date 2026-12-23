@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import a from './lib/a.cjs';
-import { x } from './x.mjs';
+import { x } from './barrel.mjs';
 import './y.mjs';
 import { url } from './lib/a.require.mjs';
 

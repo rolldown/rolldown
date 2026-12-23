@@ -12,7 +12,6 @@ const short = (id: string | undefined) => (id ? path.basename(id) : id);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 export default defineTest({
-  sequential: true,
   config: {
     input: 'main.js',
     logLevel: 'debug',

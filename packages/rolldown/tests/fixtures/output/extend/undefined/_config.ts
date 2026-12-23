@@ -1,8 +1,6 @@
 import { defineTest } from 'rolldown-tests';
-import { expect } from 'vitest';
 
 export default defineTest({
-  sequential: true,
   config: {
     output: {
       exports: 'named',
@@ -10,7 +8,7 @@ export default defineTest({
       name: 'module',
     },
   },
-  afterTest: (output) => {
+  afterTest: (output, { expect }) => {
     expect(output.output[0].code).toMatchInlineSnapshot(`
       "var module = (function(exports) {
       	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });

@@ -1,30 +1,33 @@
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use arcstr::ArcStr;
-use oxc::ast::ast::CommentContent;
-use oxc::ast::ast::Program;
+use oxc::allocator::Allocator;
 use oxc::ast::ast::{
-  BindingPattern, Declaration, ExportDefaultDeclarationKind, Expression, Function, Statement,
-  VariableDeclarator,
+  BindingPattern, CommentContent, CommentPlacement, ExportSpecifier, Expression, Function,
+  ImportOrExportKind, ModuleExportName, Program, Statement, VariableDeclarator,
 };
+use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::{VisitJs, VisitJsMut, walk_js, walk_js_mut};
 use oxc::diagnostics::{LabeledSpan, Severity as OxcSeverity};
 use oxc::minifier::{CompressOptions, Compressor, TreeShakeOptions};
-use oxc::semantic::{ScopeFlags, Scoping, Stats, SymbolId};
+use oxc::semantic::{NodeId, Reference, ReferenceFlags, ScopeFlags, Scoping, Stats, SymbolId};
+use oxc::span::SPAN;
 use oxc::syntax::symbol::SymbolFlags;
-use oxc::transformer::Transformer;
+use oxc::transformer::{TransformOptions as OxcTransformOptions, Transformer};
 use oxc::transformer_plugins::{
   InjectGlobalVariables, ReplaceGlobalDefines, ReplaceGlobalDefinesConfig,
 };
 use oxc_str::CompactStr;
 
-use rolldown_common::{ConstExportMeta, ConstantValue, ModuleId, NormalizedBundlerOptions};
+use rolldown_common::{
+  ConstExportMeta, ConstantValue, ModuleId, NormalizedBundlerOptions, TransformOptions,
+};
 use rolldown_ecmascript::{EcmaAst, WithMutFields, semantic_builder_for_transform};
 use rolldown_ecmascript_utils::contains_script_closing_tag;
 use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, EventKind, Severity};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::ast_scanner::facade_symbol_reserve;
+use crate::ast_scanner::{facade_symbol_reserve, local_tdz_readers};
 use crate::types::oxc_parse_type::OxcParseType;
 
 use super::parse_to_ecma_ast::ParseToEcmaAstResult;
@@ -56,6 +59,31 @@ fn import_defer_removal_warning(
   }
 }
 
+fn transform_options_for_module(
+  options: &TransformOptions,
+  module_id: &ModuleId,
+  parsed_type: &OxcParseType,
+  source: &str,
+  scoping: &Scoping,
+  warnings: &mut Vec<BuildDiagnostic>,
+) -> BuildResult<Option<Arc<OxcTransformOptions>>> {
+  if !matches!(parsed_type, OxcParseType::Js) {
+    return options.options_for_file(Some(Path::new(module_id.raw_id())), warnings).map(Some);
+  }
+  let needs_transform =
+    options.should_transform_js || contains_script_closing_tag(source.as_bytes());
+  let has_decorators = scoping.has_decorators_or_auto_accessors();
+  if !needs_transform && !has_decorators {
+    return Ok(None);
+  }
+  let file_path = if has_decorators { module_id.as_path() } else { None };
+  let options = options.options_for_file(file_path, warnings)?;
+  Ok(
+    (needs_transform || options.decorator.transforms_decorators(&options.env, scoping))
+      .then_some(options),
+  )
+}
+
 #[derive(Default)]
 pub struct PreProcessEcmaAst {
   /// Semantic statistics.
@@ -77,25 +105,6 @@ impl PreProcessEcmaAst {
   ) -> BuildResult<ParseToEcmaAstResult> {
     let resolved_id = module_id.as_str();
     let source = ast.source().clone();
-
-    // Step 0: Move directive comments attached to 0 so that it's not removed when the directives are removed
-    if !ast.program().directives.is_empty() && !ast.program().comments.is_empty() {
-      // SAFETY: Only comment offsets are changed.
-      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, .. }| {
-        let mut i = 0;
-        for directive in &program.directives {
-          while i < program.comments.len() {
-            let comment = &mut program.comments[i];
-            if comment.attached_to == directive.span.start {
-              comment.attached_to = 0;
-            } else if comment.attached_to > directive.span.start {
-              break;
-            }
-            i += 1;
-          }
-        }
-      });
-    }
 
     // Step 1: Build initial semantic data and check for semantic errors.
     let cell = ast.program_cell();
@@ -202,29 +211,19 @@ impl PreProcessEcmaAst {
       });
     }
 
-    // Step 3: Transform TypeScript and jsx.
-    // Note: Currently, the newest syntax oxc_transform can lower is ES2026
-    // explicit resource management (`using`); the ES2025 regexp features are
-    // not transformed. `LOWERABLE_ES_FEATURES` in `rolldown_common` holds the
-    // full list `should_transform_js` is decided from.
-    let is_not_js = !matches!(parsed_type, OxcParseType::Js);
-    let mut preserve_jsx = false;
-    if is_not_js
-      || bundle_options.transform_options.should_transform_js
-      // Run transformer on JS files containing `</script` to handle tagged template literals.
-      || contains_script_closing_tag(source.as_bytes())
-    {
+    // Step 3: Run the transformer. Check the updated AST because `define` can introduce decorators.
+    let transform_options = transform_options_for_module(
+      &bundle_options.transform_options,
+      module_id,
+      parsed_type,
+      &source,
+      scoping.get_or_insert_with(|| self.build_scoping(ast.program(), 0)),
+      &mut warnings,
+    )?;
+    let preserve_jsx = transform_options.as_ref().is_some_and(|options| !options.jsx.jsx_plugin);
+    if let Some(transform_options) = transform_options {
       // SAFETY: Transformer allocates new nodes in the program's arena.
       unsafe { ast.program_cell_mut() }.with_mut(|fields| {
-        // Pass file path only for non-JS modules (TS/TSX/JSX) to enable tsconfig discovery.
-        // For plain JS files, we skip tsconfig lookup since they don't need TS-specific transformations.
-        let transform_options = bundle_options
-          .transform_options
-          .options_for_file(is_not_js.then_some(Path::new(module_id.raw_id())), &mut warnings)?;
-        if !transform_options.jsx.jsx_plugin {
-          preserve_jsx = true;
-        }
-
         let scoping = self.recreate_scoping(&mut scoping, fields.program);
         // The source phase marker and import attributes are not part of the file name, e.g.
         // `_jsxFileName`.
@@ -278,14 +277,7 @@ impl PreProcessEcmaAst {
       // SAFETY: Compressor uses the program's arena for replacement nodes.
       unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
         let scoping = self.recreate_scoping(&mut scoping, program);
-        let mut treeshake = TreeShakeOptions::from(&bundle_options.treeshake);
-        treeshake.invalid_import_side_effects = true;
-        let options = CompressOptions {
-          target: bundle_options.transform_options.target.clone(),
-          treeshake,
-          ..CompressOptions::dce()
-        };
-        Compressor::new(allocator).dead_code_elimination_with_scoping(program, scoping, options);
+        run_module_dce(allocator, program, scoping, bundle_options);
       });
     }
 
@@ -295,7 +287,7 @@ impl PreProcessEcmaAst {
       .with_mut(|WithMutFields { program, allocator, .. }| {
         let mut pre_processor = PreProcessor::new(
           allocator,
-          bundle_options.keep_names,
+          program,
           Some(&bundle_options.drop_labels),
           bundle_options.experimental.is_import_defer_enabled(),
         );
@@ -388,61 +380,82 @@ impl PreProcessEcmaAst {
   }
 }
 
-fn function_declaration_stmt_start(stmt: &Statement<'_>) -> Option<u32> {
-  match stmt {
-    Statement::FunctionDeclaration(decl) => Some(decl.span.start),
-    Statement::ExportDeclaration(e) => match &e.declaration {
-      Declaration::FunctionDeclaration(decl) => Some(decl.span.start),
-      _ => None,
-    },
-    Statement::ExportDefaultDeclaration(e) => match &e.declaration {
-      ExportDefaultDeclarationKind::FunctionDeclaration(decl) => Some(decl.span.start),
-      _ => None,
-    },
-    _ => None,
+fn run_module_dce<'ast>(
+  allocator: &'ast Allocator,
+  program: &mut Program<'ast>,
+  mut scoping: Scoping,
+  options: &NormalizedBundlerOptions,
+) {
+  let mut treeshake = TreeShakeOptions::from(&options.treeshake);
+  treeshake.invalid_import_side_effects = true;
+  let compress = CompressOptions {
+    target: options.transform_options.target.clone(),
+    treeshake,
+    ..CompressOptions::dce()
+  };
+
+  // Oxc keeps exports during module DCE. Keeping all unused declarations would also
+  // expose imports in dead functions to resolution. See internal-docs/inline-const/design.md.
+  let readers = local_tdz_readers(program, &scoping);
+  let protect_readers = !readers.is_empty();
+  if protect_readers {
+    let builder = AstBuilder::from_program(allocator, program);
+    let specifiers = oxc::allocator::Vec::from_iter_in(
+      readers.into_iter().map(|id| {
+        let symbol = id.symbol_id();
+        let reference = scoping.create_reference(Reference::new_with_symbol_id(
+          NodeId::DUMMY,
+          symbol,
+          scoping.root_scope_id(),
+          ReferenceFlags::read(),
+        ));
+        scoping.add_resolved_reference(symbol, reference);
+        ExportSpecifier::new(
+          SPAN,
+          ModuleExportName::new_identifier_reference_with_reference_id(
+            SPAN, id.name, reference, &builder,
+          ),
+          ModuleExportName::new_identifier_name(SPAN, id.name, &builder),
+          ImportOrExportKind::Value,
+          &builder,
+        )
+      }),
+      &builder,
+    );
+    program.body.push(Statement::new_export_named_declaration(
+      SPAN,
+      specifiers,
+      ImportOrExportKind::Value,
+      &builder,
+    ));
+  }
+  Compressor::new(allocator).dead_code_elimination_with_scoping(program, scoping, compress);
+  if protect_readers {
+    assert!(
+      matches!(program.body.pop(), Some(Statement::ExportNamedDeclaration(export)) if export.span == SPAN),
+      "module DCE must preserve the trailing export of TDZ readers"
+    );
   }
 }
 
-struct FunctionDeclarationStartMatcher {
-  target_statement_starts: FxHashSet<u32>,
-  matched_statement_starts: FxHashSet<u32>,
-  remaining_target_count: usize,
+struct FunctionDeclarationMatcher {
+  pending: FxHashSet<NodeId>,
+  matched: FxHashSet<NodeId>,
 }
 
-impl FunctionDeclarationStartMatcher {
-  fn new(target_statement_starts: FxHashSet<u32>) -> Self {
-    let remaining_target_count = target_statement_starts.len();
-    Self {
-      target_statement_starts,
-      matched_statement_starts: FxHashSet::default(),
-      remaining_target_count,
-    }
-  }
-}
-
-impl<'ast> VisitJs<'ast> for FunctionDeclarationStartMatcher {
-  fn visit_program(&mut self, program: &Program<'ast>) {
-    for stmt in &program.body {
-      if self.remaining_target_count == 0 {
-        break;
-      }
-      self.visit_statement(stmt);
-    }
-  }
-
+impl<'ast> VisitJs<'ast> for FunctionDeclarationMatcher {
   fn visit_statement(&mut self, stmt: &Statement<'ast>) {
-    if self.remaining_target_count == 0 {
-      return;
-    }
-    if let Some(start) = function_declaration_stmt_start(stmt) {
-      if self.target_statement_starts.contains(&start)
-        && self.matched_statement_starts.insert(start)
-      {
-        self.remaining_target_count -= 1;
-      }
-    }
-    if self.remaining_target_count > 0 {
+    if !self.pending.is_empty() {
       walk_js::walk_statement(self, stmt);
+    }
+  }
+
+  fn visit_function(&mut self, func: &Function<'ast>, flags: ScopeFlags) {
+    if func.is_declaration() && self.pending.remove(&func.node_id()) {
+      self.matched.insert(func.node_id());
+    }
+    if !self.pending.is_empty() {
+      walk_js::walk_function(self, func, flags);
     }
   }
 }
@@ -494,14 +507,20 @@ fn invalid_annotation_warnings(
     return Vec::new();
   }
 
-  let target_statement_starts: FxHashSet<u32> = not_applied_comments
-    .iter()
-    .filter(|comment| comment.content == CommentContent::PureNotApplied)
-    .map(|comment| comment.attached_to)
-    .collect();
-  let mut function_declaration_start_matcher =
-    FunctionDeclarationStartMatcher::new(target_statement_starts);
-  function_declaration_start_matcher.visit_program(program);
+  let mut declarations = FunctionDeclarationMatcher {
+    pending: not_applied_comments
+      .iter()
+      .filter(|comment| {
+        comment.content == CommentContent::PureNotApplied
+          && comment.placement == CommentPlacement::Leading
+      })
+      .filter_map(|comment| comment.node_id.get())
+      .collect(),
+    matched: FxHashSet::default(),
+  };
+  if !declarations.pending.is_empty() {
+    declarations.visit_program(program);
+  }
 
   not_applied_comments
     .into_iter()
@@ -509,9 +528,8 @@ fn invalid_annotation_warnings(
       let span = comment.span;
       let annotation = source[span.start as usize..span.end as usize].to_string();
       let is_before_function_declaration = comment.content == CommentContent::PureNotApplied
-        && function_declaration_start_matcher
-          .matched_statement_starts
-          .contains(&comment.attached_to);
+        && comment.placement == CommentPlacement::Leading
+        && comment.node_id.get().is_some_and(|id| declarations.matched.contains(&id));
       BuildDiagnostic::invalid_annotation(
         resolved_id.to_string(),
         annotation,

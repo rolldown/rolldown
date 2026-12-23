@@ -1,9 +1,11 @@
 import defer * as ns from './x.js';
 
-export let beforeError = 'none';
-try {
-  ns.value = 0;
-} catch (e) {
-  beforeError =
-    e.constructor === globalThis.TypeError ? 'TypeError' : `other:${e.constructor.name}`;
-}
+const key = 'value';
+export const beforeError = [() => (ns.value = 0), () => ([ns[key]] = [0])].map((fn) => {
+  try {
+    fn();
+    return 'none';
+  } catch (e) {
+    return e.constructor === globalThis.TypeError ? 'TypeError' : `other:${e.constructor.name}`;
+  }
+});

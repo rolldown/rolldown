@@ -17,6 +17,10 @@ use crate::{
   utils::parse_to_ecma_ast::{ParseToEcmaAstResult, parse_to_ecma_ast},
 };
 
+/// A larger module keeps its parse arena. During the copy both arenas are alive, and for one large
+/// file that costs more memory than the copy saves.
+const MAX_COPIED_SOURCE: usize = 256 * 1024;
+
 pub struct CreateEcmaViewReturn {
   pub ecma_view: EcmaView,
   pub ecma_related: EcmaRelated,
@@ -105,6 +109,7 @@ pub async fn create_ecma_view(
     cjs_reexport_require_node_ids: _,
     cjs_reexport_import_record_ids,
     import_defer_scan,
+    deferred_computed_member_writes,
   } = scan_result;
   // If a export symbol in commonjs defined in multiple time, we just bailout treeshake it.
   for (k, v) in commonjs_exports {
@@ -113,11 +118,11 @@ pub async fn create_ecma_view(
     }
   }
 
+  ctx.warnings.extend(scan_warnings);
+
   if !errors.is_empty() {
     return Err(errors.into());
   }
-
-  ctx.warnings.extend(scan_warnings);
 
   let side_effects = normalize_side_effects(
     ctx.options,
@@ -183,7 +188,13 @@ pub async fn create_ecma_view(
     dynamic_import_called_names,
     dynamic_import_rec_exports_usage,
     import_defer_scan,
+    deferred_computed_member_writes,
   };
+
+  // Keep only the AST until rendering, not the free space and dead nodes of the parse arena.
+  // The AST of a JSON module has no source text.
+  let source_len = json_source_len.unwrap_or_else(|| ast.source().len());
+  let ast = if source_len <= MAX_COPIED_SOURCE { ast.clone_with_another_arena() } else { ast };
 
   let ecma_related = EcmaRelated { ast, symbols, preserve_jsx, stmt_infos };
   Ok(CreateEcmaViewReturn { ecma_view, ecma_related, raw_import_records, tla_keyword_span })

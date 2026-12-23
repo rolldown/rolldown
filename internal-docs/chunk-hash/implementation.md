@@ -112,6 +112,8 @@ A regression test for this exact case lives in Rollup as `test/chunking-form/sam
 
 In practice the collision case is rare because `experimental.attachDebugInfo` (defaulting to `Simple`) injects a `// <module.debug_id>` marker into rendered chunks, which differentiates content based on module path. Users who disable debug info via `experimental.attachDebugInfo: 'none'` are the ones who can trigger the collision and rely on this loop.
 
+The marker of a file in a `node_modules` outside the cwd starts from the last `node_modules` (`ResolvedId::output_debug_id`). A package manager can install packages in a store outside the project, like the global virtual store of pnpm, and the path from the cwd to that store differs between machines and checkouts, so the full path would give the same code a different hash on each of them. A `node_modules` in a parent directory of the cwd, like the root of a monorepo, keeps the full path: that path is the same on every machine, and it still tells two installed versions apart. Diagnostics keep the full path (`ResolvedId::debug_id`).
+
 ## Sourcemap File Hashes
 
 `render_chunks` composes render hook maps in hook order before minification. When the renderer has no map for a chunk, the first hook map supplies its original sources. Hook maps are collected when output sourcemaps are enabled.

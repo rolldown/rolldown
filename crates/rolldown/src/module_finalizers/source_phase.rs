@@ -1,9 +1,11 @@
 //! Rendering of `import.source()`. See internal-docs/source-phase-imports/implementation.md.
 
 use oxc::ast::ast::{self, Expression};
-use oxc::span::{GetSpan, SPAN};
+use oxc::span::SPAN;
 use oxc_str::Str;
-use rolldown_common::{ImportRecordMeta, Module, NormalModule, ResolvedImportRecord};
+use rolldown_common::{
+  ImportRecordMeta, Module, NormalModule, ResolvedImportRecord, WasmSourcePhase,
+};
 use rolldown_ecmascript_utils::{ExpressionExt, ExpressionFactoryExt as _};
 use rolldown_utils::concat_string;
 
@@ -44,15 +46,52 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         true
       }
       Some(Module::External(importee)) => {
+        if rec.meta.contains(ImportRecordMeta::DirectWasmSourceDynamicImport) {
+          if rec.meta.contains(ImportRecordMeta::DeadDynamicImport) {
+            let dead_namespace =
+              Expression::new_promise_resolve_then(self.frozen_null_prototype_object_expr(), self);
+            *node = self.new_then_pick_default(dead_namespace);
+            return true;
+          }
+          if let Some(&default_ref) = self
+            .ctx
+            .chunk_graph
+            .direct_wasm_source_same_chunk_defaults
+            .get(&(self.ctx.idx, rec_idx))
+          {
+            let canonical_ref = self.ctx.symbol_db.canonical_ref_for(default_ref);
+            debug_assert!(
+              self.ctx.modules[canonical_ref.owner].is_external()
+                || self.ctx.chunk_graph.module_to_chunk[canonical_ref.owner]
+                  == Some(self.ctx.chunk_idx)
+            );
+            let (source_expr, _) = self.finalized_expr_for_symbol_ref(default_ref, false, false);
+            *node = Expression::new_promise_resolve_then(source_expr, self);
+            return true;
+          }
+          // Render the dynamic asset import directly using the external placeholder specifier
+          // so `builtin:source-phase-wasm`'s `render_chunk` rewrites it to the relative asset path.
+          expr.options = None;
+          self.rewrite_specifier(&mut expr.source, importee.name.as_str());
+          return match self.ctx.options.experimental.wasm_source_phase(self.ctx.options.platform) {
+            WasmSourcePhase::Preserve => true,
+            WasmSourcePhase::DefaultImport => {
+              expr.phase = None;
+              let import_expr = std::mem::replace(node, Expression::new_null_literal(SPAN, self));
+              *node = self.new_then_pick_default(import_expr);
+              true
+            }
+            WasmSourcePhase::Fetch | WasmSourcePhase::Fs => {
+              unreachable!(
+                "DirectWasmSourceDynamicImport is only set for `preserve` and `default-import`"
+              )
+            }
+          };
+        }
         self.rewrite_external_import_options(expr, &rec.attributes, &importee.attributes);
         let import_path = importee.get_import_path(self.ctx.chunk, self.ctx.resolved_paths);
         if expr.source.as_static_module_request().is_none_or(|request| request != import_path) {
-          expr.source = Expression::new_string_literal(
-            expr.source.span(),
-            Str::from_str_in(&import_path, self),
-            None,
-            self,
-          );
+          self.rewrite_specifier(&mut expr.source, &import_path);
         }
         false
       }

@@ -11,7 +11,7 @@ use oxc::{
 };
 use oxc_allocator::AllocatorPool;
 use rolldown_common::{InstantiatedChunk, MinifyOptions, NormalizedBundlerOptions, Output};
-use rolldown_ecmascript::EcmaCompiler;
+use rolldown_ecmascript::{EcmaCompiler, MinifyMode};
 use rolldown_error::{BuildDiagnostic, BuildResult, Diagnostics, InvalidOptionType};
 use rolldown_sourcemap::{SourceMap, collapse_two_sourcemaps_owned};
 use rolldown_utils::rayon::current_num_threads;
@@ -101,10 +101,18 @@ impl ChunkMinifier {
     map: Option<SourceMap>,
     filename: &str,
     keep_imports: bool,
+    preserve_tdz: bool,
   ) -> BuildResult<(String, Option<SourceMap>)> {
     let has_map = map.is_some();
     let allocator_guard = self.allocator_pool.get();
     let mut minify_options = self.minify_options.clone();
+    let mode = if preserve_tdz {
+      MinifyMode::PreserveTdz
+    } else if self.compress {
+      MinifyMode::Compress
+    } else {
+      MinifyMode::Dce
+    };
     if keep_imports && let Some(compress) = &mut minify_options.compress {
       // oxc reads this flag only to keep the bindings of an import declaration.
       compress.treeshake.invalid_import_side_effects = true;
@@ -117,7 +125,7 @@ impl ChunkMinifier {
         self.source_type,
         has_map,
         filename,
-        self.compress,
+        mode,
         minify_options,
         self.codegen_options.clone(),
       )?;
@@ -140,7 +148,7 @@ impl ChunkMinifier {
     }
     let collapsed_map = map
       .zip(detached_new_map)
-      .map(|(origin_map, new_map)| collapse_two_sourcemaps_owned(origin_map, &new_map));
+      .map(|(origin_map, new_map)| collapse_two_sourcemaps_owned(origin_map, new_map));
     Ok((minified_content, collapsed_map))
   }
 

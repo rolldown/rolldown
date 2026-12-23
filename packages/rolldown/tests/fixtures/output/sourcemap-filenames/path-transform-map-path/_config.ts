@@ -5,7 +5,6 @@ import { expect } from 'vitest';
 const sourcemapPaths: string[] = [];
 
 export default defineTest({
-  sequential: true,
   config: {
     output: {
       dir: 'dist',

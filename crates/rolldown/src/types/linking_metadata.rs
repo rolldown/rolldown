@@ -230,7 +230,8 @@ pub struct LinkingMetadata {
   /// When `true` (only under `preserveModules` with ESM or CJS output), this module's preserved chunk
   /// exports its exact static namespace interface, so other chunks import it natively via
   /// `import * as ns from './module.js'` or `require('./module.cjs')` and this module neither emits
-  /// nor exports a synthesized `__exportAll` namespace object.
+  /// nor exports a synthesized `__exportAll` namespace object. When `require()` returns the default
+  /// export itself (`OutputExports::Default`), each importing chunk wraps it in its own object.
   pub native_chunk_namespace: bool,
   /// Tracks which statements in this module are included after tree-shaking.
   /// Each entry corresponds to a statement in the module's `stmt_infos`.

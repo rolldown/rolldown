@@ -240,7 +240,7 @@ Now, the libraries are split into separate chunks, and the browser can download 
 
 ## Limitations
 
-### Why there's always a `runtime.js` chunk?
+### Why is there a `runtime.js` chunk?
 
 ```dot
 digraph {
@@ -293,9 +293,9 @@ digraph {
 }
 ```
 
-tl;dr: If you used manual code splitting with groups, rolldown will forcefully generate a `runtime.js` chunk to ensure that the runtime code is always executed before any other chunks.
+tl;dr: Rolldown puts its runtime code in a `runtime.js` chunk when it can't safely put it into another chunk.
 
-The `runtime.js` chunk is a special chunk that **only** contains the runtime code necessary for loading and executing your application. It is generated forcefully by the bundler to ensure that the runtime code is always executed before any other chunks.
+The `runtime.js` chunk is a special chunk that **only** contains the runtime code necessary for loading and executing your application. When it is safe, Rolldown puts this code into another chunk instead, and the output has no `runtime.js`.
 
 Since manual code splitting allows you to move modules between chunks, it's easily to create a circular import in the output code. This can lead to a situation where the runtime code is not executed before the other chunks, causing errors in your application.
 
@@ -316,8 +316,8 @@ var init_first = __esm({
 export { first_exports, init_first, value$1 as value };
 
 // main.js
-import { first_exports, init_first } from './first.js';
 import { __esm, init_second, second_exports } from './second.js';
+import { first_exports, init_first } from './first.js';
 
 var init_main = __esm({
   'main.js'() {
@@ -347,11 +347,13 @@ var init_second = __esm({
 export { __esm, __export, init_second, second_exports, value$1 };
 ```
 
-When we run `node ./main.js`, the traversal order of the modules would be `main.js` -> `first.js` -> `second.js`. The module execution order would be `second.js` -> `first.js` -> `main.js`.
+When we run `node ./main.js`, the traversal order of the modules would be `main.js` -> `second.js` -> `first.js`. The module execution order would be `first.js` -> `second.js` -> `main.js`.
 
-`second.js` tries to call `__esm` function before it gets initialized. This will lead to a runtime error which is trying to call `undefined` as a function.
+`first.js` tries to call `__export` before `second.js` defines it. This will lead to a runtime error which is trying to call `undefined` as a function.
 
-With forcefully generated `runtime.js`, the bundler ensures any chunk that depends on runtime code would first load `runtime.js` before executing itself. This guarantees that the runtime code is always executed before any other chunks, preventing circular import issues.
+With `runtime.js`, every chunk that uses runtime code loads `runtime.js` before it runs.
+
+This only covers chunks that use runtime code themselves. When two chunks import each other, one of them runs first. If it calls a function of the other chunk, and that function uses runtime code, the runtime code may not have run yet. This fails with an error like `__require is not a function`. Without `strictExecutionOrder`, Rolldown doesn't promise an execution order between chunks that import each other. Enable [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder) if your chunks import each other.
 
 ### Why does the group contain modules that don't satisfy the constraints?
 

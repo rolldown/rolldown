@@ -1,10 +1,9 @@
 use oxc::ast::AstType;
 use oxc::ast::ast::{AssignmentTarget, JSXMemberExpression};
 use oxc::{
-  allocator::{self, GetAllocator, ReplaceWith, TakeIn},
+  allocator::{self, ReplaceWith, TakeIn},
   ast::{
     ast::{self, BindingPattern, Expression, SimpleAssignmentTarget, Statement},
-    builder::AstBuilder,
     match_member_expression,
   },
   ast_visit::{VisitJsMut, walk_js_mut},
@@ -224,7 +223,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     let carrier_keys =
       self.ctx.order_wrap_state.order_cjs_carriers_for_importee(self.ctx.idx).to_vec();
     for key in carrier_keys {
-      let ast_builder = AstBuilder::new(self.ast_builder.allocator());
+      let ast_builder = &self.ast_builder;
       let carrier =
         self.ctx.order_wrap_state.order_cjs_carrier(key).expect("order CJS carrier should exist");
       let wrapper_ref = carrier.wrapper_ref;
@@ -235,7 +234,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       debug_assert_eq!(importee, self.ctx.idx);
 
       let namespace_name = self.canonical_name_for(namespace_ref);
-      program.body.push(Statement::new_var_decl_no_init(namespace_name, &ast_builder));
+      program.body.push(Statement::new_var_decl_no_init(namespace_name, ast_builder));
 
       let importee_wrapper_ref =
         self.ctx.linking_info.wrapper_ref.expect("carrier importee should have a CJS wrapper");
@@ -250,14 +249,14 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         None,
         [],
         false,
-        &ast_builder,
+        ast_builder,
       );
       let init_expr = if needs_to_esm {
         Expression::new_to_esm_wrapper(
           self.finalized_expr_for_runtime_symbol("__toESM"),
           require_call,
           is_node_mode,
-          &ast_builder,
+          ast_builder,
         )
       } else {
         require_call
@@ -267,15 +266,15 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         ast::AssignmentOperator::Assign,
         ast::AssignmentTarget::new_assignment_target_identifier(
           SPAN,
-          oxc::ast::ast::Str::from_str_in(namespace_name, &ast_builder),
-          &ast_builder,
+          oxc::ast::ast::Str::from_str_in(namespace_name, ast_builder),
+          ast_builder,
         ),
         init_expr,
-        &ast_builder,
+        ast_builder,
       );
       let mut statements: allocator::Vec<'ast, Statement<'ast>> =
-        allocator::Vec::new_in(&ast_builder);
-      statements.push(Statement::new_expression_statement(SPAN, assignment, &ast_builder));
+        allocator::Vec::new_in(ast_builder);
+      statements.push(Statement::new_expression_statement(SPAN, assignment, ast_builder));
 
       let esm_ref = if self.ctx.options.profiler_names {
         self.canonical_ref_for_runtime("__esm")
@@ -301,9 +300,9 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           body_kind: EsmWrapperBodyKind::Sync,
           decl_kind: EsmWrapperDeclKind::HoistedFunction,
           state: None,
-          async_deps: allocator::Vec::new_in(&ast_builder),
+          async_deps: allocator::Vec::new_in(ast_builder),
         },
-        &ast_builder,
+        ast_builder,
       ));
     }
   }
@@ -435,6 +434,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     });
 
     walk_js_mut::walk_program(self, program);
+    self.apply_comment_moves(&program.comments);
     self.preserve_renamed_catch_vars(program);
 
     // Insert the remaining anonymous default function name restorations at their declarations.
@@ -594,7 +594,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
 
     self.append_order_cjs_carriers(program);
 
-    // The run-at-load modules that `plan_defer_declarations` moves before this module run
+    // The run-at-load modules that `plan_declarations` moves before this module run
     // here, at their place in the order of execution (`ChunkGraph::run_at_load_anchors`).
     let anchors = &self.ctx.chunk_graph.run_at_load_anchors;
     if !anchors.is_empty() {
@@ -642,6 +642,33 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
     }
     _ = self.try_inline_json_module_prop(it);
 
+    // A declaration with no used binding loses its comments, as unwrapped, where the minifier
+    // drops it with them. Checked before the walk, which clears the symbols of its bindings and
+    // turns a class into a `var` declaration.
+    let is_used = |id: &ast::BindingIdentifier| {
+      // The finalizer creates the binding of `export default <expression>` without a symbol.
+      let symbol_ref = id
+        .symbol_id
+        .get()
+        .map_or(self.ctx.module.default_export_ref, |symbol_id| (self.ctx.idx, symbol_id).into());
+      self.ctx.used_symbol_refs.contains(&symbol_ref)
+    };
+    let preserve_comments = if self.comment_moves.is_some()
+      && self.state.contains(TraverseState::TopLevel)
+      && self.needs_hosted_top_level_binding
+    {
+      match it {
+        ast::Statement::VariableDeclaration(decl) => decl
+          .declarations
+          .iter()
+          .any(|declarator| declarator.id.get_binding_identifiers().iter().any(|id| is_used(id))),
+        ast::Statement::ClassDeclaration(class) => class.id.as_ref().is_some_and(is_used),
+        _ => false,
+      }
+    } else {
+      false
+    };
+
     walk_js_mut::walk_statement(self, it);
 
     // transform top level `var a = 1, b = 1;` to `a = 1, b = 1`
@@ -654,7 +681,11 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
         self.var_declaration_to_expr_seq_and_bindings(decl, self.state)
       {
         self.top_level_var_bindings.extend(bindings);
-        *it = ast::Statement::new_expression_statement(SPAN, expr, self);
+        let assignment = ast::Statement::new_expression_statement(SPAN, expr, self);
+        if preserve_comments {
+          self.move_comments(decl.node_id(), assignment.node_id());
+        }
+        *it = assignment;
       }
     }
   }
@@ -735,7 +766,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
             }
             Expression::StaticMemberExpression(member_expr) => {
               *it = ast::JSXElementName::MemberExpression(oxc::allocator::Box::new_in(
-                JSXMemberExpression::from_ast(member_expr.unbox(), self.allocator()).unwrap(),
+                JSXMemberExpression::from_ast(member_expr.unbox(), &self.ast_builder).unwrap(),
                 self,
               ));
             }
@@ -771,7 +802,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
                     // TODO: Currently only support `StaticMemberExpression`, `ThisExpression` and `IdentifierReference`.
                     // In most of scenarios, it should be enough. The ultimate solution is create
                     // an extra binding for the cjs property access then *Uppercase* the binding.
-                    JSXMemberExpression::from_ast(member_expr.unbox(), self.allocator()).unwrap(),
+                    JSXMemberExpression::from_ast(member_expr.unbox(), &self.ast_builder).unwrap(),
                     self,
                   )),
                 );
@@ -881,7 +912,13 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
       && self.ctx.linking_info.deferred_namespace_writes.get(&node_id)
         == Some(&MemberExprWriteKind::Assign)
     {
-      *target = self.deferred_write_setter_target();
+      if let SimpleAssignmentTarget::ComputedMemberExpression(computed) = target {
+        self.visit_expression(&mut computed.expression);
+        computed.object =
+          self.deferred_write_throwing_proxy(Expression::new_object_expression(SPAN, [], self));
+      } else {
+        *target = self.deferred_write_setter_target();
+      }
       return;
     }
     self.rewrite_simple_assignment_target(target);
@@ -1325,15 +1362,17 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     }
     match self.ctx.linking_info.resolved_member_expr_refs.get(&node_id) {
       Some(resolution) => {
-        if resolution.resolved.is_none()
-          || resolution
-            .target_commonjs_exported_symbol
-            .is_some_and(|(sym, _)| self.ctx.constant_value_map.contains_key(&sym))
-        {
-          resolution.prop_and_related_span_list.len().saturating_sub(1)
+        // Mirrors `try_rewrite_member_expr`: an inlined constant export replaces the props up
+        // to the export.
+        let inlined_props = if resolution.resolved.is_none() {
+          1
         } else {
-          resolution.prop_and_related_span_list.len()
-        }
+          resolution
+            .target_commonjs_exported_symbol
+            .filter(|(sym, _, _)| self.ctx.constant_value_map.contains_key(sym))
+            .map_or(0, |(_, _, export_prop_idx)| export_prop_idx + 1)
+        };
+        resolution.prop_and_related_span_list.len().saturating_sub(inlined_props)
       }
       None => member_chain_depth(expr),
     }
@@ -1342,6 +1381,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   /// The body of `visit_expression`. It has one call site. `inline(always)` keeps it in
   /// `visit_expression`, so that an expression does not cost a second call.
   #[expect(clippy::inline_always, reason = "the finalizer calls this for each expression")]
+  #[expect(clippy::too_many_lines)]
   #[inline(always)]
   fn visit_expression_body(&mut self, expr: &mut ast::Expression<'ast>) {
     if self.try_finalize_constant_expression(expr) {
@@ -1411,6 +1451,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       }
     }
 
+    let mut rewritten_member = None;
     match expr {
       ast::Expression::CallExpression(call_expr) => {
         self.rewrite_hot_accept_call_deps(call_expr);
@@ -1513,11 +1554,13 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           }
         }
         let chain_span = chain_expr.span;
+        let chain_id = chain_expr.node_id();
         if let Some(new_expr) = chain_expr
           .expression
           .as_member_expression_mut()
           .and_then(|expr| self.try_rewrite_member_expr(expr))
         {
+          rewritten_member = Some(chain_id);
           // If the rewritten expression contains optional member accesses (?.),
           // it must remain wrapped in a ChainExpression for valid JavaScript output.
           if has_optional_member_access(&new_expr) {
@@ -1558,6 +1601,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         if let Some(new_expr) =
           expr.as_member_expression().and_then(|expr| self.try_rewrite_member_expr(expr))
         {
+          rewritten_member = Some(expr.node_id());
           *expr = new_expr;
           // After namespace rewriting (e.g., `ns.c` → `c`), the result may be
           // an enum member access that can be inlined.
@@ -1572,6 +1616,11 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     self.rewrite_import_meta_hot(expr);
 
     walk_js_mut::walk_expression(self, expr);
+    // After the walk, so it cannot resolve the replacement as the original access again.
+    // See internal-docs/ast-mutation/implementation.md.
+    if let Some(id) = rewritten_member {
+      expr.set_node_id(id);
+    }
   }
 
   /// The access evaluates the deferred module `x` first. When source member accesses survive
@@ -1703,10 +1752,10 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     Statement::new_throw_statement(SPAN, error, self)
   }
 
-  /// `(() => { throw new TypeError("Cannot modify a module namespace object"); })()`.
-  fn throw_assign_to_import_expr(&self) -> Expression<'ast> {
+  /// `() => { throw new TypeError("Cannot modify a module namespace object"); }`.
+  fn throw_assign_to_import_arrow(&self) -> Expression<'ast> {
     let body = ast::FunctionBody::boxed(SPAN, [], [self.throw_assign_to_import_stmt()], self);
-    let arrow = Expression::new_arrow_function_expression(
+    Expression::new_arrow_function_expression(
       SPAN,
       false,
       None,
@@ -1720,11 +1769,54 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       None,
       ast::ArrowFunctionBody::FunctionBody(body),
       self,
-    );
-    Expression::new_call_expression(SPAN, arrow, None, [], false, self)
+    )
   }
 
-  /// `{ set _(_) { throw new TypeError(...); } }._` for destructuring and `for-in`/`for-of`
+  /// `(() => { throw new TypeError("Cannot modify a module namespace object"); })()`.
+  fn throw_assign_to_import_expr(&self) -> Expression<'ast> {
+    Expression::new_call_expression(
+      SPAN,
+      self.throw_assign_to_import_arrow(),
+      None,
+      [],
+      false,
+      self,
+    )
+  }
+
+  /// `new Proxy(target, { __proto__: null, set: () => { throw new TypeError(...); } })` (both
+  /// `Proxy` and `TypeError` are reserved in `renamer.rs`). Preserves write-time `ToPropertyKey`
+  /// coercion on computed destructuring/`for-in`/`for-of` targets and computed logical assignments
+  /// without inheriting traps from `Object.prototype`.
+  /// See internal-docs/import-defer/implementation.md.
+  #[cold]
+  #[inline(never)]
+  fn deferred_write_throwing_proxy(&self, target: Expression<'ast>) -> Expression<'ast> {
+    let proto = ast::ObjectPropertyKind::new_object_property(
+      SPAN,
+      ast::PropertyKey::new_static_identifier(SPAN, "__proto__", self),
+      Expression::new_null_literal(SPAN, self),
+      false,
+      self,
+    );
+    let trap = ast::ObjectPropertyKind::new_object_property(
+      SPAN,
+      ast::PropertyKey::new_static_identifier(SPAN, "set", self),
+      self.throw_assign_to_import_arrow(),
+      false,
+      self,
+    );
+    let handler = Expression::new_object_expression(SPAN, [proto, trap], self);
+    Expression::new_new_expression(
+      SPAN,
+      Expression::new_identifier(SPAN, "Proxy", self),
+      None,
+      [ast::Argument::from(target), ast::Argument::from(handler)],
+      self,
+    )
+  }
+
+  /// `{ set _(_) { throw new TypeError(...); } }._` for static destructuring and `for-in`/`for-of`
   /// targets. See internal-docs/import-defer/implementation.md.
   #[cold]
   #[inline(never)]
@@ -1763,14 +1855,14 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       Some(body),
       self,
     );
-    let prop = ast::ObjectPropertyKind::new_method_property(
+    let setter = ast::ObjectPropertyKind::new_method_property(
       SPAN,
       ast::ObjectMethodKind::Set,
       ast::PropertyKey::new_static_identifier(SPAN, "_", self),
       func,
       self,
     );
-    let obj = Expression::new_object_expression(SPAN, [prop], self);
+    let obj = Expression::new_object_expression(SPAN, [setter], self);
     SimpleAssignmentTarget::new_static_member_expression(
       SPAN,
       obj,
@@ -1785,18 +1877,23 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
   #[cold]
   #[inline(never)]
   fn wrap_deferred_write(&self, expr: &mut ast::Expression<'ast>, write: PreparedDeferredWrite) {
-    let throw_expr = self.throw_assign_to_import_expr();
     match write {
       PreparedDeferredWrite::AssignOrUpdate(_) => {
         let inner = expr.take_in(self);
-        *expr = Expression::new_seq_in_parens(inner, throw_expr, self);
+        *expr = Expression::new_seq_in_parens(inner, self.throw_assign_to_import_expr(), self);
       }
       PreparedDeferredWrite::LogicalAssign(_) => {
         let ast::Expression::AssignmentExpression(assign_expr) = expr else {
           unreachable!("LogicalAssign must wrap an AssignmentExpression");
         };
-        let rhs = assign_expr.right.take_in(self);
-        assign_expr.right = Expression::new_seq_in_parens(rhs, throw_expr, self);
+        if let ast::AssignmentTarget::ComputedMemberExpression(computed) = &mut assign_expr.left {
+          let target = computed.object.take_in(self);
+          computed.object = self.deferred_write_throwing_proxy(target);
+        } else {
+          let rhs = assign_expr.right.take_in(self);
+          assign_expr.right =
+            Expression::new_seq_in_parens(rhs, self.throw_assign_to_import_expr(), self);
+        }
       }
       PreparedDeferredWrite::Delete => {
         let inner = expr.take_in(self);
@@ -1804,7 +1901,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
           SPAN,
           inner,
           ast::LogicalOperator::Or,
-          throw_expr,
+          self.throw_assign_to_import_expr(),
           self,
         );
       }

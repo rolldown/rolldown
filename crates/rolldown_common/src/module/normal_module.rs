@@ -18,7 +18,7 @@ pub struct NormalModule {
   pub id: ModuleId,
   /// `stable_id` is calculated based on `id` to be stable across machine and os.
   pub stable_id: StableModuleId,
-  // Pretty resource id for debug. It can go in a `//` comment; see `ResolvedId::debug_id`.
+  // Pretty resource id for debug. It can go in a `//` comment; see `ResolvedId::output_debug_id`.
   pub debug_id: String,
   pub repr_name: String,
   pub module_type: ModuleType,
@@ -153,14 +153,6 @@ impl NormalModule {
   #[expect(clippy::cast_precision_loss)]
   pub fn size(&self) -> f64 {
     self.ecma_view.declared_module_size.unwrap_or(self.ecma_view.source.len()) as f64
-  }
-
-  pub fn is_hmr_self_accepting_module(&self) -> bool {
-    self.ast_usage.contains(EcmaModuleAstUsage::HmrSelfAccept)
-  }
-
-  pub fn can_accept_hmr_dependency_for(&self, module_id: &ModuleId) -> bool {
-    self.hmr_info.deps.contains(module_id)
   }
 
   pub fn is_hmr_partially_accepting_module(&self) -> bool {

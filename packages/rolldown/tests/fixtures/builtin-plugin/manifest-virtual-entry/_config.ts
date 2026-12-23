@@ -7,7 +7,6 @@ import { expect } from 'vitest';
 const root = path.resolve(import.meta.dirname);
 
 export default defineTest({
-  sequential: true,
   config: {
     input: 'virtual:entry',
     plugins: [

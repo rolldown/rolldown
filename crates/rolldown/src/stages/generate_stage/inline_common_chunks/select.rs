@@ -417,7 +417,7 @@ impl GenerateStage<'_> {
     chunk_graph: &ChunkGraph,
   ) -> Vec<Vec<ChunkIdx>> {
     let mut record_cycles = vec![];
-    for component in petgraph::algo::tarjan_scc(graph) {
+    for component in rolldown_utils::tarjan_scc(graph) {
       let selected =
         component.iter().copied().filter(|chunk_idx| candidates.contains(chunk_idx)).collect_vec();
       if selected.is_empty() {

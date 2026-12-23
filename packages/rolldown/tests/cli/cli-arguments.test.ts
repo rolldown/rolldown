@@ -20,6 +20,29 @@ test.each([
   }
 });
 
+test.each([
+  { args: ['-e', 'a,b'], external: ['a', 'b'] },
+  { args: ['-e', 'a,b', '-e', 'c'], external: ['a', 'b', 'c'] },
+])('splits comma-separated `--external` values: $args', ({ args, external }) => {
+  const originalArgv = process.argv;
+  try {
+    process.argv = ['node', 'rolldown', 'entry.js', ...args];
+    expect(parseCliArguments().input.external).toEqual(external);
+  } finally {
+    process.argv = originalArgv;
+  }
+});
+
+test('keeps every `--environment` value', () => {
+  const originalArgv = process.argv;
+  try {
+    process.argv = ['node', 'rolldown', '-c', '--environment', 'A,B:1', '--environment', 'C:2'];
+    expect(parseCliArguments().environment).toEqual(['A,B:1', 'C:2']);
+  } finally {
+    process.argv = originalArgv;
+  }
+});
+
 test('option names cannot pollute prototypes', () => {
   const originalArgv = process.argv;
   try {

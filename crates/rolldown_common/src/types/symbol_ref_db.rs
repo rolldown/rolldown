@@ -34,7 +34,8 @@ bitflags::bitflags! {
     /// If the SymbolRef points to a side-effects-free function
     const SideEffectsFreeFunction = 1 << 3;
     /// This symbol (a CJS default/namespace import) has a member expression write where the
-    /// specific property cannot be statically determined (e.g. `cjs[name] = value`) or
+    /// specific property cannot be statically determined (e.g. `cjs[name] = value` or
+    /// a possible write by a method called as `cjs[name]()`) or
     /// where the write goes through the namespace default (e.g. `ns.default.a = value`).
     /// All CJS exports of the target module should not be inlined as constants.
     const HasComputedMemberWrite = 1 << 4;
@@ -61,7 +62,7 @@ bitflags::bitflags! {
     /// A binding that always holds a top-level function that never reads `this`, so calling it as
     /// a namespace member cannot observe the namespace.
     const NeverReadsThis = 1 << 7;
-    /// A root `var` that code may read before its declarator assigns it, when it is `undefined`.
+    /// A root binding that code may read before its declarator initializes it.
     /// Its value is not inlined. See `internal-docs/inline-const/design.md`.
     const ReadBeforeAssigned = 1 << 8;
     /// Set with `SideEffectsFreeFunction` when `export { fn }` or `export default fn` exports the
@@ -75,6 +76,11 @@ bitflags::bitflags! {
     /// On a named import, the linker allows member calls after the export and exposure
     /// checks or through the React package exception.
     const CjsFunctionNeverReadsThis = 1 << 11;
+    /// A method can replace this export through its receiver. Calling the
+    /// replacement can expose sibling exports.
+    const CjsWrittenViaThis = 1 << 12;
+    /// A call to `this.method()` can invoke a replacement supplied by an importer.
+    const CjsCalledViaThis = 1 << 13;
   }
 }
 

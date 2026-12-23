@@ -22,7 +22,7 @@ use rolldown::{
   },
 };
 use rolldown_common::{
-  DevModeOptions, ModuleInfo, ModuleType, NormalModule, ScanMode, WatcherChangeKind,
+  DevModeOptions, ModuleInfo, ModuleType, NormalModule, ScanMode, TsConfig, WatcherChangeKind,
 };
 use rolldown_plugin_vite_alias::{Alias, ViteAliasPlugin};
 use rolldown_plugin_vite_build_import_analysis::ViteBuildImportAnalysisPlugin;
@@ -67,19 +67,23 @@ impl Project {
     // are real paths.
     let project = Self { dir: dunce::canonicalize(&dir).unwrap() };
     for (path, content) in files {
-      let path = project.dir.join(path);
-      std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-      std::fs::write(&path, content).unwrap();
-      // A file with an `mtime` near the start of a scan makes Rolldown skip the save of the
-      // modules that depend on it.
-      std::fs::File::options()
-        .write(true)
-        .open(&path)
-        .unwrap()
-        .set_modified(SystemTime::now() - Duration::from_secs(10))
-        .unwrap();
+      project.write(path, content);
     }
     project
+  }
+
+  /// Writes a file with an old `mtime`. A file with an `mtime` near the start of a scan makes
+  /// Rolldown skip the save of the modules that depend on it.
+  fn write(&self, path: &str, content: &str) {
+    let path = self.dir.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, content).unwrap();
+    std::fs::File::options()
+      .write(true)
+      .open(&path)
+      .unwrap()
+      .set_modified(SystemTime::now() - Duration::from_secs(10))
+      .unwrap();
   }
 
   fn root(&self) -> String {
@@ -967,4 +971,66 @@ async fn the_reporter_counts_the_same_modules_after_a_build_without_log_info() {
   let second = build(&project, &Setup::client()).await;
   let clean = build(&project, &Setup { no_cache: true, ..Setup::client() }).await;
   assert_eq!(second.transformed_count, clean.transformed_count);
+}
+
+fn tsconfig(use_define_for_class_fields: bool) -> String {
+  format!(
+    "{{ \"compilerOptions\": {{ \"target\": \"ESNext\", \"useDefineForClassFields\": {use_define_for_class_fields} }} }}\n"
+  )
+}
+
+/// A bundler with only a `load` recorder and `ViteTransformPlugin`. Rolldown's own `tsconfig` is
+/// off, so only the plugin reads the tsconfig.
+fn vite_transform_bundler(project: &Project, recorder: &Arc<Recorder>) -> Bundler {
+  let options = BundlerOptions {
+    input: Some(vec![InputItem { name: Some("main".into()), import: "./main.ts".into() }]),
+    tsconfig: Some(TsConfig::Auto(false)),
+    ..project.options()
+  };
+  Bundler::with_plugins(
+    options,
+    vec![
+      RecorderPlugin::new_shared(RecorderPlugin(Arc::clone(recorder))),
+      ViteTransformPlugin::new_shared(ViteTransformPlugin {
+        root: project.dir.clone(),
+        resolver: ViteTransformPlugin::new_resolver(false, None),
+        ..Default::default()
+      }),
+    ],
+  )
+  .unwrap()
+}
+
+fn chunk_code(output: &BundleOutput) -> String {
+  output.assets.iter().map(|asset| String::from_utf8_lossy(asset.content_as_bytes())).collect()
+}
+
+/// The second build runs in the bundler and the plugin of the first build, with no `watch_change`
+/// call before it. In watch mode this happens when the watch event of an edit comes after the
+/// next build started.
+#[tokio::test(flavor = "multi_thread")]
+async fn vite_transform_reads_a_tsconfig_edited_before_a_build_without_watch_change() {
+  let project = Project::new(&[
+    ("main.ts", "export class Foo { bar = 1 }\nconsole.log(new Foo());\n"),
+    ("tsconfig.json", &tsconfig(false)),
+  ]);
+  let recorder = Arc::new(Recorder::default());
+
+  let mut bundler = vite_transform_bundler(&project, &recorder);
+  let first = bundler.generate().await.unwrap();
+  // `useDefineForClassFields: false` compiles the field to an assignment in the constructor.
+  assert!(chunk_code(&first).contains("this.bar = 1"));
+
+  project.write("tsconfig.json", &tsconfig(true));
+  let second = bundler.generate().await.unwrap();
+  bundler.close().await.unwrap();
+  assert!(!chunk_code(&second).contains("this.bar = 1"));
+  assert_eq!(recorder.take(), ["main.ts", "main.ts"]);
+
+  // A new bundler reuses the result that the second build saved.
+  let mut bundler = vite_transform_bundler(&project, &recorder);
+  let third = bundler.generate().await.unwrap();
+  bundler.close().await.unwrap();
+  assert_eq!(recorder.take(), Vec::<String>::new());
+  assert_eq!(chunk_code(&third), chunk_code(&second));
 }

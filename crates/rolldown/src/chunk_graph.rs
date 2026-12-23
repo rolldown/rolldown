@@ -41,9 +41,6 @@ pub struct ChunkGraph {
   /// Chunks that expose a module namespace for a rewritten dynamic import. The exporting chunk
   /// can be the implementation chunk or a retained dynamic facade that re-exports the namespace.
   pub common_chunk_exported_facade_chunk_namespace: FxHashMap<ChunkIdx, FxHashSet<ModuleIdx>>,
-  /// Modules from emitted chunks with AllowExtension that were merged into common chunks.
-  /// Their export names should be preserved (not minified).
-  pub common_chunk_preserve_export_names_modules: FxHashMap<ChunkIdx, FxHashSet<ModuleIdx>>,
   /// Tracks chunks that have been removed during post-optimization of code splitting.
   ///
   /// Since chunks are stored in an `IndexVec`, we have two options when removing chunks:
@@ -67,7 +64,7 @@ pub struct ChunkGraph {
   /// An eager wrapper after one of these imports must start while its top-level await is pending.
   pub split_async_group_chunks: FxHashSet<ChunkIdx>,
   /// The modules of `deferred_modules_run_at_load` that
-  /// `GenerateStage::plan_defer_declarations` puts before the other modules of their
+  /// `GenerateStage::plan_declarations` puts before the other modules of their
   /// chunk, with their anchor: the last module before them, in the order of the chunk, that keeps
   /// its place. The finalizer of the anchor calls `init_x()` at the end of its code, so that the
   /// module still runs at its place.
@@ -90,6 +87,12 @@ pub struct ChunkGraph {
   /// simulated facade namespace object. Maps each module to its canonical `default` binding so
   /// chunk optimization, symbol deconfliction, and finalization share one decision.
   pub direct_same_chunk_source_phase_defaults: FxHashMap<ModuleIdx, SymbolRef>,
+  /// Redirected dynamic `import.source()` calls `(importer_idx, rec_idx)` whose builtin
+  /// `preserve`/`default-import` wrapper is already statically included in the same chunk, mapping
+  /// to the wrapper's hoisted static import binding (`import source wasm` / `import wasm`) so
+  /// finalization reuses it (`Promise.resolve().then(() => wasm)`) instead of emitting a redundant
+  /// dynamic import.
+  pub direct_wasm_source_same_chunk_defaults: FxHashMap<(ModuleIdx, ImportRecordIdx), SymbolRef>,
 }
 
 /// An eager importer of a deferred module that runs when its chunk loads. The host of the module
@@ -157,13 +160,7 @@ impl LazyHostInits {
     let host = &chunk_graph.chunk_table[host_idx];
     let symbol_db = &link_output.symbol_db;
     let wrapper_ref = symbol_db.canonical_ref_for(link_output.metas[module_idx].wrapper_ref?);
-    host
-      .exports_to_other_chunks
-      .iter()
-      .filter(|(export_ref, _)| symbol_db.canonical_ref_for(**export_ref) == wrapper_ref)
-      .flat_map(|(_, names)| names)
-      .min_by(|a, b| a.as_str().cmp(b.as_str()))
-      .cloned()
+    host.exports_to_other_chunks.get(&wrapper_ref)?.first().cloned()
   }
 }
 
@@ -179,7 +176,6 @@ impl ChunkGraph {
       merged_deferred_cjs_namespace_refs: FxHashSet::default(),
       chunk_idx_to_reference_ids: FxHashMap::default(),
       common_chunk_exported_facade_chunk_namespace: FxHashMap::default(),
-      common_chunk_preserve_export_names_modules: FxHashMap::default(),
       post_chunk_optimization_operations: FxHashMap::default(),
       lazy_host_inits: LazyHostInits::default(),
       async_consumer_layers: FxHashMap::default(),
@@ -190,6 +186,7 @@ impl ChunkGraph {
       entry_level_star_records_needing_chunk_import: FxHashSet::default(),
       hoisted_entry_external_imports: FxHashSet::default(),
       direct_same_chunk_source_phase_defaults: FxHashMap::default(),
+      direct_wasm_source_same_chunk_defaults: FxHashMap::default(),
     }
   }
 
@@ -277,6 +274,18 @@ impl ChunkGraph {
         .extend(reference_ids.iter().cloned());
     }
     reference_ids_by_file
+  }
+
+  /// The entry modules of the removed emitted chunks, with the chunk that replaces each of them.
+  /// That chunk keeps the export names of the entry module.
+  pub fn merged_emitted_entries(&self) -> impl Iterator<Item = (ModuleIdx, ChunkIdx)> + '_ {
+    self.post_chunk_optimization_operations.iter().filter_map(|(chunk_idx, operation)| {
+      if !matches!(operation, PostChunkOptimizationOperation::RemovedWithPreservedExports) {
+        return None;
+      }
+      let module = self.chunk_table[*chunk_idx].entry_module_idx()?;
+      Some((module, *self.entry_module_to_entry_chunk.get(&module)?))
+    })
   }
 
   pub fn add_chunk(&mut self, chunk: Chunk) -> ChunkIdx {

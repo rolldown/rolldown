@@ -1,19 +1,36 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
 ---
+# warnings
+
+## MISSING_GLOBAL_NAME
+
+```text
+[MISSING_GLOBAL_NAME] No name was provided for external module "foo" in "output.globals" – guessing "foo".
+
+```
+
+## MISSING_NAME_OPTION_FOR_IIFE_EXPORT
+
+```text
+[MISSING_NAME_OPTION_FOR_IIFE_EXPORT] If you do not supply "output.name", you may not be able to access the exports of an IIFE bundle.
+
+```
+
 # Assets
 
 ## entry.js
 
 ```js
-(function() {
-	var foo = require("foo");
+(function(exports, foo) {
+	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 	Object.keys(foo).forEach((k) => {
 		if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
 			enumerable: true,
 			get: () => foo[k]
 		});
 	});
-})();
+	return exports;
+})({}, foo);
 
 ```

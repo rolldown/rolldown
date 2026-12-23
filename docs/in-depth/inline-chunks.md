@@ -71,7 +71,7 @@ Rename `output.codeSplitting.experimentalInlineCommonChunks` to `output.codeSpli
 
 If you set both names to objects, Rolldown uses the entire `inlineChunks` object and prints this warning.
 
-> `output.codeSplitting.experimentalInlineCommonChunks` is ignored because `output.codeSplitting.inlineChunks` is set.
+> `output.codeSplitting.experimentalInlineCommonChunks` option is ignored because `output.codeSplitting.inlineChunks` is set.
 
 If you set the old option and leave `inlineChunks` undefined, Rolldown uses the old object and prints this warning.
 

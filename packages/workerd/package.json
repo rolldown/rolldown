@@ -17,7 +17,11 @@
     "url": "git+https://github.com/rolldown/rolldown.git",
     "directory": "packages/workerd"
   },
+  "bin": {
+    "rolldown": "./bin/cli.mjs"
+  },
   "files": [
+    "bin",
     "dist",
     "LICENSE",
     "THIRD-PARTY-LICENSE"
@@ -30,11 +34,17 @@
     ".": {
       "types": "./dist/index.d.mts",
       "workerd": "./dist/workerd/index.mjs",
+      "node": "./dist/node/index.mjs",
       "default": "./dist/index.mjs"
+    },
+    "./config": {
+      "types": "./dist/node/config.d.mts",
+      "node": "./dist/node/config.mjs"
     },
     "./experimental": {
       "types": "./dist/experimental-index.d.mts",
       "workerd": "./dist/workerd/experimental-index.mjs",
+      "node": "./dist/node/experimental-index.mjs",
       "default": "./dist/experimental-index.mjs"
     },
     "./filter": {
@@ -48,16 +58,19 @@
     "./parseAst": {
       "types": "./dist/parse-ast-index.d.mts",
       "workerd": "./dist/workerd/parse-ast-index.mjs",
+      "node": "./dist/node/parse-ast-index.mjs",
       "default": "./dist/parse-ast-index.mjs"
     },
     "./plugins": {
       "types": "./dist/plugins-index.d.mts",
       "workerd": "./dist/workerd/plugins-index.mjs",
+      "node": "./dist/node/plugins-index.mjs",
       "default": "./dist/plugins-index.mjs"
     },
     "./utils": {
       "types": "./dist/utils-index.d.mts",
       "workerd": "./dist/workerd/utils-index.mjs",
+      "node": "./dist/node/utils-index.mjs",
       "default": "./dist/utils-index.mjs"
     },
     "./rolldown.wasm": {

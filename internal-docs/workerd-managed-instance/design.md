@@ -7,10 +7,11 @@
 `@rolldown/workerd` runs Rolldown where WebAssembly threads are not available:
 workerd (Cloudflare Workers) and web pages without cross-origin isolation. It
 uses the single-thread `wasm32-unknown-emscripten` binding and has the entries
-and exports of `rolldown` that work without Node.js. In workerd, calls use a
-default instance that the package creates when it is imported. A caller that
-needs a memory cap creates its own instance with `createInstance()` and runs
-calls on it with `withInstance()`.
+and exports of `rolldown` that work without Node.js. Calls use a default
+instance that the package creates when it is imported. A caller that needs a
+memory cap creates its own instance with `createInstance()` and runs calls on it
+with `withInstance()`. In Node.js it also has the `rolldown` command, to try the
+binding on a project in StackBlitz.
 
 ## Goals
 
@@ -23,7 +24,7 @@ calls on it with `withInstance()`.
 - **Its own package.** `@rolldown/browser` stays on the multi-threaded WASI
   build, with the full API, for pages that can be cross-origin isolated. The
   single-thread build is a different memory and speed trade-off, and has no
-  file system, watcher or dev server.
+  watcher or dev server.
 - **Emscripten, not `wasm32-wasip1`.** The Cloudflare Workers team asked for
   Emscripten, which their toolchain is built around. With the same Rust code
   and settings it matched the `wasm32-wasip1` build in workerd on speed and
@@ -32,21 +33,30 @@ calls on it with `withInstance()`.
 - **One build for workerd and pages.** The binding is linked for the `web,worker`
   Emscripten environments: no Node.js file system and no `node:` imports, so a
   Worker needs no compatibility flags, and the same files run in a page or a Web
-  Worker. There is no Node.js-linked Emscripten build: Node.js keeps the WASI
-  fallback of the `rolldown` package.
+  Worker.
+- **Separate JavaScript for Node.js, with the same `.wasm`.** StackBlitz runs a
+  project in Node.js, where the `rolldown` command needs the real file system. In
+  Emscripten that is a link option which only changes the JavaScript glue, so
+  Node.js gets its own glue and files, behind the `node` condition, and workerd
+  and pages load none of them. It is only for trying the binding. The `rolldown`
+  package keeps its WASI fallback.
 - **The `rolldown` API, with no instance argument.** The package reuses the
   JavaScript pipeline of `rolldown` and exports the same names, so a caller
   needs no change. Each call finds its instance instead of taking one. A
   `workerd` condition in the `rolldown` package can later point at this
   package, so that `import 'rolldown'` in a Worker needs no alias.
-- **A default instance in workerd, created at import and replaced when it
-  ends.** Synchronous calls such as `parseAst()` cannot wait for an instance,
-  so it must exist before the importing code runs: the entries of the `workerd`
-  condition create it with a top-level `await`. An instance whose Wasm trapped
-  (out of memory, a panic) cannot run again, and a Worker isolate lives across
-  many requests, so a new instance replaces it: the calls that were running
-  reject with the trap, and the isolate keeps working. Web pages have no default
-  instance: bundlers do not agree on how a page imports a `.wasm` file.
+- **A default instance, created at import and replaced when it ends.**
+  Synchronous calls such as `parseAst()` cannot wait for an instance, so it must
+  exist before the importing code runs: the entries create it with a top-level
+  `await`. An instance whose Wasm trapped (out of memory, a panic) cannot run
+  again, and a Worker isolate lives across many requests, so a new instance
+  replaces it: the calls that were running reject with the trap, and the isolate
+  keeps working.
+- **Each platform loads the `.wasm` its own way.** workerd forbids compiling Wasm
+  at runtime, so there the app's bundler imports it as a module. Bundlers do not
+  agree on such an import for web pages, but they do handle
+  `new URL('<file>', import.meta.url)`, so a page fetches that, as
+  `@rolldown/browser` does. Node.js reads the file.
 - **Explicit instances for control.** `createInstance()` takes a memory cap
   below the platform limit, which turns an oversized build into a recoverable
   error, and `withInstance()` runs calls on it. `dispose()` does not wait for
@@ -86,9 +96,9 @@ calls on it with `withInstance()`.
   running, also calls whichever instance is in use later. Giving the pipeline
   its binding as a value would remove all three, but touches every module that
   imports the binding.
-- **The default instance costs every isolate that imports the package.** Its
-  creation runs at startup, and its memory starts at 8 MiB, even if the isolate
-  never builds.
+- **The default instance costs everyone who imports the package.** Its creation
+  runs at startup, and its memory starts at 8 MiB, even without a build. A page
+  also downloads the `.wasm` then, even if it only uses its own instances.
 - **The memory cap wraps `memory.grow`.** Emscripten grows the memory through
   that method, so a throw there fails an allocation like a full heap. A memory
   that the module imports, created with the cap as its `maximum`, would let
@@ -97,9 +107,11 @@ calls on it with `withInstance()`.
 
 ## Unresolved Questions
 
-- A file system for the Rust side (module resolution, tsconfig, `write()`),
-  which Vite needs. Emscripten's file system is linked but empty.
-- A memory cap for the default instance, and a default instance for web pages.
+- A file system for the Rust side in workerd and pages (module resolution,
+  tsconfig, `write()`), which Vite needs. Emscripten's file system is linked but
+  empty.
+- Watch mode in Node.js. The file watcher needs threads.
+- A memory cap for the default instance.
 - How the platform counts the memory of an isolate with a large grown Wasm
   memory, beyond the local workerd measurements.
 - When the package moves to Rolldown's version and release.

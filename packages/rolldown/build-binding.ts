@@ -22,6 +22,8 @@ configureWasiRustc(argsOptions.target);
 // The Emscripten binding is linked for web pages and workers (`@rolldown/workerd`), into its own
 // directory, so its generated `binding.cjs` does not replace the native one.
 const outputDir = argsOptions.target === EMSCRIPTEN_TARGET ? './src/emscripten-web' : './src';
+// Also links the glue for Node.js, into `src/emscripten-node`.
+process.env.CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER = join(__dirname, 'link-emscripten.mjs');
 
 const napiArgs = {
   ...argsOptions,

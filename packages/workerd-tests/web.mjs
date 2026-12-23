@@ -55,6 +55,13 @@ after(async () => {
   server?.close();
 });
 
+function assertResult({ crossOriginIsolated, type, output, instanceOutput }) {
+  assert.equal(crossOriginIsolated, false);
+  assert.equal(type, 'Program');
+  assert.deepEqual(output, nativeOutput);
+  assert.deepEqual(instanceOutput, nativeOutput);
+}
+
 test('a web page: output equals native', async () => {
   const result = await page.evaluate(
     async ([files, options]) => {
@@ -63,8 +70,28 @@ test('a web page: output equals native', async () => {
     },
     [files, buildOptions],
   );
-  assert.equal(result.crossOriginIsolated, false);
-  assert.deepEqual(result.output, nativeOutput);
+  assertResult(result);
+});
+
+test('a failed download rejects the calls, and getDefaultInstance() tries again', async (t) => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.route('**/*.wasm', (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const result = await page.evaluate(async () => {
+    const { getDefaultInstance } = await import('./dist/index.mjs');
+    const { parseAst } = await import('./dist/parse-ast-index.mjs');
+    let error;
+    try {
+      parseAst('0');
+    } catch (e) {
+      error = e.message;
+    }
+    await getDefaultInstance();
+    return { error, type: parseAst('0').type };
+  });
+  assert.match(result.error, /^Failed to load .*\.wasm: 503$/);
+  assert.equal(result.type, 'Program');
 });
 
 test('a Web Worker: output equals native', async () => {
@@ -73,15 +100,14 @@ test('a Web Worker: output equals native', async () => {
       new Promise((resolve, reject) => {
         const worker = new Worker('./web-build.js', { type: 'module' });
         worker.onmessage = ({ data }) => {
+          if (data === 'ready') return worker.postMessage({ files, options });
           worker.terminate();
           resolve(data);
         };
         worker.onerror = (event) => reject(new Error(event.message));
-        worker.postMessage({ files, options });
       }),
     [files, buildOptions],
   );
   assert.equal(result.error, undefined, result.error);
-  assert.equal(result.crossOriginIsolated, false);
-  assert.deepEqual(result.output, nativeOutput);
+  assertResult(result);
 });

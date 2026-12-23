@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test:node": "node ./node.mjs",
     "test:suite": "node ./suite.mjs",
     "test:web": "node ./web.mjs"
   },

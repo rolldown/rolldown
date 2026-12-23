@@ -17,9 +17,7 @@ pub fn render_markdown(data: &AnalyzeData) -> String {
   // Table of Contents
   out.push_str("## Table of Contents\n\n");
   out.push_str("- [Quick Summary](#quick-summary)\n");
-  out.push_str(
-    "- [Largest Modules by Output Contribution](#largest-modules-by-output-contribution)\n",
-  );
+  out.push_str("- [Largest Modules by Source Size](#largest-modules-by-source-size)\n");
   out.push_str("- [Entry Point Analysis](#entry-point-analysis)\n");
   out.push_str("- [Dependency Chains](#dependency-chains)\n");
   out.push_str("- [Optimization Suggestions](#optimization-suggestions)\n");
@@ -29,6 +27,7 @@ pub fn render_markdown(data: &AnalyzeData) -> String {
 
   // Quick Summary
   let total_output_size: usize = data.chunks.iter().map(|c| c.size).sum();
+  let total_source_size: usize = data.modules.iter().map(|module| module.size).sum();
   let entry_count = data
     .chunks
     .iter()
@@ -41,6 +40,7 @@ pub fn render_markdown(data: &AnalyzeData) -> String {
   out.push_str("| Metric | Value |\n");
   out.push_str("|--------|-------|\n");
   writeln!(out, "| Total output size | {} |", format_size(total_output_size)).unwrap();
+  writeln!(out, "| Total module source size | {} |", format_size(total_source_size)).unwrap();
   writeln!(out, "| Input modules | {} |", data.modules.len()).unwrap();
   writeln!(out, "| Entry points | {entry_count} |").unwrap();
   writeln!(out, "| Code-split chunks | {common_count} |").unwrap();
@@ -58,8 +58,7 @@ pub fn render_markdown(data: &AnalyzeData) -> String {
     }
   }
 
-  // Largest Modules by Output Contribution
-  render_largest_modules(&mut out, data, total_output_size);
+  render_largest_modules(&mut out, data, total_source_size);
 
   // Entry Point Analysis
   render_entry_point_analysis(&mut out, data);
@@ -79,20 +78,21 @@ pub fn render_markdown(data: &AnalyzeData) -> String {
   out
 }
 
-fn render_largest_modules(out: &mut String, data: &AnalyzeData, total_output_size: usize) {
-  out.push_str("## Largest Modules by Output Contribution\n\n");
+fn render_largest_modules(out: &mut String, data: &AnalyzeData, total_source_size: usize) {
+  out.push_str("## Largest Modules by Source Size\n\n");
   out.push_str(
-    "Modules sorted by bytes contributed to the output bundle. Large modules may indicate bloat.\n\n",
+    "Module sizes measure source after plugin transforms, before tree-shaking and chunk minification. \
+     Percentages are shares of total module source size, not output size.\n\n",
   );
 
   let mut all_modules: Vec<(usize, &ModuleData)> = data.modules.iter().enumerate().collect();
   all_modules.sort_by_key(|b| std::cmp::Reverse(b.1.size));
 
-  out.push_str("| Output Bytes | % of Total | Module |\n");
-  out.push_str("|--------------|------------|--------|\n");
+  out.push_str("| Source Bytes | % of Total Source | Module |\n");
+  out.push_str("|--------------|-------------------|--------|\n");
   for &(_, module) in &all_modules {
-    let pct = if total_output_size > 0 {
-      (module.size as f64 / total_output_size as f64) * 100.0
+    let pct = if total_source_size > 0 {
+      (module.size as f64 / total_source_size as f64) * 100.0
     } else {
       0.0
     };
@@ -149,9 +149,9 @@ fn render_entry_point_analysis(out: &mut String, data: &AnalyzeData) {
         size_b.cmp(&size_a)
       });
 
-      out.push_str("\n**Bundled modules** (sorted by contribution):\n\n");
-      out.push_str("| Bytes | Module |\n");
-      out.push_str("|-------|--------|\n");
+      out.push_str("\n**Bundled modules** (sorted by source size):\n\n");
+      out.push_str("| Source Bytes | Module |\n");
+      out.push_str("|--------------|--------|\n");
       for &idx in &sorted_indices {
         if let Some(module) = data.modules.get(idx) {
           writeln!(out, "| {} | `{}` |", format_size(module.size), module.path).unwrap();
@@ -323,7 +323,7 @@ fn render_optimization_suggestions(out: &mut String, data: &AnalyzeData) {
 
     writeln!(
       out,
-      "### [{level}] Common chunk `{}`: {pct:.1}% only reachable from `{}`\n",
+      "### [{level}] Common chunk `{}`: {pct:.1}% of source bytes only reachable from `{}`\n",
       suggestion.common_chunk_name, suggestion.entry_path,
     )
     .unwrap();
@@ -341,8 +341,8 @@ fn render_optimization_suggestions(out: &mut String, data: &AnalyzeData) {
     )
     .unwrap();
 
-    out.push_str("| Size | Module |\n");
-    out.push_str("|------|--------|\n");
+    out.push_str("| Source Bytes | Module |\n");
+    out.push_str("|--------------|--------|\n");
     for &(path, size) in &suggestion.modules {
       writeln!(out, "| {} | `{path}` |", format_size(size)).unwrap();
     }
@@ -371,7 +371,7 @@ fn render_full_module_graph(
 
   for &(idx, module) in &sorted_modules {
     writeln!(out, "### `{}`\n", module.path).unwrap();
-    writeln!(out, "- **Output contribution**: {}", format_size(module.size)).unwrap();
+    writeln!(out, "- **Source size**: {}", format_size(module.size)).unwrap();
 
     // Imported by
     if let Some(importers) = &module.importers
@@ -411,7 +411,7 @@ fn render_raw_data(
   out.push_str("## Raw Data for Searching\n\n");
   out.push_str("This section contains raw, grep-friendly data. Use these patterns:\n");
   out.push_str("- `[MODULE:` - Find all modules\n");
-  out.push_str("- `[OUTPUT_BYTES:` - Find output contribution for each module\n");
+  out.push_str("- `[SOURCE_BYTES:` - Find source size for each module\n");
   out.push_str("- `[IMPORT:` - Find all import relationships\n");
   out.push_str("- `[IMPORTED_BY:` - Find reverse dependencies\n");
   out.push_str("- `[ENTRY:` - Find entry points\n");
@@ -424,7 +424,7 @@ fn render_raw_data(
   out.push_str("### All Modules\n\n```\n");
   for &(_, module) in &all_modules {
     writeln!(out, "[MODULE: {}]", module.path).unwrap();
-    writeln!(out, "[OUTPUT_BYTES: {} = {} bytes]", module.path, module.size).unwrap();
+    writeln!(out, "[SOURCE_BYTES: {} = {} bytes]", module.path, module.size).unwrap();
   }
   out.push_str("```\n\n");
 
@@ -488,5 +488,46 @@ fn format_size(bytes: usize) -> String {
     format!("{:.1} kB", bytes as f64 / 1024.0)
   } else {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::render_markdown;
+  use crate::{AnalyzeData, ChunkData, ChunkType, ModuleData};
+
+  #[test]
+  fn module_shares_use_source_bytes_even_when_output_is_smaller() {
+    let mut data = AnalyzeData {
+      meta: None,
+      chunks: vec![ChunkData {
+        id: "chunk-main".into(),
+        name: "main.js".into(),
+        size: 80,
+        chunk_type: ChunkType::StaticEntry,
+        module_indices: Some(vec![0, 1]),
+        entry_module: Some(0),
+        imports: None,
+        reachable_module_indices: None,
+      }],
+      modules: vec![
+        ModuleData { id: "mod-0".into(), path: "main.js".into(), size: 100, importers: None },
+        ModuleData { id: "mod-1".into(), path: "catalog.js".into(), size: 300, importers: None },
+      ],
+    };
+
+    let report = render_markdown(&data);
+    assert!(report.contains("| Total output size | 80 B |"));
+    assert!(report.contains("| Total module source size | 400 B |"));
+    assert!(report.contains("| 300 B | 75.0% | `catalog.js` |"));
+    assert!(report.contains("| 100 B | 25.0% | `main.js` |"));
+    assert!(report.contains("| Source Bytes | % of Total Source | Module |"));
+    assert!(report.contains("**Source size**: 300 B"));
+    assert!(report.contains("[SOURCE_BYTES: catalog.js = 300 bytes]"));
+
+    for module in &mut data.modules {
+      module.size = 0;
+    }
+    assert!(render_markdown(&data).contains("| 0 B | 0.0% | `catalog.js` |"));
   }
 }

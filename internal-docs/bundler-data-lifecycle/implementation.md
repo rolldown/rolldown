@@ -460,7 +460,7 @@ Rust keeps the JS functions of the bundler options only while their owner is ope
 
 ### The rule
 
-- Each function field of the bundler options uses `UntrackedJsCallback` (`crates/rolldown_binding/src/types/js_callback_release.rs`). That type has no call methods. `normalize_binding_options` creates one group (`JsCallbackRelease`) for each call. It gives each callback to `JsCallbackRelease::track`, which returns a `ReleasableJsCallback`. A `ReleasableJsCallback` keeps the callback in a shared slot, so that the release can take it out.
+- Each function field of the bundler options and of `BindingDevOptions` uses `UntrackedJsCallback` (`crates/rolldown_binding/src/types/js_callback_release.rs`). That type has no call methods. `normalize_binding_options` creates one group (`JsCallbackRelease`) for each call, and `BindingDevEngine::new` one for the dev options. It gives each callback to `JsCallbackRelease::track`, which returns a `ReleasableJsCallback`. A `ReleasableJsCallback` keeps the callback in a shared slot, so that the release can take it out.
 - The owner of the options gives each group to its `SharedJsCallbackRelease`. The close of the owner requests the release at its end. Each operation that the close does not wait for keeps a hold while it runs. The release runs when the last hold drops. After the release, the options keep no strong reference to a JS function, so the cycle has no root.
 
 | Owner                           | Release point                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -472,8 +472,8 @@ Rust keeps the JS functions of the bundler options only while their owner is ope
 - The group keeps weak references to the slots. So it does not keep a callback alive after its options are gone.
 - When a call starts before the release, the call keeps its own clone and ends normally. `onLog` still uses `invoke_eager`, which queues the JS call before it returns (rolldown/rolldown#11374).
 - A call after the release gives an error with the message "A JS function of the bundler options was called after the bundle closed." A call of `watch.onInvalidate` after the release does nothing.
-  - Example: a plugin keeps `this`, and the options have an `external` function. After a dev engine close, the plugin calls `this.resolve()`. Then `this.resolve()` rejects, and the `cause` of its error has the release message.
-  - After `bundle.close()`, the same call fails before it gets to the option function, because that close drops the plugin driver.
+  - Example: a plugin keeps `this`, the options have an `external` function, and JS keeps an event result of a watcher. The event result keeps the plugin driver. After the watcher closes, the plugin calls `this.resolve()`. Then `this.resolve()` rejects, and the `cause` of its error has the release message.
+  - Without an event result, the same call fails before it gets to the option function, because the watcher close drops the plugin driver. `bundle.close()` and a dev engine close drop it too.
 - Option getters still work after the close, because each options object reads all its values in its constructor (see [Normalized options objects](#normalized-options-objects)).
 - The compiler checks only the fields that use `UntrackedJsCallback`. So a new function option must use it too. Nothing checks a new field that uses `JsCallback` or `MaybeAsyncJsCallback` directly, because plugin hooks and the watcher event listener also use them.
 
@@ -487,7 +487,7 @@ Rust keeps the JS functions of the bundler options only while their owner is ope
 
   The release does not make them wait, because a wait deadlocks when a `closeBundle` hook awaits that close. Only the release waits for that work.
 
-- Plugin hooks are not in the group. `PluginDriver` keeps them, and the plugin context keeps the driver only as a `Weak` pointer. `ClassicBundler::close()` removes `last_bundle_handle`, so a plugin that keeps the build object does not keep the driver after the close. But a plugin that keeps the dev engine object makes a cycle. The JS dev engine keeps the native engine, and the native engine keeps the plugin driver.
+- Plugin hooks are not in the group. `PluginDriver` keeps them, and the plugin context keeps the driver only as a `Weak` pointer. `ClassicBundler::close()` removes `last_bundle_handle`, so a plugin that keeps the build object does not keep the driver after the close. The dev engine close drops its plugins once the coordinator has stopped (`Bundler::release_after_close`). Without that, a plugin that keeps the dev engine object makes a cycle, as Vite's plugins do: the JS dev engine keeps the native engine, and the native engine keeps the plugins.
 - A build that the user never closes never releases its callbacks. If JS keeps a native object that keeps its options alive, the GC never frees its plugins. An example of such an object is the `BindingPluginContext` of `this` in a hook. Without such an object, the GC frees the callbacks with the build object.
 - The watcher event listener is not an option callback, so the release does not cover it.
 
@@ -499,8 +499,8 @@ Rust keeps the JS functions of the bundler options only while their owner is ope
 - `packages/rolldown/tests/dev/dev-close.test.ts`:
   - a `closeBundle` hook that awaits `engine.close()`,
   - a second dev engine close while `closeBundle` runs,
-  - the error after the release.
-- `packages/rolldown/tests/watch/watch.test.ts`: a rebuild after an event result close, and a watcher close while an event result close runs `closeBundle`.
+  - the error of a kept plugin context after the close.
+- `packages/rolldown/tests/watch/watch.test.ts`: a rebuild after an event result close, a watcher close while an event result close runs `closeBundle`, and the error after the release.
 
 ## Synchronous hook returns
 

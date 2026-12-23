@@ -48,7 +48,7 @@ try {
 } catch (e) {
 	writeError = e.constructor.name;
 }
-const local = ((import_cjs$1 || (import_cjs$1 = /* @__PURE__ */ __cjsNamespace(2, () => require_cjs())))(), "bar");
+const local = (import_cjs$1 || (import_cjs$1 = /* @__PURE__ */ __cjsNamespace(2, () => require_cjs())))().bar;
 const wrappedBar = (init_wrapped(true), get)().bar;
 export { after, before, dynamicRead, cjs_deferred as exported, foo, isObject, keys, local, tag, thenInO, wrappedBar, writeError };
 

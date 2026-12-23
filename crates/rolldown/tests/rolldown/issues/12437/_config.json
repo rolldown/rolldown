@@ -1,0 +1,16 @@
+{
+  "snapshot": false,
+  "config": {},
+  "configVariants": [
+    {
+      "_configName": "inline-const-all-pass2",
+      "inlineConst": { "mode": "all", "pass": 2 },
+      "_snapshot": false
+    },
+    {
+      "_configName": "minify",
+      "minify": true,
+      "_snapshot": false
+    }
+  ]
+}

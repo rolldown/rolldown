@@ -323,6 +323,10 @@ bitflags! {
         const HmrAcceptExports = 1 << 8;
         /// The entire module is `module.exports = require(...)`.
         const DirectCjsReexport = 1 << 9;
+        /// The module unconditionally sets `__esModule: true` and an own `default` export on
+        /// `exports`/`module.exports` before any `require()`, without mutating `__esModule`,
+        /// deleting `default`, or exposing/replacing the exports object.
+        const UnconditionalEsModuleDefault = 1 << 10;
         const ModuleOrExports = Self::ModuleRef.bits() | Self::ExportsRef.bits();
     }
 }

@@ -329,26 +329,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
               // A conditional function can keep siblings alive, but cannot prove
               // that a named import always calls this particular function.
               let export = unconditional.then_some(exported_symbol);
-              let stmt = self.current_stmt_idx;
-              // Both properties receive the same value in `exports.parse = exports.decode = decode`.
-              let mut value = super::indirect_value(&node.right);
-              while let Expression::AssignmentExpression(assign) = value
-                && assign.operator == ast::AssignmentOperator::Assign
-              {
-                value = super::indirect_value(&assign.right);
-              }
-              let rhs = if unconditional { value } else { &node.right };
-              if assign && self.is_top_level && value.is_function() {
-                let target = CjsFunction::Inline(value.node_id());
-                self.cjs.function_exports.push((export, stmt, target));
-              } else if unconditional
-                && let Expression::Identifier(id) = value
-                && let Some(local) = self.resolve_symbol_from_reference(id)
-              {
-                self.cjs.function_exports.push((export, stmt, CjsFunction::Local(local)));
-              } else if !self.is_non_callable_cjs_value(rhs) {
-                self.cjs.function_exports.push((export, stmt, CjsFunction::Unknown));
-              }
+              self.record_cjs_exported_value(export, node, unconditional);
 
               self
                 .result
@@ -359,23 +340,26 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
             }
           }
         }
-        // `module.exports.test` is also considered as commonjs keyword
-        Expression::StaticMemberExpression(module_exports) => {
-          if let Expression::Identifier(ref id) = module_exports.object {
-            if id.name == "module"
-              && module_exports.property.name == "exports"
-              && self.is_global_identifier_reference(id)
-            {
-              self.cjs.module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
-              if id.span.source_text(self.immutable_ctx.source) == "module"
-                && module_exports.span.start == id.span.start
-                && module_exports.property.span.source_text(self.immutable_ctx.source) == "exports"
-                && let Some(name) = self.literal_cjs_export(node)
-              {
-                self.result.cjs_literal_export_names.insert(name);
-              }
-            }
+        // `module.exports.test` (and `module['exports'].test`) is also considered as commonjs keyword
+        object
+          if let Some(module_exports) = object.as_member_expression()
+            && let Expression::Identifier(id) = module_exports.object()
+            && id.name == "module"
+            && module_exports.static_property_name().is_some_and(|name| name == "exports")
+            && self.is_global_identifier_reference(id) =>
+        {
+          self.cjs.module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
+          if let ast::MemberExpression::StaticMemberExpression(module_exports) = module_exports
+            && id.span.source_text(self.immutable_ctx.source) == "module"
+            && module_exports.span.start == id.span.start
+            && module_exports.property.span.source_text(self.immutable_ctx.source) == "exports"
+            && let Some(name) = self.literal_cjs_export(node)
+          {
+            self.result.cjs_literal_export_names.insert(name);
           }
+          let unconditional = node.operator == ast::AssignmentOperator::Assign
+            && self.is_unconditional_module_level_expr();
+          self.record_cjs_exported_value(None, node, unconditional);
         }
         _ => {}
       }
@@ -697,14 +681,47 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     Some(symbol_id)
   }
 
+  fn record_cjs_exported_value(
+    &mut self,
+    export: Option<rolldown_common::SymbolRef>,
+    node: &ast::AssignmentExpression<'ast>,
+    unconditional: bool,
+  ) {
+    let assign = node.operator == ast::AssignmentOperator::Assign;
+    let stmt = self.current_stmt_idx;
+    // Both properties receive the same value in `exports.parse = exports.decode = decode`.
+    let mut value = super::indirect_value(&node.right);
+    while let Expression::AssignmentExpression(assign) = value
+      && assign.operator == ast::AssignmentOperator::Assign
+    {
+      value = super::indirect_value(&assign.right);
+    }
+    let rhs = if unconditional { value } else { &node.right };
+    if assign && self.is_top_level && value.is_function() {
+      let target = CjsFunction::Inline(value.node_id());
+      self.cjs.function_exports.push((export, stmt, target));
+    } else if unconditional
+      && let Expression::Identifier(id) = value
+      && let Some(local) = self.resolve_symbol_from_reference(id)
+    {
+      self.cjs.function_exports.push((export, stmt, CjsFunction::Local(local)));
+    } else if !self.is_non_callable_cjs_value(rhs) {
+      self.cjs.function_exports.push((export, stmt, CjsFunction::Unknown));
+    }
+  }
+
   /// Returns whether the expression being visited runs whenever its module runs: no top-level
   /// `return` comes before it, and it is the expression of a module-level statement, nested only in
   /// sequences, parentheses and assignments that always evaluate their right side.
   fn is_unconditional_module_level_expr(&self) -> bool {
+    self.is_unconditional_module_level_path(self.visit_path.len())
+  }
+
+  pub(super) fn is_unconditional_module_level_path(&self, end_idx: usize) -> bool {
     if self.result.ast_usage.contains(EcmaModuleAstUsage::TopLevelReturn) {
       return false;
     }
-    let [AstKind::ExpressionStatement(_), rest @ ..] = self.visit_path.as_slice() else {
+    let [AstKind::ExpressionStatement(_), rest @ ..] = &self.visit_path[..end_idx] else {
       return false;
     };
     rest.iter().all(|kind| match kind {
@@ -734,68 +751,77 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
+  fn process_global_cjs_identifier_ref(
+    &mut self,
+    ident_ref: &IdentifierReference,
+    ty: CjsGlobalAssignmentType,
+  ) {
+    // A write to the binding can detach `exports` from `module.exports`, including
+    // destructuring and loop targets. Property writes only read the binding.
+    if self.result.symbol_ref_db.scoping().get_reference(ident_ref.reference_id()).is_write() {
+      self.cjs.has_unknown_writes = true;
+    }
+    let v = self.commonjs_export_analyzer(ident_ref, ty);
+    self.update_ast_usage_for_commonjs_export(v.as_ref());
+    match ty {
+      CjsGlobalAssignmentType::ModuleExportsAssignment => {
+        self.result.ast_usage.insert(EcmaModuleAstUsage::ModuleRef);
+        // `module.exports.test = ...` writes the same property as `exports.test = ...`.
+        if let Some(CommonJsAstType::ExportsPropWrite(prop)) = v {
+          self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
+        }
+      }
+      CjsGlobalAssignmentType::ExportsAssignment => {
+        self.result.ast_usage.insert(EcmaModuleAstUsage::ExportsRef);
+        match v {
+          // Do nothing since we need to tree shake `exports.<prop>` access
+          Some(CommonJsAstType::ExportsPropWrite(prop)) => {
+            self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
+          }
+          Some(CommonJsAstType::EsModuleFlag) => {
+            // Object.defineProperty returns its target. Only a discarded result
+            // rules out passing the exports object to a local caller.
+            if let Some(AstKind::CallExpression(call)) = self.visit_path.last()
+              && self.expr_result_is_unused(self.visit_path.len() - 1, call.node_id())
+            {
+              self.cjs.global_exports_ref_count -= 1;
+            }
+          }
+          Some(CommonJsAstType::Reexport(_)) => {
+            // This is only usd for `module.exports = require('mod')`
+            // should only reached when `ident_ref` is `module`
+            unreachable!()
+          }
+          Some(CommonJsAstType::ExportsRead) => {
+            self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
+          }
+          None => {
+            // With a member parent, this is a write to `exports.__esModule` that is not
+            // `= true`, and `__esModule` is always bailed out.
+            if self.try_extract_parent_static_member_expr_chain(1).is_none() {
+              self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
+            }
+          }
+        }
+      }
+    }
+  }
+
   fn process_identifier_ref_by_scope(&mut self, ident_ref: &IdentifierReference) {
     match self.resolve_identifier_reference(ident_ref) {
       super::IdentifierReferenceKind::Global => {
         match ident_ref.name.as_str() {
           "module" => {
-            self.result.ast_usage.insert(EcmaModuleAstUsage::ModuleRef);
-            let v = self.commonjs_export_analyzer(
+            self.process_global_cjs_identifier_ref(
               ident_ref,
               CjsGlobalAssignmentType::ModuleExportsAssignment,
             );
-            self.update_ast_usage_for_commonjs_export(v.as_ref());
-            // `module.exports.test = ...` writes the same property as `exports.test = ...`.
-            if let Some(CommonJsAstType::ExportsPropWrite(prop)) = v {
-              self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
-            }
           }
           "exports" => {
-            self.result.ast_usage.insert(EcmaModuleAstUsage::ExportsRef);
-            // A write to the binding can detach it from `module.exports`, including
-            // destructuring and loop targets. Property writes only read the binding.
-            if self
-              .result
-              .symbol_ref_db
-              .scoping()
-              .get_reference(ident_ref.reference_id())
-              .is_write()
-            {
-              self.cjs.has_unknown_writes = true;
-            }
-            let v =
-              self.commonjs_export_analyzer(ident_ref, CjsGlobalAssignmentType::ExportsAssignment);
-            self.update_ast_usage_for_commonjs_export(v.as_ref());
-            match v {
-              // Do nothing since we need to tree shake `exports.<prop>` access
-              Some(CommonJsAstType::ExportsPropWrite(prop)) => {
-                self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
-              }
-              Some(CommonJsAstType::EsModuleFlag) => {
-                // Object.defineProperty returns its target. Only a discarded result
-                // rules out passing the exports object to a local caller.
-                if let Some(AstKind::CallExpression(call)) = self.visit_path.last()
-                  && self.call_result_is_unused(call.node_id())
-                {
-                  self.cjs.global_exports_ref_count -= 1;
-                }
-              }
-              Some(CommonJsAstType::Reexport(_)) => {
-                // This is only usd for `module.exports = require('mod')`
-                // should only reached when `ident_ref` is `module`
-                unreachable!()
-              }
-              Some(CommonJsAstType::ExportsRead) => {
-                self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
-              }
-              None => {
-                // With a member parent, this is a write to `exports.__esModule` that is not
-                // `= true`, and `__esModule` is always bailed out.
-                if self.try_extract_parent_static_member_expr_chain(1).is_none() {
-                  self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
-                }
-              }
-            }
+            self.process_global_cjs_identifier_ref(
+              ident_ref,
+              CjsGlobalAssignmentType::ExportsAssignment,
+            );
           }
           "require" => {
             let is_dummy_record = match self.visit_path.last() {
@@ -859,6 +885,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               write_target: None,
               assigns_top_level_arrow: false,
               is_callee: false,
+              value_escapes: false,
             });
           } else if let Some((node_id, span, props)) =
             // Record the whole chain for every import kind: a default or named import can resolve
@@ -895,6 +922,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 write_target,
                 assigns_top_level_arrow,
                 is_callee: self.member_expr_is_called(chain_idx),
+                value_escapes: !self.is_value_non_escaping(chain_idx, node_id),
               });
             }
           } else {
@@ -918,6 +946,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 write_kind,
               ));
             }
+          }
+          if !is_inserted_before
+            && !self.is_value_non_escaping(self.visit_path.len(), ident_ref.node_id())
+          {
+            let symbol_ref_flags = root_symbol_id.flags_mut(&mut self.result.symbol_ref_db);
+            *symbol_ref_flags |= SymbolRefFlags::HasEscapingReference;
           }
         }
         if !is_inserted_before {
@@ -1039,10 +1073,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     None
   }
 
-  /// The call itself is the last node on the path. Follow its value until an
+  /// Follow an expression's value through `self.visit_path[..parent_end_idx]` until an
   /// ancestor either consumes it or discards it.
-  fn call_result_is_unused(&self, mut child: NodeId) -> bool {
-    for parent in self.visit_path.iter().rev().skip(1) {
+  pub(super) fn expr_result_is_unused(&self, parent_end_idx: usize, mut child: NodeId) -> bool {
+    for parent in self.visit_path[..parent_end_idx].iter().rev() {
       match parent {
         AstKind::ParenthesizedExpression(_) => {}
         AstKind::UnaryExpression(unary) if unary.operator == ast::UnaryOperator::Void => {
@@ -1072,6 +1106,59 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     false
   }
 
+  /// Whether the value of `child` (whose strict ancestors are `self.visit_path[..parent_end_idx]`)
+  /// is only tested, discarded, or forwarded via `export { x }` without being retained, passed
+  /// out, or mutated through.
+  pub(super) fn is_value_non_escaping(&self, parent_end_idx: usize, mut child: NodeId) -> bool {
+    for parent in self.visit_path[..parent_end_idx].iter().rev() {
+      match parent {
+        AstKind::ParenthesizedExpression(_) | AstKind::ChainExpression(_) => {
+          child = parent.node_id();
+        }
+        AstKind::ExportSpecifier(_) | AstKind::ExpressionStatement(_) => return true,
+        AstKind::UnaryExpression(unary) => {
+          return matches!(
+            unary.operator,
+            ast::UnaryOperator::Void | ast::UnaryOperator::Typeof | ast::UnaryOperator::LogicalNot
+          );
+        }
+        AstKind::BinaryExpression(binary) => {
+          return match binary.operator {
+            ast::BinaryOperator::In => binary.right.node_id() == child,
+            ast::BinaryOperator::StrictEquality | ast::BinaryOperator::StrictInequality => true,
+            _ => false,
+          };
+        }
+        AstKind::LogicalExpression(logical) => {
+          // A CommonJS exports object (or module namespace) is always truthy, so `obj && rhs`
+          // evaluates to `rhs` rather than leaking `obj`. `||` and `??` return the truthy left.
+          return logical.operator == ast::LogicalOperator::And && logical.left.node_id() == child;
+        }
+        AstKind::IfStatement(stmt) => return stmt.test.node_id() == child,
+        AstKind::WhileStatement(stmt) => return stmt.test.node_id() == child,
+        AstKind::DoWhileStatement(stmt) => return stmt.test.node_id() == child,
+        AstKind::ForStatement(stmt) => {
+          return stmt
+            .init
+            .as_ref()
+            .and_then(ast::ForStatementInit::as_expression)
+            .is_some_and(|init| init.node_id() == child)
+            || stmt.test.as_ref().is_some_and(|test| test.node_id() == child)
+            || stmt.update.as_ref().is_some_and(|update| update.node_id() == child);
+        }
+        AstKind::ConditionalExpression(cond) => return cond.test.node_id() == child,
+        AstKind::SequenceExpression(seq) => {
+          if seq.expressions.last().is_some_and(|last| last.node_id() != child) {
+            return true;
+          }
+          child = parent.node_id();
+        }
+        _ => return false,
+      }
+    }
+    false
+  }
+
   /// return `bool` represent if it is a global require call
   fn process_global_require_call(&mut self, expr: &ast::CallExpression<'ast>) -> bool {
     let (value, span) = match expr.arguments.first() {
@@ -1084,7 +1171,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     };
     let mut init_meta = if span.is_empty() {
       ImportRecordMeta::IsUnspannedImport
-    } else if self.call_result_is_unused(expr.node_id()) {
+    } else if self.expr_result_is_unused(self.visit_path.len() - 1, expr.node_id()) {
       ImportRecordMeta::IsRequireUnused
     } else {
       ImportRecordMeta::empty()

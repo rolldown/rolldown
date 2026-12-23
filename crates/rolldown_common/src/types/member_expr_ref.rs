@@ -19,6 +19,7 @@ pub struct MemberExprProp {
 /// - `object_ref` is the `SymbolRef` that represents `foo_ns`
 /// - `props` is `["bar_ns", "c"]`
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[expect(clippy::struct_excessive_bools)]
 pub struct MemberExprRef {
   pub object_ref: SymbolRef,
   pub prop_and_span_list: Vec<MemberExprProp>,
@@ -42,6 +43,9 @@ pub struct MemberExprRef {
   /// Whether the recorded expression is called (`ns.a()`, `ns.a?.()`, `` ns.a`x` ``), which
   /// passes the object of its last property as `this`.
   pub is_callee: bool,
+  /// Whether the result of the full recorded member chain can escape (anything other than a
+  /// non-escaping test or discarded expression).
+  pub value_escapes: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

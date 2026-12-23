@@ -762,23 +762,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               CjsGlobalAssignmentType::ModuleExportsAssignment,
             );
             self.update_ast_usage_for_commonjs_export(v.as_ref());
+            self.cjs.interop_usage |= self.cjs_ref_interop_usage(
+              ident_ref,
+              CjsGlobalAssignmentType::ModuleExportsAssignment,
+              v.as_ref(),
+              false,
+            );
             // `module.exports.test = ...` writes the same property as `exports.test = ...`.
-            match v {
-              Some(CommonJsAstType::ExportsPropWrite(prop)) => {
-                self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
-              }
-              Some(
-                CommonJsAstType::Reexport(_)
-                | CommonJsAstType::EsModuleFlag
-                | CommonJsAstType::ToStringTag,
-              ) => {}
-              Some(CommonJsAstType::DynamicWrite | CommonJsAstType::ExportsRead) | None => {
-                if !self
-                  .is_readonly_cjs_ref(ident_ref, CjsGlobalAssignmentType::ModuleExportsAssignment)
-                {
-                  self.cjs.has_opaque_exports_use = true;
-                }
-              }
+            if let Some(CommonJsAstType::ExportsPropWrite(prop)) = v {
+              self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
             }
           }
           "exports" => {
@@ -797,6 +789,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             let v =
               self.commonjs_export_analyzer(ident_ref, CjsGlobalAssignmentType::ExportsAssignment);
             self.update_ast_usage_for_commonjs_export(v.as_ref());
+            self.cjs.interop_usage |= self.cjs_ref_interop_usage(
+              ident_ref,
+              CjsGlobalAssignmentType::ExportsAssignment,
+              v.as_ref(),
+              is_write,
+            );
             match v {
               // Do nothing since we need to tree shake `exports.<prop>` access
               Some(CommonJsAstType::ExportsPropWrite(prop)) => {
@@ -810,12 +808,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               }
               Some(CommonJsAstType::DynamicWrite | CommonJsAstType::ExportsRead) | None => {
                 self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
-                if is_write
-                  || !self
-                    .is_readonly_cjs_ref(ident_ref, CjsGlobalAssignmentType::ExportsAssignment)
-                {
-                  self.cjs.has_opaque_exports_use = true;
-                }
               }
             }
           }

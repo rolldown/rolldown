@@ -1107,12 +1107,26 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   }
 
   /// Whether the value of `child` (whose strict ancestors are `self.visit_path[..parent_end_idx]`)
-  /// is only tested, discarded, or forwarded via `export { x }` without being retained, passed
-  /// out, or mutated through.
+  /// is only tested, discarded, read through non-escaping property accesses, or forwarded via
+  /// `export { x }` without being retained, passed out, or mutated through.
   pub(super) fn is_value_non_escaping(&self, parent_end_idx: usize, mut child: NodeId) -> bool {
-    for parent in self.visit_path[..parent_end_idx].iter().rev() {
+    for (idx, parent) in self.visit_path[..parent_end_idx].iter().enumerate().rev() {
       match parent {
         AstKind::ParenthesizedExpression(_) | AstKind::ChainExpression(_) => {
+          child = parent.node_id();
+        }
+        AstKind::ComputedMemberExpression(member)
+          if member.object.node_id() == child
+            && self.member_expr_write_kind(idx).is_none()
+            && !self.member_expr_is_called(idx) =>
+        {
+          child = parent.node_id();
+        }
+        AstKind::StaticMemberExpression(member)
+          if member.object.node_id() == child
+            && self.member_expr_write_kind(idx).is_none()
+            && !self.member_expr_is_called(idx) =>
+        {
           child = parent.node_id();
         }
         AstKind::ExportSpecifier(_) | AstKind::ExpressionStatement(_) => return true,
@@ -1131,8 +1145,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         }
         AstKind::LogicalExpression(logical) => {
           // A CommonJS exports object (or module namespace) is always truthy, so `obj && rhs`
-          // evaluates to `rhs` rather than leaking `obj`. `||` and `??` return the truthy left.
-          return logical.operator == ast::LogicalOperator::And && logical.left.node_id() == child;
+          // evaluates to `rhs` rather than leaking `obj`. A falsy property read `obj[k] && rhs`
+          // evaluates to a primitive rather than an object.
+          if logical.operator == ast::LogicalOperator::And && logical.left.node_id() == child {
+            return true;
+          }
+          child = parent.node_id();
         }
         AstKind::IfStatement(stmt) => return stmt.test.node_id() == child,
         AstKind::WhileStatement(stmt) => return stmt.test.node_id() == child,
@@ -1146,7 +1164,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             || stmt.test.as_ref().is_some_and(|test| test.node_id() == child)
             || stmt.update.as_ref().is_some_and(|update| update.node_id() == child);
         }
-        AstKind::ConditionalExpression(cond) => return cond.test.node_id() == child,
+        AstKind::ConditionalExpression(cond) => {
+          if cond.test.node_id() == child {
+            return true;
+          }
+          child = parent.node_id();
+        }
         AstKind::SequenceExpression(seq) => {
           if seq.expressions.last().is_some_and(|last| last.node_id() != child) {
             return true;

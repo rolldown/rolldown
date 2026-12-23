@@ -751,45 +751,100 @@ impl LinkStage<'_> {
     }
   }
 
-  /// Follow `DirectCjsReexport` links (`module.exports = require(...)`) to the underlying module,
-  /// bounding traversal so a cycle terminates.
-  fn resolve_direct_cjs_reexport_target(&self, mut idx: ModuleIdx) -> ModuleIdx {
-    for _ in 0..self.module_table.modules.len() {
-      let Some(module) = self.module_table[idx].as_normal() else { break };
-      if !module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
-        break;
+  /// Precompute which modules have an unconditional `__esModule` + own `default` export,
+  /// propagating through `DirectCjsReexport` chains (`module.exports = require(...)`) in O(V).
+  /// Cycles are left unset so they conservatively treat `.default` as exposing `module.exports`.
+  fn compute_unconditional_es_module_defaults(&self) -> IndexBitSet<ModuleIdx> {
+    let len = self.module_table.modules.len();
+    let mut result = IndexBitSet::new(len);
+    let mut has_unconditional = false;
+    let mut has_direct_reexport = false;
+    for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
+      if module.ecma_view.ast_usage.contains(EcmaModuleAstUsage::UnconditionalEsModuleDefault) {
+        result.set_bit(module.idx);
+        has_unconditional = true;
+      } else if module.ecma_view.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+        has_direct_reexport = true;
       }
-      let [record] = module.cjs_reexport_import_record_ids.as_slice() else { break };
-      let Some(target) = module.import_records[*record].resolved_module else { break };
-      idx = target;
     }
-    idx
+    if !has_unconditional || !has_direct_reexport {
+      return result;
+    }
+    let mut resolved = IndexBitSet::new(len);
+    let mut visiting = IndexBitSet::new(len);
+    let mut path = Vec::new();
+    for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
+      if !module.ecma_view.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport)
+        || resolved.has_bit(module.idx)
+      {
+        continue;
+      }
+      path.clear();
+      let mut cur = module.idx;
+      let resolved_value = loop {
+        if resolved.has_bit(cur) {
+          break result.has_bit(cur);
+        }
+        if !visiting.set_bit(cur) {
+          // Cycle in `DirectCjsReexport` chains: conservatively treat as exposing `module.exports`.
+          break false;
+        }
+        let Some(cur_mod) = self.module_table[cur].as_normal() else {
+          resolved.set_bit(cur);
+          break false;
+        };
+        if !cur_mod.ecma_view.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+          resolved.set_bit(cur);
+          break result.has_bit(cur);
+        }
+        path.push(cur);
+        let [record] = cur_mod.cjs_reexport_import_record_ids.as_slice() else {
+          break false;
+        };
+        let Some(target) = cur_mod.import_records[*record].resolved_module else {
+          break false;
+        };
+        cur = target;
+      };
+      for idx in path.drain(..) {
+        resolved.set_bit(idx);
+        if resolved_value {
+          result.set_bit(idx);
+        }
+      }
+    }
+    result
   }
 
   /// Whether `__toESM(require_cjs(), isNodeMode)` sets `.default = module.exports` for an import
   /// owned by `importer_idx` targeting `cjs_idx`.
-  fn cjs_default_is_module_exports(&self, importer_idx: ModuleIdx, cjs_idx: ModuleIdx) -> bool {
+  fn cjs_default_is_module_exports(
+    &self,
+    importer_idx: ModuleIdx,
+    cjs_idx: ModuleIdx,
+    unconditional_es_module_default: &IndexBitSet<ModuleIdx>,
+  ) -> bool {
     let is_node_esm = self.module_table[importer_idx]
       .as_normal()
       .is_none_or(NormalModule::should_consider_node_esm_spec_for_static_import);
-    if is_node_esm {
-      return true;
-    }
-    let target = self.resolve_direct_cjs_reexport_target(cjs_idx);
-    !self.module_table[target].as_normal().is_some_and(|importee| {
-      importee.ecma_view.ast_usage.contains(EcmaModuleAstUsage::UnconditionalEsModuleDefault)
-    })
+    is_node_esm || !unconditional_es_module_default.has_bit(cjs_idx)
   }
 
   /// If retaining or passing `sym` lets runtime code reach a CommonJS `module.exports` object
   /// (directly, via a CJS namespace's `.default`, or through an ESM namespace), return the module
   /// whose exposure should be propagated.
-  fn cjs_constant_exposure_target_of_symbol(&self, sym: SymbolRef) -> Option<ModuleIdx> {
+  fn cjs_constant_exposure_target_of_symbol(
+    &self,
+    sym: SymbolRef,
+    unconditional_es_module_default: &IndexBitSet<ModuleIdx>,
+  ) -> Option<ModuleIdx> {
     if let Some(&rec_idx) = self.metas[sym.owner].deferred_cjs_namespace_imports.get(&sym)
       && let Some(owner_module) = self.module_table[sym.owner].as_normal()
       && let Some(cjs_idx) = owner_module.import_records[rec_idx].resolved_module
     {
-      return self.cjs_default_is_module_exports(sym.owner, cjs_idx).then_some(cjs_idx);
+      return self
+        .cjs_default_is_module_exports(sym.owner, cjs_idx, unconditional_es_module_default)
+        .then_some(cjs_idx);
     }
     let canonical = self.symbols.canonical_ref_for(sym);
     if let Some(alias) = &self.symbols.get(canonical).namespace_alias {
@@ -799,7 +854,11 @@ impl LinkStage<'_> {
           .get(&alias.namespace_ref)
       {
         return self
-          .cjs_default_is_module_exports(alias.namespace_ref.owner, cjs_idx)
+          .cjs_default_is_module_exports(
+            alias.namespace_ref.owner,
+            cjs_idx,
+            unconditional_es_module_default,
+          )
           .then_some(cjs_idx);
       }
       return None;
@@ -807,7 +866,9 @@ impl LinkStage<'_> {
     if let Some(&cjs_idx) =
       self.metas[canonical.owner].import_record_ns_to_cjs_module.get(&canonical)
     {
-      return self.cjs_default_is_module_exports(canonical.owner, cjs_idx).then_some(cjs_idx);
+      return self
+        .cjs_default_is_module_exports(canonical.owner, cjs_idx, unconditional_es_module_default)
+        .then_some(cjs_idx);
     }
     if let Some((&rec_idx, _)) = self.metas[canonical.owner]
       .deferred_cjs_namespaces
@@ -816,7 +877,9 @@ impl LinkStage<'_> {
       && let Some(owner_module) = self.module_table[canonical.owner].as_normal()
       && let Some(cjs_idx) = owner_module.import_records[rec_idx].resolved_module
     {
-      return self.cjs_default_is_module_exports(canonical.owner, cjs_idx).then_some(cjs_idx);
+      return self
+        .cjs_default_is_module_exports(canonical.owner, cjs_idx, unconditional_es_module_default)
+        .then_some(cjs_idx);
     }
     if self.metas[canonical.owner].preserved_cjs_default_ref == Some(canonical) {
       return Some(canonical.owner);
@@ -834,7 +897,12 @@ impl LinkStage<'_> {
   /// Mark `idx` as exposed for CommonJS constant inlining and propagate through `DirectCjsReexport`
   /// chains and through ESM modules whose exported bindings expose a CommonJS exports object or
   /// namespace (e.g. `export { default as dep } from './dep.cjs'`, `export * as ns from './dep.cjs'`).
-  fn expose_cjs_constant_module(&self, exposed: &mut IndexBitSet<ModuleIdx>, idx: ModuleIdx) {
+  fn expose_cjs_constant_module(
+    &self,
+    exposed: &mut IndexBitSet<ModuleIdx>,
+    idx: ModuleIdx,
+    unconditional_es_module_default: &IndexBitSet<ModuleIdx>,
+  ) {
     let mut stack = vec![idx];
     while let Some(cur) = stack.pop() {
       if !exposed.set_bit(cur) {
@@ -854,7 +922,10 @@ impl LinkStage<'_> {
           if export.came_from_commonjs {
             continue;
           }
-          if let Some(target) = self.cjs_constant_exposure_target_of_symbol(export.symbol_ref) {
+          if let Some(target) = self.cjs_constant_exposure_target_of_symbol(
+            export.symbol_ref,
+            unconditional_es_module_default,
+          ) {
             stack.push(target);
           }
         }
@@ -1243,6 +1314,10 @@ impl LinkStage<'_> {
     // Same modes as the React rule for named imports in `update_cjs_module_meta`.
     let allows_react_member_calls =
       !self.options.preserve_modules && !self.options.is_dev_mode_enabled();
+    let has_cjs_constants =
+      self.global_constant_symbol_map.values().any(|meta| meta.commonjs_export);
+    let unconditional_es_module_default = (has_cjs_constants && allows_react_member_calls)
+      .then(|| self.compute_unconditional_es_module_defaults());
     let resolved_meta_data = self
       .module_table
       .modules
@@ -1327,14 +1402,20 @@ impl LinkStage<'_> {
                     .iter()
                     .find(|(_, ns)| ns.symbol_ref == canonical_ref)
                   {
-                    if let Some(owner_module) = self.module_table[canonical_ref.owner].as_normal()
+                    if let Some(unconditional_es_module_default) =
+                      unconditional_es_module_default.as_ref()
+                      && let Some(owner_module) = self.module_table[canonical_ref.owner].as_normal()
                       && let Some(cjs_idx) = owner_module.import_records[rec_idx].resolved_module
                       && (member_expr_ref.is_write
                         || member_expr_ref.is_callee
                         || (member_expr_ref.value_escapes
                           && member_expr_ref.prop_and_span_list.len() == 1
                           && member_expr_ref.prop_and_span_list[0].name == "default"
-                          && self.cjs_default_is_module_exports(canonical_ref.owner, cjs_idx)))
+                          && self.cjs_default_is_module_exports(
+                            canonical_ref.owner,
+                            cjs_idx,
+                            unconditional_es_module_default,
+                          )))
                     {
                       escaped_cjs_modules.push(cjs_idx);
                     }
@@ -1358,14 +1439,16 @@ impl LinkStage<'_> {
                   // too: a write target cannot hold the load of `import_x`, and a write to
                   // `import_x` skips the traps.
                   if member_expr_ref.is_write {
-                    match deferred_access {
-                      DeferredAccess::Cjs(rec_idx) => {
-                        if let Some(cjs_idx) = module.import_records[rec_idx].resolved_module {
-                          escaped_cjs_modules.push(cjs_idx);
+                    if unconditional_es_module_default.is_some() {
+                      match deferred_access {
+                        DeferredAccess::Cjs(rec_idx) => {
+                          if let Some(cjs_idx) = module.import_records[rec_idx].resolved_module {
+                            escaped_cjs_modules.push(cjs_idx);
+                          }
                         }
-                      }
-                      DeferredAccess::Esm(esm_idx) => {
-                        escaped_cjs_modules.push(esm_idx);
+                        DeferredAccess::Esm(esm_idx) => {
+                          escaped_cjs_modules.push(esm_idx);
+                        }
                       }
                     }
                     record_deferred_write(member_expr_ref, 0, None);
@@ -1598,7 +1681,8 @@ impl LinkStage<'_> {
                   {
                     reexported_receivers.push(target);
                   }
-                  if cursor == member_expr_ref.prop_and_span_list.len()
+                  if unconditional_es_module_default.is_some()
+                    && cursor == member_expr_ref.prop_and_span_list.len()
                     && member_expr_ref.value_escapes
                   {
                     escaped_symbols.push(canonical_ref);
@@ -1804,89 +1888,104 @@ impl LinkStage<'_> {
                   // Track escapes, writes, and receiver calls through CommonJS namespaces and
                   // re-exported CommonJS defaults (even when `dep.cjs` has no `exports.default`
                   // or the default binding was re-exported through an ESM barrel).
-                  let tracked_cjs_idx = cjs_module_idx.or_else(|| {
-                    continue_resolve
-                      .then(|| {
-                        maybe_namespace_symbol.namespace_alias.as_ref().and_then(|ns| {
-                          self.metas[ns.namespace_ref.owner]
-                            .import_record_ns_to_cjs_module
-                            .get(&ns.namespace_ref)
-                            .copied()
-                        })
-                      })
-                      .flatten()
-                  });
-                  if let Some(idx) = tracked_cjs_idx {
+                  if let Some(unconditional_es_module_default) =
+                    unconditional_es_module_default.as_ref()
+                  {
                     let rest = &member_expr_ref.prop_and_span_list[cursor..];
-                    let ns_owner = maybe_namespace_symbol
-                      .namespace_alias
-                      .as_ref()
-                      .map_or(maybe_namespace.owner, |ns| ns.namespace_ref.owner);
-                    let default_exposes_exports = self.cjs_default_is_module_exports(ns_owner, idx);
-                    if !is_default_import && rest[0].name == "default" && default_exposes_exports {
-                      if rest.len() == 1 {
-                        if member_expr_ref.value_escapes {
-                          escaped_cjs_modules.push(idx);
-                        }
-                      } else if member_expr_ref.is_write && rest.len() == 2 {
-                        let next_prop = &rest[1];
-                        if next_prop.name == "__proto__" {
-                          escaped_cjs_modules.push(idx);
-                        } else if let Some(property) = self.metas[idx]
-                          .resolved_exports
-                          .get(&next_prop.name)
-                          .filter(|resolved_export| resolved_export.came_from_commonjs)
-                        {
-                          written_cjs_exports.push(property.symbol_ref);
-                          if member_expr_ref.write_target.is_some()
-                            && !member_expr_ref.assigns_top_level_arrow
-                            && property
-                              .symbol_ref
-                              .flags(&self.symbols)
-                              .is_some_and(|f| f.contains(SymbolRefFlags::CjsCalledViaThis))
-                          {
-                            unknown_receivers.push(property.symbol_ref.owner);
+                    let needs_cjs_tracking = if is_default_import {
+                      rest.len() == 1
+                        && (member_expr_ref.is_write
+                          || (cjs_module_idx.is_none() && member_expr_ref.is_callee))
+                    } else {
+                      rest[0].name == "default"
+                        && ((rest.len() == 1 && member_expr_ref.value_escapes)
+                          || (rest.len() == 2 && member_expr_ref.is_write))
+                    };
+                    if needs_cjs_tracking
+                      && let Some(idx) = cjs_module_idx.or_else(|| {
+                        continue_resolve
+                          .then(|| {
+                            maybe_namespace_symbol.namespace_alias.as_ref().and_then(|ns| {
+                              self.metas[ns.namespace_ref.owner]
+                                .import_record_ns_to_cjs_module
+                                .get(&ns.namespace_ref)
+                                .copied()
+                            })
+                          })
+                          .flatten()
+                      })
+                    {
+                      let ns_owner = maybe_namespace_symbol
+                        .namespace_alias
+                        .as_ref()
+                        .map_or(maybe_namespace.owner, |ns| ns.namespace_ref.owner);
+                      if self.cjs_default_is_module_exports(
+                        ns_owner,
+                        idx,
+                        unconditional_es_module_default,
+                      ) {
+                        if !is_default_import {
+                          if rest.len() == 1 {
+                            escaped_cjs_modules.push(idx);
+                          } else {
+                            let next_prop = &rest[1];
+                            if next_prop.name == "__proto__" {
+                              escaped_cjs_modules.push(idx);
+                            } else if let Some(property) = self.metas[idx]
+                              .resolved_exports
+                              .get(&next_prop.name)
+                              .filter(|resolved_export| resolved_export.came_from_commonjs)
+                            {
+                              written_cjs_exports.push(property.symbol_ref);
+                              if member_expr_ref.write_target.is_some()
+                                && !member_expr_ref.assigns_top_level_arrow
+                                && property
+                                  .symbol_ref
+                                  .flags(&self.symbols)
+                                  .is_some_and(|f| f.contains(SymbolRefFlags::CjsCalledViaThis))
+                              {
+                                unknown_receivers.push(property.symbol_ref.owner);
+                              }
+                            }
                           }
-                        }
-                      }
-                    } else if is_default_import && default_exposes_exports && rest.len() == 1 {
-                      if member_expr_ref.is_write {
-                        if rest[0].name == "__proto__" {
-                          escaped_cjs_modules.push(idx);
-                        } else if cjs_module_idx.is_none()
-                          && let Some(property) = self.metas[idx]
+                        } else if member_expr_ref.is_write {
+                          if rest[0].name == "__proto__" {
+                            escaped_cjs_modules.push(idx);
+                          } else if cjs_module_idx.is_none()
+                            && let Some(property) = self.metas[idx]
+                              .resolved_exports
+                              .get(&rest[0].name)
+                              .filter(|resolved_export| resolved_export.came_from_commonjs)
+                          {
+                            written_cjs_exports.push(property.symbol_ref);
+                            if member_expr_ref.write_target.is_some()
+                              && !member_expr_ref.assigns_top_level_arrow
+                              && property
+                                .symbol_ref
+                                .flags(&self.symbols)
+                                .is_some_and(|f| f.contains(SymbolRefFlags::CjsCalledViaThis))
+                            {
+                              unknown_receivers.push(property.symbol_ref.owner);
+                            }
+                          }
+                        } else {
+                          match self.metas[idx]
                             .resolved_exports
                             .get(&rest[0].name)
                             .filter(|resolved_export| resolved_export.came_from_commonjs)
-                        {
-                          written_cjs_exports.push(property.symbol_ref);
-                          if member_expr_ref.write_target.is_some()
-                            && !member_expr_ref.assigns_top_level_arrow
-                            && property
-                              .symbol_ref
-                              .flags(&self.symbols)
-                              .is_some_and(|f| f.contains(SymbolRefFlags::CjsCalledViaThis))
                           {
-                            unknown_receivers.push(property.symbol_ref.owner);
-                          }
-                        }
-                      } else if cjs_module_idx.is_none() && member_expr_ref.is_callee {
-                        match self.metas[idx]
-                          .resolved_exports
-                          .get(&rest[0].name)
-                          .filter(|resolved_export| resolved_export.came_from_commonjs)
-                        {
-                          Some(property)
-                            if property
-                              .symbol_ref
-                              .flags(&self.symbols)
-                              .is_some_and(|f| f.contains(SymbolRefFlags::CjsWrittenViaThis)) =>
-                          {
-                            unknown_receivers.push(property.symbol_ref.owner);
-                          }
-                          Some(_) => {}
-                          None => {
-                            unknown_receivers.push(idx);
+                            Some(property)
+                              if property
+                                .symbol_ref
+                                .flags(&self.symbols)
+                                .is_some_and(|f| f.contains(SymbolRefFlags::CjsWrittenViaThis)) =>
+                            {
+                              unknown_receivers.push(property.symbol_ref.owner);
+                            }
+                            Some(_) => {}
+                            None => {
+                              unknown_receivers.push(idx);
+                            }
                           }
                         }
                       }
@@ -2021,54 +2120,73 @@ impl LinkStage<'_> {
     // constant inlining for those modules (following `DirectCjsReexport` chains and ESM barrel
     // exports that forward the exports object or namespace).
     // See internal-docs/inline-const/design.md.
-    if self.global_constant_symbol_map.values().any(|meta| meta.commonjs_export) {
-      if self.options.preserve_modules || self.options.is_dev_mode_enabled() {
-        self.global_constant_symbol_map.retain(|_, meta| !meta.commonjs_export);
-      } else {
-        let mut exposed = IndexBitSet::new(self.module_table.modules.len());
-        for &idx in self.entries.keys() {
-          self.expose_cjs_constant_module(&mut exposed, idx);
-        }
-        for &idx in escaped_cjs_modules.iter() {
-          self.expose_cjs_constant_module(&mut exposed, idx);
-        }
-        for &sym in escaped_symbols.iter() {
-          if let Some(target) = self.cjs_constant_exposure_target_of_symbol(sym) {
-            self.expose_cjs_constant_module(&mut exposed, target);
+    if has_cjs_constants {
+      if let Some(unconditional_es_module_default) = unconditional_es_module_default.as_ref() {
+        if self.global_constant_symbol_map.values().any(|meta| meta.commonjs_export) {
+          let mut exposed = IndexBitSet::new(self.module_table.modules.len());
+          for &idx in self.entries.keys() {
+            self.expose_cjs_constant_module(&mut exposed, idx, unconditional_es_module_default);
           }
-        }
-        for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
-          if module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
-            continue;
+          for &idx in escaped_cjs_modules.iter() {
+            self.expose_cjs_constant_module(&mut exposed, idx, unconditional_es_module_default);
           }
-          for record in &module.import_records {
-            if record.kind != ImportKind::Import
-              && !(record.kind == ImportKind::Require
-                && record.meta.contains(ImportRecordMeta::IsRequireUnused))
-              && let Some(target) = record.resolved_module
+          for &sym in escaped_symbols.iter() {
+            if let Some(target) =
+              self.cjs_constant_exposure_target_of_symbol(sym, unconditional_es_module_default)
             {
-              self.expose_cjs_constant_module(&mut exposed, target);
+              self.expose_cjs_constant_module(
+                &mut exposed,
+                target,
+                unconditional_es_module_default,
+              );
             }
           }
-          let has_eval = module.meta.contains(EcmaViewMeta::Eval);
-          for &import_ref in module.named_imports.keys() {
-            if (has_eval
-              || import_ref.flags(&self.symbols).is_some_and(|flags| {
-                flags.intersects(
-                  SymbolRefFlags::HasEscapingReference | SymbolRefFlags::HasComputedMemberWrite,
+          for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
+            if module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+              continue;
+            }
+            for record in &module.import_records {
+              if record.kind != ImportKind::Import
+                && !(record.kind == ImportKind::Require
+                  && record.meta.contains(ImportRecordMeta::IsRequireUnused))
+                && let Some(target) = record.resolved_module
+              {
+                self.expose_cjs_constant_module(
+                  &mut exposed,
+                  target,
+                  unconditional_es_module_default,
+                );
+              }
+            }
+            let has_eval = module.meta.contains(EcmaViewMeta::Eval);
+            for &import_ref in module.named_imports.keys() {
+              if (has_eval
+                || import_ref.flags(&self.symbols).is_some_and(|flags| {
+                  flags.intersects(
+                    SymbolRefFlags::HasEscapingReference | SymbolRefFlags::HasComputedMemberWrite,
+                  )
+                }))
+                && let Some(target) = self.cjs_constant_exposure_target_of_symbol(
+                  import_ref,
+                  unconditional_es_module_default,
                 )
-              }))
-              && let Some(target) = self.cjs_constant_exposure_target_of_symbol(import_ref)
-            {
-              self.expose_cjs_constant_module(&mut exposed, target);
+              {
+                self.expose_cjs_constant_module(
+                  &mut exposed,
+                  target,
+                  unconditional_es_module_default,
+                );
+              }
             }
           }
+          if !exposed.is_empty() {
+            self.global_constant_symbol_map.retain(|symbol_ref, meta| {
+              !(meta.commonjs_export && exposed.has_bit(symbol_ref.owner))
+            });
+          }
         }
-        if !exposed.is_empty() {
-          self.global_constant_symbol_map.retain(|symbol_ref, meta| {
-            !(meta.commonjs_export && exposed.has_bit(symbol_ref.owner))
-          });
-        }
+      } else {
+        self.global_constant_symbol_map.retain(|_, meta| !meta.commonjs_export);
       }
     }
     // A statically resolved namespace member read consumes re-export hops exactly like a named

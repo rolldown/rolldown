@@ -21,6 +21,9 @@ import staticObj from './static_only.cjs';
 import { flag as namedFlag } from './named_only.cjs';
 import * as nsStatic from './ns_static.cjs';
 import * as staticBarrel from './barrel_static.mjs';
+import * as nsComp from './ns_computed_escape.cjs';
+import compWrite from './computed_write.cjs';
+import compCall from './computed_call.cjs';
 
 function bump(x) {
   x.res += 3;
@@ -103,9 +106,30 @@ assert.equal(localModMethod.res ? 'mutated' : 'stale', 'mutated');
 assert.equal(localDefPropEscape.res, 3);
 assert.equal(localDefPropEscape.res ? 'mutated' : 'stale', 'mutated');
 
-// 8. Controls that must stay inlined.
+// 8. Computed accesses that escape, write, or call must still bail out inlining.
+const defKey = ['default'].pop();
+bump(nsComp[defKey]);
+assert.equal(nsComp.res, 3);
+assert.equal(nsComp.res ? 'mutated' : 'stale', 'mutated');
+
+const resKey = ['res'].pop();
+compWrite[resKey] = 3;
+assert.equal(compWrite.res, 3);
+assert.equal(compWrite.res ? 'mutated' : 'stale', 'mutated');
+
+const bumpKey = ['bump'].pop();
+compCall[bumpKey]();
+assert.equal(compCall.res, 3);
+assert.equal(compCall.res ? 'mutated' : 'stale', 'mutated');
+
+// 9. Controls that must stay inlined (including non-escaping computed reads).
+const dynKey = ['foo'].pop();
+assert.equal(staticObj[dynKey] ? 'present' : 'absent', 'present');
 assert.equal(
-  staticObj && typeof staticObj === 'object' && 'flag' in staticObj
+  staticObj &&
+    typeof staticObj === 'object' &&
+    'flag' in staticObj &&
+    typeof staticObj[dynKey] === 'number'
     ? staticObj.flag
       ? 'CONTROL_UNFOLDED_STATIC'
       : 'ok'
@@ -114,5 +138,7 @@ assert.equal(
 );
 assert.equal(sink(namedFlag), false);
 assert.equal(namedFlag ? 'CONTROL_UNFOLDED_NAMED' : 'ok', 'ok');
+assert.equal(nsStatic[dynKey] && nsStatic.default[dynKey] ? 'present' : 'absent', 'present');
 assert.equal(nsStatic.default.flag ? 'CONTROL_UNFOLDED_NS_DEFAULT' : 'ok', 'ok');
+assert.equal(staticBarrel.dep[dynKey] ? 'present' : 'absent', 'present');
 assert.equal(staticBarrel.dep.flag ? 'CONTROL_UNFOLDED_BARREL' : 'ok', 'ok');

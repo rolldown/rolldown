@@ -15,6 +15,7 @@ pub fn render_markdown(data: &AnalyzeData) -> String {
   );
 
   // Table of Contents
+  let suggestions = collect_optimization_suggestions(data);
   out.push_str("## Table of Contents\n\n");
   out.push_str("- [Quick Summary](#quick-summary)\n");
   out.push_str(
@@ -22,7 +23,9 @@ pub fn render_markdown(data: &AnalyzeData) -> String {
   );
   out.push_str("- [Entry Point Analysis](#entry-point-analysis)\n");
   out.push_str("- [Dependency Chains](#dependency-chains)\n");
-  out.push_str("- [Optimization Suggestions](#optimization-suggestions)\n");
+  if !suggestions.is_empty() {
+    out.push_str("- [Optimization Suggestions](#optimization-suggestions)\n");
+  }
   out.push_str("- [Full Module Graph](#full-module-graph)\n");
   out.push_str("- [Raw Data for Searching](#raw-data-for-searching)\n\n");
   out.push_str("---\n\n");
@@ -68,7 +71,9 @@ pub fn render_markdown(data: &AnalyzeData) -> String {
   render_dependency_chains(&mut out, data);
 
   // Optimization Suggestions
-  render_optimization_suggestions(&mut out, data);
+  if !suggestions.is_empty() {
+    render_optimization_suggestions(&mut out, &suggestions);
+  }
 
   // Full Module Graph
   render_full_module_graph(&mut out, data, &module_imports);
@@ -205,7 +210,15 @@ fn render_dependency_chains(out: &mut String, data: &AnalyzeData) {
   }
 }
 
-fn render_optimization_suggestions(out: &mut String, data: &AnalyzeData) {
+struct Suggestion<'a> {
+  common_chunk_name: &'a str,
+  common_chunk_total_module_size: usize,
+  entry_path: &'a str,
+  modules: Vec<(&'a str, usize)>,
+  total_size: usize,
+}
+
+fn collect_optimization_suggestions(data: &AnalyzeData) -> Vec<Suggestion<'_>> {
   // Step 1: Collect static entry chunks with reachability sets
   let static_entries: Vec<(usize, &str, FxHashSet<usize>)> = data
     .chunks
@@ -223,18 +236,10 @@ fn render_optimization_suggestions(out: &mut String, data: &AnalyzeData) {
     .collect();
 
   if static_entries.is_empty() {
-    return;
+    return Vec::new();
   }
 
   // Step 2: For each common chunk, find modules reachable by exactly one static entry
-  struct Suggestion<'a> {
-    common_chunk_name: &'a str,
-    common_chunk_total_module_size: usize,
-    entry_path: &'a str,
-    modules: Vec<(&'a str, usize)>, // (path, size)
-    total_size: usize,
-  }
-
   let mut suggestions: Vec<Suggestion> = Vec::new();
 
   for common_chunk in data.chunks.iter().filter(|c| matches!(c.chunk_type, ChunkType::Common)) {
@@ -296,17 +301,15 @@ fn render_optimization_suggestions(out: &mut String, data: &AnalyzeData) {
     }
   }
 
-  if suggestions.is_empty() {
-    return;
-  }
-
   suggestions.sort_by_key(|b| std::cmp::Reverse(b.total_size));
+  suggestions
+}
 
-  // Step 3: Render
+fn render_optimization_suggestions(out: &mut String, suggestions: &[Suggestion<'_>]) {
   out.push_str("## Optimization Suggestions\n\n");
   out.push_str("Actionable suggestions to improve bundle efficiency.\n\n");
 
-  for suggestion in &suggestions {
+  for suggestion in suggestions {
     let pct = if suggestion.common_chunk_total_module_size > 0 {
       (suggestion.total_size as f64 / suggestion.common_chunk_total_module_size as f64) * 100.0
     } else {

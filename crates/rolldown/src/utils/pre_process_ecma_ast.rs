@@ -154,12 +154,24 @@ impl GlobalDefineConfig {
   }
 }
 
-/// Extract top-level TypeScript enum member constant values (before Step 3 transforms enums)
-/// and detect whether any referenced TypeScript ambient declaration matches a configured global
-/// define root identifier.
+/// Extract the member values of top-level enums, and whether the module uses an ambient
+/// declaration (`declare const __DEV__`) that a global define can match.
 ///
-/// Enums and ambient declarations are TypeScript-only constructs, so plain JS/JSX modules skip
-/// the full symbol-table walk entirely.
+/// This runs before Step 3 (transformer) because `optimize_const_enums` / `optimize_enums`
+/// remove or rewrite enum declarations, making member values unrecoverable afterward.
+///
+/// Both const and regular enums are extracted so member accesses can be inlined.
+/// Tree-shaking in `include_statements.rs` skips including the enum declaration
+/// when a member access will be inlined. Regular enum IIFEs are `@__PURE__`, so
+/// they are naturally tree-shaken if no other references keep them alive.
+/// Enums and ambient declarations are TypeScript-only constructs, so only Ts/Tsx modules can
+/// declare them. For plain JS/JSX modules, skip the full symbol-table walk and the map
+/// allocation entirely (the result would always be empty).
+///
+/// Only top-level enums are collected. The transformer inlines member accesses inside this
+/// module, and other modules can only import top-level enums. They are keyed by name here
+/// because the symbol ids change when the scoping is rebuilt. A top-level name has one
+/// binding, so the final map is keyed by that binding.
 fn extract_ts_enum_values_and_ambient_match(
   scoping: &Scoping,
   parsed_type: &OxcParseType,
@@ -223,13 +235,15 @@ fn transform_options_for_module(
   options: &TransformOptions,
   module_id: &ModuleId,
   parsed_type: &OxcParseType,
-  needs_transform: bool,
+  source: &str,
   scoping: &Scoping,
   warnings: &mut Vec<BuildDiagnostic>,
 ) -> BuildResult<Option<Arc<OxcTransformOptions>>> {
   if !matches!(parsed_type, OxcParseType::Js) {
     return options.options_for_file(Some(Path::new(module_id.raw_id())), warnings).map(Some);
   }
+  let needs_transform =
+    options.should_transform_js || contains_script_closing_tag(source.as_bytes());
   let has_decorators = scoping.has_decorators_or_auto_accessors();
   if !needs_transform && !has_decorators {
     return Ok(None);
@@ -265,27 +279,10 @@ impl PreProcessEcmaAst {
     let resolved_id = module_id.as_str();
     let source = ast.source().clone();
 
-    let is_dev_mode = bundle_options.is_dev_mode_enabled();
-    let needs_transform = bundle_options.transform_options.should_transform_js
-      || contains_script_closing_tag(source.as_bytes());
-    let should_run_dce = bundle_options.treeshake.is_some() && !has_lazy_export;
-    let may_reuse_initial_scoping =
-      matches!(parsed_type, OxcParseType::Js) && !needs_transform && !should_run_dce;
-
     // Step 1: Build initial semantic data and check for semantic errors.
-    let mut reserved_facade_symbols: u32 = 0;
     let cell = ast.program_cell();
     let semantic_ret = cell.with_dependent(|_owner, dep| {
-      let builder = semantic_builder_for_transform().with_check_syntax_error(true);
-      if may_reuse_initial_scoping {
-        reserved_facade_symbols = facade_symbol_reserve(&dep.program, is_dev_mode);
-        // Zero extra AST pass: SemanticBuilder::build calls Stats::count internally when with_stats is omitted.
-        let mut stats = Stats::count(&dep.program);
-        stats.symbols = stats.symbols.saturating_add(reserved_facade_symbols);
-        builder.with_stats(stats).build(&dep.program)
-      } else {
-        builder.build(&dep.program)
-      }
+      semantic_builder_for_transform().with_check_syntax_error(true).build(&dep.program)
     });
 
     let diagnostics = semantic_ret.diagnostics;
@@ -318,10 +315,8 @@ impl PreProcessEcmaAst {
 
     self.stats = semantic_ret.semantic.stats();
     let mut scoping = Some(semantic_ret.semantic.into_scoping());
-    self.clear_no_side_effects_replaceable_by_eval(&mut ast, &mut scoping, reserved_facade_symbols);
+    self.clear_no_side_effects_replaceable_by_eval(&mut ast, &mut scoping);
 
-    // Extract enum member values before the transformer converts enums (and detect referenced
-    // TS ambient bindings that may match global defines).
     let (enum_values_by_name, has_ambient_define_match) = extract_ts_enum_values_and_ambient_match(
       scoping.as_ref().unwrap(),
       parsed_type,
@@ -329,37 +324,40 @@ impl PreProcessEcmaAst {
     );
 
     // Step 2: Run define plugin.
-    if let Some(define_config) = replace_global_define_config
-      && define_config.may_match(
+    if let Some(define_config) = replace_global_define_config {
+      let may_match = define_config.may_match(
         scoping.as_ref().unwrap(),
         source.as_bytes(),
         has_ambient_define_match,
         has_lazy_export,
         has_transform_ast_plugins,
-      )
-    {
-      // SAFETY: ReplaceGlobalDefines builds replacement expressions in the program's arena.
-      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
-        let ret = ReplaceGlobalDefines::new(allocator, define_config.config().clone())
-          .build(scoping.take().unwrap(), program);
-        if !ret.changed {
-          scoping = Some(ret.scoping);
-        }
-      });
+      );
+      // Debug builds always run the pass, to check that `may_match` follows the rules of oxc.
+      if may_match || cfg!(debug_assertions) {
+        // SAFETY: ReplaceGlobalDefines builds replacement expressions in the program's arena.
+        unsafe { ast.program_cell_mut() }.with_mut(
+          |WithMutFields { program, allocator, .. }| {
+            let ret = ReplaceGlobalDefines::new(allocator, define_config.config().clone())
+              .build(scoping.take().unwrap(), program);
+            debug_assert!(
+              may_match || !ret.changed,
+              "`may_match` missed a define in {resolved_id}"
+            );
+            if !ret.changed {
+              scoping = Some(ret.scoping);
+            }
+          },
+        );
+      }
     }
 
     // Step 3: Run the transformer. Check the updated AST because `define` can introduce decorators.
-    if scoping.is_none() {
-      reserved_facade_symbols =
-        if should_run_dce { 0 } else { facade_symbol_reserve(ast.program(), is_dev_mode) };
-      scoping = Some(self.build_scoping(ast.program(), reserved_facade_symbols));
-    }
     let transform_options = transform_options_for_module(
       &bundle_options.transform_options,
       module_id,
       parsed_type,
-      needs_transform,
-      scoping.as_ref().unwrap(),
+      &source,
+      scoping.get_or_insert_with(|| self.build_scoping(ast.program(), 0)),
       &mut warnings,
     )?;
     let preserve_jsx = transform_options.as_ref().is_some_and(|options| !options.jsx.jsx_plugin);
@@ -367,7 +365,6 @@ impl PreProcessEcmaAst {
       // SAFETY: Transformer allocates new nodes in the program's arena.
       unsafe { ast.program_cell_mut() }.with_mut(|fields| {
         let scoping = self.recreate_scoping(&mut scoping, fields.program);
-        reserved_facade_symbols = 0;
         // The source phase marker and import attributes are not part of the file name, e.g.
         // `_jsxFileName`.
         let stable_path = stable_id.strip_suffix(module_id.raw_id_suffix()).unwrap_or(stable_id);
@@ -403,19 +400,20 @@ impl PreProcessEcmaAst {
 
     // Step 4: Run inject plugin.
     if !bundle_options.inject.is_empty() {
-      self.run_inject_global_variables(
-        &mut ast,
-        &mut scoping,
-        &mut reserved_facade_symbols,
-        bundle_options,
-        should_run_dce,
-        is_dev_mode,
-      );
+      // SAFETY: InjectGlobalVariables builds its imports and references in the program's arena.
+      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
+        let new_scoping = self.recreate_scoping(&mut scoping, program);
+        let inject_config = bundle_options.oxc_inject_global_variables_config.clone();
+        let ret = InjectGlobalVariables::new(allocator, inject_config).build(new_scoping, program);
+        if !ret.changed {
+          scoping = Some(ret.scoping);
+        }
+      });
     }
 
     // Step 5: Run DCE.
     // Avoid DCE for lazy export.
-    if should_run_dce {
+    if bundle_options.treeshake.is_some() && !has_lazy_export {
       // SAFETY: Compressor uses the program's arena for replacement nodes.
       unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
         let scoping = self.recreate_scoping(&mut scoping, program);
@@ -427,9 +425,30 @@ impl PreProcessEcmaAst {
     // SAFETY: PreProcessor builds new nodes in the program's arena.
     let (scoping, import_defer_spans, facade_symbol_reserve) = unsafe { ast.program_cell_mut() }
       .with_mut(|WithMutFields { program, allocator, .. }| {
-        self.run_pre_processor(program, allocator, scoping, reserved_facade_symbols, bundle_options)
+        let mut pre_processor = PreProcessor::new(
+          allocator,
+          program,
+          Some(&bundle_options.drop_labels),
+          bundle_options.experimental.is_import_defer_enabled(),
+        );
+        pre_processor.visit_program(program);
+        let defer_spans = pre_processor.take_defer_spans();
+        let facade_symbol_reserve =
+          facade_symbol_reserve(program, bundle_options.is_dev_mode_enabled());
+        // See internal-docs/ast-mutation/implementation.md
+        let scoping = match scoping {
+          Some(mut scoping) if !pre_processor.invalidated_scoping() => {
+            #[cfg(debug_assertions)]
+            assert_scoping_is_current(&scoping, program);
+            scoping.reserve(facade_symbol_reserve as usize, 0, 0);
+            scoping
+          }
+          _ => self.build_scoping(program, facade_symbol_reserve),
+        };
+        (scoping, defer_spans, facade_symbol_reserve)
       });
 
+    let is_dev_mode = bundle_options.is_dev_mode_enabled();
     warnings.extend(import_defer_spans.into_iter().map(|removal| {
       let (span, message) = import_defer_removal_warning(removal, is_dev_mode);
       BuildDiagnostic::oxc_error(
@@ -461,74 +480,6 @@ impl PreProcessEcmaAst {
     })
   }
 
-  fn run_inject_global_variables(
-    &mut self,
-    ast: &mut EcmaAst,
-    scoping: &mut Option<Scoping>,
-    reserved_facade_symbols: &mut u32,
-    bundle_options: &NormalizedBundlerOptions,
-    should_run_dce: bool,
-    is_dev_mode: bool,
-  ) {
-    // SAFETY: InjectGlobalVariables builds its imports and references in the program's arena.
-    unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
-      let new_scoping = if let Some(existing) = scoping.take() {
-        existing
-      } else if !should_run_dce {
-        // Step 2 or Step 3 mutated the AST and consumed `scoping`, while
-        // Step 5 (DCE) will not run. Count fresh post-transform stats and reserve exact
-        // post-transform facade capacity so Step 6 can reuse this `Scoping` without arena
-        // reallocation if `!ret.changed`.
-        let step4_reserve = facade_symbol_reserve(program, is_dev_mode);
-        *reserved_facade_symbols = step4_reserve;
-        self.build_scoping_counting_stats(program, step4_reserve)
-      } else {
-        *reserved_facade_symbols = 0;
-        self.build_scoping(program, 0)
-      };
-      let inject_config = bundle_options.oxc_inject_global_variables_config.clone();
-      let ret = InjectGlobalVariables::new(allocator, inject_config).build(new_scoping, program);
-      if ret.changed {
-        *reserved_facade_symbols = 0;
-      } else {
-        *scoping = Some(ret.scoping);
-      }
-    });
-  }
-
-  fn run_pre_processor<'ast>(
-    &mut self,
-    program: &mut Program<'ast>,
-    allocator: &'ast oxc::allocator::Allocator,
-    scoping: Option<Scoping>,
-    reserved_facade_symbols: u32,
-    bundle_options: &NormalizedBundlerOptions,
-  ) -> (Scoping, Vec<DeferPhaseRemoval>, u32) {
-    let mut pre_processor = PreProcessor::new(
-      allocator,
-      program,
-      Some(&bundle_options.drop_labels),
-      bundle_options.experimental.is_import_defer_enabled(),
-    );
-    pre_processor.visit_program(program);
-    let defer_spans = pre_processor.take_defer_spans();
-    let facade_symbol_reserve =
-      facade_symbol_reserve(program, bundle_options.is_dev_mode_enabled());
-    // See internal-docs/ast-mutation/implementation.md
-    let scoping = if !pre_processor.invalidated_scoping()
-      && let Some(mut scoping) = scoping
-    {
-      debug_assert_eq!(facade_symbol_reserve, reserved_facade_symbols);
-      if facade_symbol_reserve > reserved_facade_symbols {
-        scoping.reserve((facade_symbol_reserve - reserved_facade_symbols) as usize, 0, 0);
-      }
-      scoping
-    } else {
-      self.build_scoping(program, facade_symbol_reserve)
-    };
-    (scoping, defer_spans, facade_symbol_reserve)
-  }
-
   /// oxc treats every call of a `@__NO_SIDE_EFFECTS__` binding as pure. Direct `eval` can replace
   /// a `let`, a `var` or a function declaration without a write reference, so drop the
   /// annotation of each such binding before the dead code elimination runs.
@@ -536,7 +487,6 @@ impl PreProcessEcmaAst {
     &mut self,
     ast: &mut EcmaAst,
     scoping: &mut Option<Scoping>,
-    extra_symbols: u32,
   ) {
     let scoping_ref = scoping.as_ref().unwrap();
     if !scoping_ref.root_scope_flags().contains_direct_eval() {
@@ -557,7 +507,7 @@ impl PreProcessEcmaAst {
     // SAFETY: The visitor only clears annotations and rebuilds semantic IDs.
     unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, .. }| {
       ClearNoSideEffects { symbols: &symbols }.visit_program(program);
-      *scoping = Some(self.build_scoping(program, extra_symbols));
+      *scoping = Some(self.recreate_scoping(&mut None, program));
     });
   }
 
@@ -572,22 +522,49 @@ impl PreProcessEcmaAst {
   fn build_scoping(&mut self, program: &Program<'_>, extra_symbols: u32) -> Scoping {
     let ret = semantic_builder_for_transform()
       // Preallocate memory for the underlying data structures.
-      .with_stats(Stats { symbols: self.stats.symbols.saturating_add(extra_symbols), ..self.stats })
+      .with_stats(Stats { symbols: self.stats.symbols + extra_symbols, ..self.stats })
       .build(program)
       .semantic;
     self.stats = ret.stats();
     ret.into_scoping()
   }
+}
 
-  /// Counts fresh `Stats` on `program` and builds a scoping with room for `extra_symbols`
-  /// additional symbols.
-  fn build_scoping_counting_stats(&mut self, program: &Program<'_>, extra_symbols: u32) -> Scoping {
-    let mut stats = Stats::count(program);
-    stats.symbols = stats.symbols.saturating_add(extra_symbols);
-    let ret = semantic_builder_for_transform().with_stats(stats).build(program).semantic;
-    self.stats = ret.stats();
-    ret.into_scoping()
+/// Checks that a new semantic build gives the same result as `scoping`. It uses a copy of the
+/// program, because the build writes to the AST.
+#[cfg(debug_assertions)]
+fn assert_scoping_is_current(scoping: &Scoping, program: &Program<'_>) {
+  use oxc::allocator::CloneIn;
+
+  fn summary(scoping: &Scoping) -> impl PartialEq + std::fmt::Debug {
+    let symbols = scoping
+      .symbol_ids()
+      .map(|id| {
+        (
+          scoping.symbol_name(id).to_string(),
+          scoping.symbol_flags(id),
+          scoping.symbol_scope_id(id),
+          scoping.symbol_declaration(id),
+          scoping.get_resolved_reference_ids(id).to_vec(),
+        )
+      })
+      .collect::<Vec<_>>();
+    let unresolved = scoping
+      .root_unresolved_references()
+      .iter()
+      .map(|(name, ids)| (name.to_string(), ids.to_vec()))
+      .collect::<std::collections::BTreeMap<_, _>>();
+    (symbols, unresolved, scoping.references_len(), scoping.scopes_len())
   }
+
+  let allocator = Allocator::default();
+  let program = program.clone_in_with_semantic_ids(&allocator);
+  let fresh = semantic_builder_for_transform().build(&program).semantic.into_scoping();
+  assert_eq!(
+    summary(scoping),
+    summary(&fresh),
+    "`PreProcessor` must set `invalidated_scoping` when it changes the AST"
+  );
 }
 
 fn run_module_dce<'ast>(

@@ -59,8 +59,8 @@ async function bumpVersion(nextVersion) {
     if (workspace.manifest.private) {
       continue;
     }
-    // released independently by prepare-perf-kit-release.yml
-    if (workspace.manifest.name === '@rolldown/perf-kit') {
+    // released independently by prepare-perf-kit-release.yml and prepare-workerd-release.yml
+    if (['@rolldown/perf-kit', '@rolldown/workerd'].includes(workspace.manifest.name)) {
       continue;
     }
     console.info(

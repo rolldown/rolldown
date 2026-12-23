@@ -1,0 +1,16 @@
+{
+  "name": "workerd-tests",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:suite": "node ./suite.mjs",
+    "test:web": "node ./web.mjs"
+  },
+  "devDependencies": {
+    "@rolldown/workerd": "workspace:*",
+    "miniflare": "5.20261210.1",
+    "playwright": "^1.66.0",
+    "rolldown": "workspace:*"
+  }
+}

@@ -28,11 +28,11 @@ The `transform` hook runs in three steps. It copies each `import.meta.glob` call
 (`collect_glob_call`), awaits the resolve of the globs that need it, like `$lib/*.js`
 (`resolve_globs`), and then walks the filesystem for each call (`GlobImportVisit::transform`).
 
-`collect_glob_call` validates each call like vite's `parseImportGlob` / `parseGlobOptions`, in
-vite's order: 1-2 arguments, literal glob strings, a literal options object with known options of
+`collect_glob_call` validates each call like vite's `parseImportGlob` / `parseGlobOptions`:
+1-2 arguments, literal glob strings, a literal options object with known options of
 the right types, `base` starting with `/`, `./` or `../`, and the `as` / `query` / `import`
-combinations. A failed check is a transform error with vite's message that points at the wrong
-argument or option, not a silent skip.
+combinations. A failed check is a transform error that points at the wrong argument or option, not a
+silent skip.
 `as` is deprecated but still converted to `query` (with a warning, like vite); `with` and `phase`
 stay rolldown extensions vite's JS plugin does not know, and `with` takes only string values.
 `StaticValue` reads the literal values. Where these checks depart from vite, and why, is in

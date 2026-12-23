@@ -6,7 +6,9 @@ use oxc::ast_visit::VisitJs;
 use oxc::semantic::{NodeId, Scoping, SymbolId};
 use oxc::span::Span;
 use oxc_str::{CompactStr, JSStr};
-use rolldown_common::{AstScopes, EcmaModuleAstUsage, StmtInfoIdx, SymbolRef, SymbolRefFlags};
+use rolldown_common::{
+  AstScopes, CjsPropAliasUsage, EcmaModuleAstUsage, StmtInfoIdx, SymbolRef, SymbolRefFlags,
+};
 use rolldown_ecmascript_utils::ExpressionExt;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -658,11 +660,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     {
       self.result.ast_usage.insert(OPAQUE_CJS_INTEROP);
     }
-    if !self.cjs.self_aliased_props.is_empty() {
-      self.result.ast_usage.insert(EcmaModuleAstUsage::CjsExportsPropAliased);
-    }
-    if !self.cjs.escaping_prop_reads.is_empty() {
-      self.result.ast_usage.insert(EcmaModuleAstUsage::CjsExportsPropEscapes);
+    if !self.cjs.self_aliased_props.is_empty() || !self.cjs.escaping_prop_reads.is_empty() {
+      self.result.cjs_prop_alias_usage = Some(Box::new(CjsPropAliasUsage {
+        self_aliased_props: std::mem::take(&mut self.cjs.self_aliased_props),
+        escaping_prop_reads: std::mem::take(&mut self.cjs.escaping_prop_reads),
+      }));
     }
     if marker_written {
       self.result.ast_usage.insert(EcmaModuleAstUsage::MayHaveCjsEsModule);

@@ -382,7 +382,7 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
 mod tests {
   use std::{
     sync::{Mutex, atomic::AtomicUsize},
-    time::Instant,
+    time::{Instant, UNIX_EPOCH},
   };
 
   use rolldown::{BundlerConfig, BundlerOptions};
@@ -540,6 +540,12 @@ mod tests {
     coordinator.process_file_changes(WatchTaskIdx::from_usize(0), changes).await;
   }
 
+  async fn build_reported(coordinator: &mut WatchCoordinator<NoopHandler>) {
+    let (state, changes) = mem::take(&mut coordinator.state).on_debounce_timeout();
+    coordinator.state = state;
+    assert!(coordinator.run_build_sequence(changes.expect("the change starts a build")).await);
+  }
+
   #[tokio::test]
   async fn late_event_of_a_built_change_starts_no_build() {
     let dir = TestDir::new("rolldown-watcher-late-event");
@@ -547,14 +553,28 @@ mod tests {
 
     std::fs::write(&entry, "export const value = 22;\n").unwrap();
     report_update(&mut coordinator, &entry).await;
-    let (state, changes) = mem::take(&mut coordinator.state).on_debounce_timeout();
-    coordinator.state = state;
-    assert!(coordinator.run_build_sequence(changes.expect("the change starts a build")).await);
+    build_reported(&mut coordinator).await;
 
     report_update(&mut coordinator, &entry).await;
     assert!(coordinator.state.is_idle());
 
     std::fs::write(&entry, "export const value = 333;\n").unwrap();
+    report_update(&mut coordinator, &entry).await;
+    assert!(coordinator.state.is_debouncing());
+  }
+
+  /// With a whole-second `mtime`, the same stat can be another save.
+  #[tokio::test]
+  async fn whole_second_change_always_starts_a_build() {
+    let dir = TestDir::new("rolldown-watcher-whole-second");
+    let (mut coordinator, entry) = built_coordinator(&dir).await;
+
+    let file = std::fs::File::options().write(true).open(&entry).unwrap();
+    file.set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap();
+    drop(file);
+    report_update(&mut coordinator, &entry).await;
+    build_reported(&mut coordinator).await;
+
     report_update(&mut coordinator, &entry).await;
     assert!(coordinator.state.is_debouncing());
   }

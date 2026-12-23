@@ -4,7 +4,7 @@ use std::{
     Arc,
     atomic::{AtomicBool, Ordering},
   },
-  time::Instant,
+  time::{Instant, UNIX_EPOCH},
 };
 
 use arcstr::ArcStr;
@@ -245,9 +245,13 @@ impl WatchTask {
     change: &FileChangeEvent,
     stat: Option<FileStat>,
   ) -> bool {
+    // HFS+ and FAT32 store whole seconds, so two saves can look the same there.
+    let is_fine_grained = stat.and_then(|stat| stat.modified).is_some_and(|time| {
+      time.duration_since(UNIX_EPOCH).is_ok_and(|time| time.subsec_nanos() != 0)
+    });
     // Only `Update`: without an inode (Windows), a file put in place of another can look the same.
     let is_built = change.kind == WatcherChangeKind::Update
-      && stat.is_some()
+      && is_fine_grained
       && self.built_changes.get(&change.path).copied() == stat;
     if is_built || !self.is_watched_file(&change.path) {
       return false;

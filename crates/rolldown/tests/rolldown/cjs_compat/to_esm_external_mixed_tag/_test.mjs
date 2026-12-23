@@ -28,6 +28,11 @@ const shape1 = entry('shape1');
 assert.equal(shape1.ns.v, 'a');
 assert.equal(shape1.def.v, 'a');
 assertModuleTag(shape1.ns, expectSymbols);
+if (configName === 'default') {
+  const code = fs.readFileSync(path.join(import.meta.dirname, 'dist', 'shape1.js'), 'utf8');
+  assert.match(code, /let\s+ext_a\$?\d+\s*=\s*(?:\w+\.)?__toESM\(ext_a,\s*3\);/);
+  assert.match(code, /ext_a\s*=\s*(?:\w+\.)?__toESM\(ext_a\);/);
+}
 
 // Shape 2: `export *` barrel re-exporting `.mjs` shim, barrel namespace object escapes in `.js`
 // entry alongside a `.js` default import of the same external.
@@ -52,6 +57,14 @@ const shape3Reexport = entry('shape3-reexport');
 assert.equal(shape3Reexport.ns.v, 'c');
 assert.equal(shape3Reexport.def.v, 'c');
 assertModuleTag(shape3Reexport.ns, expectSymbols);
+if (configName === 'default') {
+  const code = fs.readFileSync(
+    path.join(import.meta.dirname, 'dist', 'shape3-reexport.js'),
+    'utf8',
+  );
+  assert.match(code, /ext_c\s*=\s*(?:\w+\.)?__toESM\(ext_c,\s*2\);/);
+  assert.doesNotMatch(code, /__toESM\(ext_c,\s*3\)/);
+}
 
 // Shape 4: live shim in separate chunk, `export *` barrel escapes in both `.js` and `.mjs` chunks
 // alongside default-only imports of the same external, while a named-only chunk stays unwrapped.

@@ -131,16 +131,20 @@ pub fn chunk_external_interop_modes(
       continue;
     }
     any = true;
-    if matches!(import.imported, Specifier::Star) {
-      modes.insert(ExternalInteropUse::NAMESPACE);
-    }
-    if link_output.module_table[*importer_idx]
+    let is_node_esm = link_output.module_table[*importer_idx]
       .as_normal()
-      .is_some_and(NormalModule::should_consider_node_esm_spec_for_static_import)
-    {
+      .is_some_and(NormalModule::should_consider_node_esm_spec_for_static_import);
+    if is_node_esm {
       modes.insert(ExternalInteropUse::NODE_ESM);
     } else {
       modes.insert(ExternalInteropUse::NON_NODE_ESM);
+    }
+    if matches!(import.imported, Specifier::Star) {
+      modes.insert(if is_node_esm {
+        ExternalInteropUse::NODE_ESM_NAMESPACE
+      } else {
+        ExternalInteropUse::NON_NODE_ESM_NAMESPACE
+      });
     }
     if modes.is_all() {
       break;

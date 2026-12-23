@@ -441,7 +441,12 @@ impl LinkStage<'_> {
       meta.referenced_symbols_by_entry_point_chunk.iter().for_each(
         |(symbol_ref, _came_from_cjs)| {
           if let Module::Normal(_) = &context.modules[symbol_ref.owner] {
-            note_external_interop_use(context, *symbol_ref, entry.idx);
+            note_external_interop_use(
+              context,
+              *symbol_ref,
+              entry.idx,
+              ExternalInteropReadSite::ChunkExport,
+            );
             include_declaring_statements(context, symbol_ref);
             include_symbol_and_check_cjs_bailout(
               context,
@@ -766,13 +771,13 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
   if module.meta.has_eval() && matches!(module.module_type, ModuleType::Js | ModuleType::Jsx) {
     // `eval` can observe any module-level binding, so every import must survive.
     module.named_imports.keys().for_each(|symbol| {
-      note_external_interop_use(ctx, *symbol, module.idx);
+      note_external_interop_use(ctx, *symbol, module.idx, ExternalInteropReadSite::ModuleBody);
       push_symbol_and_check_cjs_bailout(ctx, *symbol, SymbolIncludeReason::Normal);
     });
   }
 
   ctx.metas[module.idx].included_commonjs_export_symbol.iter().for_each(|symbol_ref| {
-    note_external_interop_use(ctx, *symbol_ref, module.idx);
+    note_external_interop_use(ctx, *symbol_ref, module.idx, ExternalInteropReadSite::ModuleBody);
     push_symbol_and_check_cjs_bailout(ctx, *symbol_ref, SymbolIncludeReason::Normal);
   });
 
@@ -1123,7 +1128,12 @@ fn follow_cjs_namespace_alias(ctx: &mut IncludeContext, canonical_ref: &mut Symb
           return;
         };
         if namespace_alias.property_name.as_str() != "default" {
-          note_external_interop_use(ctx, export_symbol.symbol_ref, *idx);
+          note_external_interop_use(
+            ctx,
+            export_symbol.symbol_ref,
+            *idx,
+            ExternalInteropReadSite::ModuleBody,
+          );
           push_symbol_work_item(ctx, export_symbol.symbol_ref, SymbolIncludeReason::Normal);
         }
       });
@@ -1131,9 +1141,22 @@ fn follow_cjs_namespace_alias(ctx: &mut IncludeContext, canonical_ref: &mut Symb
   }
 }
 
+/// Where an external namespace reference is rendered, which decides which `__toESM` binding view
+/// it reads in a mixed-mode chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExternalInteropReadSite {
+  /// Rendered inside a module body (`module_finalizers/mod.rs`), which selects the Node-mode view
+  /// when the rendering module has `should_consider_node_esm_spec_for_static_import()` and the
+  /// plain view otherwise.
+  ModuleBody,
+  /// Rendered by `render_chunk_exports` (`finalized_string_pattern_for_symbol_ref`), which always
+  /// emits the chunk's plain external namespace binding even for `.mjs` entry modules.
+  ChunkExport,
+}
+
 /// Record whether `observer`'s reference to `symbol_ref` makes an external module observable *as
-/// an ES module*, which decides the `__toESM` wrapper and `Symbol.toStringTag` flag in non-ESM
-/// formats (issue #10069).
+/// an ES module*, which decides the `__toESM` wrapper and per-view `Symbol.toStringTag` flag in
+/// non-ESM formats (issue #10069).
 ///
 /// See internal-docs/runtime-helpers/implementation.md.
 ///
@@ -1151,11 +1174,13 @@ fn follow_cjs_namespace_alias(ctx: &mut IncludeContext, canonical_ref: &mut Symb
 /// - Reached through a `namespace_alias`, the alias names the property: only `default` needs the
 ///   wrapper, a named import reads the CommonJS object directly.
 /// - Reached without one, the reference *is* the namespace object (`import * as ns`), which always
-///   needs the wrapper and `ExternalInteropUse::NAMESPACE` (`Symbol.toStringTag: 'Module'`).
+///   needs the wrapper and sets `NODE_ESM_NAMESPACE` or `NON_NODE_ESM_NAMESPACE` matching the view
+///   that `read_site` / `observer` actually reads in a mixed-mode chunk.
 pub(super) fn note_external_interop_use(
   ctx: &mut IncludeContext,
   symbol_ref: SymbolRef,
   observer: ModuleIdx,
+  read_site: ExternalInteropReadSite,
 ) {
   if ctx.options.format.keep_esm_import_export_syntax() {
     return;
@@ -1198,7 +1223,19 @@ pub(super) fn note_external_interop_use(
   // longer appear between the reference and the external at all. Ask the import records who
   // actually imported this external instead of trying to recover it from the symbol graph.
   let modes = external_importer_modes(ctx, external_ref.owner);
-  let mut use_ = ExternalInteropUse::NAMESPACE;
+  let tag_flag = match read_site {
+    ExternalInteropReadSite::ModuleBody
+      if ctx.modules[observer]
+        .as_normal()
+        .is_some_and(NormalModule::should_consider_node_esm_spec_for_static_import) =>
+    {
+      ExternalInteropUse::NODE_ESM_NAMESPACE
+    }
+    ExternalInteropReadSite::ModuleBody | ExternalInteropReadSite::ChunkExport => {
+      ExternalInteropUse::NON_NODE_ESM_NAMESPACE
+    }
+  };
+  let mut use_ = tag_flag;
   // Writers disagreeing is genuinely mixed mode; the chunk renders whichever it needs.
   if modes.contains(ExternalInteropUse::NODE_ESM) {
     use_.insert(ExternalInteropUse::NODE_ESM);
@@ -1421,7 +1458,12 @@ fn handle_include_statement(
       // Caveat: If we can get the `MemberExprRefResolution` from the `resolved_member_expr_refs`,
       // it means this member expr definitely contains module namespace ref.
       if let Some(resolved_ref) = member_expr_resolution.resolved {
-        note_external_interop_use(ctx, resolved_ref, module_idx);
+        note_external_interop_use(
+          ctx,
+          resolved_ref,
+          module_idx,
+          ExternalInteropReadSite::ModuleBody,
+        );
         member_expr_resolution.depended_refs.iter().for_each(|sym_ref| {
           retain_forwarding_declaration(ctx, *sym_ref);
         });
@@ -1447,7 +1489,7 @@ fn handle_include_statement(
         return;
       }
       let original_ref = *reference_ref.symbol_ref();
-      note_external_interop_use(ctx, original_ref, module_idx);
+      note_external_interop_use(ctx, original_ref, module_idx, ExternalInteropReadSite::ModuleBody);
       retain_forwarding_declarations(ctx, original_ref);
       push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
     }

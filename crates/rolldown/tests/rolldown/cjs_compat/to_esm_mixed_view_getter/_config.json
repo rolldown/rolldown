@@ -1,0 +1,18 @@
+{
+  "_comment": "In a mixed-mode chunk where an .mjs module exposes an external namespace and a .js module only default-imports the same external, only the exposed Node-mode view carries bit 2 so a reused non-configurable default getter on the plain view still observes [object Object].",
+  "snapshot": false,
+  "config": {
+    "input": [{ "name": "main", "import": "./main.mjs" }],
+    "format": "cjs",
+    "external": ["ext"],
+    "globals": {
+      "ext": "providedExternal"
+    }
+  },
+  "configVariants": [
+    { "_configName": "no-symbols", "generatedCode": { "symbols": false } },
+    { "_configName": "preserve-modules", "preserveModules": true },
+    { "_configName": "iife", "format": "iife", "name": "bundle", "codeSplitting": false },
+    { "_configName": "umd", "format": "umd", "name": "bundle", "codeSplitting": false }
+  ]
+}

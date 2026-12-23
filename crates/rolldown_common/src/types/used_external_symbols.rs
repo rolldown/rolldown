@@ -14,15 +14,16 @@ bitflags! {
   ///
   /// `NODE_ESM` / `NON_NODE_ESM` keep apart importers Node treats as ESM (rendered with bit 0 set
   /// in `__toESM(mod, flags)`) from the rest; one external can be observed both ways within a
-  /// single chunk, which is rendered as two separate bindings. `NAMESPACE` records whether any
-  /// consumer in the chunk exposes the namespace object directly (e.g. `import * as ns` /
-  /// `export * as ns`) so every `__toESM` binding for that external in the chunk defines
-  /// `Symbol.toStringTag: 'Module'`.
+  /// single chunk, which is rendered as two separate bindings. `NODE_ESM_NAMESPACE` and
+  /// `NON_NODE_ESM_NAMESPACE` record per rendered view whether that view is exposed directly as a
+  /// module namespace object (defining `Symbol.toStringTag: 'Module'`), so tagging an exposed
+  /// Node-mode namespace never brands a sibling default-only plain view (or vice versa).
   #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
   pub struct ExternalInteropUse: u8 {
     const NODE_ESM = 1 << 0;
     const NON_NODE_ESM = 1 << 1;
-    const NAMESPACE = 1 << 2;
+    const NODE_ESM_NAMESPACE = 1 << 2;
+    const NON_NODE_ESM_NAMESPACE = 1 << 3;
   }
 }
 

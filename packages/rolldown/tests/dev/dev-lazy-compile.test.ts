@@ -1803,13 +1803,26 @@ test(
       ].join('\n'),
     );
     fs.writeFileSync(
+      path.join(dir, 'lazy-eval-number.js'),
+      [
+        `import d, * as ns from './dep.cjs';`,
+        `export const evalResult = eval(42);`,
+        `export const readDefault = () => d;`,
+      ].join('\n'),
+    );
+    fs.writeFileSync(
       path.join(dir, 'lazy-dead-branch.js'),
       [
         `import d, * as ns from './dep.cjs';`,
         `if (false) globalThis.__never?.(ns.value);`,
         `false && globalThis.__never?.(ns.value);`,
+        `switch (0) { case 1: globalThis.__never?.(ns.value); }`,
         `function unused() { return ns.value; }`,
-        `export const readDefault = () => d;`,
+        `export function readDefault() {`,
+        `  function unusedNested() { return ns.value; }`,
+        `  block: { return d; }`,
+        `  globalThis.__never?.(ns.value);`,
+        `}`,
       ].join('\n'),
     );
     fs.writeFileSync(
@@ -1830,6 +1843,7 @@ test(
         `export const loadStarAs = () => import('./lazy-star-as.js');`,
         `export const loadEvalShadowed = () => import('./lazy-eval-shadowed.js');`,
         `export const loadEvalLive = () => import('./lazy-eval-live.js');`,
+        `export const loadEvalNumber = () => import('./lazy-eval-number.js');`,
         `export const loadDeadBranch = () => import('./lazy-dead-branch.js');`,
         `export const loadLiveBranch = () => import('./lazy-live-branch.js');`,
       ].join('\n'),
@@ -1918,6 +1932,11 @@ test(
       /__rolldown_runtime__\.__toESM\(__rolldown_runtime__\.loadExports\("[^"]*dep\.cjs"\),\s*2\)/,
     );
 
+    const evalNumber = await runLazy('lazy-eval-number.js');
+    expect(evalNumber.ns.evalResult).toBe(42);
+    expect(evalNumber.ns.readDefault()).toBe('[object Object]');
+    expect(evalNumber.code).not.toMatch(/__toESM\([^)]*dep\.cjs[^)]*,\s*[23]\)/);
+
     const deadBranch = await runLazy('lazy-dead-branch.js');
     expect(deadBranch.ns.readDefault()).toBe('[object Object]');
     expect(deadBranch.code).not.toMatch(/__toESM\([^)]*dep\.cjs[^)]*,\s*[23]\)/);
@@ -1956,6 +1975,13 @@ test(
       expect(eagerEvalLive.readDefault()).toBe('[object Module]');
       expect(fs.readFileSync(path.join(eagerOutDir, 'lazy-eval-live.mjs'), 'utf8')).toMatch(
         /__toESM\(require_dep\(\),\s*2\)/,
+      );
+
+      const eagerEvalNumber = await eagerMain.loadEvalNumber();
+      expect(eagerEvalNumber.evalResult).toBe(42);
+      expect(eagerEvalNumber.readDefault()).toBe('[object Object]');
+      expect(fs.readFileSync(path.join(eagerOutDir, 'lazy-eval-number.mjs'), 'utf8')).not.toMatch(
+        /__toESM\(require_dep\(\),\s*[23]\)/,
       );
 
       const eagerDeadBranch = await eagerMain.loadDeadBranch();

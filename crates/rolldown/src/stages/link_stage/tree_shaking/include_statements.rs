@@ -797,14 +797,21 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
     }
   });
 
-  if module.meta.has_eval()
-    && !module.named_imports.is_empty()
-    && matches!(module.module_type, ModuleType::Js | ModuleType::Jsx)
-  {
-    // Only imports lexically visible (not shadowed) at a reachable direct `eval` site can be
-    // observed by `eval`.
-    for symbol in reachable_eval_visible_imports(ctx, module) {
-      note_symbol_observation(ctx, symbol, module.idx, ExternalInteropReadSite::ModuleBody, true);
+  if module.meta.has_eval() && matches!(module.module_type, ModuleType::Js | ModuleType::Jsx) {
+    // Keep ordinary import retention independent of `Symbol.toStringTag` exposure: every import
+    // still survives `eval`, while bit 2 (`expose_namespace`) is only granted when
+    // `generatedCode.symbols` is enabled and a namespace-exposing binding is lexically visible at
+    // a reachable code-executing direct `eval` site.
+    let symbols_enabled = ctx.options.generated_code.symbols;
+    for &symbol in module.named_imports.keys() {
+      let expose_namespace = symbols_enabled && is_eval_namespace_exposed(ctx, module, symbol);
+      note_symbol_observation(
+        ctx,
+        symbol,
+        module.idx,
+        ExternalInteropReadSite::ModuleBody,
+        expose_namespace,
+      );
       push_symbol_and_check_cjs_bailout(ctx, symbol, SymbolIncludeReason::Normal);
     }
   }
@@ -1630,16 +1637,14 @@ fn compute_module_reachable_exposure(
   symbols: &SymbolRefDb,
   constant_symbol_map: &FxHashMap<SymbolRef, ConstExportMeta>,
   module: &NormalModule,
+  candidate_read_symbols: &FxHashSet<SymbolId>,
+  candidate_eval_symbols: &FxHashSet<SymbolId>,
 ) -> Option<ModuleReachableExposure> {
-  let module_idx = module.idx;
-  let ast = ast_table?.get_mut(module_idx)?.as_mut()?;
-  let candidate_read_symbols: FxHashSet<SymbolId> =
-    module.named_imports.keys().map(|sym| sym.symbol).collect();
-  let candidate_eval_symbols: FxHashSet<SymbolId> =
-    if module.meta.has_eval() { candidate_read_symbols.clone() } else { FxHashSet::default() };
   if candidate_read_symbols.is_empty() && candidate_eval_symbols.is_empty() {
     return Some(ModuleReachableExposure::default());
   }
+  let module_idx = module.idx;
+  let ast = ast_table?.get_mut(module_idx)?.as_mut()?;
   let scope = symbols.local_db(module_idx).scoping();
   let get_constant = |reference_id: ReferenceId| {
     let symbol = scope.get_reference(reference_id).symbol_id()?;
@@ -1655,8 +1660,8 @@ fn compute_module_reachable_exposure(
       &owner.allocator,
       &dep.program,
       scope,
-      &candidate_read_symbols,
-      &candidate_eval_symbols,
+      candidate_read_symbols,
+      candidate_eval_symbols,
       if has_constants { Some(&get_constant) } else { None },
     )
   }))
@@ -1668,30 +1673,43 @@ fn get_or_compute_module_reachable_exposure<'a>(
 ) -> Option<&'a ModuleReachableExposure> {
   let module_idx = module.idx;
   if !ctx.module_reachable_exposure.contains_key(&module_idx) {
+    let has_eval = module.meta.has_eval();
+    let mut candidate_read_symbols = FxHashSet::default();
+    let mut candidate_eval_symbols = FxHashSet::default();
+    for (&sym_ref, named_import) in &module.named_imports {
+      let exposes_ns = would_expose_namespace(ctx, sym_ref);
+      if exposes_ns || matches!(named_import.imported, rolldown_common::Specifier::Star) {
+        candidate_read_symbols.insert(sym_ref.symbol);
+      }
+      if has_eval && exposes_ns {
+        candidate_eval_symbols.insert(sym_ref.symbol);
+      }
+    }
     let computed = compute_module_reachable_exposure(
       ctx.ast_table.as_deref_mut(),
       ctx.symbols,
       ctx.constant_symbol_map,
       module,
+      &candidate_read_symbols,
+      &candidate_eval_symbols,
     );
     ctx.module_reachable_exposure.insert(module_idx, computed);
   }
   ctx.module_reachable_exposure.get(&module_idx).and_then(Option::as_ref)
 }
 
-fn reachable_eval_visible_imports(
+fn is_eval_namespace_exposed(
   ctx: &mut IncludeContext,
   module: &NormalModule,
-) -> Vec<SymbolRef> {
+  symbol: SymbolRef,
+) -> bool {
+  if !would_expose_namespace(ctx, symbol) {
+    return false;
+  }
   let Some(exposure) = get_or_compute_module_reachable_exposure(ctx, module) else {
-    return module.named_imports.keys().copied().collect();
+    return true;
   };
-  module
-    .named_imports
-    .keys()
-    .copied()
-    .filter(|sym| exposure.reachable_eval_visible.contains(&sym.symbol))
-    .collect()
+  exposure.reachable_eval_visible.contains(&symbol.symbol)
 }
 
 fn is_body_ref_reachable(

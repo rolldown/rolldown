@@ -10,6 +10,7 @@ use oxc::{
   semantic::{IsGlobalReference, ReferenceId, ScopeFlags, ScopeId, Scoping, SymbolId},
 };
 use oxc_ecmascript::constant_evaluation::{ConstantEvaluation, ConstantValue as OxcConstantValue};
+use oxc_str::Ident;
 use rolldown_common::{ConstExportMeta, ConstantValue};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -30,17 +31,19 @@ pub struct ModuleReachableExposure {
   /// import binding (for example, `if (false) barrel.depNs; return barrel.d;`).
   pub reachable_references: FxHashSet<ReferenceId>,
   /// Root-level candidate `eval` `SymbolId`s that are lexically visible (not shadowed) at least
-  /// one reachable direct `eval(...)` call in the module body.
+  /// one reachable direct `eval(...)` call whose first argument can supply code.
   pub reachable_eval_visible: FxHashSet<SymbolId>,
 }
 
 /// Analyze which `candidate_read_symbols` are reachably read and which `candidate_eval_symbols`
-/// are lexically visible at a reachable direct `eval(...)` site in `program`.
+/// are lexically visible at a reachable, code-executing direct `eval(...)` site in `program`.
 ///
 /// Ignores statically unreachable branches (`if (false)`, `false && ...`, `false ? ... : ...`,
-/// `while (false)`, `for (; false; )`, statements after unconditional control-flow exits except
-/// hoisted function declarations) and unexported, unreferenced pure local declarations
-/// (`function`, pure `class`, pure function/arrow/class/namespace-alias declarators).
+/// `while (false)`, `for (; false; )`, nonmatching constant `switch` cases, statements after
+/// unconditional control-flow exits including labeled `return`/`throw` while preserving hoisted
+/// `FunctionDeclaration`s) and unexported, unreferenced pure local declarations (`function`, pure
+/// `class`, pure function/arrow/class/namespace-alias declarators) both at top level and inside
+/// nested scopes.
 pub fn analyze_module_reachable_exposure<'a, 'c, 'ast>(
   allocator: &'ast Allocator,
   program: &'a ast::Program<'ast>,
@@ -54,9 +57,21 @@ pub fn analyze_module_reachable_exposure<'a, 'c, 'ast>(
   }
 
   let mut exported_root_symbols = FxHashSet::default();
+  let mut namespace_import_symbols = FxHashSet::default();
   let mut local_constants: FxHashMap<SymbolId, ConstExportMeta> = FxHashMap::default();
   for stmt in &program.body {
     match stmt {
+      Statement::ImportDeclaration(decl) => {
+        if let Some(specifiers) = &decl.specifiers {
+          for spec in specifiers {
+            if let ast::ImportDeclarationSpecifier::ImportNamespaceSpecifier(ns) = spec
+              && let Some(sym) = ns.local.symbol_id.get()
+            {
+              namespace_import_symbols.insert(sym);
+            }
+          }
+        }
+      }
       Statement::ExportNamedDeclaration(decl) => {
         for specifier in &decl.specifiers {
           if let Some(sym) = scoping.get_root_binding(specifier.local.name().into()) {
@@ -92,25 +107,32 @@ pub fn analyze_module_reachable_exposure<'a, 'c, 'ast>(
     }
   }
 
+  let candidate_eval_names: FxHashSet<&str> =
+    candidate_eval_symbols.iter().map(|&sym| scoping.symbol_name(sym)).collect();
+  let remaining_eval_candidates: Vec<SymbolId> = candidate_eval_symbols.iter().copied().collect();
+
   let mut analyzer = ReachableExposureAnalyzer {
     allocator,
     scoping,
     candidate_read_symbols,
-    candidate_eval_symbols,
+    candidate_eval_names,
+    remaining_eval_candidates,
+    canonical_eval_scope_cache: FxHashMap::default(),
+    checked_candidate_eval_scopes: FxHashSet::default(),
     exported_root_symbols,
+    namespace_import_symbols,
     local_constants,
     override_constant_value,
     scope_stack: vec![Some(scoping.root_scope_id())],
     param_scopes: Vec::new(),
-    deferred_decls: FxHashMap::default(),
     activated_symbols: FxHashSet::default(),
-    worklist: Vec::new(),
-    reachable_eval_sites: Vec::new(),
+    deferred_sym_scope: FxHashMap::default(),
+    deferred_syms_by_scope: FxHashMap::default(),
+    pending_activations_by_scope: FxHashMap::default(),
     result: ModuleReachableExposure::default(),
   };
 
   analyzer.visit_statement_list(&program.body, true);
-  analyzer.drain_worklist();
   analyzer.result
 }
 
@@ -164,36 +186,92 @@ struct ParamScope {
   param_symbols: SmallVec<[SymbolId; 4]>,
 }
 
-#[derive(Clone)]
-struct EvalSite {
-  scope_id: ScopeId,
-  param_scopes: SmallVec<[ParamScope; 2]>,
+enum DeferredDecl<'b, 'ast> {
+  Function(&'b ast::Function<'ast>),
+  Class(&'b ast::Class<'ast>),
+  Expr(&'b ast::Expression<'ast>),
 }
 
-enum DeferredDecl<'a, 'ast> {
-  Function(&'a ast::Function<'ast>),
-  Class(&'a ast::Class<'ast>),
-  Expr(&'a ast::Expression<'ast>),
+/// Control-flow completion summary for a statement or statement list.
+struct FlowOutcome<'ast> {
+  /// Whether control can fall through normally to the following statement.
+  falls_through: bool,
+  /// Whether an unlabeled `break` can exit an enclosing loop or `switch`.
+  breaks_unlabeled: bool,
+  /// Whether a `continue` can re-test an enclosing loop's condition.
+  continues: bool,
+  /// Target label names of any `break <label>` exiting this statement.
+  breaks_labels: SmallVec<[Ident<'ast>; 1]>,
+}
+
+impl<'ast> FlowOutcome<'ast> {
+  fn normal() -> Self {
+    Self {
+      falls_through: true,
+      breaks_unlabeled: false,
+      continues: false,
+      breaks_labels: SmallVec::new(),
+    }
+  }
+
+  fn abrupt() -> Self {
+    Self {
+      falls_through: false,
+      breaks_unlabeled: false,
+      continues: false,
+      breaks_labels: SmallVec::new(),
+    }
+  }
+
+  fn merge_labels(&mut self, labels: SmallVec<[Ident<'ast>; 1]>) {
+    for label in labels {
+      if !self.breaks_labels.contains(&label) {
+        self.breaks_labels.push(label);
+      }
+    }
+  }
+
+  fn join(mut self, other: Self) -> Self {
+    self.falls_through |= other.falls_through;
+    self.breaks_unlabeled |= other.breaks_unlabeled;
+    self.continues |= other.continues;
+    self.merge_labels(other.breaks_labels);
+    self
+  }
 }
 
 struct ReachableExposureAnalyzer<'a, 'c, 'ast> {
   allocator: &'ast Allocator,
   scoping: &'a Scoping,
   candidate_read_symbols: &'a FxHashSet<SymbolId>,
-  candidate_eval_symbols: &'a FxHashSet<SymbolId>,
+  /// Binding names of `candidate_eval_symbols`, used to collapse equivalent eval scopes in O(1).
+  candidate_eval_names: FxHashSet<&'a str>,
+  /// Candidate eval symbols not yet proven visible; shrunk as symbols become exposed so repeated
+  /// eval calls never re-check already-exposed symbols.
+  remaining_eval_candidates: Vec<SymbolId>,
+  /// Memoized nearest ancestor scope that actually shadows at least one candidate eval name (or
+  /// root scope when none do), sharing visibility checks across equivalent lexical scopes.
+  canonical_eval_scope_cache: FxHashMap<ScopeId, ScopeId>,
+  checked_candidate_eval_scopes: FxHashSet<ScopeId>,
   exported_root_symbols: FxHashSet<SymbolId>,
+  /// Root `SymbolId`s bound by `import * as ns` (always objects, never strings).
+  namespace_import_symbols: FxHashSet<SymbolId>,
   local_constants: FxHashMap<SymbolId, ConstExportMeta>,
   override_constant_value: Option<&'c dyn Fn(ReferenceId) -> Option<&'c ConstantValue>>,
   scope_stack: Vec<Option<ScopeId>>,
   param_scopes: Vec<ParamScope>,
-  deferred_decls: FxHashMap<SymbolId, SmallVec<[DeferredDecl<'a, 'ast>; 1]>>,
   activated_symbols: FxHashSet<SymbolId>,
-  worklist: Vec<DeferredDecl<'a, 'ast>>,
-  reachable_eval_sites: Vec<EvalSite>,
+  /// Maps each currently deferred symbol to the `ScopeId` whose stack frame owns its AST nodes.
+  deferred_sym_scope: FxHashMap<SymbolId, ScopeId>,
+  /// Currently deferred symbols indexed by declaring `ScopeId`, so direct `eval` only inspects
+  /// ancestor scopes instead of scanning every deferred declaration in the module.
+  deferred_syms_by_scope: FxHashMap<ScopeId, Vec<SymbolId>>,
+  /// Activated deferred symbols waiting to be drained by their owning `visit_statement_list` frame.
+  pending_activations_by_scope: FxHashMap<ScopeId, Vec<SymbolId>>,
   result: ModuleReachableExposure,
 }
 
-impl<'a, 'ast> ReachableExposureAnalyzer<'a, '_, 'ast> {
+impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
   fn current_scope_id(&self) -> ScopeId {
     self.scope_stack.iter().rev().find_map(|id| *id).unwrap_or_else(|| self.scoping.root_scope_id())
   }
@@ -217,6 +295,27 @@ impl<'a, 'ast> ReachableExposureAnalyzer<'a, '_, 'ast> {
       overrode_get_constant_value_from_reference_id: Some(&get_constant),
     };
     expr.evaluate_value_to_boolean(&eval_ctx)
+  }
+
+  fn eval_constant_value(&self, expr: &Expression<'ast>) -> Option<ConstantValue> {
+    if contains_object_literal(expr) {
+      return None;
+    }
+    let get_constant = |ref_id: ReferenceId| -> Option<&ConstantValue> {
+      if let Some(sym) = self.scoping.get_reference(ref_id).symbol_id()
+        && let Some(meta) = self.local_constants.get(&sym)
+      {
+        return Some(&meta.value);
+      }
+      self.override_constant_value.and_then(|f| f(ref_id))
+    };
+    let eval_ctx = ConstEvalCtx {
+      ast: DummyAstBuilder::new(self.allocator),
+      scope: self.scoping,
+      constant_map: &self.local_constants,
+      overrode_get_constant_value_from_reference_id: Some(&get_constant),
+    };
+    try_extract_const_literal(&eval_ctx, expr)
   }
 
   fn logical_executes_rhs(&self, expr: &ast::LogicalExpression<'ast>) -> Option<bool> {
@@ -249,68 +348,249 @@ impl<'a, 'ast> ReachableExposureAnalyzer<'a, '_, 'ast> {
     }
   }
 
-  fn activate_symbol(&mut self, sym: SymbolId) {
-    if self.activated_symbols.insert(sym)
-      && let Some(decls) = self.deferred_decls.remove(&sym)
-    {
-      self.worklist.extend(decls);
+  /// Returns whether `eval(...)`'s argument list can pass a string primitive as its first
+  /// argument. Per ECMA-262 `PerformEval`, non-string values (including missing arguments,
+  /// numbers, booleans, null, undefined, objects, arrays, regexps, and functions) are returned
+  /// unchanged without evaluating any code.
+  fn can_eval_args_supply_code(&self, args: &[ast::Argument<'ast>]) -> bool {
+    let Some(first) = args.first() else {
+      return false;
+    };
+    let Some(expr) = first.as_expression() else {
+      // Spread argument (`eval(...args)`): first element could be a string.
+      return true;
+    };
+    self.expr_can_be_string(expr)
+  }
+
+  fn expr_can_be_string(&self, expr: &Expression<'ast>) -> bool {
+    match expr.without_parentheses() {
+      Expression::NumericLiteral(_)
+      | Expression::BooleanLiteral(_)
+      | Expression::NullLiteral(_)
+      | Expression::BigIntLiteral(_)
+      | Expression::RegExpLiteral(_)
+      | Expression::ObjectExpression(_)
+      | Expression::ArrayExpression(_)
+      | Expression::FunctionExpression(_)
+      | Expression::ArrowFunctionExpression(_)
+      | Expression::ClassExpression(_)
+      | Expression::UpdateExpression(_) => false,
+      Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => true,
+      Expression::UnaryExpression(unary) => matches!(unary.operator, ast::UnaryOperator::Typeof),
+      Expression::BinaryExpression(bin) => {
+        if bin.operator != ast::BinaryOperator::Addition {
+          return false;
+        }
+        !self.eval_constant_value(expr).is_some_and(|v| !matches!(v, ConstantValue::String(_)))
+      }
+      Expression::SequenceExpression(seq) => {
+        seq.expressions.last().is_some_and(|last| self.expr_can_be_string(last))
+      }
+      Expression::ConditionalExpression(cond) => match self.const_truthiness(&cond.test) {
+        Some(true) => self.expr_can_be_string(&cond.consequent),
+        Some(false) => self.expr_can_be_string(&cond.alternate),
+        None => {
+          self.expr_can_be_string(&cond.consequent) || self.expr_can_be_string(&cond.alternate)
+        }
+      },
+      Expression::Identifier(ident) => {
+        if let Some(ref_id) = ident.reference_id.get()
+          && let Some(sym) = self.scoping.get_reference(ref_id).symbol_id()
+          && self.namespace_import_symbols.contains(&sym)
+        {
+          return false;
+        }
+        !self.eval_constant_value(expr).is_some_and(|v| !matches!(v, ConstantValue::String(_)))
+      }
+      _ => !self.eval_constant_value(expr).is_some_and(|v| !matches!(v, ConstantValue::String(_))),
     }
   }
 
-  fn is_visible_at_any_eval_site(&self, sym: SymbolId) -> bool {
-    self
-      .reachable_eval_sites
-      .iter()
-      .any(|site| is_binding_visible_at_scope(self.scoping, site.scope_id, &site.param_scopes, sym))
+  fn canonical_eval_scope(&mut self, scope_id: ScopeId) -> ScopeId {
+    if let Some(&cached) = self.canonical_eval_scope_cache.get(&scope_id) {
+      return cached;
+    }
+    let mut chain: SmallVec<[ScopeId; 8]> = SmallVec::new();
+    let mut cur = scope_id;
+    let resolved = loop {
+      if let Some(&cached) = self.canonical_eval_scope_cache.get(&cur) {
+        break cached;
+      }
+      let Some(parent) = self.scoping.scope_parent_id(cur) else {
+        break cur;
+      };
+      let shadows_candidate = self
+        .scoping
+        .get_bindings(cur)
+        .keys()
+        .any(|name| self.candidate_eval_names.contains(name.as_str()));
+      if shadows_candidate {
+        break cur;
+      }
+      chain.push(cur);
+      cur = parent;
+    };
+    self.canonical_eval_scope_cache.insert(cur, resolved);
+    for id in chain {
+      self.canonical_eval_scope_cache.insert(id, resolved);
+    }
+    resolved
   }
 
-  fn register_or_queue_deferred(&mut self, sym: SymbolId, decl: DeferredDecl<'a, 'ast>) {
-    if self.activated_symbols.contains(&sym) || self.is_visible_at_any_eval_site(sym) {
-      self.activated_symbols.insert(sym);
-      self.worklist.push(decl);
-    } else {
-      self.deferred_decls.entry(sym).or_default().push(decl);
+  fn activate_symbol(&mut self, sym: SymbolId) {
+    if self.activated_symbols.insert(sym)
+      && let Some(owner_scope) = self.deferred_sym_scope.remove(&sym)
+    {
+      self.pending_activations_by_scope.entry(owner_scope).or_default().push(sym);
     }
   }
 
   fn record_reachable_eval(&mut self) {
     let scope_id = self.current_scope_id();
-    let param_scopes: SmallVec<[ParamScope; 2]> = self.param_scopes.iter().cloned().collect();
-    for &sym in self.candidate_eval_symbols {
-      if !self.result.reachable_eval_visible.contains(&sym)
-        && is_binding_visible_at_scope(self.scoping, scope_id, &param_scopes, sym)
-      {
-        self.result.reachable_eval_visible.insert(sym);
+    if !self.remaining_eval_candidates.is_empty() {
+      if self.param_scopes.is_empty() {
+        let canon = self.canonical_eval_scope(scope_id);
+        if self.checked_candidate_eval_scopes.insert(canon) {
+          let scoping = self.scoping;
+          let result = &mut self.result.reachable_eval_visible;
+          self.remaining_eval_candidates.retain(|&sym| {
+            if is_binding_visible_at_scope(scoping, canon, &[], sym) {
+              result.insert(sym);
+              false
+            } else {
+              true
+            }
+          });
+        }
+      } else {
+        let scoping = self.scoping;
+        let param_scopes = &self.param_scopes;
+        let result = &mut self.result.reachable_eval_visible;
+        self.remaining_eval_candidates.retain(|&sym| {
+          if is_binding_visible_at_scope(scoping, scope_id, param_scopes, sym) {
+            result.insert(sym);
+            false
+          } else {
+            true
+          }
+        });
       }
     }
-    let newly_activated: Vec<SymbolId> = self
-      .deferred_decls
-      .keys()
-      .copied()
-      .filter(|&sym| is_binding_visible_at_scope(self.scoping, scope_id, &param_scopes, sym))
-      .collect();
-    for sym in newly_activated {
+
+    // Activate only deferred declarations in ancestor scopes of `scope_id` (O(scope depth)),
+    // removing activated symbols from their scope bucket so subsequent evals skip them.
+    let mut to_activate: SmallVec<[SymbolId; 4]> = SmallVec::new();
+    let mut cur = Some(scope_id);
+    while let Some(s) = cur {
+      if let Some(syms) = self.deferred_syms_by_scope.get_mut(&s) {
+        let scoping = self.scoping;
+        let param_scopes = &self.param_scopes;
+        syms.retain(|&sym| {
+          if is_binding_visible_at_scope(scoping, scope_id, param_scopes, sym) {
+            to_activate.push(sym);
+            false
+          } else {
+            true
+          }
+        });
+      }
+      cur = self.scoping.scope_parent_id(s);
+    }
+    for sym in to_activate {
       self.activate_symbol(sym);
     }
-    self.reachable_eval_sites.push(EvalSite { scope_id, param_scopes });
   }
 
-  fn drain_worklist(&mut self) {
-    while let Some(decl) = self.worklist.pop() {
-      match decl {
-        DeferredDecl::Function(func) => self.visit_function(func, ScopeFlags::Function),
-        DeferredDecl::Class(cls) => self.visit_class(cls),
-        DeferredDecl::Expr(expr) => self.visit_expression(expr),
+  fn register_deferred<'b>(
+    &mut self,
+    scope: ScopeId,
+    sym: SymbolId,
+    decl: DeferredDecl<'b, 'ast>,
+    local_deferred: &mut FxHashMap<SymbolId, SmallVec<[DeferredDecl<'b, 'ast>; 1]>>,
+  ) {
+    let first_for_sym = !local_deferred.contains_key(&sym);
+    local_deferred.entry(sym).or_default().push(decl);
+    if self.activated_symbols.contains(&sym) {
+      if first_for_sym {
+        self.pending_activations_by_scope.entry(scope).or_default().push(sym);
       }
+    } else if first_for_sym {
+      self.deferred_sym_scope.insert(sym, scope);
+      self.deferred_syms_by_scope.entry(scope).or_default().push(sym);
     }
   }
 
-  /// Visit a sequential list of statements, returning `true` if control flow unconditionally
-  /// exits the list (`return`, `throw`, `break`, `continue`, or a nested compound statement that
-  /// exits on every path). Hoisted `FunctionDeclaration`s after an exit remain reachable if
-  /// referenced earlier in the same scope.
-  fn visit_statement_list(&mut self, stmts: &'a [Statement<'ast>], is_program_body: bool) -> bool {
-    let mut terminated = false;
+  fn drain_local_deferred<'b>(
+    &mut self,
+    scope: ScopeId,
+    local_deferred: &mut FxHashMap<SymbolId, SmallVec<[DeferredDecl<'b, 'ast>; 1]>>,
+  ) {
+    while let Some(sym) = self.pending_activations_by_scope.get_mut(&scope).and_then(Vec::pop) {
+      if let Some(decls) = local_deferred.remove(&sym) {
+        for decl in decls {
+          match decl {
+            DeferredDecl::Function(func) => self.visit_function(func, ScopeFlags::Function),
+            DeferredDecl::Class(cls) => self.visit_class(cls),
+            DeferredDecl::Expr(expr) => self.visit_expression(expr),
+          }
+        }
+      }
+    }
+    for &sym in local_deferred.keys() {
+      self.deferred_sym_scope.remove(&sym);
+    }
+    self.deferred_syms_by_scope.remove(&scope);
+    self.pending_activations_by_scope.remove(&scope);
+  }
+
+  fn can_defer_in_scope(&self, sym: SymbolId, scope: ScopeId, is_program_body: bool) -> bool {
+    self.param_scopes.is_empty()
+      && self.scoping.symbol_scope_id(sym) == scope
+      && !(is_program_body && self.exported_root_symbols.contains(&sym))
+  }
+
+  /// Visit a statement list owned by `current_scope_id()`, deferring pure local declarations
+  /// (`FunctionDeclaration`, pure `ClassDeclaration`, pure `VariableDeclarator`) until a live
+  /// reference or reachable direct `eval` activates them.
+  fn visit_statement_list<'b>(
+    &mut self,
+    stmts: &'b [Statement<'ast>],
+    is_program_body: bool,
+  ) -> FlowOutcome<'ast> {
+    let scope = self.current_scope_id();
+    let mut local_deferred: FxHashMap<SymbolId, SmallVec<[DeferredDecl<'b, 'ast>; 1]>> =
+      FxHashMap::default();
+
+    // Pass 1: register hoisted `FunctionDeclaration`s in this scope before executing statements
+    // so calls or `eval` earlier in the list (or before `return`) can activate them.
+    for stmt in stmts {
+      if let Statement::FunctionDeclaration(func) = stmt
+        && let Some(id) = &func.id
+        && let Some(sym) = id.symbol_id.get()
+        && self.can_defer_in_scope(sym, scope, is_program_body)
+      {
+        self.register_deferred(scope, sym, DeferredDecl::Function(func), &mut local_deferred);
+      }
+    }
+
+    // Pass 2: execute statements in order while control can fall through.
+    let outcome =
+      self.visit_statement_list_pass2(stmts, scope, is_program_body, &mut local_deferred);
+
+    // Pass 3: drain all deferred declarations activated during this scope's execution.
+    self.drain_local_deferred(scope, &mut local_deferred);
+    outcome
+  }
+
+  fn visit_statement_list_pass2<'b>(
+    &mut self,
+    stmts: &'b [Statement<'ast>],
+    scope: ScopeId,
+    is_program_body: bool,
+    local_deferred: &mut FxHashMap<SymbolId, SmallVec<[DeferredDecl<'b, 'ast>; 1]>>,
+  ) -> FlowOutcome<'ast> {
+    let mut outcome = FlowOutcome::normal();
     for stmt in stmts {
       if is_program_body {
         match stmt {
@@ -319,7 +599,7 @@ impl<'a, 'ast> ReachableExposureAnalyzer<'a, '_, 'ast> {
           | Statement::ExportAllDeclaration(_)
           | Statement::ExportNamedDeclaration(_) => continue,
           Statement::ExportDeclaration(export_decl) => {
-            if !terminated {
+            if outcome.falls_through {
               self.visit_declaration(&export_decl.declaration);
             } else if let ast::Declaration::FunctionDeclaration(func) = &export_decl.declaration {
               self.visit_function(func, ScopeFlags::Function);
@@ -327,7 +607,7 @@ impl<'a, 'ast> ReachableExposureAnalyzer<'a, '_, 'ast> {
             continue;
           }
           Statement::ExportDefaultDeclaration(export_default) => {
-            if !terminated {
+            if outcome.falls_through {
               self.visit_export_default_declaration(export_default);
             } else if let ast::ExportDefaultDeclarationKind::FunctionDeclaration(func) =
               &export_default.declaration
@@ -341,125 +621,169 @@ impl<'a, 'ast> ReachableExposureAnalyzer<'a, '_, 'ast> {
       }
 
       if let Statement::FunctionDeclaration(func) = stmt {
-        if self.param_scopes.is_empty()
-          && let Some(id) = &func.id
-          && let Some(sym) = id.symbol_id.get()
-        {
-          if is_program_body && self.exported_root_symbols.contains(&sym) {
-            self.activate_symbol(sym);
-            self.worklist.push(DeferredDecl::Function(func));
-          } else {
-            self.register_or_queue_deferred(sym, DeferredDecl::Function(func));
-          }
-        } else {
+        let was_deferred = func
+          .id
+          .as_ref()
+          .and_then(|id| id.symbol_id.get())
+          .is_some_and(|sym| self.can_defer_in_scope(sym, scope, is_program_body));
+        if !was_deferred {
           self.visit_function(func, ScopeFlags::Function);
         }
         continue;
       }
 
-      if terminated {
+      if !outcome.falls_through {
         continue;
       }
 
-      if self.visit_reachable_stmt(stmt, is_program_body) {
-        terminated = true;
-      }
+      let stmt_out = self.visit_reachable_stmt(stmt, scope, is_program_body, local_deferred);
+      outcome.falls_through = stmt_out.falls_through;
+      outcome.breaks_unlabeled |= stmt_out.breaks_unlabeled;
+      outcome.continues |= stmt_out.continues;
+      outcome.merge_labels(stmt_out.breaks_labels);
     }
-    terminated
+    outcome
   }
 
-  fn visit_reachable_stmt(&mut self, stmt: &'a Statement<'ast>, is_program_body: bool) -> bool {
+  fn visit_reachable_stmt<'b>(
+    &mut self,
+    stmt: &'b Statement<'ast>,
+    scope: ScopeId,
+    is_program_body: bool,
+    local_deferred: &mut FxHashMap<SymbolId, SmallVec<[DeferredDecl<'b, 'ast>; 1]>>,
+  ) -> FlowOutcome<'ast> {
     match stmt {
       Statement::ReturnStatement(ret) => {
         if let Some(arg) = &ret.argument {
           self.visit_expression(arg);
         }
-        true
+        FlowOutcome::abrupt()
       }
       Statement::ThrowStatement(throw_stmt) => {
         self.visit_expression(&throw_stmt.argument);
-        true
+        FlowOutcome::abrupt()
       }
-      Statement::BreakStatement(_) | Statement::ContinueStatement(_) => true,
+      Statement::BreakStatement(brk) => {
+        let mut out = FlowOutcome::abrupt();
+        if let Some(label) = &brk.label {
+          out.breaks_labels.push(label.name);
+        } else {
+          out.breaks_unlabeled = true;
+        }
+        out
+      }
+      Statement::ContinueStatement(_) => {
+        let mut out = FlowOutcome::abrupt();
+        out.continues = true;
+        out
+      }
       Statement::BlockStatement(block) => {
         self.enter_scope(ScopeFlags::empty(), &block.scope_id);
-        let terminates = self.visit_statement_list(&block.body, false);
+        let out = self.visit_statement_list(&block.body, false);
         self.leave_scope();
-        terminates
+        out
       }
       Statement::IfStatement(if_stmt) => {
         self.visit_expression(&if_stmt.test);
         match self.const_truthiness(&if_stmt.test) {
-          Some(true) => self.visit_reachable_stmt(&if_stmt.consequent, false),
-          Some(false) => {
-            if_stmt.alternate.as_ref().is_some_and(|alt| self.visit_reachable_stmt(alt, false))
-          }
+          Some(true) => self.visit_stmt_for_flow(&if_stmt.consequent),
+          Some(false) => if_stmt
+            .alternate
+            .as_ref()
+            .map_or_else(FlowOutcome::normal, |alt| self.visit_stmt_for_flow(alt)),
           None => {
-            let cons_term = self.visit_reachable_stmt(&if_stmt.consequent, false);
-            let alt_term =
-              if_stmt.alternate.as_ref().is_some_and(|alt| self.visit_reachable_stmt(alt, false));
-            cons_term && alt_term
+            let cons = self.visit_stmt_for_flow(&if_stmt.consequent);
+            let alt = if_stmt
+              .alternate
+              .as_ref()
+              .map_or_else(FlowOutcome::normal, |alt| self.visit_stmt_for_flow(alt));
+            cons.join(alt)
           }
         }
       }
       Statement::TryStatement(try_stmt) => {
         self.enter_scope(ScopeFlags::empty(), &try_stmt.block.scope_id);
-        let block_term = self.visit_statement_list(&try_stmt.block.body, false);
+        let block_out = self.visit_statement_list(&try_stmt.block.body, false);
         self.leave_scope();
 
-        let handler_term = try_stmt.handler.as_ref().map(|handler| {
+        let try_or_catch = if let Some(handler) = &try_stmt.handler {
           self.enter_scope(ScopeFlags::CatchClause, &handler.scope_id);
           if let Some(param) = &handler.param {
             self.visit_catch_parameter(param);
           }
           self.enter_scope(ScopeFlags::empty(), &handler.body.scope_id);
-          let term = self.visit_statement_list(&handler.body.body, false);
+          let handler_out = self.visit_statement_list(&handler.body.body, false);
           self.leave_scope();
           self.leave_scope();
-          term
-        });
+          block_out.join(handler_out)
+        } else {
+          block_out
+        };
 
-        let finalizer_term = try_stmt.finalizer.as_ref().is_some_and(|finalizer| {
+        if let Some(finalizer) = &try_stmt.finalizer {
           self.enter_scope(ScopeFlags::empty(), &finalizer.scope_id);
-          let term = self.visit_statement_list(&finalizer.body, false);
+          let fin_out = self.visit_statement_list(&finalizer.body, false);
           self.leave_scope();
-          term
-        });
-
-        finalizer_term || handler_term.map_or(block_term, |h_term| block_term && h_term)
-      }
-      Statement::LabeledStatement(labeled) => {
-        self.visit_reachable_stmt(&labeled.body, false);
-        // `break label;` exits to the statement immediately after `labeled`.
-        false
-      }
-      Statement::ClassDeclaration(cls) => {
-        if self.param_scopes.is_empty()
-          && is_pure_class(cls)
-          && let Some(id) = &cls.id
-          && let Some(sym) = id.symbol_id.get()
-        {
-          if is_program_body && self.exported_root_symbols.contains(&sym) {
-            self.activate_symbol(sym);
-            self.worklist.push(DeferredDecl::Class(cls));
+          if fin_out.falls_through {
+            let mut combined = try_or_catch;
+            combined.breaks_unlabeled |= fin_out.breaks_unlabeled;
+            combined.continues |= fin_out.continues;
+            combined.merge_labels(fin_out.breaks_labels);
+            combined
           } else {
-            self.register_or_queue_deferred(sym, DeferredDecl::Class(cls));
+            fin_out
           }
         } else {
-          self.visit_class(cls);
+          try_or_catch
         }
-        false
       }
-      Statement::VariableDeclaration(var_decl) => {
-        self.visit_var_decl_with_defer(var_decl, is_program_body);
-        false
+      Statement::LabeledStatement(labeled) => {
+        let mut inner = self.visit_stmt_for_flow(&labeled.body);
+        if let Some(pos) = inner.breaks_labels.iter().position(|&l| l == labeled.label.name) {
+          inner.breaks_labels.swap_remove(pos);
+          inner.falls_through = true;
+        }
+        inner
       }
       Statement::WhileStatement(while_stmt) => {
         self.visit_expression(&while_stmt.test);
-        if self.const_truthiness(&while_stmt.test) != Some(false) {
-          self.visit_reachable_stmt(&while_stmt.body, false);
+        match self.const_truthiness(&while_stmt.test) {
+          Some(false) => FlowOutcome::normal(),
+          Some(true) => {
+            let body_out = self.visit_stmt_for_flow(&while_stmt.body);
+            FlowOutcome {
+              falls_through: body_out.breaks_unlabeled,
+              breaks_unlabeled: false,
+              continues: false,
+              breaks_labels: body_out.breaks_labels,
+            }
+          }
+          None => {
+            let body_out = self.visit_stmt_for_flow(&while_stmt.body);
+            FlowOutcome {
+              falls_through: true,
+              breaks_unlabeled: false,
+              continues: false,
+              breaks_labels: body_out.breaks_labels,
+            }
+          }
         }
-        false
+      }
+      Statement::DoWhileStatement(do_while) => {
+        let body_out = self.visit_stmt_for_flow(&do_while.body);
+        self.visit_expression(&do_while.test);
+        let test_truth = self.const_truthiness(&do_while.test);
+        let falls_through = if test_truth == Some(true) {
+          body_out.breaks_unlabeled
+        } else {
+          body_out.falls_through || body_out.breaks_unlabeled || body_out.continues
+        };
+        FlowOutcome {
+          falls_through,
+          breaks_unlabeled: false,
+          continues: false,
+          breaks_labels: body_out.breaks_labels,
+        }
       }
       Statement::ForStatement(for_stmt) => {
         self.enter_scope(ScopeFlags::empty(), &for_stmt.scope_id);
@@ -469,77 +793,257 @@ impl<'a, 'ast> ReachableExposureAnalyzer<'a, '_, 'ast> {
         if let Some(test) = &for_stmt.test {
           self.visit_expression(test);
         }
-        let enters_loop =
-          for_stmt.test.as_ref().and_then(|t| self.const_truthiness(t)) != Some(false);
-        if enters_loop {
-          if let Some(update) = &for_stmt.update {
-            self.visit_expression(update);
+        let test_truth = for_stmt.test.as_ref().map(|t| self.const_truthiness(t));
+        let out = match test_truth {
+          Some(Some(false)) => FlowOutcome::normal(),
+          None | Some(Some(true)) => {
+            if let Some(update) = &for_stmt.update {
+              self.visit_expression(update);
+            }
+            let body_out = self.visit_stmt_for_flow(&for_stmt.body);
+            FlowOutcome {
+              falls_through: body_out.breaks_unlabeled,
+              breaks_unlabeled: false,
+              continues: false,
+              breaks_labels: body_out.breaks_labels,
+            }
           }
-          self.visit_reachable_stmt(&for_stmt.body, false);
-        }
+          Some(None) => {
+            if let Some(update) = &for_stmt.update {
+              self.visit_expression(update);
+            }
+            let body_out = self.visit_stmt_for_flow(&for_stmt.body);
+            FlowOutcome {
+              falls_through: true,
+              breaks_unlabeled: false,
+              continues: false,
+              breaks_labels: body_out.breaks_labels,
+            }
+          }
+        };
         self.leave_scope();
-        false
+        out
       }
-      Statement::SwitchStatement(switch_stmt) => {
-        self.visit_expression(&switch_stmt.discriminant);
-        self.enter_scope(ScopeFlags::empty(), &switch_stmt.scope_id);
-        for case in &switch_stmt.cases {
-          if let Some(test) = &case.test {
-            self.visit_expression(test);
-          }
-          self.visit_statement_list(&case.consequent, false);
+      Statement::SwitchStatement(switch_stmt) => self.visit_switch_for_flow(switch_stmt),
+      Statement::ClassDeclaration(cls) => {
+        if is_pure_class(cls)
+          && let Some(id) = &cls.id
+          && let Some(sym) = id.symbol_id.get()
+          && self.can_defer_in_scope(sym, scope, is_program_body)
+        {
+          self.register_deferred(scope, sym, DeferredDecl::Class(cls), local_deferred);
+        } else {
+          self.visit_class(cls);
         }
-        self.leave_scope();
-        false
+        FlowOutcome::normal()
+      }
+      Statement::VariableDeclaration(var_decl) => {
+        self.visit_var_decl_with_defer(var_decl, scope, is_program_body, local_deferred);
+        FlowOutcome::normal()
       }
       _ => {
         self.visit_statement(stmt);
-        false
+        FlowOutcome::normal()
       }
+    }
+  }
+
+  /// Visit a single substatement (such as an `if` branch, loop body, or labeled body) that does
+  /// not own its own deferring frame.
+  fn visit_stmt_for_flow(&mut self, stmt: &Statement<'ast>) -> FlowOutcome<'ast> {
+    let mut empty = FxHashMap::default();
+    let scope = self.current_scope_id();
+    // Single substatement cannot declare block-scoped deferred siblings that escape it.
+    match stmt {
+      Statement::ClassDeclaration(cls) => {
+        self.visit_class(cls);
+        FlowOutcome::normal()
+      }
+      Statement::VariableDeclaration(var_decl) => {
+        let is_const = var_decl.kind == ast::VariableDeclarationKind::Const;
+        for declarator in &var_decl.declarations {
+          self.visit_variable_declarator(declarator);
+          if is_const
+            && let ast::BindingPattern::BindingIdentifier(ident) = &declarator.id
+            && let Some(sym) = ident.symbol_id.get()
+            && let Some(init) = &declarator.init
+          {
+            self.try_record_local_const(sym, init);
+          }
+        }
+        FlowOutcome::normal()
+      }
+      _ => self.visit_reachable_stmt(stmt, scope, false, &mut empty),
+    }
+  }
+
+  fn visit_switch_for_flow(
+    &mut self,
+    switch_stmt: &ast::SwitchStatement<'ast>,
+  ) -> FlowOutcome<'ast> {
+    self.visit_expression(&switch_stmt.discriminant);
+    let disc_val = self.eval_constant_value(&switch_stmt.discriminant);
+
+    self.enter_scope(ScopeFlags::empty(), &switch_stmt.scope_id);
+    let scope = self.current_scope_id();
+    let mut local_deferred: FxHashMap<SymbolId, SmallVec<[DeferredDecl<'_, 'ast>; 1]>> =
+      FxHashMap::default();
+
+    // All `switch` cases share `switch_stmt.scope_id`, so hoist `FunctionDeclaration`s from every
+    // case into the switch's deferred map (only visited if activated by reachable code).
+    for case in &switch_stmt.cases {
+      for stmt in &case.consequent {
+        if let Statement::FunctionDeclaration(func) = stmt
+          && let Some(id) = &func.id
+          && let Some(sym) = id.symbol_id.get()
+          && self.can_defer_in_scope(sym, scope, false)
+        {
+          self.register_deferred(scope, sym, DeferredDecl::Function(func), &mut local_deferred);
+        }
+      }
+    }
+
+    let out = if let Some(disc) = disc_val {
+      self.visit_const_switch_cases(switch_stmt, &disc, scope, &mut local_deferred)
+    } else {
+      self.visit_dynamic_switch_cases(switch_stmt, 0, 0, scope, &mut local_deferred)
+    };
+
+    self.drain_local_deferred(scope, &mut local_deferred);
+    self.leave_scope();
+    out
+  }
+
+  fn visit_const_switch_cases<'b>(
+    &mut self,
+    switch_stmt: &'b ast::SwitchStatement<'ast>,
+    disc: &ConstantValue,
+    scope: ScopeId,
+    local_deferred: &mut FxHashMap<SymbolId, SmallVec<[DeferredDecl<'b, 'ast>; 1]>>,
+  ) -> FlowOutcome<'ast> {
+    let mut default_idx: Option<usize> = None;
+    let mut matched_idx: Option<usize> = None;
+
+    for (idx, case) in switch_stmt.cases.iter().enumerate() {
+      let Some(test) = &case.test else {
+        default_idx = Some(idx);
+        continue;
+      };
+      self.visit_expression(test);
+      let Some(test_val) = self.eval_constant_value(test) else {
+        // An unknown `case` test could match `disc`; if `default:` appeared earlier it could also
+        // fall through into cases between `default:` and `idx`.
+        let first_body_idx = default_idx.map_or(idx, |d| d.min(idx));
+        return self.visit_dynamic_switch_cases(
+          switch_stmt,
+          idx + 1,
+          first_body_idx,
+          scope,
+          local_deferred,
+        );
+      };
+      if constant_strict_eq(disc, &test_val) {
+        matched_idx = Some(idx);
+        break;
+      }
+    }
+
+    let Some(start_idx) = matched_idx.or(default_idx) else {
+      return FlowOutcome::normal();
+    };
+
+    let mut outcome = FlowOutcome::normal();
+    for case in &switch_stmt.cases[start_idx..] {
+      if !outcome.falls_through {
+        break;
+      }
+      let case_out =
+        self.visit_statement_list_pass2(&case.consequent, scope, false, local_deferred);
+      outcome.falls_through = case_out.falls_through;
+      outcome.breaks_unlabeled |= case_out.breaks_unlabeled;
+      outcome.continues |= case_out.continues;
+      outcome.merge_labels(case_out.breaks_labels);
+    }
+
+    FlowOutcome {
+      falls_through: outcome.falls_through || outcome.breaks_unlabeled,
+      breaks_unlabeled: false,
+      continues: outcome.continues,
+      breaks_labels: outcome.breaks_labels,
+    }
+  }
+
+  fn visit_dynamic_switch_cases<'b>(
+    &mut self,
+    switch_stmt: &'b ast::SwitchStatement<'ast>,
+    first_unvisited_test_idx: usize,
+    first_body_idx: usize,
+    scope: ScopeId,
+    local_deferred: &mut FxHashMap<SymbolId, SmallVec<[DeferredDecl<'b, 'ast>; 1]>>,
+  ) -> FlowOutcome<'ast> {
+    let mut has_default = false;
+    let mut any_falls_through_or_breaks = false;
+    let mut continues = false;
+    let mut breaks_labels: SmallVec<[Ident<'ast>; 1]> = SmallVec::new();
+
+    for (idx, case) in switch_stmt.cases.iter().enumerate() {
+      if case.test.is_none() {
+        has_default = true;
+      } else if idx >= first_unvisited_test_idx
+        && let Some(test) = &case.test
+      {
+        self.visit_expression(test);
+      }
+      if idx >= first_body_idx {
+        let case_out =
+          self.visit_statement_list_pass2(&case.consequent, scope, false, local_deferred);
+        if case_out.breaks_unlabeled
+          || (case_out.falls_through && idx + 1 == switch_stmt.cases.len())
+        {
+          any_falls_through_or_breaks = true;
+        }
+        continues |= case_out.continues;
+        for lbl in case_out.breaks_labels {
+          if !breaks_labels.contains(&lbl) {
+            breaks_labels.push(lbl);
+          }
+        }
+      }
+    }
+
+    FlowOutcome {
+      falls_through: !has_default || any_falls_through_or_breaks,
+      breaks_unlabeled: false,
+      continues,
+      breaks_labels,
     }
   }
 
   fn try_record_local_const(&mut self, sym: SymbolId, init: &Expression<'ast>) {
-    let value = {
-      let get_constant = |ref_id: ReferenceId| -> Option<&ConstantValue> {
-        if let Some(s) = self.scoping.get_reference(ref_id).symbol_id()
-          && let Some(meta) = self.local_constants.get(&s)
-        {
-          return Some(&meta.value);
-        }
-        self.override_constant_value.and_then(|f| f(ref_id))
-      };
-      let eval_ctx = ConstEvalCtx {
-        ast: DummyAstBuilder::new(self.allocator),
-        scope: self.scoping,
-        constant_map: &self.local_constants,
-        overrode_get_constant_value_from_reference_id: Some(&get_constant),
-      };
-      try_extract_const_literal(&eval_ctx, init)
-    };
-    if let Some(value) = value {
+    if let Some(value) = self.eval_constant_value(init) {
       self.local_constants.insert(sym, ConstExportMeta::new(value, false));
     }
   }
 
-  fn visit_var_decl_with_defer(
+  fn visit_var_decl_with_defer<'b>(
     &mut self,
-    var_decl: &'a ast::VariableDeclaration<'ast>,
+    var_decl: &'b ast::VariableDeclaration<'ast>,
+    scope: ScopeId,
     is_program_body: bool,
+    local_deferred: &mut FxHashMap<SymbolId, SmallVec<[DeferredDecl<'b, 'ast>; 1]>>,
   ) {
     let is_const = var_decl.kind == ast::VariableDeclarationKind::Const;
     for declarator in &var_decl.declarations {
-      if self.param_scopes.is_empty()
-        && let ast::BindingPattern::BindingIdentifier(ident) = &declarator.id
+      if let ast::BindingPattern::BindingIdentifier(ident) = &declarator.id
         && let Some(sym) = ident.symbol_id.get()
-        && !(is_program_body && self.exported_root_symbols.contains(&sym))
+        && self.can_defer_in_scope(sym, scope, is_program_body)
       {
         match &declarator.init {
           None => continue,
           Some(init)
             if is_pure_deferrable_init(init, self.scoping, self.candidate_read_symbols) =>
           {
-            self.register_or_queue_deferred(sym, DeferredDecl::Expr(init));
+            self.register_deferred(scope, sym, DeferredDecl::Expr(init), local_deferred);
             continue;
           }
           _ => {}
@@ -582,7 +1086,7 @@ impl<'ast> VisitJs<'ast> for ReachableExposureAnalyzer<'_, '_, 'ast> {
   }
 
   fn visit_call_expression(&mut self, it: &ast::CallExpression<'ast>) {
-    if is_direct_eval_call(it, self.scoping) {
+    if is_direct_eval_call(it, self.scoping) && self.can_eval_args_supply_code(&it.arguments) {
       self.record_reachable_eval();
     }
     walk_js::walk_call_expression(self, it);
@@ -628,36 +1132,23 @@ impl<'ast> VisitJs<'ast> for ReachableExposureAnalyzer<'_, '_, 'ast> {
   }
 
   fn visit_function_body(&mut self, it: &ast::FunctionBody<'ast>) {
-    // SAFETY/lifetime note: `visit_function_body` may be invoked via `VisitJs` with a shorter
-    // lifetime `'b` inside `walk_js`; use the non-deferring reachable statement walker here when
-    // lifetimes do not match `'a`, or wait — `FunctionBody` statements cannot borrow `'a` through
-    // the trait method signature. Handle unreachable branches & exits inline without deferring
-    // across trait lifetime boundaries.
-    visit_stmts_non_deferring(self, &it.statements);
+    self.visit_statement_list(&it.statements, false);
   }
 
   fn visit_block_statement(&mut self, it: &ast::BlockStatement<'ast>) {
     self.enter_scope(ScopeFlags::empty(), &it.scope_id);
-    visit_stmts_non_deferring(self, &it.body);
+    self.visit_statement_list(&it.body, false);
     self.leave_scope();
   }
 
   fn visit_static_block(&mut self, it: &ast::StaticBlock<'ast>) {
     self.enter_scope(ScopeFlags::ClassStaticBlock, &it.scope_id);
-    visit_stmts_non_deferring(self, &it.body);
+    self.visit_statement_list(&it.body, false);
     self.leave_scope();
   }
 
   fn visit_switch_statement(&mut self, it: &ast::SwitchStatement<'ast>) {
-    self.visit_expression(&it.discriminant);
-    self.enter_scope(ScopeFlags::empty(), &it.scope_id);
-    for case in &it.cases {
-      if let Some(test) = &case.test {
-        self.visit_expression(test);
-      }
-      visit_stmts_non_deferring(self, &case.consequent);
-    }
-    self.leave_scope();
+    self.visit_switch_for_flow(it);
   }
 
   fn visit_if_statement(&mut self, it: &ast::IfStatement<'ast>) {
@@ -723,114 +1214,17 @@ impl<'ast> VisitJs<'ast> for ReachableExposureAnalyzer<'_, '_, 'ast> {
   }
 }
 
-/// Reachability-aware statement-list walker used inside nested bodies (functions, blocks,
-/// static blocks, switch cases) where `VisitJs` does not expose the `'a` AST borrow lifetime.
-/// Handles local `const` folding, dead branches, and post-exit unreachability (preserving hoisted
-/// `FunctionDeclaration`s).
-fn visit_stmts_non_deferring<'ast>(
-  analyzer: &mut ReachableExposureAnalyzer<'_, '_, 'ast>,
-  stmts: &[Statement<'ast>],
-) -> bool {
-  let mut terminated = false;
-  for stmt in stmts {
-    if let Statement::FunctionDeclaration(func) = stmt {
-      analyzer.visit_function(func, ScopeFlags::Function);
-      continue;
-    }
-    if terminated {
-      continue;
-    }
-    if visit_nested_stmt(analyzer, stmt) {
-      terminated = true;
-    }
-  }
-  terminated
-}
-
-fn visit_nested_stmt<'ast>(
-  analyzer: &mut ReachableExposureAnalyzer<'_, '_, 'ast>,
-  stmt: &Statement<'ast>,
-) -> bool {
-  match stmt {
-    Statement::ReturnStatement(ret) => {
-      if let Some(arg) = &ret.argument {
-        analyzer.visit_expression(arg);
-      }
-      true
-    }
-    Statement::ThrowStatement(throw_stmt) => {
-      analyzer.visit_expression(&throw_stmt.argument);
-      true
-    }
-    Statement::BreakStatement(_) | Statement::ContinueStatement(_) => true,
-    Statement::BlockStatement(block) => {
-      analyzer.enter_scope(ScopeFlags::empty(), &block.scope_id);
-      let term = visit_stmts_non_deferring(analyzer, &block.body);
-      analyzer.leave_scope();
-      term
-    }
-    Statement::IfStatement(if_stmt) => {
-      analyzer.visit_expression(&if_stmt.test);
-      match analyzer.const_truthiness(&if_stmt.test) {
-        Some(true) => visit_nested_stmt(analyzer, &if_stmt.consequent),
-        Some(false) => {
-          if_stmt.alternate.as_ref().is_some_and(|alt| visit_nested_stmt(analyzer, alt))
-        }
-        None => {
-          let c = visit_nested_stmt(analyzer, &if_stmt.consequent);
-          let a = if_stmt.alternate.as_ref().is_some_and(|alt| visit_nested_stmt(analyzer, alt));
-          c && a
-        }
-      }
-    }
-    Statement::TryStatement(try_stmt) => {
-      analyzer.enter_scope(ScopeFlags::empty(), &try_stmt.block.scope_id);
-      let block_term = visit_stmts_non_deferring(analyzer, &try_stmt.block.body);
-      analyzer.leave_scope();
-
-      let handler_term = try_stmt.handler.as_ref().map(|handler| {
-        analyzer.enter_scope(ScopeFlags::CatchClause, &handler.scope_id);
-        if let Some(param) = &handler.param {
-          analyzer.visit_catch_parameter(param);
-        }
-        analyzer.enter_scope(ScopeFlags::empty(), &handler.body.scope_id);
-        let term = visit_stmts_non_deferring(analyzer, &handler.body.body);
-        analyzer.leave_scope();
-        analyzer.leave_scope();
-        term
-      });
-
-      let finalizer_term = try_stmt.finalizer.as_ref().is_some_and(|finalizer| {
-        analyzer.enter_scope(ScopeFlags::empty(), &finalizer.scope_id);
-        let term = visit_stmts_non_deferring(analyzer, &finalizer.body);
-        analyzer.leave_scope();
-        term
-      });
-
-      finalizer_term || handler_term.map_or(block_term, |h_term| block_term && h_term)
-    }
-    Statement::LabeledStatement(labeled) => {
-      visit_nested_stmt(analyzer, &labeled.body);
-      false
-    }
-    Statement::VariableDeclaration(var_decl) => {
-      let is_const = var_decl.kind == ast::VariableDeclarationKind::Const;
-      for declarator in &var_decl.declarations {
-        analyzer.visit_variable_declarator(declarator);
-        if is_const
-          && let ast::BindingPattern::BindingIdentifier(ident) = &declarator.id
-          && let Some(sym) = ident.symbol_id.get()
-          && let Some(init) = &declarator.init
-        {
-          analyzer.try_record_local_const(sym, init);
-        }
-      }
-      false
-    }
-    _ => {
-      analyzer.visit_statement(stmt);
-      false
-    }
+/// JavaScript strict equality (`===`) on primitive `ConstantValue`s (IEEE-754 f64 `==` already
+/// treats `NaN === NaN` as `false` and `-0 === +0` as `true`).
+fn constant_strict_eq(a: &ConstantValue, b: &ConstantValue) -> bool {
+  match (a, b) {
+    (ConstantValue::Number(x), ConstantValue::Number(y)) => x == y,
+    (ConstantValue::String(x), ConstantValue::String(y)) => x == y,
+    (ConstantValue::Boolean(x), ConstantValue::Boolean(y)) => x == y,
+    (ConstantValue::BigInt(x), ConstantValue::BigInt(y)) => x == y,
+    (ConstantValue::Null, ConstantValue::Null)
+    | (ConstantValue::Undefined, ConstantValue::Undefined) => true,
+    _ => false,
   }
 }
 
@@ -1029,6 +1423,55 @@ mod tests {
   }
 
   #[test]
+  fn non_string_eval_args_do_not_expose_but_argument_reads_still_do() {
+    let non_string_code = r"
+      import d, * as ns from './dep.cjs';
+      const NUM = 42;
+      export function run() {
+        eval();
+        eval(42);
+        eval(NUM);
+        eval(true);
+        eval(null);
+        eval(undefined);
+        eval(1n);
+        eval({});
+        eval([]);
+        eval(/re/);
+        eval(1 + 2);
+        eval(!'ns');
+        eval(void 'ns');
+        eval((0, 42));
+        return d;
+      }
+    ";
+    let (reads, evals) = analyze(non_string_code, &["ns"], &["ns"]);
+    assert_eq!(reads, Vec::<String>::new());
+    assert_eq!(evals, Vec::<String>::new());
+
+    // Passing `ns` directly as a non-string arg still exposes `ns` via argument read.
+    let direct_arg_read = r"
+      import d, * as ns from './dep.cjs';
+      export function run() { return eval(ns); }
+    ";
+    let (reads, evals) = analyze(direct_arg_read, &["ns"], &["ns"]);
+    assert_eq!(reads, vec!["ns"]);
+    assert_eq!(evals, Vec::<String>::new());
+
+    // Dynamic / string / template / spread args still expose visible bindings.
+    for code in [
+      "import d, * as ns from './dep.cjs'; export const x = eval('40 + 2');",
+      "import d, * as ns from './dep.cjs'; export const x = eval(`40 + 2`);",
+      "import d, * as ns from './dep.cjs'; export const f = (s) => eval(s);",
+      "import d, * as ns from './dep.cjs'; export const f = (a) => eval(...a);",
+      "import d, * as ns from './dep.cjs'; export const f = (s) => eval(typeof s);",
+    ] {
+      let (_, evals) = analyze(code, &["ns"], &["ns"]);
+      assert_eq!(evals, vec!["ns"], "expected eval exposure in: {code}");
+    }
+  }
+
+  #[test]
   fn eval_activates_unshadowed_helper_that_reads_ns() {
     let code = r"
       import d, * as ns from './dep.cjs';
@@ -1043,7 +1486,7 @@ mod tests {
   }
 
   #[test]
-  fn ignores_unreachable_branches_and_dead_locals() {
+  fn ignores_unreachable_branches_nested_dead_fns_labeled_returns_and_const_switch() {
     let code = r"
       import d, * as ns from './dep.cjs';
       const FLAG = false;
@@ -1057,13 +1500,26 @@ mod tests {
       while (false) console.log(ns.value);
       for (; false; ) console.log(ns.value);
       if (false) eval('ns');
+      switch (0) { case 1: console.log(ns.value); }
+      switch (0) { case 0: break; default: console.log(ns.value); }
+      switch (0) { case 0: break; case ns.value: break; }
       function unused() { return ns.value; }
       const unusedArrow = () => ns.value;
       const unusedAlias = ns;
       class Unused { m() { return ns.value; } }
       export function readDefault() {
-        return x;
-        return ns.value;
+        function unusedNested() { return ns.value; }
+        const unusedNestedArrow = () => ns.value;
+        block: {
+          return x;
+        }
+        console.log(ns.value);
+      }
+      export function switchReturn() {
+        switch (0) {
+          case 0: return d;
+        }
+        console.log(ns.value);
       }
     ";
     let (reads, evals) = analyze(code, &["ns"], &["ns"]);
@@ -1072,14 +1528,20 @@ mod tests {
   }
 
   #[test]
-  fn preserves_reachable_branches_finally_labels_and_hoisted_fns() {
+  fn preserves_reachable_branches_switch_fallthrough_finally_labels_and_hoisted_fns() {
     let cases = [
       "import d, * as ns from './dep.cjs'; if (false) {} else console.log(ns.value);",
       "import d, * as ns from './dep.cjs'; export function f() { return h(); function h() { return ns; } }",
       "import d, * as ns from './dep.cjs'; export function f() { try { return d; } finally { console.log(ns); } }",
       "import d, * as ns from './dep.cjs'; export function f() { lbl: { break lbl; } console.log(ns); }",
+      "import d, * as ns from './dep.cjs'; export function f() { outer: { inner: { break outer; } return d; } console.log(ns); }",
       "import d, * as ns from './dep.cjs'; function h() { return ns; } export { h };",
       "import d, * as ns from './dep.cjs'; const alias = ns; export function f() { return alias; }",
+      "import d, * as ns from './dep.cjs'; switch (0) { case 0: case 1: console.log(ns.value); }",
+      "import d, * as ns from './dep.cjs'; switch (0) { case 1: break; default: console.log(ns.value); }",
+      "import d, * as ns from './dep.cjs'; switch (0) { case ns.value: break; }",
+      "import d, * as ns from './dep.cjs'; switch (0) { case 0: h(); break; case 1: function h() { return ns; } }",
+      "import d, * as ns from './dep.cjs'; export function f() { switch (0) { case 0: break; } console.log(ns); }",
     ];
     for code in cases {
       let (reads, _) = analyze(code, &["ns"], &["ns"]);

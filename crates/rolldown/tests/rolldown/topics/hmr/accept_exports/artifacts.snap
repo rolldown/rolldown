@@ -196,7 +196,7 @@ const importer_hot$3 = __rolldown_runtime__.createModuleHotContext("dynamic_impo
 __rolldown_runtime__.registerModule("dynamic_import/importer.js", { exports: importer_exports$3 });
 globalThis.dynamicImportImporterRuns ??= 0;
 globalThis.dynamicImportImporterRuns++;
-import("./target.js").then((mod) => {
+__rolldown_runtime__.importChunk("dynamic_import/target.js", () => import("./target.js")).then((mod) => {
 	globalThis.dynamicImportImporterSawA = mod.a;
 });
 importer_hot$3.accept();

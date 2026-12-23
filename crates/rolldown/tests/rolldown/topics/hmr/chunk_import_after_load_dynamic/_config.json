@@ -1,0 +1,10 @@
+{
+  "_comment": "With lazy: false, an update runs `import('./route.js')` in a factory, which pulls route.js. Then the full build's own import() of route.js runs. It must give the same module instance, not load the old chunk and run route.js a second time.",
+  "config": {
+    "experimental": {
+      "devMode": {
+        "lazy": false
+      }
+    }
+  }
+}

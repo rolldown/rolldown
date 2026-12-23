@@ -2,11 +2,11 @@
 
 Rolldown on single-thread WebAssembly (`wasm32-unknown-emscripten`). It needs no threads and no `SharedArrayBuffer`, so it runs where WebAssembly threads are not available, such as workerd (Cloudflare Workers) and web pages without cross-origin isolation. In workerd it needs the global `MessageChannel`, which takes a compatibility date of 2025-08-15 or later, or the `expose_global_message_channel` flag. It needs no other compatibility flags.
 
-In Node.js, use [`rolldown`](https://www.npmjs.com/package/rolldown).
+In Node.js, use [`rolldown`](https://www.npmjs.com/package/rolldown). This package runs there too, to try it in [StackBlitz](#in-stackblitz).
 
-The package has the entries of `rolldown` that work without Node.js, with the same exports: `@rolldown/workerd`, `/experimental`, `/utils`, `/parseAst`, `/filter`, `/plugins` and `/getLogFilter`.
+The package has the entries of `rolldown` that work without Node.js, with the same exports: `@rolldown/workerd`, `/experimental`, `/utils`, `/parseAst`, `/filter`, `/plugins` and `/getLogFilter`. In Node.js it also has `/config`.
 
-The package is in testing and has its own `0.x` versions, which can contain breaking changes. The exported `VERSION` is the Rolldown version in it.
+The package is in testing and has its own `0.x` versions, which can contain breaking changes. `VERSION` is not the version of this package. It is the Rolldown version and commit that the package was built from, such as `1.5.1+commit.61f1ad8`.
 
 ## In workerd
 
@@ -26,7 +26,7 @@ export default {
 };
 ```
 
-Wrangler resolves the package with the `workerd` condition. With it, the package creates one instance when it is imported, and every call uses it. The instance has its own Wasm memory, and Wrangler loads its Wasm module, `@rolldown/workerd/rolldown.wasm`, with no extra configuration.
+The package creates one instance when it is imported, and every call uses it. The instance has its own Wasm memory, and Wrangler loads its Wasm module, `@rolldown/workerd/rolldown.wasm`, with no extra configuration.
 
 If the instance runs out of memory or crashes, the calls running on it reject, and a new instance replaces it. Calls made while the new one is created reject too, so retry them. `await getDefaultInstance()` returns the instance once it is ready. You can dispose it, for example once `memoryBytes` passes a limit you choose, and a new one replaces it too.
 
@@ -52,11 +52,30 @@ If the instance crashes or reaches `maximumMemoryPages` (64 KiB pages), its call
 
 ## In a web page
 
-Outside workerd there is no default instance. Create one from `await WebAssembly.compileStreaming(fetch(wasmUrl))`, where `wasmUrl` is the URL of `@rolldown/workerd/rolldown.wasm`, and use `withInstance()`.
+The same code runs in a web page or a Web Worker. The package fetches its Wasm module when it is imported. A Web Worker loses the messages it gets before that import finishes, so let it tell the page when it is ready.
+
+## In StackBlitz
+
+Install the package as `rolldown` to run your project's `rolldown` command with it:
+
+```json
+{
+  "scripts": {
+    "build": "rolldown -c"
+  },
+  "devDependencies": {
+    "rolldown": "npm:@rolldown/workerd@latest"
+  }
+}
+```
+
+There it reads and writes your files, and finds your `tsconfig.json`, like `rolldown`.
 
 ## Limits
 
-There is no file system, dev server or watch mode. `watch()`, `write()` and `build()` without `write: false` throw. Modules come from plugins, and no tsconfig file is found (pass TypeScript options through `transform`).
+There is no dev server or watch mode, and `watch()` throws.
+
+In workerd and web pages there is no file system. `write()` and `build()` without `write: false` throw. Modules come from plugins, and no tsconfig file is found (pass TypeScript options through `transform`).
 
 There is no native MagicString, so hooks get no `meta.magicString`, and `new RolldownMagicString()` throws. Use the [`magic-string`](https://www.npmjs.com/package/magic-string) package instead.
 

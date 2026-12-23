@@ -9,12 +9,10 @@
 
 type BindingExports = Record<string, unknown>;
 
-export const NO_DEFAULT_INSTANCE: string =
-  'There is no default workerd Rolldown instance outside workerd. ' +
-  'Create an instance and run the call inside withInstance()';
-
 let activeExports: BindingExports | undefined;
-let defaultExports: BindingExports | Error = new Error(NO_DEFAULT_INSTANCE);
+let defaultExports: BindingExports | Error = new Error(
+  'The default workerd Rolldown instance is not ready',
+);
 
 /** Route the pipeline's binding calls to `exports` until `exitBinding()`. */
 export function enterBinding(exports: BindingExports): void {

@@ -51,6 +51,11 @@ jobs:
       - name: Build Rolldown
         run: just build-rolldown
 
+      # `VERSION` names the commit, because the package is released from commits after that version.
+      - name: Determine Version
+        if: ${{ inputs.upload-dist }}
+        run: node --import @oxc-node/core/register ./scripts/misc/bump-version.js commit
+
       - name: Build `@rolldown/workerd`
         working-directory: packages/rolldown
         run: |
@@ -67,6 +72,11 @@ jobs:
         timeout-minutes: 10
         working-directory: packages/workerd-tests
         run: node web.mjs
+
+      - name: Test the `rolldown` command of `@rolldown/workerd`
+        timeout-minutes: 10
+        working-directory: packages/workerd-tests
+        run: node node.mjs
 
       - name: Upload `@rolldown/workerd` Artifacts
         if: ${{ inputs.upload-dist }}

@@ -5,4 +5,4 @@
 import wasmModule from '@rolldown/workerd/rolldown.wasm';
 import { startDefaultInstance } from './default-instance';
 
-await startDefaultInstance(wasmModule);
+await startDefaultInstance(async () => wasmModule);

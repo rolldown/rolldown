@@ -1,12 +1,13 @@
 // Runs `packages/workerd/dist` in workerd (Miniflare). Build it first with `just build-rolldown` and
 // `pnpm --filter rolldown build-workerd-pkg:release`.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 
 import { Miniflare } from 'miniflare';
 
-import { buildOptions, bundleWorker, files, nativeOutput, wasm } from './fixtures.mjs';
+import { buildOptions, bundleWorker, distDir, files, nativeOutput, wasm } from './fixtures.mjs';
 
 const workerCode = await bundleWorker('worker.js');
 
@@ -126,6 +127,17 @@ test('watch(), file output and RolldownMagicString throw, and memfs is undefined
 test('replacePlugin() at module scope, with only /plugins imported', async (t) => {
   const call = startWorker(t, { code: await bundleWorker('module-scope-worker.js') });
   assert.equal(ok(await call()), 'builtin:replace');
+});
+
+// Bundlers resolve these URLs at build time.
+test('every `new URL()` relative to a module names a file of the package', () => {
+  for (const file of readdirSync(distDir, { recursive: true })) {
+    if (!file.endsWith('.mjs')) continue;
+    const code = readFileSync(path.join(distDir, file), 'utf8');
+    for (const [, , url] of code.matchAll(/new URL\((["'])([^"']+)\1,\s*import\.meta\.url\)/g)) {
+      assert.ok(existsSync(path.join(distDir, path.dirname(file), url)), `${file}: ${url}`);
+    }
+  }
 });
 
 // Without `nodejs_compat` there is no `Buffer`.

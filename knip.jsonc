@@ -1,6 +1,9 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema-jsonc.json",
-  "ignoreBinaries": ["rustup"], // build-binding.ts resolves the toolchain rustc via `rustup which rustc`
+  "ignoreBinaries": [
+    "rustup", // build-binding.ts resolves the toolchain rustc via `rustup which rustc`
+    "emcc", // link-emscripten.mjs runs it from the Emscripten SDK
+  ],
   "ignoreWorkspaces": ["examples/**"], // no rolldown plugin yet
   "workspaces": {
     ".": {
@@ -35,19 +38,21 @@
     "packages/rolldown": {
       "entry": [
         "src/browser.js",
+        "link-emscripten.mjs", // rustc's linker, set by build-binding.ts
         "src/cli/index.ts",
         "src/log/locate-character/index.d.ts",
         "src/rolldown-binding.wasi-browser.js",
         "src/{wasi,webcontainer}-*.*",
         "src/api/experimental.ts",
         "src/workerd/index.ts", // the @rolldown/workerd entry, bundled by build.ts
-        // build.ts imports it first in the entries of the `workerd` condition
-        "src/workerd/start-default-instance.ts",
-        // build.ts aliases src/binding.cjs, src/binding-magic-string.ts and src/utils/notify.ts
-        // to these in that bundle
+        // build.ts imports one of these first in each entry of that bundle
+        "src/workerd/start-default-instance-*.ts",
+        // build.ts aliases src/binding.cjs, src/binding-magic-string.ts, src/utils/notify.ts and
+        // src/api/watch/index.ts to these in that bundle
         "src/workerd/binding-proxy.ts",
         "src/workerd/magic-string-stub.ts",
         "src/workerd/notify-stub.ts",
+        "src/workerd/watch-stub.ts",
         // imported as ./emscripten-loader.js, which TypeScript reads from its .d.ts
         "src/workerd/emscripten-loader.js",
       ],

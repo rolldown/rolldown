@@ -6,13 +6,13 @@
 
 `@rolldown/workerd` (`packages/workerd`) runs Rolldown on the single-thread
 Emscripten binding linked for web pages and workers. It has the entries of
-`rolldown` that work without Node.js. Each instance owns an Emscripten module,
-an emnapi context and a linear memory.
+`rolldown` that work without Node.js, and in Node.js also the `rolldown` command.
+Each instance owns an Emscripten module, an emnapi context and a linear memory.
 
 ```
   src/workerd/index.ts                     root entry: `rolldown`'s exports, createInstance,
         │                                  withInstance, getDefaultInstance
-  src/workerd/start-default-instance.ts    imported first by the `workerd` condition entries
+  src/workerd/start-default-instance-*.ts  imported first by the entries of each platform
   src/workerd/default-instance.ts          creates the default instance, replaces it when it ends
         │  each pipeline call goes through
   src/workerd/binding-proxy.ts             (the bundle's `binding.cjs`) to the instance that
@@ -34,14 +34,19 @@ an emnapi context and a linear memory.
   `build-binding --target wasm32-unknown-emscripten`, then `build.ts` with
   `TARGET=workerd`. It needs emsdk and the `rust-src` component;
   `.github/workflows/reusable-emscripten.yml` has the exact steps.
-- The Emscripten binding is linked only for web pages and workers: the package's
-  napi config sets `wasm.emscripten.environment` to `web,worker`. Node.js keeps
-  the WASI fallback. `build-binding.ts` writes it into `src/emscripten-web`
-  (not committed), so its generated `binding.cjs` does not replace the native
-  one. TypeScript reads `src/workerd/emscripten-loader.d.ts`, so type checks do
-  not need those files. `wasm.threadlessInitialMemory` (128 pages, 8 MiB) is
-  this build's initial memory; `wasm.initialMemory` is sized for the threaded
-  WASI pool.
+- The Emscripten binding is linked for web pages and workers: the package's
+  napi config sets `wasm.emscripten.environment` to `web,worker`.
+  `build-binding.ts` writes it into `src/emscripten-web` (not committed), so its
+  generated `binding.cjs` does not replace the native one. TypeScript reads
+  `src/workerd/emscripten-loader.d.ts`, so type checks do not need those files.
+  `wasm.threadlessInitialMemory` (128 pages, 8 MiB) is this build's initial
+  memory; `wasm.initialMemory` is sized for the threaded WASI pool.
+- `link-emscripten.mjs` is rustc's linker for this target. After the link above it
+  links the same objects with `-sENVIRONMENT=node -sNODERAWFS=1` into
+  `src/emscripten-node`, which takes about two seconds. Only the JavaScript glue
+  differs, and the script fails if the `.wasm` does too. A second `napi build`
+  would compile the Rust code again, and its `.wasm` came out different. rustc
+  starts the script by its shebang, so this build needs macOS or Linux.
 - `build-binding.ts` builds std for `wasm32-unknown-emscripten` with
   `-Zbuild-std` (`RUSTC_BOOTSTRAP=1`, needs the `rust-src` component). Rustup's
   prebuilt std for this target matches an older Emscripten (the target's
@@ -51,22 +56,40 @@ an emnapi context and a linear memory.
   exception instructions at all (the prebuilt std kept 264 unused legacy `try`
   blocks under `panic=abort`).
 - `bundleWorkerdEntries()` in `packages/rolldown/build.ts` bundles the entries
-  of `workerdEntries` (`[name].mjs`, the `default` condition) with shared chunks,
-  so they share one binding proxy and one default instance. The loader, the glue
-  and `@emnapi/runtime` are inlined, and the package has no runtime
-  dependencies. The `.wasm` and `src/workerd/wasm.d.ts` (as
-  `workerd-wasm.d.ts`) are copied next to them, and the declarations come from
-  the real modules.
+  of `workerdEntries` with shared chunks, so they share one binding proxy and one
+  default instance. The loader, the glue and `@emnapi/runtime` are inlined, and
+  the package has no runtime dependencies. The `.wasm` and
+  `src/workerd/wasm.d.ts` (as `workerd-wasm.d.ts`) are copied next to them, and
+  the declarations come from the real modules.
 - The entries that call the binding (the root, `experimental`, `parseAst`,
-  `plugins`, `utils`) also have a `workerd` condition variant, `workerd/[name].mjs`: a
-  virtual module that imports `start-default-instance.ts` and re-exports the
-  entry. Only those files import the Wasm module, so the `default` condition
-  files load in a page without a bundler.
+  `plugins`, `utils`) have a file per platform: a virtual module that imports the
+  platform's `start-default-instance-*.ts` and re-exports the entry.
+
+  | Condition | Files                | How the `.wasm` is loaded                               |
+  | --------- | -------------------- | ------------------------------------------------------- |
+  | `workerd` | `workerd/[name].mjs` | `import` of `@rolldown/workerd/rolldown.wasm`           |
+  | `node`    | `node/[name].mjs`    | read from disk                                          |
+  | `default` | `[name].mjs`         | `fetch` of `new URL('../<name>.wasm', import.meta.url)` |
+
+  workerd and web pages share the other chunks. A page needs no bundler.
+
+- The Node.js files are a build of their own, with the glue of
+  `src/emscripten-node`, `node:` imports, the `config` entry and the CLI
+  (`bin/cli.mjs` imports `node/cli.mjs`). `workerdNodeModules()` changes two things.
+  The glue calls `fs.fstatSync()` for stdin, stdout and stderr when it starts,
+  which fails in WebContainer with `EBADF`, so it gets a fallback. And the CLI
+  starts the default instance with `commands/bundle`, not at its start, because it
+  first sets the variables of `--environment`, and an instance reads the
+  environment once.
+- Emscripten's own `new URL('<name>.wasm', import.meta.url)` is removed from the
+  glue. It is never used, as the loader gets a compiled module, but bundlers
+  resolve it at build time, and there is no `.wasm` next to the chunk.
 - The Wasm export is `@rolldown/workerd/rolldown.wasm`: Wrangler matches its
   `CompiledWasm` rule (`**/*.wasm`) against the import specifier, so a subpath
   that does not end with `.wasm` would need a rule in every project.
-  `start-default-instance.ts` imports this export of its own package, which the
-  build keeps external, so the app's bundler loads it like the app's own import.
+  `start-default-instance-workerd.ts` imports this export of its own package,
+  which the build keeps external, so the app's bundler loads it like the app's own
+  import.
   A relative import would not work: Rolldown renders an external path relative
   to where the importer sits among the inputs, as Rollup does, not relative to
   the output.
@@ -77,11 +100,11 @@ an emnapi context and a linear memory.
   `src/binding-magic-string.ts` (which patches a binding prototype at
   evaluation) is aliased to `src/workerd/magic-string-stub.ts`, so hooks get no
   `meta.magicString` and fall back as on Rollup, and `new RolldownMagicString()`
-  throws. `src/utils/notify.ts`, the file
-  watcher of `rolldown/utils`, imports `node:fs` and `node:events`; it is
-  aliased to `src/workerd/notify-stub.ts`, whose exports throw. `signal-exit`
-  reads `process` at module evaluation, so it is marked side-effect free, as in
-  the other builds: only `setup.ts` uses it, in code dropped from this build.
+  throws. The binding has no file watcher, so `src/api/watch/index.ts` and
+  `src/utils/notify.ts`, the watcher of `rolldown/utils`, are aliased to
+  `watch-stub.ts` and `notify-stub.ts`, whose exports throw. `signal-exit` reads
+  `process` at module evaluation, and `setup.ts` calls the binding then, before the
+  default instance is ready, so both are marked side-effect free.
 
 ## Runtime behavior the binding needs
 
@@ -106,10 +129,14 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
 
 ## Default instance
 
-- `start-default-instance.ts` awaits `startDefaultInstance()` at the top level,
+- `start-default-instance-*.ts` await `startDefaultInstance()` at the top level,
   so the default instance exists before the code importing the package runs. A
-  failed creation is not thrown there, so the Worker still starts; calls reject
-  with the error, and `getDefaultInstance()` tries again.
+  failure to load the `.wasm` or to create the instance is not thrown there, so
+  the Worker still starts; calls reject with the error, and
+  `getDefaultInstance()` tries again.
+- A Web Worker does not wait for a top-level `await`. It delivers the messages of
+  the page meanwhile, and they are lost if the code that sets `onmessage` has not
+  run yet.
 - Synchronous calls work at module scope too. Rust's standard hash maps read a
   random seed on first use, which workerd forbids there, so `guardedModule()`
   falls back to `Math.random()`.
@@ -157,8 +184,9 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
    The loader destroys the emnapi context even when draining fails, so a failed
    disposal still disposes the instance and only rejects with the error.
 6. **No use after disposal starts, and no wasm call after a trap.**
-7. **No tsconfig lookup by default.** In this bundle `tsconfig` defaults to
-   `false` (`import.meta.workerdBuild` in `bindingify-input-options.ts`).
+7. **No tsconfig lookup by default in workerd and pages.** There `tsconfig`
+   defaults to `false` (`import.meta.workerdBuild` in
+   `bindingify-input-options.ts`, which is `false` in the Node.js files).
    There is no file system to find one in, and each failed lookup in
    Emscripten's in-memory file system throws in JS: a 1,500-module build took
    10-14% longer with the lookup (local workerd, 2026-12-21).
@@ -172,9 +200,9 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
    outputs of a build, and only the instance that ran the build can unwrap them.
    Another instance can be in use when the build ends, so the proxy makes this
    call a no-op. emnapi only counts the size it reports.
-10. **No file output.** `RolldownBuild.write()` throws. Emscripten's in-memory
-    file system would keep the files, and builds of other requests could read
-    them.
+10. **No file output in workerd and pages.** `RolldownBuild.write()` throws.
+    Emscripten's in-memory file system would keep the files, and builds of other
+    requests could read them.
 
 ## Traps
 
@@ -231,12 +259,13 @@ ends, which keeps the same builds at 70 MiB.
 ## Tests
 
 `packages/workerd-tests/suite.mjs` runs `packages/workerd/dist` in workerd
-(Miniflare), and `web.mjs` in a Chrome page and a Web Worker without
-cross-origin isolation. Both compare the output with native Rolldown, so the
-native package must be built too (`just build-rolldown`).
+(Miniflare), `web.mjs` in a Chrome page and a Web Worker without cross-origin
+isolation, and `node.mjs` its CLI on a project on disk. They compare the output
+with native Rolldown, so the native package must be built too
+(`just build-rolldown`).
 
 The `Emscripten` CI job (`.github/workflows/reusable-emscripten.yml`) builds
-the package and runs both. `publish-workerd.yml` and
+the package and runs all three. `publish-workerd.yml` and
 `publish-to-pkg.pr.new.yml` run the same job without caches and publish the
 `dist` it tested (`upload-dist`). See `MAINTENANCE.md` for the release steps.
 

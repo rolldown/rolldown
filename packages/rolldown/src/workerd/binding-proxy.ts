@@ -42,10 +42,6 @@ function binding(name: string): any {
   return exports[name];
 }
 
-// `rolldown/experimental` reads these for `memfs`, which only the WASI browser binding has.
-export const __fs: undefined = undefined;
-export const __volume: undefined = undefined;
-
 // An instance keeps its async runtime until it is disposed: a build of an ended instance still
 // reaches `close()`, and its release would stop the runtime of the instance in use by then.
 export function startAsyncRuntime(): void {}

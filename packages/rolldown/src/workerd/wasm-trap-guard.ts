@@ -147,6 +147,30 @@ function guardInstance(
   return { exports: Object.freeze(exports) } as WebAssembly.Instance;
 }
 
+/**
+ * workerd forbids random bytes at module scope, where Rust's hash maps may read their seed.
+ * `Math.random()` works there and is enough for a seed.
+ */
+function withRandomFallback(guard: Guard, imports: WebAssembly.Imports): WebAssembly.Imports {
+  const wasi = imports.wasi_snapshot_preview1;
+  const randomGet = wasi.random_get as (pointer: number, size: number) => number;
+  return {
+    ...imports,
+    wasi_snapshot_preview1: {
+      ...wasi,
+      random_get(pointer: number, size: number): number {
+        try {
+          return randomGet(pointer, size);
+        } catch {
+          const bytes = new Uint8Array(guard.memory!.buffer, pointer, size);
+          for (let i = 0; i < size; i++) bytes[i] = Math.random() * 256;
+          return 0;
+        }
+      },
+    },
+  };
+}
+
 /** @internal Uses only Emscripten's public `Module` options. */
 export function guardedModule(
   wasmModule: WebAssembly.Module,
@@ -159,9 +183,11 @@ export function guardedModule(
       imports: WebAssembly.Imports,
       receiveInstance: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
     ): Promise<void> {
-      return WebAssembly.instantiate(wasmModule, imports).then((instance) => {
-        receiveInstance(guardInstance(guard, instance, maximumBytes), wasmModule);
-      });
+      return WebAssembly.instantiate(wasmModule, withRandomFallback(guard, imports)).then(
+        (instance) => {
+          receiveInstance(guardInstance(guard, instance, maximumBytes), wasmModule);
+        },
+      );
     },
     printErr(text: string): void {
       guard.recordStderr(text);

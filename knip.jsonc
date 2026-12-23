@@ -80,7 +80,7 @@
       ],
     },
     "packages/workerd-tests": {
-      "entry": ["worker.js"],
+      "entry": ["worker.js", "module-scope-worker.js"],
       // worker.js runs inside workerd, where suite.mjs serves ./files.js through Miniflare.
       "ignoreUnresolved": ["./files.js"],
     },

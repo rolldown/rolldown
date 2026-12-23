@@ -10,6 +10,7 @@ import {
   watch,
   withInstance,
 } from '@rolldown/workerd';
+import { memfs } from '@rolldown/workerd/experimental';
 import { parseAst } from '@rolldown/workerd/parseAst';
 import wasmModule from '@rolldown/workerd/rolldown.wasm';
 import files from './files.js';
@@ -100,6 +101,7 @@ async function run(op, options) {
       return {
         watch: await message(Promise.resolve().then(() => watch(options))),
         magicString: await message(Promise.resolve().then(() => new RolldownMagicString('a'))),
+        memfs: typeof memfs,
       };
     case 'binary-asset': {
       const plugin = {

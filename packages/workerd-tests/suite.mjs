@@ -8,9 +8,9 @@ import { Miniflare } from 'miniflare';
 
 import { buildOptions, bundleWorker, files, nativeOutput, wasm } from './fixtures.mjs';
 
-const workerCode = await bundleWorker();
+const workerCode = await bundleWorker('worker.js');
 
-function startWorker(t, { flags = [], date = '2026-06-01' } = {}) {
+function startWorker(t, { flags = [], date = '2026-06-01', code = workerCode } = {}) {
   const mf = new Miniflare({
     workers: [
       {
@@ -21,7 +21,7 @@ function startWorker(t, { flags = [], date = '2026-06-01' } = {}) {
           manifest: {
             mainModule: 'worker.js',
             modules: {
-              'worker.js': { type: 'esm', contents: workerCode },
+              'worker.js': { type: 'esm', contents: code },
               'files.js': { type: 'esm', contents: `export default ${JSON.stringify(files)};` },
               '@rolldown/workerd/rolldown.wasm': {
                 type: 'wasm',
@@ -114,11 +114,17 @@ test('this.parse() and meta.magicString in a plugin', async (t) => {
   });
 });
 
-test('watch() and RolldownMagicString throw', async (t) => {
+test('watch() and RolldownMagicString throw, and memfs is undefined', async (t) => {
   const call = startWorker(t);
   const result = ok(await call('unsupported', buildOptions));
   assert.match(result.watch, /no watch mode/);
   assert.match(result.magicString, /no native MagicString/);
+  assert.equal(result.memfs, 'undefined');
+});
+
+test('replacePlugin() at module scope, with only /plugins imported', async (t) => {
+  const call = startWorker(t, { code: await bundleWorker('module-scope-worker.js') });
+  assert.equal(ok(await call()), 'builtin:replace');
 });
 
 // Without `nodejs_compat` there is no `Buffer`.

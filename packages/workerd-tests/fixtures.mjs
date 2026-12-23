@@ -66,10 +66,10 @@ const native = await nativeBuild({
 });
 export const nativeOutput = plainOutput(native.output);
 
-/** `worker.js` in one file, resolved with the conditions Wrangler uses. */
-export async function bundleWorker() {
+/** The Worker `file` in one file, resolved with the conditions Wrangler uses. */
+export async function bundleWorker(file) {
   const { output } = await nativeBuild({
-    input: path.join(here, 'worker.js'),
+    input: path.join(here, file),
     platform: 'browser',
     resolve: { conditionNames: ['workerd', 'worker', 'browser', 'import', 'default'] },
     external: ['./files.js', '@rolldown/workerd/rolldown.wasm'],

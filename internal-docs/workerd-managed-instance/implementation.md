@@ -58,7 +58,7 @@ an emnapi context and a linear memory.
   `workerd-wasm.d.ts`) are copied next to them, and the declarations come from
   the real modules.
 - The entries that call the binding (the root, `experimental`, `parseAst`,
-  `utils`) also have a `workerd` condition variant, `workerd/[name].mjs`: a
+  `plugins`, `utils`) also have a `workerd` condition variant, `workerd/[name].mjs`: a
   virtual module that imports `start-default-instance.ts` and re-exports the
   entry. Only those files import the Wasm module, so the `default` condition
   files load in a page without a bundler.
@@ -110,6 +110,9 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
   so the default instance exists before the code importing the package runs. A
   failed creation is not thrown there, so the Worker still starts; calls reject
   with the error, and `getDefaultInstance()` tries again.
+- Synchronous calls work at module scope too. Rust's standard hash maps read a
+  random seed on first use, which workerd forbids there, so `guardedModule()`
+  falls back to `Math.random()`.
 - workerd fails a module whose top-level `await` does not settle within the
   microtasks of its evaluation ("Top-level await in module is unsettled"), so
   creating an instance must not wait for a task, such as a `MessageChannel`

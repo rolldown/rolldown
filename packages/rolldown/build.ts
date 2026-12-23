@@ -82,7 +82,13 @@ const workerdEntries: Record<string, string> = {
 const workerdConditionPrefix = '\0workerd-condition:';
 // The entries that call the binding. Each has a `workerd` condition variant,
 // `workerd/[name].mjs`, that starts the default instance first.
-const workerdConditionEntries = ['index', 'experimental-index', 'parse-ast-index', 'utils-index'];
+const workerdConditionEntries = [
+  'index',
+  'experimental-index',
+  'parse-ast-index',
+  'plugins-index',
+  'utils-index',
+];
 
 const threadedWasiLoaderArtifactDir = nodePath.resolve('artifacts/threaded-wasi-loaders');
 const threadedWasiFiles = {

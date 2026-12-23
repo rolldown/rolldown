@@ -52,6 +52,7 @@
     },
     "./plugins": {
       "types": "./dist/plugins-index.d.mts",
+      "workerd": "./dist/workerd/plugins-index.mjs",
       "default": "./dist/plugins-index.mjs"
     },
     "./utils": {

@@ -38,6 +38,7 @@ import addsDefault from './reexport_adds_default.cjs';
 import addsMarker from './reexport_adds_marker.cjs';
 import defaultStrReexport from './reexport_default_str.cjs';
 import React from 'react';
+import patchedReact from 'react/react.react-server.js';
 import cycle from './cycle_a.cjs';
 
 assert.equal(babel.value, 42);
@@ -79,6 +80,7 @@ assert.equal(addsMarker.used, 42);
 assert.equal(typeof defaultStrReexport.default, 'undefined');
 assert.equal(React.createElement('div'), 'div');
 assert.equal(React.Fragment, Symbol.for('react.fragment'));
+assert.equal(patchedReact.used, 42);
 assert.deepEqual(cycle, {});
 assert.equal(getter.get(), 'default');
 if (DEBUG) throw new Error('named import');

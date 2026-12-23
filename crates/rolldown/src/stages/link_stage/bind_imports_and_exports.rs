@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use arcstr::ArcStr;
 use indexmap::IndexSet;
@@ -87,13 +88,114 @@ fn resolve_direct_cjs_reexport_target(
   }
 }
 
+/// Link-pass cache shared across Rayon workers in `resolve_member_expr_refs` so
+/// repeated member reads through long direct or guarded CommonJS re-export chains
+/// resolve each chain once instead of O(M × D).
+struct CjsReexportInteropCache {
+  /// `DIRECT_UNCOMPUTED` = uncomputed, `DIRECT_NONE` = cycle/external/unresolved,
+  /// otherwise the terminal `ModuleIdx::raw()`.
+  direct_targets: Vec<AtomicU32>,
+  /// `0` = uncomputed, `1` = false, `2` = true.
+  conditional_defaults: Vec<AtomicU8>,
+}
+
+const DIRECT_UNCOMPUTED: u32 = u32::MAX;
+const DIRECT_NONE: u32 = u32::MAX - 1;
+const COND_UNCOMPUTED: u8 = 0;
+const COND_FALSE: u8 = 1;
+const COND_TRUE: u8 = 2;
+
+impl CjsReexportInteropCache {
+  fn new(module_count: usize) -> Self {
+    debug_assert!(module_count < DIRECT_NONE as usize);
+    Self {
+      direct_targets: (0..module_count).map(|_| AtomicU32::new(DIRECT_UNCOMPUTED)).collect(),
+      conditional_defaults: (0..module_count).map(|_| AtomicU8::new(COND_UNCOMPUTED)).collect(),
+    }
+  }
+
+  fn resolve_direct_target<'a>(
+    &self,
+    modules: &'a IndexModules,
+    idx: ModuleIdx,
+  ) -> Option<&'a NormalModule> {
+    let module = modules[idx].as_normal()?;
+    if !module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+      return Some(module);
+    }
+    match self.direct_targets[idx.index()].load(Ordering::Relaxed) {
+      DIRECT_UNCOMPUTED => {}
+      DIRECT_NONE => return None,
+      raw => return modules[ModuleIdx::from_raw(raw)].as_normal(),
+    }
+    let mut path = smallvec::SmallVec::<[ModuleIdx; 8]>::new();
+    let mut visited: Option<FxHashSet<ModuleIdx>> = None;
+    let mut cur = idx;
+    let encoded = loop {
+      match self.direct_targets[cur.index()].load(Ordering::Relaxed) {
+        DIRECT_UNCOMPUTED => {}
+        cached => break cached,
+      }
+      let Some(m) = modules[cur].as_normal() else {
+        break DIRECT_NONE;
+      };
+      let Some(next) = direct_cjs_reexport_target(m) else {
+        break cur.raw();
+      };
+      let is_cycle = if let Some(set) = &mut visited {
+        !set.insert(cur)
+      } else if path.contains(&cur) {
+        true
+      } else {
+        if path.len() == 8 {
+          let mut set = FxHashSet::default();
+          set.extend(path.iter().copied());
+          set.insert(cur);
+          visited = Some(set);
+        }
+        false
+      };
+      if is_cycle {
+        break DIRECT_NONE;
+      }
+      path.push(cur);
+      cur = next;
+    };
+    for node in path {
+      self.direct_targets[node.index()].store(encoded, Ordering::Relaxed);
+    }
+    if encoded == DIRECT_NONE { None } else { modules[ModuleIdx::from_raw(encoded)].as_normal() }
+  }
+}
+
+fn resolve_direct_cjs_reexport_target_cached<'a>(
+  modules: &'a IndexModules,
+  idx: ModuleIdx,
+  cache: Option<&CjsReexportInteropCache>,
+) -> Option<&'a NormalModule> {
+  if let Some(cache) = cache {
+    cache.resolve_direct_target(modules, idx)
+  } else {
+    resolve_direct_cjs_reexport_target(modules, idx)
+  }
+}
+
 /// The import record owns the interop mode, even when a barrel renames the default.
 pub(super) fn has_separate_cjs_default(
   modules: &IndexModules,
   ns: SymbolRef,
   target: ModuleIdx,
 ) -> bool {
-  resolve_direct_cjs_reexport_target(modules, target)
+  has_separate_cjs_default_cached(modules, ns, target, None)
+}
+
+fn has_separate_cjs_default_cached(
+  modules: &IndexModules,
+  ns: SymbolRef,
+  target: ModuleIdx,
+  cache: Option<&CjsReexportInteropCache>,
+) -> bool {
+  resolve_direct_cjs_reexport_target_cached(modules, target, cache)
     .is_some_and(|m| m.ast_usage.contains(EcmaModuleAstUsage::SeparateCjsDefault))
     && modules[ns.owner]
       .as_normal()
@@ -774,7 +876,7 @@ impl LinkStage<'_> {
         continue;
       }
       if let Some(module) = self.module_table[target].as_normal()
-        && is_audited_react_cjs_export(module, alias.property_name.as_str())
+        && is_audited_react_cjs_export(module, alias.property_name.as_str()).unwrap_or(false)
       {
         binding.flags_mut(&mut self.symbols).insert(SymbolRefFlags::CjsFunctionNeverReadsThis);
         continue;
@@ -813,36 +915,77 @@ impl LinkStage<'_> {
   /// Whether a non-Node default lookup (`lib.x` or `ns.default.x`) on `target`
   /// must stay at runtime because `target`, or a CommonJS re-export it forwards
   /// to, can yield a different default than `module.exports`.
-  fn has_conditional_cjs_default(&self, target: ModuleIdx) -> bool {
+  fn has_conditional_cjs_default(
+    &self,
+    target: ModuleIdx,
+    cache: Option<&CjsReexportInteropCache>,
+  ) -> bool {
     let Some(module) = self.module_table[target].as_normal() else {
       return false;
     };
     if !module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
       return module.ast_usage.contains(EcmaModuleAstUsage::ConditionalCjsDefault);
     }
-    let Some(leaf) = resolve_direct_cjs_reexport_target(&self.module_table, target) else {
+    if let Some(cache) = cache {
+      match cache.conditional_defaults[target.index()].load(Ordering::Relaxed) {
+        COND_FALSE => return false,
+        COND_TRUE => return true,
+        _ => {}
+      }
+    }
+    let Some(leaf) = resolve_direct_cjs_reexport_target_cached(&self.module_table, target, cache)
+    else {
+      if let Some(cache) = cache {
+        cache.conditional_defaults[target.index()].store(COND_FALSE, Ordering::Relaxed);
+      }
       return false;
     };
-    if !leaf.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
-      return if leaf.exports_kind.is_commonjs() {
-        leaf.ast_usage.contains(EcmaModuleAstUsage::ConditionalCjsDefault)
-      } else {
-        // `module.exports = require('./esm.js')` wraps the ESM namespace with
-        // `__toCommonJS`, which sets `__esModule: true` (or returns `mod['module.exports']`).
-        leaf.named_exports.contains_key("default")
-          || self.metas[leaf.idx].resolved_exports.contains_key("module.exports")
-      };
+    if leaf.idx != target
+      && let Some(cache) = cache
+    {
+      match cache.conditional_defaults[leaf.idx.index()].load(Ordering::Relaxed) {
+        COND_FALSE => {
+          cache.conditional_defaults[target.index()].store(COND_FALSE, Ordering::Relaxed);
+          return false;
+        }
+        COND_TRUE => {
+          cache.conditional_defaults[target.index()].store(COND_TRUE, Ordering::Relaxed);
+          return true;
+        }
+        _ => {}
+      }
     }
-    // `leaf` is a non-direct `IsCjsReexport` (e.g. conditional or augmented
-    // `module.exports = require(...)`). Walk all reachable re-export targets:
-    // `__toESM` unwraps `.default` only when the resulting object can have both
-    // a truthy `__esModule` marker and an own `default` property.
+    let result = if leaf.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
+      self.has_conditional_cjs_default_non_direct(leaf.idx)
+    } else if leaf.exports_kind.is_commonjs() {
+      leaf.ast_usage.contains(EcmaModuleAstUsage::ConditionalCjsDefault)
+    } else {
+      // `module.exports = require('./esm.js')` wraps the ESM namespace with
+      // `__toCommonJS`, which sets `__esModule: true` (or returns `mod['module.exports']`).
+      leaf.named_exports.contains_key("default")
+        || self.metas[leaf.idx].resolved_exports.contains_key("module.exports")
+    };
+    if let Some(cache) = cache {
+      let encoded = if result { COND_TRUE } else { COND_FALSE };
+      cache.conditional_defaults[leaf.idx.index()].store(encoded, Ordering::Relaxed);
+      if leaf.idx != target {
+        cache.conditional_defaults[target.index()].store(encoded, Ordering::Relaxed);
+      }
+    }
+    result
+  }
+
+  /// Walk all reachable re-export targets from a non-direct `IsCjsReexport` module
+  /// (e.g. conditional or augmented `module.exports = require(...)`):
+  /// `__toESM` unwraps `.default` only when the resulting object can have both
+  /// a truthy `__esModule` marker and an own `default` property.
+  fn has_conditional_cjs_default_non_direct(&self, root: ModuleIdx) -> bool {
     let mut may_have_es_module = false;
     let mut may_have_default = false;
     let mut self_aliased_props: Option<FxHashSet<&str>> = None;
     let mut escaping_prop_reads: Option<FxHashSet<&str>> = None;
     let mut visited = FxHashSet::default();
-    let mut stack = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[leaf.idx]);
+    let mut stack = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[root]);
     while let Some(idx) = stack.pop() {
       if !visited.insert(idx) {
         continue;
@@ -852,18 +995,29 @@ impl LinkStage<'_> {
         return true;
       };
       if module.exports_kind.is_commonjs() {
-        if audited_react_cjs_entry(module).is_some() {
-          continue;
-        }
         if module.ast_usage.intersects(
           EcmaModuleAstUsage::SeparateCjsDefault | EcmaModuleAstUsage::ConditionalCjsDefault,
         ) {
           return true;
         }
-        may_have_es_module |= module
-          .ast_usage
-          .intersects(EcmaModuleAstUsage::EsModuleFlag | EcmaModuleAstUsage::MayHaveCjsEsModule);
-        may_have_default |= module.ast_usage.contains(EcmaModuleAstUsage::MayHaveCjsDefault);
+        // Stock React CJS development builds inspect `module[...]` inside `enqueueTask`,
+        // setting opaque interop flags even though they never set `__esModule` or `default`.
+        // Honor any explicit interop evidence or re-export edges first so patched entries
+        // and targets still keep the runtime lookup.
+        let ignore_opaque_react_dev_module_ref = is_audited_react_cjs_dev_build(module)
+          && !module.named_exports.is_empty()
+          && !module
+            .ast_usage
+            .intersects(EcmaModuleAstUsage::EsModuleFlag | EcmaModuleAstUsage::IsCjsReexport)
+          && !module.named_exports.contains_key("default")
+          && !module.named_exports.contains_key("__esModule")
+          && module.ecma_view.cjs_prop_alias_usage.is_none();
+        if !ignore_opaque_react_dev_module_ref {
+          may_have_es_module |= module
+            .ast_usage
+            .intersects(EcmaModuleAstUsage::EsModuleFlag | EcmaModuleAstUsage::MayHaveCjsEsModule);
+          may_have_default |= module.ast_usage.contains(EcmaModuleAstUsage::MayHaveCjsDefault);
+        }
         if let Some(usage) = module.ecma_view.cjs_prop_alias_usage.as_deref() {
           if !usage.self_aliased_props.is_empty() {
             if escaping_prop_reads.as_ref().is_some_and(|reads| {
@@ -1349,6 +1503,17 @@ impl LinkStage<'_> {
     // Same modes as the React rule for named imports in `update_cjs_module_meta`.
     let allows_react_member_calls =
       !self.options.preserve_modules && !self.options.is_dev_mode_enabled();
+    let cjs_reexport_cache = self
+      .module_table
+      .modules
+      .iter()
+      .any(|module| {
+        module
+          .as_normal()
+          .is_some_and(|module| module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport))
+      })
+      .then(|| CjsReexportInteropCache::new(self.module_table.modules.len()));
+    let cjs_reexport_cache = cjs_reexport_cache.as_ref();
     let mut resolved_meta_data = self
       .module_table
       .modules
@@ -1706,8 +1871,14 @@ impl LinkStage<'_> {
                       self.metas[ns.owner].import_record_ns_to_cjs_module.get(&ns).copied()
                     });
                   let continue_resolve = alias.is_none_or(|alias| alias.property_name == "default")
-                    && !default_module
-                      .is_some_and(|idx| has_separate_cjs_default(&self.module_table, ns, idx));
+                    && !default_module.is_some_and(|idx| {
+                      has_separate_cjs_default_cached(
+                        &self.module_table,
+                        ns,
+                        idx,
+                        cjs_reexport_cache,
+                      )
+                    });
                   // corresponding to cases in:
                   // https://github.com/rolldown/rolldown/blob/30a5a2fc8fa6785821153922e21dc0273cc00c7a/crates/rolldown/tests/rolldown/tree_shaking/commonjs/main.js?plain=1#L3-L10
                   let cjs_module_idx = continue_resolve
@@ -1748,7 +1919,8 @@ impl LinkStage<'_> {
                   // and writes below in case it is the whole exports object.
                   let conditional_default = uses_default
                     && !is_node_esm
-                    && cjs_module_idx.is_some_and(|idx| self.has_conditional_cjs_default(idx));
+                    && cjs_module_idx
+                      .is_some_and(|idx| self.has_conditional_cjs_default(idx, cjs_reexport_cache));
                   if let Some(cjs_idx) = cjs_module_idx
                     && !conditional_default
                     && let Some(m) = self.metas[cjs_idx].resolved_exports.get(prop)
@@ -1760,11 +1932,14 @@ impl LinkStage<'_> {
                     // - Non-node mode without __esModule: __toESM sets .default = module.exports
                     // In these cases, skip resolving `.default` to a specific CJS export.
                     let default_is_module_exports = is_default && {
-                      let importee_has_es_module_flag =
-                        resolve_direct_cjs_reexport_target(&self.module_table, cjs_idx)
-                          .is_some_and(|importee| {
-                            importee.ecma_view.ast_usage.contains(EcmaModuleAstUsage::EsModuleFlag)
-                          });
+                      let importee_has_es_module_flag = resolve_direct_cjs_reexport_target_cached(
+                        &self.module_table,
+                        cjs_idx,
+                        cjs_reexport_cache,
+                      )
+                      .is_some_and(|importee| {
+                        importee.ecma_view.ast_usage.contains(EcmaModuleAstUsage::EsModuleFlag)
+                      });
                       is_node_esm || !importee_has_es_module_flag
                     };
 
@@ -1782,7 +1957,7 @@ impl LinkStage<'_> {
                             is_audited_react_cjs_export(
                               cjs_module,
                               &member_expr_ref.prop_and_span_list[export_idx].name,
-                            )
+                            ) == Some(true)
                           }))
                     };
 
@@ -3161,22 +3336,37 @@ fn namespace_member_write_error(
   ))
 }
 
-#[derive(Clone, Copy)]
-enum AuditedReactCjsEntry {
-  Main,
-  JsxRuntime,
-  JsxDevRuntime,
-  CompilerRuntime,
-  DomMain,
-  DomClient,
-  DomProfiling,
-  DomServer,
-  DomStatic,
+/// Identifies stock React CommonJS development builds whose `enqueueTask` helper
+/// inspects `module[...]` dynamically without touching `module.exports`, `__esModule`,
+/// or `default`.
+fn is_audited_react_cjs_dev_build(module: &NormalModule) -> bool {
+  if !module.exports_kind.is_commonjs() {
+    return false;
+  }
+  let Some(package_json) = module.originative_resolved_id.package_json.as_ref() else {
+    return false;
+  };
+  if package_json.name() != Some("react") {
+    return false;
+  }
+  let Some(rel_path) = package_json
+    .realpath()
+    .parent()
+    .and_then(|root| module.originative_resolved_id.id.as_path()?.strip_prefix(root).ok())
+  else {
+    return false;
+  };
+  rel_path == Path::new("cjs/react.development.js")
+    || rel_path == Path::new("cjs/react.react-server.development.js")
+    || rel_path == Path::new("cjs/react.shared-subset.development.js")
 }
 
-/// Identifies an audited public React CommonJS entry module. These entries forward to
-/// plain CommonJS builds that never set `__esModule` or a separate `default` export.
-fn audited_react_cjs_entry(module: &NormalModule) -> Option<AuditedReactCjsEntry> {
+/// Checks whether a bundled CommonJS target and original imported name match an audited public
+/// React export whose implementation does not observe `this`. Inherited properties (such as
+/// `toString` / `hasOwnProperty`), receiver-sensitive exports (`Component`, `PureComponent`),
+/// and unaudited subpaths (such as `react-dom/test-utils` or `react-dom/lib/*`) fall through to
+/// the general CommonJS checks.
+fn is_audited_react_cjs_export(module: &NormalModule, property_name: &str) -> Option<bool> {
   if !module.exports_kind.is_commonjs() {
     return None;
   }
@@ -3192,77 +3382,56 @@ fn audited_react_cjs_entry(module: &NormalModule) -> Option<AuditedReactCjsEntry
     .strip_prefix(package_json.realpath().parent()?)
     .ok()?;
 
-  match pkg_name {
+  Some(match pkg_name {
     "react" => match rel_path.to_str()? {
       "index.js" | "react.react-server.js" | "react.shared-subset.js" => {
-        Some(AuditedReactCjsEntry::Main)
+        is_audited_react_main_export(property_name)
       }
-      "jsx-runtime.js" | "jsx-runtime.react-server.js" => Some(AuditedReactCjsEntry::JsxRuntime),
-      "jsx-dev-runtime.js" | "jsx-dev-runtime.react-server.js" => {
-        Some(AuditedReactCjsEntry::JsxDevRuntime)
-      }
-      "compiler-runtime.js" => Some(AuditedReactCjsEntry::CompilerRuntime),
-      _ => None,
+      "jsx-runtime.js" | "jsx-runtime.react-server.js" => matches!(property_name, "jsx" | "jsxs"),
+      "jsx-dev-runtime.js" | "jsx-dev-runtime.react-server.js" => property_name == "jsxDEV",
+      "compiler-runtime.js" => property_name == "c",
+      _ => false,
     },
     "react-dom" => match rel_path.to_str()? {
-      "index.js" | "react-dom.react-server.js" => Some(AuditedReactCjsEntry::DomMain),
-      "client.js" | "client.react-server.js" => Some(AuditedReactCjsEntry::DomClient),
-      "profiling.js" | "profiling.react-server.js" => Some(AuditedReactCjsEntry::DomProfiling),
+      "index.js" | "react-dom.react-server.js" => is_audited_react_dom_main_export(property_name),
+      "client.js" | "client.react-server.js" => {
+        matches!(property_name, "createRoot" | "hydrateRoot")
+      }
+      "profiling.js" | "profiling.react-server.js" => {
+        matches!(property_name, "createRoot" | "hydrateRoot")
+          || is_audited_react_dom_main_export(property_name)
+      }
       "server.js"
       | "server.node.js"
       | "server.browser.js"
       | "server.edge.js"
       | "server.bun.js"
-      | "server.react-server.js" => Some(AuditedReactCjsEntry::DomServer),
+      | "server.react-server.js" => matches!(
+        property_name,
+        "renderToNodeStream"
+          | "renderToPipeableStream"
+          | "renderToReadableStream"
+          | "renderToStaticMarkup"
+          | "renderToStaticNodeStream"
+          | "renderToString"
+          | "resume"
+          | "resumeToPipeableStream"
+      ),
       "static.js"
       | "static.node.js"
       | "static.browser.js"
       | "static.edge.js"
-      | "static.react-server.js" => Some(AuditedReactCjsEntry::DomStatic),
-      _ => None,
+      | "static.react-server.js" => matches!(
+        property_name,
+        "prerender"
+          | "prerenderToNodeStream"
+          | "resumeAndPrerender"
+          | "resumeAndPrerenderToNodeStream"
+      ),
+      _ => false,
     },
-    "react-compiler-runtime" if rel_path == Path::new("dist/index.js") => {
-      Some(AuditedReactCjsEntry::CompilerRuntime)
-    }
-    _ => None,
-  }
-}
-
-/// Checks whether a bundled CommonJS target and original imported name match an audited public
-/// React export whose implementation does not observe `this`. Inherited properties (such as
-/// `toString` / `hasOwnProperty`), receiver-sensitive exports (`Component`, `PureComponent`),
-/// and unaudited subpaths (such as `react-dom/test-utils` or `react-dom/lib/*`) fall through to
-/// the general CommonJS checks.
-fn is_audited_react_cjs_export(module: &NormalModule, property_name: &str) -> bool {
-  audited_react_cjs_entry(module).is_some_and(|entry| match entry {
-    AuditedReactCjsEntry::Main => is_audited_react_main_export(property_name),
-    AuditedReactCjsEntry::JsxRuntime => matches!(property_name, "jsx" | "jsxs"),
-    AuditedReactCjsEntry::JsxDevRuntime => property_name == "jsxDEV",
-    AuditedReactCjsEntry::CompilerRuntime => property_name == "c",
-    AuditedReactCjsEntry::DomMain => is_audited_react_dom_main_export(property_name),
-    AuditedReactCjsEntry::DomClient => matches!(property_name, "createRoot" | "hydrateRoot"),
-    AuditedReactCjsEntry::DomProfiling => {
-      matches!(property_name, "createRoot" | "hydrateRoot")
-        || is_audited_react_dom_main_export(property_name)
-    }
-    AuditedReactCjsEntry::DomServer => matches!(
-      property_name,
-      "renderToNodeStream"
-        | "renderToPipeableStream"
-        | "renderToReadableStream"
-        | "renderToStaticMarkup"
-        | "renderToStaticNodeStream"
-        | "renderToString"
-        | "resume"
-        | "resumeToPipeableStream"
-    ),
-    AuditedReactCjsEntry::DomStatic => matches!(
-      property_name,
-      "prerender"
-        | "prerenderToNodeStream"
-        | "resumeAndPrerender"
-        | "resumeAndPrerenderToNodeStream"
-    ),
+    "react-compiler-runtime" => rel_path == Path::new("dist/index.js") && property_name == "c",
+    _ => false,
   })
 }
 

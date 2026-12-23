@@ -354,6 +354,9 @@ pub struct State<'a> {
   /// For each known function, the calls of it that can run: calls in included code, and calls
   /// that an effect check or a value evaluation saw. Keyed by the call.
   pub calls: FxHashMap<NodeKey, FxIndexMap<NodeKey, CallRecord<'a>>>,
+  /// The join of a leading run of literal or missing arguments. Calls are append-only
+  /// and these values stay valid across passes, even when their properties change.
+  pub literal_arg_joins: FxHashMap<(NodeKey, usize), (usize, Value<'a>)>,
   /// For each function, the demand on the values that its calls return.
   pub return_demands: FxHashMap<NodeKey, PathTree>,
   /// For each function, the write deopts of its parameters: an argument position, the path

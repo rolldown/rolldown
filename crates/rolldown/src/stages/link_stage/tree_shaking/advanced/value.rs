@@ -16,7 +16,9 @@ use super::{
   Analyzer,
   collect::{self, LocalTdz},
   env::{DeclKind, Init, Site},
-  facts::{ArgJoin, CallArgs, CallRecord, ElementValues, LocalKey, ParamInfo, ParamReads, Summary},
+  facts::{
+    ArgJoin, CallArgs, CallRecord, ElementValues, LocalKey, NodeKey, ParamInfo, ParamReads, Summary,
+  },
 };
 
 /// Keys of a function whose reads can lead to calls that the analysis does not see.
@@ -1019,17 +1021,19 @@ impl<'a> Analyzer<'_, 'a> {
       let record = calls[0];
       return self.arg_value(&record, index);
     }
-    // A new call resets parameter and return summaries. When the arguments read a
-    // parameter (e.g. f(id(a)), f(id(b))), evaluate the first argument to refresh it
-    // before checking the cached prefix. Do not evaluate calls out of order.
-    // See internal-docs/advanced-tree-shaking/implementation.md.
+    let (mut start, mut acc) = self.literal_arg_prefix(key, index, count);
+    if start == count || matches!(acc, Some(Value::Unknown(Truth::Any))) {
+      return acc.unwrap_or(Value::UNKNOWN);
+    }
+
+    // A new call resets parameter and return summaries. When the remaining arguments
+    // read a parameter (e.g. f(id(a)), f(id(b))), evaluate the first of them to refresh
+    // it before checking the cached prefix. Do not evaluate calls out of order.
     let outer = std::mem::take(&mut self.state.param_reads);
-    let mut start = 0;
-    let mut acc = None;
     if self.state.arg_joins.get(&(key, index)).is_some_and(|p| p.dependency.is_some()) {
-      let first = calls[0];
-      acc = Some(self.arg_value(&first, index));
-      start = 1;
+      let first = self.state.calls[&key][start];
+      join_value(&mut acc, self.arg_value(&first, index));
+      start += 1;
     }
     if let Some(prefix) = self.state.arg_joins.get(&(key, index))
       && prefix.dependency.as_ref().is_none_or(|(param, old)| {
@@ -1074,6 +1078,46 @@ impl<'a> Analyzer<'_, 'a> {
         .insert((key, index), ArgJoin { len: count, value: value.clone(), dependency });
     }
     value
+  }
+
+  /// A write through a parameter can invalidate other summaries on every new call.
+  /// It cannot change the identity or truthiness of a literal passed to the function.
+  /// See internal-docs/advanced-tree-shaking/implementation.md.
+  fn literal_arg_prefix(
+    &mut self,
+    key: NodeKey,
+    index: usize,
+    count: usize,
+  ) -> (usize, Option<Value<'a>>) {
+    let (cached, mut acc) = self
+      .state
+      .literal_arg_joins
+      .get(&(key, index))
+      .map_or((0, None), |(len, value)| (*len, Some(value.clone())));
+    let mut len = cached;
+    while len < count {
+      let record = self.state.calls[&key][len];
+      let CallArgs::Ast(args) = record.args else { break };
+      if let Some(arg) = args.get(index)
+        && !matches!(arg, Argument::ObjectExpression(_) | Argument::ArrayExpression(_))
+        && !arg.as_expression().is_some_and(Expression::is_literal)
+      {
+        break;
+      }
+      // arg_value also checks for a spread before a literal or missing argument.
+      join_value(&mut acc, self.arg_value(&record, index));
+      len += 1;
+      if matches!(acc, Some(Value::Unknown(Truth::Any))) {
+        // A depth limit can also give UNKNOWN. Do not persist it across passes.
+        return (len, acc);
+      }
+    }
+    if len > cached
+      && let Some(value) = &acc
+    {
+      self.state.literal_arg_joins.insert((key, index), (len, value.clone()));
+    }
+    (len, acc)
   }
 
   /// The value that a call passes at `index`.

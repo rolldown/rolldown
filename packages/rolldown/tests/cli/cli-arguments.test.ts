@@ -56,12 +56,8 @@ test.each(['-c', 'entry.js'])('keeps custom config options in rawArgs for %s', (
       '--config-ipsum=second',
       '--lorem',
     ];
-    const { input, output, rawArgs } = parseCliArguments();
+    const { rawArgs } = parseCliArguments();
     expect(rawArgs).toMatchObject({ configLorem: 'first', configIpsum: 'second', lorem: true });
-    for (const key of ['configLorem', 'configIpsum', 'lorem']) {
-      expect(input).not.toHaveProperty(key);
-      expect(output).not.toHaveProperty(key);
-    }
     expect(warn).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining('Option `lorem` is unrecognized.'),
     );

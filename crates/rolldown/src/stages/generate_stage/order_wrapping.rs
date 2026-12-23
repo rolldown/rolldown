@@ -992,24 +992,6 @@ impl GenerateStage<'_> {
       .modules()
       .filter(|module_idx| self.link_output.entries.contains_key(module_idx))
       .collect_vec();
-    for module in
-      self.link_output.module_table.modules.iter().filter_map(|module| module.as_normal())
-    {
-      let meta = &self.link_output.metas[module.idx];
-      if !meta.is_included {
-        continue;
-      }
-      candidates.extend(module.import_records.iter().filter_map(|rec| {
-        if !matches!(rec.kind, ImportKind::Import | ImportKind::Require) {
-          return None;
-        }
-        let importee_idx = rec.resolved_module?;
-        (self.link_output.entries.contains_key(&importee_idx)
-          && meta.execution_dependencies.contains(&importee_idx)
-          && !matches!(self.link_output.metas[importee_idx].wrap_kind(), WrapKind::None))
-        .then_some(importee_idx)
-      }));
-    }
     candidates.extend(self.link_output.entries.keys().copied().filter(|entry_module_idx| {
       !matches!(self.link_output.metas[*entry_module_idx].wrap_kind(), WrapKind::None)
     }));

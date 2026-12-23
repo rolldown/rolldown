@@ -440,7 +440,7 @@ impl DevEngine {
       None => Ok(()),
     };
 
-    self.bundler.lock().await.release_dev_caches();
+    self.bundler.lock().await.release_after_close();
     close_result?;
     coordinator_result?;
     Ok(())
@@ -5529,7 +5529,7 @@ __rolldown_payload__.catchUp([{gen:2,changedIds:["utils.js"],staleIds:["utils.js
 
   #[cfg(feature = "testing")]
   #[tokio::test]
-  async fn close_releases_the_lazy_graph_after_a_hook_error() {
+  async fn close_releases_the_lazy_graph_and_plugins_after_a_hook_error() {
     use rolldown::plugin::{HookCloseBundleArgs, HookNoopReturn, HookUsage, Plugin, PluginContext};
 
     #[derive(Debug)]
@@ -5553,12 +5553,10 @@ __rolldown_payload__.catchUp([{gen:2,changedIds:["utils.js"],staleIds:["utils.js
       }
     }
 
-    let (dir, engine, _) = lazy_fixture_with_plugins(
-      "close-lazy-graph-hook-error",
-      LAZY_FILES,
-      |_| {},
-      vec![Plugin::new_shared(CloseBundle)],
-    );
+    let plugin = Plugin::new_shared(CloseBundle);
+    let plugin_ref = std::sync::Arc::downgrade(&plugin);
+    let (dir, engine, _) =
+      lazy_fixture_with_plugins("close-lazy-graph-hook-error", LAZY_FILES, |_| {}, vec![plugin]);
     engine.run().await.unwrap();
     visit(&engine, "lazy.js").await.unwrap();
     visit(&engine, "lazy.js").await.unwrap();
@@ -5574,6 +5572,7 @@ __rolldown_payload__.catchUp([{gen:2,changedIds:["utils.js"],staleIds:["utils.js
     assert!(error.contains("closeBundle failed for the test"), "{error}");
     assert!(!has_snapshot, "closing retained the scan snapshot");
     assert_eq!(hits, rolldown::RenderCacheHits::default());
+    assert!(plugin_ref.upgrade().is_none(), "closing retained the plugins");
   }
 
   #[cfg(feature = "testing")]

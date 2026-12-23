@@ -304,16 +304,14 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
   if let Some(hot_ref) = module.hmr_hot_ref {
     module.hmr_hot_ref = Some(recreate_facade(hot_ref));
   }
-  let namespace_object_ref = module.namespace_object_ref;
   let default_export_ref = module.default_export_ref;
 
   // update module stmts info
   // clear stmt info, since we need to split `ObjectExpression` into multiple decl, the original stmt info is invalid.
   // preserve the first one, which is `NamespaceRef`
   let stmt_infos = &mut link_staged.stmt_infos[module_idx];
-  let stmt_info = stmt_infos.drain(FIRST_TOP_LEVEL_STMT_IDX..);
-  let mut all_declared_symbols =
-    stmt_info.flat_map(|info| info.referenced_symbols).collect::<Vec<_>>();
+  stmt_infos.truncate(FIRST_TOP_LEVEL_STMT_IDX.index());
+  let mut all_declared_symbols = Vec::with_capacity(declaration_binding_names.len());
   let mut json_property_symbols = is_default_only_json
     .then(|| FxHashMap::with_capacity_and_hasher(declaration_binding_names.len(), FxBuildHasher));
   for (local, (exported, _)) in &declaration_binding_names {
@@ -339,7 +337,7 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
   // declare default export statement
   let stmt_info = StmtInfo::default()
     .with_declared_symbols(smallvec![TaggedSymbolRef::normal(default_export_ref)])
-    .with_referenced_symbols(all_declared_symbols.clone());
+    .with_referenced_symbols(all_declared_symbols);
 
   stmt_infos.add_stmt_info(stmt_info);
   module.named_exports.insert(
@@ -347,19 +345,7 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
     LocalExport { span: SPAN, referenced: default_export_ref, came_from_commonjs: false },
   );
 
-  // declare namespace object statement
   module.exports_kind = ExportsKind::Esm;
-  // For default-only JSON, leave `referenced_symbols` empty here: `create_exports_for_ecma_modules`
-  // populates it from `canonical_exports` (`default`), and referencing `default_export_ref` before
-  // `bind_imports_and_exports` would make `collect_non_splittable_json_defaults` treat the default
-  // object as escaping even when the namespace is never used.
-  let namespace_referenced_symbols =
-    if is_default_only_json { Vec::new() } else { all_declared_symbols };
-  stmt_infos.replace_namespace_stmt_info(
-    StmtInfo::default()
-      .with_declared_symbols(smallvec![TaggedSymbolRef::normal(namespace_object_ref)])
-      .with_referenced_symbols(namespace_referenced_symbols),
-  );
 
   link_staged.symbols.store_local_db(module_idx, symbol_ref_db);
   true

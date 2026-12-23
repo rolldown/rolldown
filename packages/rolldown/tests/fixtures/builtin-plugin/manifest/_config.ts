@@ -23,6 +23,10 @@ export default defineTest({
             source: 'hello world',
             originalFileName: 'asset.txt',
           });
+          // The same content is emitted as one asset with two original file names.
+          for (const name of ['same-a.txt', 'same-b.txt']) {
+            this.emitFile({ type: 'asset', name, source: 'same content', originalFileName: name });
+          }
         },
       },
     ],

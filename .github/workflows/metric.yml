@@ -10,6 +10,8 @@ on:
     paths:
       - 'crates/**'
       - 'packages/**'
+      - '.cargo/**'
+      - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'pnpm-lock.yaml'

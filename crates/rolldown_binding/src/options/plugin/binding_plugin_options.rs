@@ -18,7 +18,8 @@ use super::{
   binding_plugin_hook_meta::BindingPluginHookMeta,
   binding_transform_context::BindingTransformPluginContext,
   types::{
-    binding_filter_expression::normalized_tokens, binding_hook_filter::BindingHookFilter,
+    binding_filter_expression::normalized_tokens,
+    binding_hook_filter::BindingHookFilter,
     binding_hook_load_extra_args::BindingHookLoadExtraArgs,
     binding_hook_load_output::BindingHookLoadOutput,
     binding_hook_render_chunk_output::BindingHookRenderChunkOutput,
@@ -29,6 +30,7 @@ use super::{
     binding_hook_transform_output::BindingHookTransformOutput,
     binding_hot_update_args::BindingHotUpdateArgs,
     binding_plugin_transform_extra_args::BindingTransformHookExtraArgs,
+    binding_render_bundle::{BindingRenderBundleChunk, BindingRenderBundleEdit},
     binding_render_chunk_meta_chunks::BindingRenderedChunkMeta,
     binding_shared_string::BindingSharedString,
   },
@@ -137,6 +139,17 @@ pub struct BindingPluginOptions {
   >,
   pub render_chunk_meta: Option<BindingPluginHookMeta>,
   pub render_chunk_filter: Option<BindingHookFilter>,
+
+  #[napi(
+    ts_type = "(ctx: BindingPluginContext, opts: BindingNormalizedOptions, chunks: BindingRenderBundleChunk[]) => MaybePromise<VoidNullable<BindingRenderBundleEdit[]>>"
+  )]
+  pub render_bundle: Option<
+    MaybeAsyncJsCallback<
+      FnArgs<(BindingPluginContext, BindingNormalizedOptions, Vec<BindingRenderBundleChunk>)>,
+      Option<Vec<BindingRenderBundleEdit>>,
+    >,
+  >,
+  pub render_bundle_meta: Option<BindingPluginHookMeta>,
 
   #[napi(
     ts_type = "(ctx: BindingPluginContext, chunk: BindingRenderedChunk) => MaybePromise<void | string>"

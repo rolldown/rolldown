@@ -24,8 +24,8 @@ pub use crate::{
   generated::hook_usage::HookUsage,
   plugin::{
     HookAugmentChunkHashReturn, HookHotUpdateReturn, HookInjectionOutputReturn, HookLoadReturn,
-    HookNoopReturn, HookRenderChunkReturn, HookResolveFileUrlReturn, HookResolveIdReturn,
-    HookTransformAstReturn, HookTransformReturn, Plugin,
+    HookNoopReturn, HookRenderBundleReturn, HookRenderChunkReturn, HookResolveFileUrlReturn,
+    HookResolveIdReturn, HookTransformAstReturn, HookTransformReturn, Plugin,
   },
   plugin_context::{
     LoadPluginContext, PluginContext, SharedLoadPluginContext, SharedNativePluginContext,
@@ -44,6 +44,7 @@ pub use crate::{
   types::hook_hot_update_args::HookHotUpdateArgs,
   types::hook_load_args::HookLoadArgs,
   types::hook_load_output::HookLoadOutput,
+  types::hook_render_bundle_args::{HookRenderBundleArgs, RenderBundleChunk},
   types::hook_render_chunk_args::HookRenderChunkArgs,
   types::hook_render_chunk_output::HookRenderChunkOutput,
   types::hook_render_error::HookRenderErrorArgs,

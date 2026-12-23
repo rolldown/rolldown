@@ -235,9 +235,8 @@ pub fn emit_sourcemap(
   if let Some(sourcemap) = &options.sourcemap {
     match sourcemap {
       SourceMapType::File | SourceMapType::Hidden => {
-        // `to_json_string` reserves six times the map's string bytes up front and returns the
-        // buffer unshrunk. This string lives on as the `.map` asset until the output is written
-        // (or longer, when the caller keeps the `BundleOutput`), so give the slack back now.
+        // `to_json_string` reserves up to six times the string bytes of a small map, and this
+        // string stays alive as the `.map` asset.
         let mut source = map.to_json_string();
         source.shrink_to_fit();
         if matches!(sourcemap, SourceMapType::File) {

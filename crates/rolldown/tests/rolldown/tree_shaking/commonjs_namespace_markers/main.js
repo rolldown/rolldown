@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import babel, { value } from './babel.cjs';
+import getter from './getter.cjs';
 import * as markers from './markers.cjs';
 import { DEBUG } from './markers.cjs';
 import minified, { DEBUG as minifiedDebug } from './minified.cjs';
@@ -17,6 +18,7 @@ import { DEBUG as conditionalDebug } from './conditional.cjs';
 
 assert.equal(babel.value, 42);
 assert.equal(value, 1);
+assert.equal(getter.get(), 'default');
 if (DEBUG) throw new Error('named import');
 if (markers.DEBUG) throw new Error('namespace import');
 // All five reads below should inline as false.

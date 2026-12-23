@@ -323,10 +323,10 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
               let unconditional =
                 assign && self.is_unconditional_module_level_expr(&self.visit_path);
               if export_name == "__esModule" {
-                self.cjs.has_unconditional_marker = unconditional
+                self.cjs.interop.has_unconditional_marker = unconditional
                   && matches!(&node.right, Expression::BooleanLiteral(value) if value.value);
               } else if export_name == "default" {
-                self.cjs.default_export = unconditional.then_some(exported_symbol);
+                self.cjs.interop.default_export = unconditional.then_some(exported_symbol);
               }
               if unconditional
                 && let Some(value) = self.extract_constant_value_from_expr(Some(&node.right))

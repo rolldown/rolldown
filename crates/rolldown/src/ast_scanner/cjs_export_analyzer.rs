@@ -68,6 +68,15 @@ enum CjsThisUsage<'ast> {
   Unknown,
 }
 
+/// `__toESM` needs both an enabled marker and an own default property.
+#[derive(Default)]
+pub(super) struct CjsDefaultInterop {
+  pub(super) has_unconditional_marker: bool,
+  /// The scanner recognized a namespace header containing `Symbol.toStringTag`.
+  has_to_string_tag: bool,
+  pub(super) default_export: Option<SymbolRef>,
+}
+
 /// CommonJS analysis state used only while scanning one module.
 pub(super) struct CjsScanState<'ast> {
   /// First uses of `exports` and `module` in assignment targets for `commonjs_variable_in_esm`.
@@ -86,9 +95,7 @@ pub(super) struct CjsScanState<'ast> {
   pub(super) annex_b_writes: Vec<SymbolId>,
   /// The exports object can be replaced or its properties written through `this`.
   pub(super) has_unknown_writes: bool,
-  /// `__toESM` needs both an enabled marker and an own default property.
-  pub(super) has_unconditional_marker: bool,
-  pub(super) default_export: Option<SymbolRef>,
+  pub(super) interop: CjsDefaultInterop,
 }
 
 impl CjsScanState<'_> {
@@ -108,8 +115,7 @@ impl CjsScanState<'_> {
       bindings: FxHashMap::default(),
       annex_b_writes: Vec::new(),
       has_unknown_writes: false,
-      has_unconditional_marker: false,
-      default_export: None,
+      interop: CjsDefaultInterop::default(),
     }
   }
 }
@@ -416,9 +422,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         .flags(&self.result.symbol_ref_db)
         .is_some_and(|flags| flags.contains(SymbolRefFlags::CjsWrittenViaThis))
     };
+    let interop = &self.cjs.interop;
     if marker_written
-      || !self.cjs.has_unconditional_marker
-      || self.cjs.default_export.is_none_or(written_via_this)
+      || !interop.has_unconditional_marker
+      || interop.default_export.is_none_or(written_via_this)
       || self
         .result
         .commonjs_exports
@@ -434,6 +441,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     } else if only_static_writes && !self.cjs.has_unknown_writes {
       // An alias such as `exports.default = exports` fails the static-writes check.
       self.result.ast_usage.insert(EcmaModuleAstUsage::SeparateCjsDefault);
+    } else if interop.has_to_string_tag {
+      // Recognizing Rolldown's header enables tree shaking even with re-export getters.
+      // Keep the runtime lookup so a same-named export cannot displace the default.
+      self.result.ast_usage.insert(EcmaModuleAstUsage::ConditionalCjsDefault);
     }
   }
 
@@ -569,8 +580,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let discarded = on_exports && self.call_result_is_unused(call.node_id());
     if discarded
       && matches!(usage, Some(CommonJsAstType::ExportsRead | CommonJsAstType::DynamicWrite))
+      && let Some(header) = self.namespace_header(call)
     {
-      usage = self.namespace_header(call).or(usage);
+      self.cjs.interop.has_to_string_tag = true;
+      usage = Some(header);
     }
     if matches!(usage, None | Some(CommonJsAstType::ExportsRead)) {
       self.cjs.has_unknown_writes = true;
@@ -581,7 +594,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       && matches!(usage, CommonJsAstType::EsModuleFlag)
       && self.is_unconditional_module_level_expr(&self.visit_path[..self.visit_path.len() - 1])
     {
-      self.cjs.has_unconditional_marker = true;
+      self.cjs.interop.has_unconditional_marker = true;
     }
     if matches!(usage, CommonJsAstType::ExportsPropWrite(_)) {
       self.record_cjs_accessors(call);

@@ -790,10 +790,16 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         last
       }
       Expression::ConditionalExpression(cond) => {
-        if self.visit_expr_for_outcome(&cond.test) == ExprOutcome::Throws {
+        let test_out = self.visit_expr_for_outcome(&cond.test);
+        if test_out == ExprOutcome::Throws {
           return ExprOutcome::Throws;
         }
-        match self.const_truthiness(&cond.test) {
+        let truth = if test_out == ExprOutcome::Nullish {
+          Some(false)
+        } else {
+          self.const_truthiness(&cond.test)
+        };
+        match truth {
           Some(true) => self.visit_expr_for_outcome(&cond.consequent),
           Some(false) => self.visit_expr_for_outcome(&cond.alternate),
           None => {
@@ -808,7 +814,15 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         if left_out == ExprOutcome::Throws {
           return ExprOutcome::Throws;
         }
-        match self.logical_executes_rhs(logical) {
+        let executes_rhs = if left_out == ExprOutcome::Nullish {
+          match logical.operator {
+            ast::LogicalOperator::And => Some(false),
+            ast::LogicalOperator::Or | ast::LogicalOperator::Coalesce => Some(true),
+          }
+        } else {
+          self.logical_executes_rhs(logical)
+        };
+        match executes_rhs {
           Some(false) => left_out,
           Some(true) => self.visit_expr_for_outcome(&logical.right),
           None => {
@@ -914,22 +928,34 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
       Expression::AssignmentExpression(assign) => {
         let is_plain = assign.operator == ast::AssignmentOperator::Assign;
         let is_logical = assign.operator.is_logical();
-        let throws_on_write = if let Some(simple) = assign.left.as_simple_assignment_target() {
+        if let Some(simple) = assign.left.as_simple_assignment_target() {
           let (throws_now, throws_write) =
             self.visit_simple_assignment_target_for_outcome(simple, !is_plain);
           if throws_now {
             return ExprOutcome::Throws;
           }
-          throws_write
+          let rhs_out = self.visit_expr_for_outcome(&assign.right);
+          if (!is_logical && rhs_out == ExprOutcome::Throws) || throws_write {
+            ExprOutcome::Throws
+          } else if is_plain {
+            rhs_out
+          } else if is_logical {
+            ExprOutcome::Normal
+          } else {
+            ExprOutcome::NonCallable
+          }
         } else {
-          self.visit_assignment_target(&assign.left);
-          false
-        };
-        let rhs_out = self.visit_expr_for_outcome(&assign.right);
-        if (!is_logical && rhs_out == ExprOutcome::Throws) || throws_on_write {
-          ExprOutcome::Throws
-        } else {
-          ExprOutcome::Normal
+          // Destructuring assignment evaluates RHS before any target or computed key in LHS,
+          // and throws immediately before the pattern on a throwing or nullish RHS.
+          let rhs_out = self.visit_expr_for_outcome(&assign.right);
+          if matches!(rhs_out, ExprOutcome::Throws | ExprOutcome::Nullish) {
+            return ExprOutcome::Throws;
+          }
+          if self.visit_assignment_target_for_throw(&assign.left) {
+            ExprOutcome::Throws
+          } else {
+            rhs_out
+          }
         }
       }
       Expression::UpdateExpression(update) => {
@@ -980,6 +1006,126 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
       _ => {
         walk_js::walk_expression(self, expr);
         ExprOutcome::Normal
+      }
+    }
+  }
+
+  /// Visit an `AssignmentTarget` inside a destructuring assignment. Returns `true` if evaluating
+  /// or writing to the target is guaranteed to throw, stopping before subsequent targets.
+  fn visit_assignment_target_for_throw(&mut self, target: &ast::AssignmentTarget<'ast>) -> bool {
+    if let Some(simple) = target.as_simple_assignment_target() {
+      let (throws_now, throws_write) =
+        self.visit_simple_assignment_target_for_outcome(simple, false);
+      return throws_now || throws_write;
+    }
+    match target {
+      ast::AssignmentTarget::ObjectAssignmentTarget(obj) => {
+        for prop in &obj.properties {
+          match prop {
+            ast::AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
+              self.visit_identifier_reference(&p.binding);
+              if let Some(init) = &p.init {
+                self.visit_expression(init);
+              }
+            }
+            ast::AssignmentTargetProperty::AssignmentTargetPropertyProperty(p) => {
+              if let Some(key_expr) = p.name.as_expression()
+                && self.visit_expr_for_outcome(key_expr) == ExprOutcome::Throws
+              {
+                return true;
+              }
+              if self.visit_assignment_target_maybe_default_for_throw(&p.binding) {
+                return true;
+              }
+            }
+          }
+        }
+        obj.rest.as_ref().is_some_and(|rest| self.visit_assignment_target_for_throw(&rest.target))
+      }
+      ast::AssignmentTarget::ArrayAssignmentTarget(arr) => {
+        for elem in &arr.elements {
+          if let Some(target_elem) = elem.as_assignment_target_maybe_default()
+            && self.visit_assignment_target_maybe_default_for_throw(target_elem)
+          {
+            return true;
+          }
+        }
+        arr.rest.as_ref().is_some_and(|rest| self.visit_assignment_target_for_throw(&rest.target))
+      }
+      _ => {
+        self.visit_assignment_target(target);
+        false
+      }
+    }
+  }
+
+  fn visit_assignment_target_maybe_default_for_throw(
+    &mut self,
+    target: &ast::AssignmentTargetMaybeDefault<'ast>,
+  ) -> bool {
+    match target {
+      ast::AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(with_default) => {
+        if let Some(simple) = with_default.binding.as_simple_assignment_target() {
+          let (throws_now, throws_write) =
+            self.visit_simple_assignment_target_for_outcome(simple, false);
+          if throws_now {
+            return true;
+          }
+          // Default runs only when the property/element is `undefined`, so visit it without
+          // propagating throws from `init` alone.
+          self.visit_expression(&with_default.init);
+          throws_write
+        } else {
+          // For nested destructuring with a default, `init` evaluates before destructuring when
+          // the slot is `undefined`.
+          self.visit_expression(&with_default.init);
+          self.visit_assignment_target_for_throw(&with_default.binding)
+        }
+      }
+      _ => target.as_assignment_target().is_some_and(|t| self.visit_assignment_target_for_throw(t)),
+    }
+  }
+
+  /// Visit a `BindingPattern` in evaluation order, returning `true` if evaluating a computed
+  /// property key is guaranteed to throw before later pattern elements.
+  fn visit_binding_pattern_for_throw(&mut self, pattern: &ast::BindingPattern<'ast>) -> bool {
+    match pattern {
+      ast::BindingPattern::BindingIdentifier(id) => {
+        self.visit_binding_identifier(id);
+        false
+      }
+      ast::BindingPattern::ObjectPattern(obj) => {
+        for prop in &obj.properties {
+          if let Some(key_expr) = prop.key.as_expression()
+            && self.visit_expr_for_outcome(key_expr) == ExprOutcome::Throws
+          {
+            return true;
+          }
+          if self.visit_binding_pattern_for_throw(&prop.value) {
+            return true;
+          }
+        }
+        if let Some(rest) = &obj.rest {
+          self.visit_binding_rest_element(rest);
+        }
+        false
+      }
+      ast::BindingPattern::ArrayPattern(arr) => {
+        for elem in &arr.elements {
+          if let Some(pat) = elem.as_binding_pattern()
+            && self.visit_binding_pattern_for_throw(pat)
+          {
+            return true;
+          }
+        }
+        if let Some(rest) = &arr.rest {
+          self.visit_binding_rest_element(rest);
+        }
+        false
+      }
+      ast::BindingPattern::AssignmentPattern(assign) => {
+        self.visit_expression(&assign.right);
+        self.visit_binding_pattern_for_throw(&assign.left)
       }
     }
   }
@@ -1417,10 +1563,16 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         }
       }
       Statement::IfStatement(if_stmt) => {
-        if self.visit_expr_for_outcome(&if_stmt.test) == ExprOutcome::Throws {
+        let test_out = self.visit_expr_for_outcome(&if_stmt.test);
+        if test_out == ExprOutcome::Throws {
           return FlowOutcome::abrupt();
         }
-        match self.const_truthiness(&if_stmt.test) {
+        let truth = if test_out == ExprOutcome::Nullish {
+          Some(false)
+        } else {
+          self.const_truthiness(&if_stmt.test)
+        };
+        match truth {
           Some(true) => self.visit_stmt_for_flow(&if_stmt.consequent),
           Some(false) => if_stmt
             .alternate
@@ -1532,10 +1684,16 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     while_stmt: &ast::WhileStatement<'ast>,
     loop_labels: &[Ident<'ast>],
   ) -> FlowOutcome<'ast> {
-    if self.visit_expr_for_outcome(&while_stmt.test) == ExprOutcome::Throws {
+    let test_out = self.visit_expr_for_outcome(&while_stmt.test);
+    if test_out == ExprOutcome::Throws {
       return FlowOutcome::abrupt();
     }
-    match self.const_truthiness(&while_stmt.test) {
+    let test_truth = if test_out == ExprOutcome::Nullish {
+      Some(false)
+    } else {
+      self.const_truthiness(&while_stmt.test)
+    };
+    match test_truth {
       Some(false) => FlowOutcome::normal(),
       test_truth => {
         let mut body_out = self.visit_stmt_for_flow(&while_stmt.body);
@@ -1597,13 +1755,16 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         return FlowOutcome::abrupt();
       }
     }
-    if let Some(test) = &for_stmt.test
-      && self.visit_expr_for_outcome(test) == ExprOutcome::Throws
-    {
-      self.leave_scope();
-      return FlowOutcome::abrupt();
-    }
-    let test_truth = for_stmt.test.as_ref().map(|t| self.const_truthiness(t));
+    let test_truth = if let Some(test) = &for_stmt.test {
+      let test_out = self.visit_expr_for_outcome(test);
+      if test_out == ExprOutcome::Throws {
+        self.leave_scope();
+        return FlowOutcome::abrupt();
+      }
+      Some(if test_out == ExprOutcome::Nullish { Some(false) } else { self.const_truthiness(test) })
+    } else {
+      None
+    };
     let out = match test_truth {
       Some(Some(false)) => FlowOutcome::normal(),
       _ => {
@@ -1696,7 +1857,9 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
           return FlowOutcome::abrupt();
         }
       }
-      self.visit_binding_pattern(&declarator.id);
+      if self.visit_binding_pattern_for_throw(&declarator.id) {
+        return FlowOutcome::abrupt();
+      }
       if record_const
         && is_const
         && let ast::BindingPattern::BindingIdentifier(ident) = &declarator.id
@@ -1904,7 +2067,9 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
           return FlowOutcome::abrupt();
         }
       }
-      self.visit_binding_pattern(&declarator.id);
+      if self.visit_binding_pattern_for_throw(&declarator.id) {
+        return FlowOutcome::abrupt();
+      }
       if !is_program_body
         && is_const
         && let ast::BindingPattern::BindingIdentifier(ident) = &declarator.id
@@ -2410,6 +2575,17 @@ mod tests {
         try { globalThis.fn?.(...null, console.log(ns.value)); } catch {}
         for (const k in null) { console.log(ns.value); }
         try { for (const k of null) { console.log(ns.value); } } catch {}
+        let targetObj = {};
+        let assigned;
+        try { [targetObj[console.log(ns.value)]] = null; } catch {}
+        try { ({ [console.log(ns.value)]: assigned } = null); } catch {}
+        try { ({ [console.log(ns.value)]: assigned } = null.a); } catch {}
+        try { ({ [null.a]: assigned, [console.log(ns.value)]: assigned } = {}); } catch {}
+        try { const { [null.a]: x, [console.log(ns.value)]: y } = {}; } catch {}
+        (assigned = null)?.(console.log(ns.value));
+        (assigned = null) && console.log(ns.value);
+        if (assigned = null) { console.log(ns.value); }
+        try { (assigned = 0)?.(1)[console.log(ns.value)]; } catch {}
         return d;
       }
     ";
@@ -2491,6 +2667,11 @@ mod tests {
       "import d, * as ns from './dep.cjs'; const obj = { a: { b: globalThis.fn } }; (obj?.a).b?.(console.log(ns.value));",
       "import d, * as ns from './dep.cjs'; null.a = console.log(ns.value);",
       "import d, * as ns from './dep.cjs'; const sink = null; try { (sink?.a).b; } catch { console.log(ns.value); }",
+      "import d, * as ns from './dep.cjs'; let x; ({ [console.log(ns.value)]: x } = 0);",
+      "import d, * as ns from './dep.cjs'; const obj = {}; [obj[console.log(ns.value)]] = [1];",
+      "import d, * as ns from './dep.cjs'; const obj = {}; obj[console.log(ns.value)] = null;",
+      "import d, * as ns from './dep.cjs'; let s; (s = globalThis.fn)?.(console.log(ns.value));",
+      "import d, * as ns from './dep.cjs'; let x; try { ({ [console.log(ns.value)]: x } = {}); } catch {}",
       "import d, * as ns from './dep.cjs'; try { globalThis.mayThrow(); } catch { console.log(ns.value); }",
       "import d, * as ns from './dep.cjs'; try { return unknownId; } catch { console.log(ns.value); }",
       "import d, * as ns from './dep.cjs'; export function f() { try { return d; } catch { console.log(ns.value); } }",

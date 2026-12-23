@@ -1821,6 +1821,8 @@ test(
         `do { break; } while (globalThis.__never?.(ns.value));`,
         `const nullSink = null;`,
         `nullSink?.(globalThis.__never?.(ns.value));`,
+        `try { (nullSink?.a).b?.(globalThis.__never?.(ns.value)); } catch {}`,
+        `try { 0?.(1)[globalThis.__never?.(ns.value)]; } catch {}`,
         `try {} catch { globalThis.__never?.(ns.value); }`,
         `function unused() { return ns.value; }`,
         `export function readDefault() {`,

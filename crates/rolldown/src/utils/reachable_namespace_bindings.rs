@@ -40,9 +40,10 @@ pub struct ModuleReachableExposure {
 ///
 /// Ignores statically unreachable branches (`if (false)`, `false && ...`, `false ? ... : ...`,
 /// `while (false)`, `for (; false; )`, loop updates/tests unreachable after abrupt loop-body
-/// completion, bypassed optional-chaining steps on statically nullish bases, `catch` handlers of
-/// proven non-throwing `try` blocks, nonmatching constant `switch` cases, statements after
-/// unconditional control-flow exits including labeled `return`/`throw` while preserving hoisted
+/// completion, bypassed optional-chaining steps on statically nullish bases, expressions/statements
+/// after guaranteed runtime throws in exact ECMA-262 evaluation order, `catch` handlers of proven
+/// non-throwing `try` blocks, nonmatching constant `switch` cases, statements after unconditional
+/// control-flow exits including labeled `return`/`throw` while preserving hoisted
 /// `FunctionDeclaration`s) and unexported, unreferenced pure local declarations (`function`, pure
 /// `class`, pure function/arrow/class/namespace-alias declarators) both at top level and inside
 /// nested scopes.
@@ -188,6 +189,39 @@ enum DeferredDecl<'b, 'ast> {
   Function(&'b ast::Function<'ast>),
   Class(&'b ast::Class<'ast>),
   Expr(&'b ast::Expression<'ast>),
+}
+
+/// Outcome of visiting an expression in exact ECMA-262 evaluation order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExprOutcome {
+  /// May complete normally with an unknown value.
+  Normal,
+  /// Completes normally with `null` or `undefined`.
+  Nullish,
+  /// Completes normally with a guaranteed non-callable non-nullish value (primitive, object/array/
+  /// regexp literal, or module namespace object).
+  NonCallable,
+  /// Guaranteed to throw before producing a value (all pre-throw effects already visited).
+  Throws,
+}
+
+impl ExprOutcome {
+  fn join(self, other: Self) -> Self {
+    if self == other { self } else { Self::Normal }
+  }
+}
+
+/// Outcome of visiting an element inside an optional `ChainExpression`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChainOutcome {
+  /// Completed normally with an `ExprOutcome` (`Normal`, `Nullish`, or `NonCallable`).
+  Value(ExprOutcome),
+  /// Short-circuited to `undefined` on a nullish `?.` base: bypass remaining steps in this chain,
+  /// and evaluate the whole `ChainExpression` to `ExprOutcome::Nullish`.
+  ShortCircuited,
+  /// Guaranteed to throw (all pre-throw effects already visited): bypass remaining steps in this
+  /// chain and propagate `ExprOutcome::Throws` out of the `ChainExpression`.
+  Throws,
 }
 
 /// Control-flow completion summary for a statement or statement list.
@@ -616,99 +650,439 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     }
   }
 
-  /// Visit a `ChainElement` inside a `ChainExpression`.
-  /// Returns `true` iff this element (or an inner element of the same chain) statically
-  /// short-circuited on a nullish optional base, bypassing all remaining steps in the chain.
-  fn visit_chain_element(&mut self, elem: &ast::ChainElement<'ast>) -> bool {
-    match elem {
-      ast::ChainElement::CallExpression(call) => {
-        let (short_circuited, callee_nullish) = self.visit_chain_expr_part(&call.callee);
-        if short_circuited || (call.optional && callee_nullish) {
-          return true;
+  /// Visit call/new arguments left-to-right. Returns `true` if evaluation is guaranteed to throw
+  /// before invoking the callee, stopping before subsequent arguments.
+  fn visit_arguments_for_throw(&mut self, args: &[ast::Argument<'ast>]) -> bool {
+    for arg in args {
+      match arg {
+        ast::Argument::SpreadElement(spread) => {
+          let out = self.visit_expr_for_outcome(&spread.argument);
+          if matches!(out, ExprOutcome::Throws | ExprOutcome::Nullish) {
+            return true;
+          }
         }
-        if is_direct_eval_call(call, self.scoping)
-          && self.can_eval_args_supply_code(&call.arguments)
-        {
-          self.record_reachable_eval();
+        _ => {
+          if let Some(expr) = arg.as_expression()
+            && self.visit_expr_for_outcome(expr) == ExprOutcome::Throws
+          {
+            return true;
+          }
         }
-        for arg in &call.arguments {
-          self.visit_argument(arg);
+      }
+    }
+    false
+  }
+
+  /// Visit a `SimpleAssignmentTarget` in evaluation order. When `is_read_before_rhs` is `true`
+  /// (compound/logical assignment or update expression), dereferencing a nullish member base throws
+  /// immediately; for plain `=`, a nullish member base throws only after the RHS evaluates.
+  /// Returns `(throws_immediately, throws_on_write)`.
+  fn visit_simple_assignment_target_for_outcome(
+    &mut self,
+    target: &ast::SimpleAssignmentTarget<'ast>,
+    is_read_before_rhs: bool,
+  ) -> (bool, bool) {
+    match target {
+      ast::SimpleAssignmentTarget::StaticMemberExpression(mem) => {
+        match self.visit_expr_for_outcome(&mem.object) {
+          ExprOutcome::Throws => (true, true),
+          ExprOutcome::Nullish => (is_read_before_rhs, true),
+          ExprOutcome::Normal | ExprOutcome::NonCallable => (false, false),
         }
-        false
       }
-      ast::ChainElement::ComputedMemberExpression(mem) => {
-        let (short_circuited, obj_nullish) = self.visit_chain_expr_part(&mem.object);
-        if short_circuited || (mem.optional && obj_nullish) {
-          return true;
+      ast::SimpleAssignmentTarget::PrivateFieldExpression(mem) => {
+        match self.visit_expr_for_outcome(&mem.object) {
+          ExprOutcome::Throws => (true, true),
+          ExprOutcome::Nullish => (is_read_before_rhs, true),
+          ExprOutcome::Normal | ExprOutcome::NonCallable => (false, false),
         }
-        self.visit_expression(&mem.expression);
-        false
       }
-      ast::ChainElement::StaticMemberExpression(mem) => {
-        let (short_circuited, obj_nullish) = self.visit_chain_expr_part(&mem.object);
-        short_circuited || (mem.optional && obj_nullish)
+      ast::SimpleAssignmentTarget::ComputedMemberExpression(mem) => {
+        let obj_out = self.visit_expr_for_outcome(&mem.object);
+        if obj_out == ExprOutcome::Throws {
+          return (true, true);
+        }
+        if self.visit_expr_for_outcome(&mem.expression) == ExprOutcome::Throws {
+          return (true, true);
+        }
+        if obj_out == ExprOutcome::Nullish {
+          return (is_read_before_rhs, true);
+        }
+        (false, false)
       }
-      ast::ChainElement::PrivateFieldExpression(mem) => {
-        let (short_circuited, obj_nullish) = self.visit_chain_expr_part(&mem.object);
-        short_circuited || (mem.optional && obj_nullish)
-      }
-      ast::ChainElement::TSNonNullExpression(non_null) => {
-        let (short_circuited, _) = self.visit_chain_expr_part(&non_null.expression);
-        short_circuited
+      _ => {
+        self.visit_simple_assignment_target(target);
+        (false, false)
       }
     }
   }
 
-  /// Visit the base/callee expression of a `ChainElement`.
-  /// Returns `(short_circuited_in_this_chain, evaluates_to_nullish)`.
-  fn visit_chain_expr_part(&mut self, expr: &Expression<'ast>) -> (bool, bool) {
-    if let Expression::ChainExpression(inner) = expr.without_parentheses() {
-      let inner_short = self.visit_chain_element(&inner.expression);
-      return (false, inner_short);
-    }
+  /// Visit an expression in exact ECMA-262 evaluation order, stopping after guaranteed throws and
+  /// short-circuited branches while preserving all effects evaluated prior to a throw.
+  #[expect(clippy::too_many_lines)]
+  fn visit_expr_for_outcome(&mut self, expr: &Expression<'ast>) -> ExprOutcome {
     match expr {
+      Expression::ParenthesizedExpression(p) => self.visit_expr_for_outcome(&p.expression),
+      Expression::ChainExpression(chain) => match self.visit_chain_element(&chain.expression) {
+        ChainOutcome::Value(out) => out,
+        ChainOutcome::ShortCircuited => ExprOutcome::Nullish,
+        ChainOutcome::Throws => ExprOutcome::Throws,
+      },
       Expression::CallExpression(call) => {
-        let (short_circuited, callee_nullish) = self.visit_chain_expr_part(&call.callee);
-        if short_circuited || (call.optional && callee_nullish) {
-          return (true, true);
+        let callee_out = self.visit_expr_for_outcome(&call.callee);
+        if callee_out == ExprOutcome::Throws {
+          return ExprOutcome::Throws;
+        }
+        if self.visit_arguments_for_throw(&call.arguments) {
+          return ExprOutcome::Throws;
         }
         if is_direct_eval_call(call, self.scoping)
           && self.can_eval_args_supply_code(&call.arguments)
         {
           self.record_reachable_eval();
         }
-        for arg in &call.arguments {
-          self.visit_argument(arg);
+        if matches!(callee_out, ExprOutcome::Nullish | ExprOutcome::NonCallable) {
+          ExprOutcome::Throws
+        } else {
+          ExprOutcome::Normal
         }
-        (false, false)
       }
+      Expression::NewExpression(new_expr) => {
+        let callee_out = self.visit_expr_for_outcome(&new_expr.callee);
+        if callee_out == ExprOutcome::Throws {
+          return ExprOutcome::Throws;
+        }
+        if self.visit_arguments_for_throw(&new_expr.arguments) {
+          return ExprOutcome::Throws;
+        }
+        if matches!(callee_out, ExprOutcome::Nullish | ExprOutcome::NonCallable) {
+          ExprOutcome::Throws
+        } else {
+          ExprOutcome::Normal
+        }
+      }
+      Expression::StaticMemberExpression(mem) => match self.visit_expr_for_outcome(&mem.object) {
+        ExprOutcome::Throws | ExprOutcome::Nullish => ExprOutcome::Throws,
+        ExprOutcome::Normal | ExprOutcome::NonCallable => ExprOutcome::Normal,
+      },
+      Expression::PrivateFieldExpression(mem) => match self.visit_expr_for_outcome(&mem.object) {
+        ExprOutcome::Throws | ExprOutcome::Nullish => ExprOutcome::Throws,
+        ExprOutcome::Normal | ExprOutcome::NonCallable => ExprOutcome::Normal,
+      },
       Expression::ComputedMemberExpression(mem) => {
-        let (short_circuited, obj_nullish) = self.visit_chain_expr_part(&mem.object);
-        if short_circuited || (mem.optional && obj_nullish) {
-          return (true, true);
+        let obj_out = self.visit_expr_for_outcome(&mem.object);
+        if obj_out == ExprOutcome::Throws {
+          return ExprOutcome::Throws;
         }
-        self.visit_expression(&mem.expression);
-        (false, false)
+        if self.visit_expr_for_outcome(&mem.expression) == ExprOutcome::Throws {
+          return ExprOutcome::Throws;
+        }
+        if obj_out == ExprOutcome::Nullish { ExprOutcome::Throws } else { ExprOutcome::Normal }
       }
-      Expression::StaticMemberExpression(mem) => {
-        let (short_circuited, obj_nullish) = self.visit_chain_expr_part(&mem.object);
-        if short_circuited || (mem.optional && obj_nullish) {
-          return (true, true);
+      Expression::SequenceExpression(seq) => {
+        let mut last = ExprOutcome::Normal;
+        for elem in &seq.expressions {
+          last = self.visit_expr_for_outcome(elem);
+          if last == ExprOutcome::Throws {
+            return ExprOutcome::Throws;
+          }
         }
-        (false, false)
+        last
+      }
+      Expression::ConditionalExpression(cond) => {
+        if self.visit_expr_for_outcome(&cond.test) == ExprOutcome::Throws {
+          return ExprOutcome::Throws;
+        }
+        match self.const_truthiness(&cond.test) {
+          Some(true) => self.visit_expr_for_outcome(&cond.consequent),
+          Some(false) => self.visit_expr_for_outcome(&cond.alternate),
+          None => {
+            let cons = self.visit_expr_for_outcome(&cond.consequent);
+            let alt = self.visit_expr_for_outcome(&cond.alternate);
+            cons.join(alt)
+          }
+        }
+      }
+      Expression::LogicalExpression(logical) => {
+        let left_out = self.visit_expr_for_outcome(&logical.left);
+        if left_out == ExprOutcome::Throws {
+          return ExprOutcome::Throws;
+        }
+        match self.logical_executes_rhs(logical) {
+          Some(false) => left_out,
+          Some(true) => self.visit_expr_for_outcome(&logical.right),
+          None => {
+            self.visit_expr_for_outcome(&logical.right);
+            ExprOutcome::Normal
+          }
+        }
+      }
+      Expression::BinaryExpression(bin) => {
+        if self.visit_expr_for_outcome(&bin.left) == ExprOutcome::Throws
+          || self.visit_expr_for_outcome(&bin.right) == ExprOutcome::Throws
+        {
+          return ExprOutcome::Throws;
+        }
+        ExprOutcome::NonCallable
+      }
+      Expression::UnaryExpression(unary) => {
+        if self.visit_expr_for_outcome(&unary.argument) == ExprOutcome::Throws {
+          return ExprOutcome::Throws;
+        }
+        if unary.operator == ast::UnaryOperator::Void {
+          ExprOutcome::Nullish
+        } else {
+          ExprOutcome::NonCallable
+        }
+      }
+      Expression::ArrayExpression(arr) => {
+        for elem in &arr.elements {
+          match elem {
+            ast::ArrayExpressionElement::SpreadElement(spread) => {
+              let out = self.visit_expr_for_outcome(&spread.argument);
+              if matches!(out, ExprOutcome::Throws | ExprOutcome::Nullish) {
+                return ExprOutcome::Throws;
+              }
+            }
+            ast::ArrayExpressionElement::Elision(_) => {}
+            _ => {
+              if let Some(expr) = elem.as_expression()
+                && self.visit_expr_for_outcome(expr) == ExprOutcome::Throws
+              {
+                return ExprOutcome::Throws;
+              }
+            }
+          }
+        }
+        ExprOutcome::NonCallable
+      }
+      Expression::ObjectExpression(obj) => {
+        for prop in &obj.properties {
+          match prop {
+            ast::ObjectPropertyKind::ObjectProperty(p) => {
+              if let Some(key_expr) = p.key.as_expression()
+                && self.visit_expr_for_outcome(key_expr) == ExprOutcome::Throws
+              {
+                return ExprOutcome::Throws;
+              }
+              if self.visit_expr_for_outcome(&p.value) == ExprOutcome::Throws {
+                return ExprOutcome::Throws;
+              }
+            }
+            ast::ObjectPropertyKind::MethodProperty(m) => {
+              if let Some(key_expr) = m.key.as_expression()
+                && self.visit_expr_for_outcome(key_expr) == ExprOutcome::Throws
+              {
+                return ExprOutcome::Throws;
+              }
+              self.visit_function(&m.value, ScopeFlags::Function);
+            }
+            ast::ObjectPropertyKind::SpreadProperty(spread) => {
+              // `{ ...null }` / `{ ...undefined }` does not throw in JS.
+              if self.visit_expr_for_outcome(&spread.argument) == ExprOutcome::Throws {
+                return ExprOutcome::Throws;
+              }
+            }
+          }
+        }
+        ExprOutcome::NonCallable
+      }
+      Expression::TemplateLiteral(template) => {
+        for sub in &template.expressions {
+          if self.visit_expr_for_outcome(sub) == ExprOutcome::Throws {
+            return ExprOutcome::Throws;
+          }
+        }
+        ExprOutcome::NonCallable
+      }
+      Expression::TaggedTemplateExpression(tagged) => {
+        let tag_out = self.visit_expr_for_outcome(&tagged.tag);
+        if tag_out == ExprOutcome::Throws {
+          return ExprOutcome::Throws;
+        }
+        for sub in &tagged.quasi.expressions {
+          if self.visit_expr_for_outcome(sub) == ExprOutcome::Throws {
+            return ExprOutcome::Throws;
+          }
+        }
+        if matches!(tag_out, ExprOutcome::Nullish | ExprOutcome::NonCallable) {
+          ExprOutcome::Throws
+        } else {
+          ExprOutcome::Normal
+        }
+      }
+      Expression::AssignmentExpression(assign) => {
+        let is_plain = assign.operator == ast::AssignmentOperator::Assign;
+        let is_logical = assign.operator.is_logical();
+        let throws_on_write = if let Some(simple) = assign.left.as_simple_assignment_target() {
+          let (throws_now, throws_write) =
+            self.visit_simple_assignment_target_for_outcome(simple, !is_plain);
+          if throws_now {
+            return ExprOutcome::Throws;
+          }
+          throws_write
+        } else {
+          self.visit_assignment_target(&assign.left);
+          false
+        };
+        let rhs_out = self.visit_expr_for_outcome(&assign.right);
+        if (!is_logical && rhs_out == ExprOutcome::Throws) || throws_on_write {
+          ExprOutcome::Throws
+        } else {
+          ExprOutcome::Normal
+        }
+      }
+      Expression::UpdateExpression(update) => {
+        let (throws_now, _) =
+          self.visit_simple_assignment_target_for_outcome(&update.argument, true);
+        if throws_now { ExprOutcome::Throws } else { ExprOutcome::NonCallable }
+      }
+      Expression::AwaitExpression(await_expr) => {
+        if self.visit_expr_for_outcome(&await_expr.argument) == ExprOutcome::Throws {
+          ExprOutcome::Throws
+        } else {
+          ExprOutcome::Normal
+        }
+      }
+      Expression::YieldExpression(yield_expr) => {
+        if let Some(arg) = &yield_expr.argument
+          && self.visit_expr_for_outcome(arg) == ExprOutcome::Throws
+        {
+          return ExprOutcome::Throws;
+        }
+        ExprOutcome::Normal
+      }
+      Expression::NullLiteral(_) => ExprOutcome::Nullish,
+      Expression::NumericLiteral(_)
+      | Expression::StringLiteral(_)
+      | Expression::BooleanLiteral(_)
+      | Expression::BigIntLiteral(_)
+      | Expression::RegExpLiteral(_) => ExprOutcome::NonCallable,
+      Expression::Identifier(ident) => {
+        self.visit_identifier_reference(ident);
+        if let Some(ref_id) = ident.reference_id.get()
+          && let Some(sym) = self.scoping.get_reference(ref_id).symbol_id()
+          && self.namespace_import_symbols.contains(&sym)
+        {
+          return ExprOutcome::NonCallable;
+        }
+        match self.eval_constant_value(expr) {
+          Some(ConstantValue::Null | ConstantValue::Undefined) => ExprOutcome::Nullish,
+          Some(
+            ConstantValue::Number(_)
+            | ConstantValue::String(_)
+            | ConstantValue::Boolean(_)
+            | ConstantValue::BigInt(_),
+          ) => ExprOutcome::NonCallable,
+          None => ExprOutcome::Normal,
+        }
+      }
+      _ => {
+        walk_js::walk_expression(self, expr);
+        ExprOutcome::Normal
+      }
+    }
+  }
+
+  /// Visit a `ChainElement` inside a `ChainExpression`, tracking short-circuiting (`?.` on a
+  /// nullish base) separately from guaranteed throws (non-optional member access on nullish or
+  /// calling a non-callable value).
+  fn visit_chain_element(&mut self, elem: &ast::ChainElement<'ast>) -> ChainOutcome {
+    match elem {
+      ast::ChainElement::CallExpression(call) => self.visit_chain_call(call),
+      ast::ChainElement::ComputedMemberExpression(mem) => self.visit_chain_computed_member(mem),
+      ast::ChainElement::StaticMemberExpression(mem) => {
+        self.visit_chain_non_computed_member(&mem.object, mem.optional)
+      }
+      ast::ChainElement::PrivateFieldExpression(mem) => {
+        self.visit_chain_non_computed_member(&mem.object, mem.optional)
+      }
+      ast::ChainElement::TSNonNullExpression(non_null) => {
+        self.visit_chain_expr_part(&non_null.expression)
+      }
+    }
+  }
+
+  fn visit_chain_call(&mut self, call: &ast::CallExpression<'ast>) -> ChainOutcome {
+    let callee_out = self.visit_chain_expr_part(&call.callee);
+    match callee_out {
+      ChainOutcome::ShortCircuited => return ChainOutcome::ShortCircuited,
+      ChainOutcome::Throws => return ChainOutcome::Throws,
+      ChainOutcome::Value(ExprOutcome::Nullish) if call.optional => {
+        return ChainOutcome::ShortCircuited;
+      }
+      ChainOutcome::Value(_) => {}
+    }
+    if self.visit_arguments_for_throw(&call.arguments) {
+      return ChainOutcome::Throws;
+    }
+    if is_direct_eval_call(call, self.scoping) && self.can_eval_args_supply_code(&call.arguments) {
+      self.record_reachable_eval();
+    }
+    if matches!(callee_out, ChainOutcome::Value(ExprOutcome::Nullish | ExprOutcome::NonCallable)) {
+      ChainOutcome::Throws
+    } else {
+      ChainOutcome::Value(ExprOutcome::Normal)
+    }
+  }
+
+  fn visit_chain_computed_member(
+    &mut self,
+    mem: &ast::ComputedMemberExpression<'ast>,
+  ) -> ChainOutcome {
+    let obj_out = self.visit_chain_expr_part(&mem.object);
+    match obj_out {
+      ChainOutcome::ShortCircuited => return ChainOutcome::ShortCircuited,
+      ChainOutcome::Throws => return ChainOutcome::Throws,
+      ChainOutcome::Value(ExprOutcome::Nullish) if mem.optional => {
+        return ChainOutcome::ShortCircuited;
+      }
+      ChainOutcome::Value(_) => {}
+    }
+    if self.visit_expr_for_outcome(&mem.expression) == ExprOutcome::Throws {
+      return ChainOutcome::Throws;
+    }
+    if obj_out == ChainOutcome::Value(ExprOutcome::Nullish) {
+      ChainOutcome::Throws
+    } else {
+      ChainOutcome::Value(ExprOutcome::Normal)
+    }
+  }
+
+  fn visit_chain_non_computed_member(
+    &mut self,
+    object: &Expression<'ast>,
+    optional: bool,
+  ) -> ChainOutcome {
+    match self.visit_chain_expr_part(object) {
+      ChainOutcome::ShortCircuited => ChainOutcome::ShortCircuited,
+      ChainOutcome::Throws => ChainOutcome::Throws,
+      ChainOutcome::Value(ExprOutcome::Nullish) => {
+        if optional {
+          ChainOutcome::ShortCircuited
+        } else {
+          ChainOutcome::Throws
+        }
+      }
+      ChainOutcome::Value(_) => ChainOutcome::Value(ExprOutcome::Normal),
+    }
+  }
+
+  fn visit_chain_expr_part(&mut self, expr: &Expression<'ast>) -> ChainOutcome {
+    match expr {
+      Expression::CallExpression(call) => self.visit_chain_call(call),
+      Expression::ComputedMemberExpression(mem) => self.visit_chain_computed_member(mem),
+      Expression::StaticMemberExpression(mem) => {
+        self.visit_chain_non_computed_member(&mem.object, mem.optional)
       }
       Expression::PrivateFieldExpression(mem) => {
-        let (short_circuited, obj_nullish) = self.visit_chain_expr_part(&mem.object);
-        if short_circuited || (mem.optional && obj_nullish) {
-          return (true, true);
-        }
-        (false, false)
+        self.visit_chain_non_computed_member(&mem.object, mem.optional)
       }
       Expression::TSNonNullExpression(non_null) => self.visit_chain_expr_part(&non_null.expression),
-      _ => {
-        self.visit_expression(expr);
-        (false, self.expr_is_const_nullish(expr))
-      }
+      _ => match self.visit_expr_for_outcome(expr) {
+        ExprOutcome::Throws => ChainOutcome::Throws,
+        other => ChainOutcome::Value(other),
+      },
     }
   }
 
@@ -1035,8 +1409,17 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         self.leave_scope();
         out
       }
+      Statement::ExpressionStatement(expr_stmt) => {
+        if self.visit_expr_for_outcome(&expr_stmt.expression) == ExprOutcome::Throws {
+          FlowOutcome::abrupt()
+        } else {
+          FlowOutcome::normal()
+        }
+      }
       Statement::IfStatement(if_stmt) => {
-        self.visit_expression(&if_stmt.test);
+        if self.visit_expr_for_outcome(&if_stmt.test) == ExprOutcome::Throws {
+          return FlowOutcome::abrupt();
+        }
         match self.const_truthiness(&if_stmt.test) {
           Some(true) => self.visit_stmt_for_flow(&if_stmt.consequent),
           Some(false) => if_stmt
@@ -1074,8 +1457,7 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         FlowOutcome::normal()
       }
       Statement::VariableDeclaration(var_decl) => {
-        self.visit_var_decl_with_defer(var_decl, scope, is_program_body, local_deferred);
-        FlowOutcome::normal()
+        self.visit_var_decl_with_defer(var_decl, scope, is_program_body, local_deferred)
       }
       _ => {
         self.visit_statement(stmt);
@@ -1150,7 +1532,9 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     while_stmt: &ast::WhileStatement<'ast>,
     loop_labels: &[Ident<'ast>],
   ) -> FlowOutcome<'ast> {
-    self.visit_expression(&while_stmt.test);
+    if self.visit_expr_for_outcome(&while_stmt.test) == ExprOutcome::Throws {
+      return FlowOutcome::abrupt();
+    }
     match self.const_truthiness(&while_stmt.test) {
       Some(false) => FlowOutcome::normal(),
       test_truth => {
@@ -1175,8 +1559,8 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     let mut body_out = self.visit_stmt_for_flow(&do_while.body);
     let reaches_test = body_out.consume_loop_continues(loop_labels);
     let falls_through = if reaches_test {
-      self.visit_expression(&do_while.test);
-      if self.const_truthiness(&do_while.test) == Some(true) {
+      let test_out = self.visit_expr_for_outcome(&do_while.test);
+      if test_out == ExprOutcome::Throws || self.const_truthiness(&do_while.test) == Some(true) {
         body_out.breaks_unlabeled
       } else {
         true
@@ -1200,10 +1584,24 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
   ) -> FlowOutcome<'ast> {
     self.enter_scope(ScopeFlags::empty(), &for_stmt.scope_id);
     if let Some(init) = &for_stmt.init {
-      self.visit_for_statement_init(init);
+      let init_throws = match init {
+        ast::ForStatementInit::VariableDeclaration(var_decl) => {
+          !self.visit_non_deferred_var_decl(var_decl, true).falls_through
+        }
+        _ => init
+          .as_expression()
+          .is_some_and(|expr| self.visit_expr_for_outcome(expr) == ExprOutcome::Throws),
+      };
+      if init_throws {
+        self.leave_scope();
+        return FlowOutcome::abrupt();
+      }
     }
-    if let Some(test) = &for_stmt.test {
-      self.visit_expression(test);
+    if let Some(test) = &for_stmt.test
+      && self.visit_expr_for_outcome(test) == ExprOutcome::Throws
+    {
+      self.leave_scope();
+      return FlowOutcome::abrupt();
     }
     let test_truth = for_stmt.test.as_ref().map(|t| self.const_truthiness(t));
     let out = match test_truth {
@@ -1212,7 +1610,7 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         let mut body_out = self.visit_stmt_for_flow(&for_stmt.body);
         let reaches_update = body_out.consume_loop_continues(loop_labels);
         if reaches_update && let Some(update) = &for_stmt.update {
-          self.visit_expression(update);
+          self.visit_expr_for_outcome(update);
         }
         let infinite_test = matches!(test_truth, None | Some(Some(true)));
         FlowOutcome {
@@ -1234,18 +1632,26 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     loop_labels: &[Ident<'ast>],
   ) -> FlowOutcome<'ast> {
     self.enter_scope(ScopeFlags::empty(), &for_in.scope_id);
-    self.visit_for_statement_left(&for_in.left);
-    self.visit_expression(&for_in.right);
-    let mut body_out = self.visit_stmt_for_flow(&for_in.body);
-    body_out.consume_loop_continues(loop_labels);
+    let right_out = self.visit_expr_for_outcome(&for_in.right);
+    let out = match right_out {
+      ExprOutcome::Throws => FlowOutcome::abrupt(),
+      // `for (x in null)` / `for (x in undefined)` executes zero iterations without throwing.
+      ExprOutcome::Nullish => FlowOutcome::normal(),
+      ExprOutcome::Normal | ExprOutcome::NonCallable => {
+        self.visit_for_statement_left(&for_in.left);
+        let mut body_out = self.visit_stmt_for_flow(&for_in.body);
+        body_out.consume_loop_continues(loop_labels);
+        FlowOutcome {
+          falls_through: true,
+          breaks_unlabeled: false,
+          continues_unlabeled: false,
+          breaks_labels: body_out.breaks_labels,
+          continues_labels: body_out.continues_labels,
+        }
+      }
+    };
     self.leave_scope();
-    FlowOutcome {
-      falls_through: true,
-      breaks_unlabeled: false,
-      continues_unlabeled: false,
-      breaks_labels: body_out.breaks_labels,
-      continues_labels: body_out.continues_labels,
-    }
+    out
   }
 
   fn visit_for_of_for_flow(
@@ -1254,18 +1660,53 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     loop_labels: &[Ident<'ast>],
   ) -> FlowOutcome<'ast> {
     self.enter_scope(ScopeFlags::empty(), &for_of.scope_id);
-    self.visit_for_statement_left(&for_of.left);
-    self.visit_expression(&for_of.right);
-    let mut body_out = self.visit_stmt_for_flow(&for_of.body);
-    body_out.consume_loop_continues(loop_labels);
+    let right_out = self.visit_expr_for_outcome(&for_of.right);
+    let out = match right_out {
+      ExprOutcome::Throws | ExprOutcome::Nullish => FlowOutcome::abrupt(),
+      ExprOutcome::Normal | ExprOutcome::NonCallable => {
+        self.visit_for_statement_left(&for_of.left);
+        let mut body_out = self.visit_stmt_for_flow(&for_of.body);
+        body_out.consume_loop_continues(loop_labels);
+        FlowOutcome {
+          falls_through: true,
+          breaks_unlabeled: false,
+          continues_unlabeled: false,
+          breaks_labels: body_out.breaks_labels,
+          continues_labels: body_out.continues_labels,
+        }
+      }
+    };
     self.leave_scope();
-    FlowOutcome {
-      falls_through: true,
-      breaks_unlabeled: false,
-      continues_unlabeled: false,
-      breaks_labels: body_out.breaks_labels,
-      continues_labels: body_out.continues_labels,
+    out
+  }
+
+  fn visit_non_deferred_var_decl(
+    &mut self,
+    var_decl: &ast::VariableDeclaration<'ast>,
+    record_const: bool,
+  ) -> FlowOutcome<'ast> {
+    let is_const = var_decl.kind == ast::VariableDeclarationKind::Const;
+    for declarator in &var_decl.declarations {
+      if let Some(init) = &declarator.init {
+        let init_out = self.visit_expr_for_outcome(init);
+        if init_out == ExprOutcome::Throws
+          || (init_out == ExprOutcome::Nullish
+            && !matches!(declarator.id, ast::BindingPattern::BindingIdentifier(_)))
+        {
+          return FlowOutcome::abrupt();
+        }
+      }
+      self.visit_binding_pattern(&declarator.id);
+      if record_const
+        && is_const
+        && let ast::BindingPattern::BindingIdentifier(ident) = &declarator.id
+        && let Some(sym) = ident.symbol_id.get()
+        && let Some(init) = &declarator.init
+      {
+        self.try_record_local_const(sym, init);
+      }
     }
+    FlowOutcome::normal()
   }
 
   /// Visit a single substatement (such as an `if` branch, loop body, or labeled body) that does
@@ -1279,20 +1720,7 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         self.visit_class(cls);
         FlowOutcome::normal()
       }
-      Statement::VariableDeclaration(var_decl) => {
-        let is_const = var_decl.kind == ast::VariableDeclarationKind::Const;
-        for declarator in &var_decl.declarations {
-          self.visit_variable_declarator(declarator);
-          if is_const
-            && let ast::BindingPattern::BindingIdentifier(ident) = &declarator.id
-            && let Some(sym) = ident.symbol_id.get()
-            && let Some(init) = &declarator.init
-          {
-            self.try_record_local_const(sym, init);
-          }
-        }
-        FlowOutcome::normal()
-      }
+      Statement::VariableDeclaration(var_decl) => self.visit_non_deferred_var_decl(var_decl, true),
       _ => self.visit_reachable_stmt(stmt, scope, false, &mut empty),
     }
   }
@@ -1301,7 +1729,9 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     &mut self,
     switch_stmt: &ast::SwitchStatement<'ast>,
   ) -> FlowOutcome<'ast> {
-    self.visit_expression(&switch_stmt.discriminant);
+    if self.visit_expr_for_outcome(&switch_stmt.discriminant) == ExprOutcome::Throws {
+      return FlowOutcome::abrupt();
+    }
     let disc_val = self.eval_constant_value(&switch_stmt.discriminant);
 
     self.enter_scope(ScopeFlags::empty(), &switch_stmt.scope_id);
@@ -1349,7 +1779,9 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         default_idx = Some(idx);
         continue;
       };
-      self.visit_expression(test);
+      if self.visit_expr_for_outcome(test) == ExprOutcome::Throws {
+        return FlowOutcome::abrupt();
+      }
       let Some(test_val) = self.eval_constant_value(test) else {
         // An unknown `case` test could match `disc`; if `default:` appeared earlier it could also
         // fall through into cases between `default:` and `idx`.
@@ -1445,7 +1877,7 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     scope: ScopeId,
     is_program_body: bool,
     local_deferred: &mut FxHashMap<SymbolId, SmallVec<[DeferredDecl<'b, 'ast>; 1]>>,
-  ) {
+  ) -> FlowOutcome<'ast> {
     let is_const = var_decl.kind == ast::VariableDeclarationKind::Const;
     for declarator in &var_decl.declarations {
       if let ast::BindingPattern::BindingIdentifier(ident) = &declarator.id
@@ -1463,7 +1895,16 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
           _ => {}
         }
       }
-      self.visit_variable_declarator(declarator);
+      if let Some(init) = &declarator.init {
+        let init_out = self.visit_expr_for_outcome(init);
+        if init_out == ExprOutcome::Throws
+          || (init_out == ExprOutcome::Nullish
+            && !matches!(declarator.id, ast::BindingPattern::BindingIdentifier(_)))
+        {
+          return FlowOutcome::abrupt();
+        }
+      }
+      self.visit_binding_pattern(&declarator.id);
       if !is_program_body
         && is_const
         && let ast::BindingPattern::BindingIdentifier(ident) = &declarator.id
@@ -1473,6 +1914,7 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         self.try_record_local_const(sym, init);
       }
     }
+    FlowOutcome::normal()
   }
 }
 
@@ -1502,15 +1944,22 @@ impl<'ast> VisitJs<'ast> for ReachableExposureAnalyzer<'_, '_, 'ast> {
     self.activate_symbol(sym);
   }
 
+  fn visit_expression(&mut self, it: &Expression<'ast>) {
+    let _ = self.visit_expr_for_outcome(it);
+  }
+
   fn visit_chain_expression(&mut self, it: &ast::ChainExpression<'ast>) {
-    self.visit_chain_element(&it.expression);
+    let _ = self.visit_chain_element(&it.expression);
   }
 
   fn visit_call_expression(&mut self, it: &ast::CallExpression<'ast>) {
+    let callee_out = self.visit_expr_for_outcome(&it.callee);
+    if callee_out == ExprOutcome::Throws || self.visit_arguments_for_throw(&it.arguments) {
+      return;
+    }
     if is_direct_eval_call(it, self.scoping) && self.can_eval_args_supply_code(&it.arguments) {
       self.record_reachable_eval();
     }
-    walk_js::walk_call_expression(self, it);
   }
 
   fn visit_function(&mut self, it: &ast::Function<'ast>, _flags: ScopeFlags) {
@@ -1950,6 +2399,19 @@ mod tests {
         try { if (false) throw 1; } catch { console.log(ns.value); }
         try { return 1; } catch { console.log(ns.value); }
       }
+      export function throwingChainsAndExprs() {
+        const sink = null;
+        try { (sink?.a).b?.(console.log(ns.value)); } catch {}
+        try { (sink?.a).b(console.log(ns.value)); } catch {}
+        try { 0?.(1)[console.log(ns.value)]; } catch {}
+        try { 0(1)[console.log(ns.value)]; } catch {}
+        try { null.a[console.log(ns.value)]; } catch {}
+        try { (sink?.a).b; console.log(ns.value); } catch {}
+        try { globalThis.fn?.(...null, console.log(ns.value)); } catch {}
+        for (const k in null) { console.log(ns.value); }
+        try { for (const k of null) { console.log(ns.value); } } catch {}
+        return d;
+      }
     ";
     let (reads, evals) = analyze(code, &["ns"], &["ns"]);
     assert_eq!(reads, Vec::<String>::new());
@@ -2024,6 +2486,11 @@ mod tests {
       "import d, * as ns from './dep.cjs'; const sink = 0; sink?.(console.log(ns.value));",
       "import d, * as ns from './dep.cjs'; const sink = null; (sink?.a)(console.log(ns.value));",
       "import d, * as ns from './dep.cjs'; const sink = null; sink[console.log(ns.value)]?.a;",
+      "import d, * as ns from './dep.cjs'; 0?.(console.log(ns.value))[0];",
+      "import d, * as ns from './dep.cjs'; const sink = null; sink?.a.b(0); console.log(ns.value);",
+      "import d, * as ns from './dep.cjs'; const obj = { a: { b: globalThis.fn } }; (obj?.a).b?.(console.log(ns.value));",
+      "import d, * as ns from './dep.cjs'; null.a = console.log(ns.value);",
+      "import d, * as ns from './dep.cjs'; const sink = null; try { (sink?.a).b; } catch { console.log(ns.value); }",
       "import d, * as ns from './dep.cjs'; try { globalThis.mayThrow(); } catch { console.log(ns.value); }",
       "import d, * as ns from './dep.cjs'; try { return unknownId; } catch { console.log(ns.value); }",
       "import d, * as ns from './dep.cjs'; export function f() { try { return d; } catch { console.log(ns.value); } }",

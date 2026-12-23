@@ -122,20 +122,33 @@ export default async (env: any) => {
             if (code !== chunk.code) chunk.code = code;
           }
         },
-        configEnvironment(name: string) {
-          const worker = name !== 'client';
-          return {
-            build: {
-              ...(attrib && worker ? { outDir: \`${ATTRIB_DIR}/\${name}\`, minify: false } : {}),
-              sourcemap: worker,
-              rolldownOptions: {
-                ...(attrib && worker
-                  ? { output: { preserveModules: true, preserveModulesRoot: '.', entryFileNames: '[name].js', chunkFileNames: '[name].js' } }
-                  : {}),
-                devtools: { mode: 'report' },
+        // Version 2 of the Cloudflare plugin empties .cloudflare/output before a build and writes
+        // the Worker's config into it after. The attribution build leaves the regular one alone.
+        configResolved(config: any) {
+          if (!attrib) return;
+          for (const plugin of config.plugins) {
+            if (plugin.name.startsWith('vite-plugin-cloudflare:build-output')) delete plugin.buildApp;
+          }
+        },
+        configEnvironment: {
+          // Version 2 of the Cloudflare plugin sets every output directory in a post hook.
+          order: 'post',
+          handler(name: string, config: any) {
+            const worker = name !== 'client';
+            const [, buildOutput] = (config.build?.outDir ?? '').split(/[\\\\/]\\.cloudflare[\\\\/]output[\\\\/]v1[\\\\/]workers[\\\\/]/);
+            return {
+              build: {
+                ...(attrib && worker ? { outDir: \`${ATTRIB_DIR}/\${buildOutput ?? name}\`, minify: false } : {}),
+                sourcemap: worker,
+                rolldownOptions: {
+                  ...(attrib && worker
+                    ? { output: { preserveModules: true, preserveModulesRoot: '.', entryFileNames: '[name].js', chunkFileNames: '[name].js' } }
+                    : {}),
+                  devtools: { mode: 'report' },
+                },
               },
-            },
-          };
+            };
+          },
         },
       },
     ],
@@ -144,14 +157,30 @@ export default async (env: any) => {
 `;
 }
 
+const baseConfig = (appDir) =>
+  ['vite.config.ts', 'vite.config.mts', 'vite.config.js', 'vite.config.mjs'].find((f) =>
+    fs.existsSync(path.join(appDir, f)),
+  );
+
+/** True when the app's shim is not what this version writes: an older one wrote it, or an edit. */
+export function shimDiffers(appDir) {
+  const file = path.join(appDir, SHIM_FILE);
+  const base = baseConfig(appDir);
+  return base && fs.existsSync(file) && fs.readFileSync(file, 'utf8') !== viteConfigShim(base);
+}
+
 /** Write the shim next to the app's vite config. Returns `{ file, baseConfigFile, existed }`. */
 export function writeViteConfigShim(appDir, { force = false } = {}) {
-  const base = ['vite.config.ts', 'vite.config.mts', 'vite.config.js', 'vite.config.mjs'].find(
-    (f) => fs.existsSync(path.join(appDir, f)),
-  );
+  const base = baseConfig(appDir);
   if (!base) throw new Error(`no vite.config.{ts,mts,js,mjs} in ${appDir}`);
   const file = path.join(appDir, SHIM_FILE);
   const existed = fs.existsSync(file);
+  if (!force && shimDiffers(appDir)) {
+    throw new Error(
+      `${file} is not what this version writes: an older perf-kit wrote it, or it was edited.\n` +
+        'Run the same command with --force to replace it.',
+    );
+  }
   if (!existed || force) fs.writeFileSync(file, viteConfigShim(base));
   return { file, baseConfigFile: base, existed };
 }

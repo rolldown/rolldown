@@ -1,6 +1,6 @@
 // Cloudflare Worker startup driver: run a Vite-built Worker under the app's OWN workerd
-// (through its miniflare and wrangler), with the Worker's startup moved inside a request
-// so it can be timed, profiled and covered.
+// (through the miniflare that its wrangler or Cloudflare Vite plugin brings), with the
+// Worker's startup moved inside a request so it can be timed, profiled and covered.
 //
 // workerd evaluates a Worker's main module when it loads the worker, before any request
 // or inspector can observe it. So the worker perf-kit runs is a generated wrapper entry
@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { parseEnv } from 'node:util';
 
 export const WRAPPER_NAME = '__lab_wrapper.js';
 export const EMPTY_NAME = '__lab_empty.js';
@@ -35,11 +36,77 @@ export const COVERAGE_FLAGS = [
 /** First Wrangler whose workerd (1.20260706.1) carries the in-process inspector session. */
 export const COVERAGE_MIN_WRANGLER = '4.108.0';
 
+/** Where version 2 of the Cloudflare Vite plugin writes Workers, below Vite's root. */
+export const V2_DIST = '.cloudflare/output/v1/workers';
+
+/**
+ * The Worker built in `dir`: its modules and the config the plugin wrote for it. Version 1
+ * puts `wrangler.json` next to the modules, version 2 `worker.config.json` next to `bundle/`.
+ */
+export function builtWorker(dir) {
+  for (const [config, outDir] of [
+    ['wrangler.json', dir],
+    ['worker.config.json', path.join(dir, 'bundle')],
+  ]) {
+    const configPath = path.join(dir, config);
+    if (fs.existsSync(configPath) && fs.existsSync(outDir)) return { outDir, configPath };
+  }
+  return null;
+}
+
+/**
+ * The folder with the newest build: `named` (version 1), or version 2's below one of its
+ * parents. An app that changed versions can hold both. Undefined when nothing is built.
+ */
+export function latestWorkerDist(appDir, named) {
+  const v1 = named.replace(V2_DIST, 'dist');
+  const roots = v1.split(/[\\/]/).map((_, i, parts) => [...parts.slice(0, i), ''].join('/'));
+  let latest = { ms: 0 };
+  for (const dist of [v1, ...roots.map((root) => root + V2_DIST)]) {
+    const dir = path.resolve(appDir, dist);
+    for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+      const built = builtWorker(path.join(dir, name));
+      const ms = built ? fs.statSync(built.configPath).mtimeMs : 0;
+      if (ms > latest.ms) latest = { dist, ms };
+    }
+  }
+  return latest.dist;
+}
+
+/** Version 2 writes what Cloudflare calls the Build Output Specification. */
+export const isBuildOutput = (configPath) => path.basename(configPath) === 'worker.config.json';
+
+/**
+ * Version 2 of the plugin brings miniflare itself, and the app needs no wrangler. When a
+ * framework keeps the plugin in its own dependencies, `cf` brings miniflare.
+ */
+function buildOutputRuntime(appDir) {
+  const appRequire = createRequire(path.join(appDir, 'package.json'));
+  // Found by folder: `resolve` refuses the plugin, which is ESM-only.
+  const file = ['@cloudflare/vite-plugin', 'cf']
+    .flatMap((name) => appRequire.resolve.paths(name).map((dir) => `${dir}/${name}/package.json`))
+    .find((candidate) => fs.existsSync(candidate));
+  if (!file) throw new Error(`${appDir} has no @cloudflare/vite-plugin - install it first.`);
+  const pluginRequire = createRequire(fs.realpathSync(file));
+  const { name, version } = pluginRequire('./package.json');
+  const miniflarePath = pluginRequire.resolve('miniflare');
+  return {
+    miniflarePath,
+    vitePath: pluginRequire.resolve('vite'),
+    versions: {
+      [name]: version,
+      miniflare: pluginRequire('miniflare/package.json').version,
+      workerd: createRequire(miniflarePath)('workerd/package.json').version,
+    },
+  };
+}
+
 /**
  * Resolve miniflare, wrangler and the workerd version from the app directory. perf-kit
  * never ships a runtime of its own: the number must come from the workerd the app pins.
  */
-export function resolveWorkerTools(appDir) {
+export function resolveWorkerTools(appDir, configPath = 'wrangler.json') {
+  if (isBuildOutput(configPath)) return workerTools(appDir, buildOutputRuntime(appDir));
   const appRequire = createRequire(path.join(appDir, 'package.json'));
   const tryResolve = (req, id) => {
     try {
@@ -60,7 +127,8 @@ export function resolveWorkerTools(appDir) {
   if (!miniflarePath || !wranglerPath) {
     throw new Error(
       `${appDir} has no ${!wranglerPath ? 'wrangler' : 'miniflare'} - add wrangler as a dev dependency ` +
-        "(it brings miniflare and workerd). perf-kit runs the app's own workerd, never one of its own.",
+        "(it brings miniflare and workerd). perf-kit runs the app's own workerd, never one of its own.\n" +
+        'If the app moved to version 2 of the Cloudflare Vite plugin, rebuild it instead: this build is from version 1.',
     );
   }
   const version = (id) => {
@@ -70,8 +138,7 @@ export function resolveWorkerTools(appDir) {
       return null;
     }
   };
-  return {
-    appDir,
+  return workerTools(appDir, {
     miniflarePath,
     wranglerPath,
     versions: {
@@ -79,11 +146,19 @@ export function resolveWorkerTools(appDir) {
       miniflare: version('miniflare'),
       workerd: version('workerd'),
     },
+  });
+}
+
+function workerTools(appDir, runtime) {
+  return {
+    appDir,
+    ...runtime,
     miniflare: null,
     wrangler: null,
     async load() {
       this.miniflare ??= await import(this.miniflarePath);
-      this.wrangler ??= await import(this.wranglerPath);
+      if (this.wranglerPath) this.wrangler ??= await import(this.wranglerPath);
+      if (this.vitePath) this.vite ??= await import(this.vitePath);
       return this;
     },
     /** Miniflare 5 takes `workers: [...]`; v4 takes the flat shape wrangler's helper returns. */
@@ -107,6 +182,57 @@ export function versionAtLeast(version, minimum) {
   return true;
 }
 
+const readFile = (file, parse) => {
+  try {
+    return parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The `worker.config.json` of version 2 of the plugin. Miniflare 5 takes its fields as they
+ * are, so they stay together in `config` and `createInstance` hands them over. Secrets come
+ * from the files `vite preview` reads.
+ */
+function loadBuildOutputOptions(tools, configPath) {
+  const dir = path.dirname(configPath);
+  const { manifest, ...config } = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  // A pinned copy keeps the build's `config.json` next to its own config.
+  const { mode } = ['config.json', '../../config.json']
+    .map((file) => readFile(path.join(dir, file), JSON.parse))
+    .find(Boolean).buildContext;
+  const env = (file) => readFile(path.join(tools.appDir, file), parseEnv);
+  let fallback = null;
+  try {
+    config.env = tools.miniflare.resolveLocalBindings(config.env, {
+      workerName: config.name,
+      devVars: env(`.dev.vars.${mode}`) ?? env('.dev.vars') ?? undefined,
+      localEnv: tools.vite.loadEnv(mode, tools.appDir, ''),
+      mode,
+      remoteBindings: false,
+      logger: { warn: (message) => console.log(`note: ${message}`) },
+    });
+  } catch (error) {
+    config.env = {};
+    fallback = String(error.message).split('\n')[0];
+  }
+  const directory = config.assets?.directory ?? path.join(dir, 'assets');
+  if (fs.existsSync(directory))
+    config.assets = { ...config.assets, directory, hasUserWorker: true };
+  // As in version 1, Containers stay off.
+  for (const entry of Object.values(config.exports ?? {})) delete entry.container;
+  return {
+    workerOptions: {
+      compatibilityDate: config.compatibilityDate,
+      compatibilityFlags: config.compatibilityFlags ?? [],
+      config,
+    },
+    main: manifest.mainModule,
+    fallback,
+  };
+}
+
 /**
  * The output `wrangler.json` the Cloudflare Vite plugin writes next to the worker's
  * `index.js`, read through wrangler's own helper so bindings, flags and the compatibility
@@ -114,6 +240,7 @@ export function versionAtLeast(version, minimum) {
  * startup is still measurable: module evaluation rarely touches `env`.
  */
 export function loadWorkerOptions(tools, configPath) {
+  if (isBuildOutput(configPath)) return loadBuildOutputOptions(tools, configPath);
   const helper = tools.wrangler?.unstable_getMiniflareWorkerOptions;
   if (typeof helper !== 'function') {
     throw new Error(
@@ -262,6 +389,20 @@ export function labAssetsRouting(assets) {
   return routed;
 }
 
+/**
+ * What `worker.config.json` adds to one instance. The plain shape keeps the Worker's own name,
+ * because its Durable Object bindings point at it by name. The wrapper has another name and no
+ * exports: those bindings then go to the empty dev registry, like any other Worker's.
+ */
+function buildOutputConfig(config, { name, compatibilityFlags }, plain) {
+  const merged = { ...config, compatibilityFlags };
+  if (plain) return merged;
+  const first = config.assets?.runWorkerFirst;
+  if (config.assets && first !== true)
+    merged.assets = { ...config.assets, runWorkerFirst: ['/__lab/*', ...(first || [])] };
+  return { ...merged, name, exports: {} };
+}
+
 /** Deduplicated workerd stderr, printed once at the end instead of once per run. */
 export function createStderrCollector() {
   const lines = new Map();
@@ -312,9 +453,10 @@ export async function createInstance(
   const mod = tools ?? ctx.tools;
   await mod.load();
   const { Log, LogLevel } = mod.miniflare;
-  const appFlags = ctx.workerOptions.compatibilityFlags ?? [];
+  const { config, ...workerOptions } = ctx.workerOptions;
+  const appFlags = workerOptions.compatibilityFlags ?? [];
   const flat = {
-    ...ctx.workerOptions,
+    ...workerOptions,
     name: 'lab',
     compatibilityFlags: [...new Set([...appFlags, ...extraFlags])],
     modulesRoot: ctx.outDir,
@@ -337,8 +479,10 @@ export async function createInstance(
     delete flat.workflows;
     if (flat.assets) flat.assets = labAssetsRouting(flat.assets);
   }
+  const options = mod.toOptions(flat);
+  if (config) Object.assign(options.workers[0].config, buildOutputConfig(config, flat, plain));
   if (!v8Flags.length) {
-    const mf = new mod.miniflare.Miniflare(mod.toOptions(flat));
+    const mf = new mod.miniflare.Miniflare(options);
     await mf.ready;
     return mf;
   }
@@ -346,7 +490,7 @@ export async function createInstance(
   const prev = process.env[V8_FLAGS_ENV];
   process.env[V8_FLAGS_ENV] = [prev, ...v8Flags].filter(Boolean).join(' ');
   try {
-    const mf = new mod.miniflare.Miniflare(mod.toOptions(flat));
+    const mf = new mod.miniflare.Miniflare(options);
     await mf.ready;
     return mf;
   } finally {

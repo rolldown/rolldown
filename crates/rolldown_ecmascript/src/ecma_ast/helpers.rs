@@ -1,6 +1,9 @@
 use oxc::{
-  ast::ast::{
-    AssignmentTarget, Declaration, ExportDefaultDeclarationKind, Expression, Program, Statement,
+  ast::{
+    Comment,
+    ast::{
+      AssignmentTarget, Declaration, ExportDefaultDeclarationKind, Expression, Program, Statement,
+    },
   },
   semantic::{NodeId, Scoping, Semantic, SemanticBuilder},
 };
@@ -27,7 +30,7 @@ impl EcmaAst {
   #[inline]
   pub fn contains_only_named_exports_and_functions(&self, allow_functions: bool) -> bool {
     self
-      .program
+      .lock_program()
       .program()
       .body
       .iter()
@@ -35,16 +38,37 @@ impl EcmaAst {
   }
 
   /// Yields one flag per top-level statement, true for `export * from` and `export { … } from`.
+  /// This locks once per statement, so the caller can use other accessors meanwhile.
   #[inline]
   pub fn direct_reexport_flags(&self) -> impl ExactSizeIterator<Item = bool> {
-    self.program.program().body.iter().map(|stmt| {
-      matches!(stmt, Statement::ExportAllDeclaration(_) | Statement::ExportFromDeclaration(_))
+    let len = self.lock_program().program().body.len();
+    (0..len).map(move |idx| {
+      matches!(
+        self.lock_program().program().body[idx],
+        Statement::ExportAllDeclaration(_) | Statement::ExportFromDeclaration(_)
+      )
     })
+  }
+
+  /// Whether the body has at least one statement and all of them are `export * from` or
+  /// `export { … } from`.
+  #[inline]
+  pub fn contains_only_direct_reexports(&self) -> bool {
+    let mut flags = self.direct_reexport_flags();
+    flags.len() != 0 && flags.all(|is_reexport| is_reexport)
+  }
+
+  /// Whether the program has directives or legal comments, which must survive in the output.
+  #[inline]
+  pub fn has_directives_or_legal_comments(&self) -> bool {
+    let guard = self.lock_program();
+    let program = guard.program();
+    !program.directives.is_empty() || program.comments.iter().any(Comment::is_legal)
   }
 
   /// Includes static imports and reexports, local export clauses, and optionally hoisted functions.
   pub fn has_only_imports_export_clauses_or_functions(&self, allow_functions: bool) -> bool {
-    self.program.program().body.iter().all(|stmt| {
+    self.lock_program().program().body.iter().all(|stmt| {
       if stmt.as_module_declaration().is_some_and(|decl| decl.source().is_some()) {
         return true;
       }
@@ -55,7 +79,8 @@ impl EcmaAst {
   /// Returns the ID of a directly awaited dynamic import without options in a top-level
   /// initializer, assignment or expression statement.
   pub fn top_level_awaited_import(&self, stmt_idx: usize, offset: usize) -> Option<NodeId> {
-    let expr = match self.program.program().body.get(stmt_idx)? {
+    let guard = self.lock_program();
+    let expr = match guard.program().body.get(stmt_idx)? {
       Statement::VariableDeclaration(decl) => decl.declarations.get(offset)?.init.as_ref()?,
       Statement::ExpressionStatement(stmt) => match stmt.expression.get_inner_expression() {
         Expression::AssignmentExpression(assign)

@@ -1,4 +1,5 @@
 use oxc::{
+  allocator::Allocator,
   ast::{ast, builder::DummyAstBuilder},
   ast_visit::{VisitJs, walk_js},
   semantic::{NodeId, ReferenceId, SymbolId},
@@ -7,7 +8,9 @@ use oxc_ecmascript::constant_evaluation::ConstantEvaluation;
 use rolldown_common::{EcmaViewMeta, GetLocalDb, ModuleIdx, SymbolOrMemberExprRef, SymbolRef};
 #[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
-use rolldown_utils::rayon::{IntoParallelRefMutIterator, ParallelIterator};
+use rolldown_utils::rayon::{
+  IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
@@ -29,7 +32,7 @@ impl LinkStage<'_> {
       .stmt_infos
       .par_iter_mut()
       .zip(self.metas.par_iter_mut())
-      .zip(self.ast_table.par_iter_mut())
+      .zip(self.ast_table.par_iter())
       .enumerate()
       .for_each(|(idx, ((stmt_infos, meta), ast))| {
         let module_idx = ModuleIdx::new(idx);
@@ -38,125 +41,127 @@ impl LinkStage<'_> {
           return;
         }
         let Some(ast) = ast else { return };
-        ast.program_cell().with_dependent(|owner, dep| {
-          let scope = self.symbols.local_db(module_idx).scoping();
-          let resolved_members = &meta.resolved_member_expr_refs;
-          let is_direct_import_of = |symbol: SymbolId, target_owner: ModuleIdx| {
-            let local: SymbolRef = (module_idx, symbol).into();
-            let Some(import) = module.named_imports.get(&local) else { return false };
-            module.import_records[import.record_idx].resolved_module == Some(target_owner)
-          };
-          let can_inline_symbol = |symbol: SymbolId| {
-            let local: SymbolRef = (module_idx, symbol).into();
-            let canonical = self.symbols.canonical_ref_for(local);
-            canonical.owner != module_idx
-              && is_direct_import_of(symbol, canonical.owner)
-              && shared_constants.contains(&canonical)
-          };
-          let can_inline_member = |member_node_id: NodeId, root_symbol: SymbolId| {
-            let Some(resolution) = resolved_members.get(&member_node_id) else { return false };
-            if resolution.target_commonjs_exported_symbol.is_some() {
-              return false;
-            }
-            let Some(resolved) = resolution.resolved else { return false };
-            let canonical = self.symbols.canonical_ref_for(resolved);
-            canonical.owner != module_idx
-              && shared_constants.contains(&canonical)
-              && is_direct_import_of(root_symbol, canonical.owner)
-              && resolution
-                .depended_refs
-                .iter()
-                .all(|dep| dep.owner == module_idx || dep.owner == canonical.owner)
-          };
-          let constants = FxHashMap::default();
-          let get_constant = |reference_id: ReferenceId| {
-            let symbol = scope.get_reference(reference_id).symbol_id()?;
-            let symbol_ref: SymbolRef = (module_idx, symbol).into();
-            let canonical_ref = self.symbols.canonical_ref_for(symbol_ref);
-            let constant = self.global_constant_symbol_map.get(&canonical_ref)?;
-            // CJS properties are not immutable ESM bindings.
-            (!constant.commonjs_export && canonical_ref.is_not_reassigned(&self.symbols))
-              .then_some(&constant.value)
-          };
-          let eval_ctx = ConstEvalCtx {
-            ast: DummyAstBuilder::new(&owner.allocator),
-            scope,
-            constant_map: &constants,
-            overrode_get_constant_value_from_reference_id: Some(&get_constant),
-          };
-          for (stmt, (stmt_idx, info)) in dep
-            .program
-            .body
-            .iter()
-            .flat_map(StmtInfoSource::iter)
-            .zip(stmt_infos.infos.iter_mut_enumerated().skip(1))
-          {
-            // Import lowering adds synthetic references to these statements. Until those
-            // references and import records can be pruned together, leave them untouched.
-            if !info.import_records.is_empty()
-              || !info.referenced_symbols.iter().any(|reference| {
-                let symbol_ref = match reference {
-                  SymbolOrMemberExprRef::Symbol(symbol_ref) => Some(*symbol_ref),
-                  SymbolOrMemberExprRef::MemberExpr(member_expr) => {
-                    member_expr.represent_symbol_ref(resolved_members)
-                  }
-                };
-                symbol_ref.is_some_and(|symbol_ref| {
-                  let canonical_ref = self.symbols.canonical_ref_for(symbol_ref);
-                  self.global_constant_symbol_map.contains_key(&canonical_ref)
-                })
+        let guard = ast.lock_program();
+        let program = guard.program();
+        // Folded values would pile up in the arena of a cached AST.
+        // See internal-docs/ast-construction/implementation.md ("Arena ownership across workers").
+        let scratch = Allocator::default();
+        let scope = self.symbols.local_db(module_idx).scoping();
+        let resolved_members = &meta.resolved_member_expr_refs;
+        let is_direct_import_of = |symbol: SymbolId, target_owner: ModuleIdx| {
+          let local: SymbolRef = (module_idx, symbol).into();
+          let Some(import) = module.named_imports.get(&local) else { return false };
+          module.import_records[import.record_idx].resolved_module == Some(target_owner)
+        };
+        let can_inline_symbol = |symbol: SymbolId| {
+          let local: SymbolRef = (module_idx, symbol).into();
+          let canonical = self.symbols.canonical_ref_for(local);
+          canonical.owner != module_idx
+            && is_direct_import_of(symbol, canonical.owner)
+            && shared_constants.contains(&canonical)
+        };
+        let can_inline_member = |member_node_id: NodeId, root_symbol: SymbolId| {
+          let Some(resolution) = resolved_members.get(&member_node_id) else { return false };
+          if resolution.target_commonjs_exported_symbol.is_some() {
+            return false;
+          }
+          let Some(resolved) = resolution.resolved else { return false };
+          let canonical = self.symbols.canonical_ref_for(resolved);
+          canonical.owner != module_idx
+            && shared_constants.contains(&canonical)
+            && is_direct_import_of(root_symbol, canonical.owner)
+            && resolution
+              .depended_refs
+              .iter()
+              .all(|dep| dep.owner == module_idx || dep.owner == canonical.owner)
+        };
+        let constants = FxHashMap::default();
+        let get_constant = |reference_id: ReferenceId| {
+          let symbol = scope.get_reference(reference_id).symbol_id()?;
+          let symbol_ref: SymbolRef = (module_idx, symbol).into();
+          let canonical_ref = self.symbols.canonical_ref_for(symbol_ref);
+          let constant = self.global_constant_symbol_map.get(&canonical_ref)?;
+          // CJS properties are not immutable ESM bindings.
+          (!constant.commonjs_export && canonical_ref.is_not_reassigned(&self.symbols))
+            .then_some(&constant.value)
+        };
+        let eval_ctx = ConstEvalCtx {
+          ast: DummyAstBuilder::new(&scratch),
+          scope,
+          constant_map: &constants,
+          overrode_get_constant_value_from_reference_id: Some(&get_constant),
+        };
+        for (stmt, (stmt_idx, info)) in program
+          .body
+          .iter()
+          .flat_map(StmtInfoSource::iter)
+          .zip(stmt_infos.infos.iter_mut_enumerated().skip(1))
+        {
+          // Import lowering adds synthetic references to these statements. Until those
+          // references and import records can be pruned together, leave them untouched.
+          if !info.import_records.is_empty()
+            || !info.referenced_symbols.iter().any(|reference| {
+              let symbol_ref = match reference {
+                SymbolOrMemberExprRef::Symbol(symbol_ref) => Some(*symbol_ref),
+                SymbolOrMemberExprRef::MemberExpr(member_expr) => {
+                  member_expr.represent_symbol_ref(resolved_members)
+                }
+              };
+              symbol_ref.is_some_and(|symbol_ref| {
+                let canonical_ref = self.symbols.canonical_ref_for(symbol_ref);
+                self.global_constant_symbol_map.contains_key(&canonical_ref)
               })
-            {
-              continue;
-            }
-            let mut visitor = BranchVisitor {
-              eval_ctx: &eval_ctx,
-              can_inline_symbol: (!shared_constants.is_empty())
-                .then_some(&can_inline_symbol as &dyn Fn(SymbolId) -> bool),
-              can_inline_member: (!shared_constants.is_empty())
-                .then_some(&can_inline_member as &dyn Fn(NodeId, SymbolId) -> bool),
-              branches: &mut meta.constant_branches,
-              live_symbols: FxHashSet::default(),
-              live_references: FxHashSet::default(),
-              dead_symbols: FxHashSet::default(),
-              dead_references: FxHashSet::default(),
-              inlined_reads: SmallVec::new(),
-              in_dead_branch: false,
-              in_smart_inline_context: false,
-              changed: false,
-            };
-            stmt.visit(&mut visitor);
-            // A smart-inlined read still determines which entries load the constant module.
-            // Removing it here can move an unrelated side effect into an earlier chunk (#12276).
-            if !visitor.inlined_reads.is_empty() {
-              let reads = meta.smart_inlined_reads.get_or_insert_with(Default::default);
-              for (id, symbol) in visitor.inlined_reads {
-                // A named import may also be the root of a member read like `X.length`.
-                reads.members.insert(id);
-                if let Some(symbol) = symbol {
-                  visitor.dead_symbols.remove(&symbol);
-                  if !visitor.live_symbols.contains(&symbol) {
-                    reads.symbols.insert((stmt_idx, (module_idx, symbol).into()));
-                  }
+            })
+          {
+            continue;
+          }
+          let mut visitor = BranchVisitor {
+            eval_ctx: &eval_ctx,
+            can_inline_symbol: (!shared_constants.is_empty())
+              .then_some(&can_inline_symbol as &dyn Fn(SymbolId) -> bool),
+            can_inline_member: (!shared_constants.is_empty())
+              .then_some(&can_inline_member as &dyn Fn(NodeId, SymbolId) -> bool),
+            branches: &mut meta.constant_branches,
+            live_symbols: FxHashSet::default(),
+            live_references: FxHashSet::default(),
+            dead_symbols: FxHashSet::default(),
+            dead_references: FxHashSet::default(),
+            inlined_reads: SmallVec::new(),
+            in_dead_branch: false,
+            in_smart_inline_context: false,
+            changed: false,
+          };
+          stmt.visit(&mut visitor);
+          // A smart-inlined read still determines which entries load the constant module.
+          // Removing it here can move an unrelated side effect into an earlier chunk (#12276).
+          if !visitor.inlined_reads.is_empty() {
+            let reads = meta.smart_inlined_reads.get_or_insert_with(Default::default);
+            for (id, symbol) in visitor.inlined_reads {
+              // A named import may also be the root of a member read like `X.length`.
+              reads.members.insert(id);
+              if let Some(symbol) = symbol {
+                visitor.dead_symbols.remove(&symbol);
+                if !visitor.live_symbols.contains(&symbol) {
+                  reads.symbols.insert((stmt_idx, (module_idx, symbol).into()));
                 }
               }
             }
-            if visitor.changed {
-              // Keep a binding if even one read still needs it. Synthetic dependencies
-              // without a corresponding IdentifierReference also stay live.
-              info.referenced_symbols.retain(|reference| match reference {
-                SymbolOrMemberExprRef::Symbol(symbol) => {
-                  symbol.owner != module_idx
-                    || !visitor.dead_symbols.contains(&symbol.symbol)
-                    || visitor.live_symbols.contains(&symbol.symbol)
-                }
-                SymbolOrMemberExprRef::MemberExpr(member) => member.reference_id.is_none_or(|id| {
-                  !visitor.dead_references.contains(&id) || visitor.live_references.contains(&id)
-                }),
-              });
-            }
           }
-        });
+          if visitor.changed {
+            // Keep a binding if even one read still needs it. Synthetic dependencies
+            // without a corresponding IdentifierReference also stay live.
+            info.referenced_symbols.retain(|reference| match reference {
+              SymbolOrMemberExprRef::Symbol(symbol) => {
+                symbol.owner != module_idx
+                  || !visitor.dead_symbols.contains(&symbol.symbol)
+                  || visitor.live_symbols.contains(&symbol.symbol)
+              }
+              SymbolOrMemberExprRef::MemberExpr(member) => member.reference_id.is_none_or(|id| {
+                !visitor.dead_references.contains(&id) || visitor.live_references.contains(&id)
+              }),
+            });
+          }
+        }
       });
   }
 

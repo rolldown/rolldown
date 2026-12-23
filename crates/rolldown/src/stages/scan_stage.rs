@@ -2,8 +2,6 @@ use std::{sync::Arc, thread};
 
 use arcstr::ArcStr;
 use oxc::span::Span;
-use oxc_index::IndexVec;
-use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use rolldown_common::SourceMapGenMsg;
 use rolldown_common::{
   EntryPoint, FileEmitter, FlatOptions, HybridIndexVec, Module, ModuleId, ModuleIdx,
@@ -89,14 +87,7 @@ impl NormalizedScanStageOutput {
   pub fn make_copy(&self) -> Self {
     Self {
       module_table: self.module_table.clone(),
-      index_ecma_ast: {
-        let iter = self.index_ecma_ast.raw.par_iter();
-
-        let index_ecma_ast = iter
-          .map(|ast| ast.as_ref().map(rolldown_ecmascript::EcmaAst::clone_with_another_arena))
-          .collect::<Vec<_>>();
-        IndexVec::from_vec(index_ecma_ast)
-      },
+      index_ecma_ast: self.index_ecma_ast.clone(),
       stmt_infos: self.stmt_infos.clone(),
       entry_points: self.entry_points.clone(),
       symbol_ref_db: self.symbol_ref_db.clone_without_scoping(),
@@ -123,7 +114,7 @@ impl TryFrom<ScanStageOutput> for NormalizedScanStageOutput {
     };
 
     let index_ecma_ast = match value.index_ecma_ast {
-      HybridIndexVec::IndexVec(ast) => ast,
+      HybridIndexVec::IndexVec(ast) => ast.into_iter().map(|ast| ast.map(Arc::new)).collect(),
       HybridIndexVec::Map(_) => return Err("index_ecma_ast must be normalized to IndexVec first"),
     };
 

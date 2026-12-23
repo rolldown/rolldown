@@ -1,6 +1,7 @@
 use std::cell::Cell;
 
 use oxc::{
+  allocator::Allocator,
   ast::{
     AstKind,
     ast::{
@@ -20,7 +21,7 @@ use rolldown_common::{
   StmtInfoIdx, StmtInfoMeta, SymbolRef, SymbolRefDb, SymbolRefFlags,
 };
 use rolldown_ecmascript_utils::ExpressionExt;
-use rolldown_utils::{index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
+use rolldown_utils::{index_vec_ext::IndexVecRefExt as _, rayon::ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -239,7 +240,7 @@ impl LinkStage<'_> {
     // The merge below can therefore consume results in AST table order.
     let mutation_result: Vec<MutationResult> = self
       .ast_table
-      .par_iter_mut_enumerated()
+      .par_iter_enumerated()
       .filter_map(|(module_idx, ast)| {
         if modules_to_process.is_some_and(|filter| !filter.contains(&module_idx)) {
           return None;
@@ -249,109 +250,112 @@ impl LinkStage<'_> {
         if module.exec_order == u32::MAX {
           return None;
         }
-        let ast = ast.as_mut().expect("ast should be set in a normal module");
+        let ast = ast.as_ref().expect("ast should be set in a normal module");
         let constant_map = FxHashMap::default();
-        ast.program_cell().with_dependent(|owner, dep| {
-          let module_symbol_table = self.symbols.local_db(module_idx);
-          // `0` is preserved for namespace stmt
-          let toplevel_stmt_idx = Cell::new(StmtInfoIdx::from_raw_unchecked(1));
-          let eval_ctx = ConstEvalCtx {
-            ast: DummyAstBuilder::new(&owner.allocator),
-            scope: module_symbol_table.scoping(),
-            overrode_get_constant_value_from_reference_id: Some(&|reference_id| {
-              let reference = module_symbol_table.scoping().get_reference(reference_id);
-              let symbol_id = reference.symbol_id()?;
-              let symbol_ref: SymbolRef = (module_idx, symbol_id).into();
-              let canonical_ref = self.symbols.canonical_ref_for(symbol_ref);
-              let value = constant_symbol_map.get(&canonical_ref).map(|meta| &meta.value)?;
-              // A binding has no value before it is initialized. `ALIAS` in
-              // `export const ALIAS = VALUE; export var VALUE = 1n;` is `undefined`, and an import
-              // from a later module of the same cycle is in its TDZ.
-              let lookup = LinkedConstantLookup {
-                module_idx,
-                stmt_idx: toplevel_stmt_idx.get(),
-                modules: &self.module_table.modules,
-                import_cycles: &self.import_cycles,
-                symbols: &self.symbols,
-                stmt_infos: &self.stmt_infos,
-                constants: constant_symbol_map,
-              };
-              lookup.is_initialized(canonical_ref).then_some(value)
-            }),
-            constant_map: &constant_map,
-          };
-          let default_stmt_idx_to_dynamic_import_expr_node_ids = FxHashMap::default();
-          let stmt_idx_to_dynamic_import_expr_node_ids =
-            module_idx_and_stmt_idx_to_dynamic_import_expr_node_id_map
-              .get(&module_idx)
-              .unwrap_or(&default_stmt_idx_to_dynamic_import_expr_node_ids);
-          // Local symbols of `import * as ns` bindings. Property reads on ES module namespace
-          // objects are side-effect-free, so the `StmtEvalAnalyzer` re-run below must know
-          // about them to drop `ns.fn()` calls to `@__NO_SIDE_EFFECTS__` functions. The scanner
-          // builds the same set (see `add_star_import`), but it isn't persisted, so reconstruct
-          // it here from the persisted named imports.
-          let namespace_object_symbol_ids: FxHashSet<SymbolId> = module
-            .named_imports
-            .iter()
-            .filter_map(|(local_ref, named_import)| {
-              // A property read on a deferred namespace evaluates the deferred module.
-              (matches!(named_import.imported, Specifier::Star)
-                && !module.import_records[named_import.record_idx].is_defer_phase())
-              .then_some(local_ref.symbol)
-            })
-            .collect();
-          let mut ctx = CrossModuleOptimizationRunnerContext {
-            local_constant_symbol_map: FxHashMap::default(),
-            tree_shaking_flags_mutations: FxHashMap::default(),
-            side_effect_free_call_expr_node_ids: FxHashSet::default(),
-            pure_callee_node_ids: FxHashSet::default(),
-            parameter_return_calls: Vec::new(),
-            has_separately_exported_call: false,
-            immutable_ctx: CrossModuleOptimizationImmutableCtx {
-              eval_ctx: &eval_ctx,
-              export_default_symbol: module.default_export_ref,
+        let guard = ast.lock_program();
+        let program = guard.program();
+        // Folded values would pile up in the arena of a cached AST.
+        // See internal-docs/ast-construction/implementation.md ("Arena ownership across workers").
+        let scratch = Allocator::default();
+        let module_symbol_table = self.symbols.local_db(module_idx);
+        // `0` is preserved for namespace stmt
+        let toplevel_stmt_idx = Cell::new(StmtInfoIdx::from_raw_unchecked(1));
+        let eval_ctx = ConstEvalCtx {
+          ast: DummyAstBuilder::new(&scratch),
+          scope: module_symbol_table.scoping(),
+          overrode_get_constant_value_from_reference_id: Some(&|reference_id| {
+            let reference = module_symbol_table.scoping().get_reference(reference_id);
+            let symbol_id = reference.symbol_id()?;
+            let symbol_ref: SymbolRef = (module_idx, symbol_id).into();
+            let canonical_ref = self.symbols.canonical_ref_for(symbol_ref);
+            let value = constant_symbol_map.get(&canonical_ref).map(|meta| &meta.value)?;
+            // A binding has no value before it is initialized. `ALIAS` in
+            // `export const ALIAS = VALUE; export var VALUE = 1n;` is `undefined`, and an import
+            // from a later module of the same cycle is in its TDZ.
+            let lookup = LinkedConstantLookup {
               module_idx,
-              config: &cross_module_inline_const_ctx.config,
+              stmt_idx: toplevel_stmt_idx.get(),
               modules: &self.module_table.modules,
               import_cycles: &self.import_cycles,
               symbols: &self.symbols,
-              flat_options: self.flat_options,
-              options: self.options,
-              ast_scope: &self.symbols.local_db(module_idx).ast_scopes,
-              stmt_idx_to_dynamic_import_expr_node_ids,
-              resolved_member_expr_refs: &self.metas[module_idx].resolved_member_expr_refs,
-              namespace_object_symbol_ids: &namespace_object_symbol_ids,
               stmt_infos: &self.stmt_infos,
-              constant_symbol_map,
-            },
-            toplevel_stmt_idx: &toplevel_stmt_idx,
-            visit_path: vec![],
-            latest_side_effect_free_call_expr_node_id: None,
-            unreachable_import_expression_node_ids: FxHashSet::default(),
-          };
-          ctx.visit_program(&dep.program);
+              constants: constant_symbol_map,
+            };
+            lookup.is_initialized(canonical_ref).then_some(value)
+          }),
+          constant_map: &constant_map,
+        };
+        let default_stmt_idx_to_dynamic_import_expr_node_ids = FxHashMap::default();
+        let stmt_idx_to_dynamic_import_expr_node_ids =
+          module_idx_and_stmt_idx_to_dynamic_import_expr_node_id_map
+            .get(&module_idx)
+            .unwrap_or(&default_stmt_idx_to_dynamic_import_expr_node_ids);
+        // Local symbols of `import * as ns` bindings. Property reads on ES module namespace
+        // objects are side-effect-free, so the `StmtEvalAnalyzer` re-run below must know
+        // about them to drop `ns.fn()` calls to `@__NO_SIDE_EFFECTS__` functions. The scanner
+        // builds the same set (see `add_star_import`), but it isn't persisted, so reconstruct
+        // it here from the persisted named imports.
+        let namespace_object_symbol_ids: FxHashSet<SymbolId> = module
+          .named_imports
+          .iter()
+          .filter_map(|(local_ref, named_import)| {
+            // A property read on a deferred namespace evaluates the deferred module.
+            (matches!(named_import.imported, Specifier::Star)
+              && !module.import_records[named_import.record_idx].is_defer_phase())
+            .then_some(local_ref.symbol)
+          })
+          .collect();
+        let mut ctx = CrossModuleOptimizationRunnerContext {
+          local_constant_symbol_map: FxHashMap::default(),
+          tree_shaking_flags_mutations: FxHashMap::default(),
+          side_effect_free_call_expr_node_ids: FxHashSet::default(),
+          pure_callee_node_ids: FxHashSet::default(),
+          parameter_return_calls: Vec::new(),
+          has_separately_exported_call: false,
+          immutable_ctx: CrossModuleOptimizationImmutableCtx {
+            eval_ctx: &eval_ctx,
+            export_default_symbol: module.default_export_ref,
+            module_idx,
+            config: &cross_module_inline_const_ctx.config,
+            modules: &self.module_table.modules,
+            import_cycles: &self.import_cycles,
+            symbols: &self.symbols,
+            flat_options: self.flat_options,
+            options: self.options,
+            ast_scope: &self.symbols.local_db(module_idx).ast_scopes,
+            stmt_idx_to_dynamic_import_expr_node_ids,
+            resolved_member_expr_refs: &self.metas[module_idx].resolved_member_expr_refs,
+            namespace_object_symbol_ids: &namespace_object_symbol_ids,
+            stmt_infos: &self.stmt_infos,
+            constant_symbol_map,
+          },
+          toplevel_stmt_idx: &toplevel_stmt_idx,
+          visit_path: vec![],
+          latest_side_effect_free_call_expr_node_id: None,
+          unreachable_import_expression_node_ids: FxHashSet::default(),
+        };
+        ctx.visit_program(program);
 
-          let tree_shaking_flags_mutations = if ctx.tree_shaking_flags_mutations.is_empty() {
-            None
-          } else {
-            Some((module_idx, ctx.tree_shaking_flags_mutations))
-          };
-          if tree_shaking_flags_mutations.is_none()
-            && ctx.local_constant_symbol_map.is_empty()
-            && ctx.unreachable_import_expression_node_ids.is_empty()
-          {
-            return None;
-          }
-          Some((
-            tree_shaking_flags_mutations,
-            ctx.local_constant_symbol_map,
-            ctx
-              .unreachable_import_expression_node_ids
-              .into_iter()
-              .map(|node_id| (module_idx, node_id))
-              .collect(),
-          ))
-        })
+        let tree_shaking_flags_mutations = if ctx.tree_shaking_flags_mutations.is_empty() {
+          None
+        } else {
+          Some((module_idx, ctx.tree_shaking_flags_mutations))
+        };
+        if tree_shaking_flags_mutations.is_none()
+          && ctx.local_constant_symbol_map.is_empty()
+          && ctx.unreachable_import_expression_node_ids.is_empty()
+        {
+          return None;
+        }
+        Some((
+          tree_shaking_flags_mutations,
+          ctx.local_constant_symbol_map,
+          ctx
+            .unreachable_import_expression_node_ids
+            .into_iter()
+            .map(|node_id| (module_idx, node_id))
+            .collect(),
+        ))
       })
       .collect();
 

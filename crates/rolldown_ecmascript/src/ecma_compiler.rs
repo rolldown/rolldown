@@ -63,7 +63,7 @@ impl EcmaCompiler {
           Ok(ProgramCellDependent { program: ret.program })
         }
       })?;
-    Ok(EcmaAst { program: inner, source_type: ty })
+    Ok(EcmaAst::from_cell(inner, ty))
   }
 
   pub fn parse_expr_as_program(
@@ -101,11 +101,11 @@ impl EcmaCompiler {
           )),
         }
       })?;
-    Ok(EcmaAst { program: inner, source_type: ty })
+    Ok(EcmaAst::from_cell(inner, ty))
   }
 
-  pub fn print_with(ast: &EcmaAst, options: PrintOptions) -> CodegenReturn<'_> {
-    Self::print_program_with(ast.program.program(), options)
+  pub fn print_with(ast: &mut EcmaAst, options: PrintOptions) -> CodegenReturn<'_> {
+    Self::print_program_with(ast.program(), options)
   }
 
   /// `print_with` for a program that is not the program of an `EcmaAst`, for example a part of
@@ -259,8 +259,8 @@ fn expression_program_shares_node_ids() {
 
 #[test]
 fn basic_test() {
-  let ast = EcmaCompiler::parse("", "const a = 1;".to_string(), SourceType::default()).unwrap();
-  let code = EcmaCompiler::print_with(&ast, PrintOptions::default()).code;
+  let mut ast = EcmaCompiler::parse("", "const a = 1;".to_string(), SourceType::default()).unwrap();
+  let code = EcmaCompiler::print_with(&mut ast, PrintOptions::default()).code;
   assert_eq!(code, "const a = 1;\n");
 }
 #[derive(Debug, Default)]

@@ -9,10 +9,7 @@ use rolldown_common::{
 };
 use rolldown_error::BuildResult;
 use rolldown_plugin::PluginDriver;
-use rolldown_utils::{
-  IndexBitSet,
-  rayon::{IntoParallelRefIterator, ParallelIterator},
-};
+use rolldown_utils::IndexBitSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sugar_path::SugarPath;
 
@@ -374,7 +371,9 @@ impl ScanStageCache {
           std::mem::take(scan_stage_output.symbol_ref_db.local_db_mut(new_idx)),
         );
         cache.module_table.modules.push(new_module);
-        cache.index_ecma_ast.push(scan_stage_output.index_ecma_ast.get_mut(new_idx).take());
+        cache
+          .index_ecma_ast
+          .push(scan_stage_output.index_ecma_ast.get_mut(new_idx).take().map(Arc::new));
         cache.stmt_infos.push(std::mem::replace(
           scan_stage_output.stmt_infos.get_mut(new_idx),
           rolldown_common::StmtInfos::new(),
@@ -401,7 +400,8 @@ impl ScanStageCache {
         }
       }
       cache.module_table[idx] = new_module;
-      cache.index_ecma_ast[idx] = scan_stage_output.index_ecma_ast.get_mut(new_idx).take();
+      cache.index_ecma_ast[idx] =
+        scan_stage_output.index_ecma_ast.get_mut(new_idx).take().map(Arc::new);
       cache.stmt_infos[idx] = std::mem::replace(
         scan_stage_output.stmt_infos.get_mut(new_idx),
         rolldown_common::StmtInfos::new(),
@@ -550,15 +550,7 @@ impl ScanStageCache {
 
     NormalizedScanStageOutput {
       module_table: cache.module_table.clone(),
-      index_ecma_ast: {
-        let item = cache
-          .index_ecma_ast
-          .raw
-          .par_iter()
-          .map(|ast| ast.as_ref().map(rolldown_ecmascript::EcmaAst::clone_with_another_arena))
-          .collect::<Vec<_>>();
-        IndexVec::from_vec(item)
-      },
+      index_ecma_ast: cache.index_ecma_ast.clone(),
       stmt_infos: cache.stmt_infos.clone(),
 
       // Since `AstScope` is immutable in following phase, move it to avoid clone

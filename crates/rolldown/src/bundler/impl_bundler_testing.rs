@@ -17,6 +17,12 @@ struct EntryKey {
 }
 
 impl Bundler {
+  /// Bytes in use in the arenas of the ASTs that the incremental cache holds.
+  pub fn cached_ast_arena_bytes(&self) -> usize {
+    let asts = &self.cache.get_snapshot().index_ecma_ast;
+    asts.iter().flatten().map(|ast| ast.arena_used_bytes()).sum()
+  }
+
   /// Asserts the incremental scan state matches what a fresh full build of
   /// the same inputs produced. Modules only present on the incremental side
   /// are allowed: removed modules currently stay in the state (issue #7416).

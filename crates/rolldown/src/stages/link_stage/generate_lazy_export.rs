@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use indexmap::map::Entry;
 use oxc::allocator::GetAllocator;
 use oxc::ast::builder::AstBuilder;
@@ -9,9 +11,9 @@ use oxc::{
 };
 use oxc_str::CompactStr;
 use rolldown_common::{
-  EcmaModuleAstUsage, ExportsKind, GetLocalDbMut, LocalExport, Module, ModuleIdx, ModuleType,
-  NormalModule, StmtInfo, StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef, SymbolRef,
-  SymbolRefDbForModule, TaggedSymbolRef, WrapKind,
+  EcmaModuleAstUsage, ExportsKind, GetLocalDbMut, JSON_WRAPPER_BYTES, LocalExport, Module,
+  ModuleIdx, ModuleType, NormalModule, StmtInfo, StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef,
+  SymbolRef, SymbolRefDbForModule, TaggedSymbolRef, WrapKind,
 };
 use rolldown_ecmascript::EcmaAst;
 use rolldown_ecmascript_utils::{ExpressionFactoryExt as _, StatementFactoryExt as _};
@@ -26,7 +28,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 use smallvec::smallvec;
 
 use super::LinkStage;
-use crate::ast_scanner::facade_symbol_reserve;
+use crate::{ast_scanner::facade_symbol_reserve, type_alias::make_ecma_ast_unique};
 
 /// Index of the first statement after the namespace statement (index 0).
 const FIRST_TOP_LEVEL_STMT_IDX: StmtInfoIdx = StmtInfoIdx::from_raw_unchecked(1);
@@ -46,13 +48,28 @@ impl LinkStage<'_> {
       .modules
       .par_iter_mut()
       .zip(self.stmt_infos.par_iter_mut())
-      .filter_map(|(m, stmt_infos)| m.as_normal_mut().map(|m| (m, stmt_infos)))
-      .filter(|(module, _)| module.meta.has_lazy_export())
-      .for_each(|(module, stmt_infos)| {
+      .zip(self.ast_table.par_iter_mut())
+      .filter_map(|((m, stmt_infos), ast)| m.as_normal_mut().map(|m| (m, stmt_infos, ast)))
+      .filter(|(module, _, _)| module.meta.has_lazy_export())
+      .for_each(|(module, stmt_infos, ast)| {
         let default_symbol_ref = module.default_export_ref;
         let is_json = matches!(module.module_type, ModuleType::Json);
-        if !is_json || module.exports_kind == ExportsKind::CommonJs {
+        // The loop below edits every lazy AST. Do the copies for it here, in parallel.
+        let ast = ast.as_mut().expect("a lazy module should have an AST");
+        let export_bytes = if is_json && module.exports_kind != ExportsKind::CommonJs {
+          json_exports_bytes(ast, module.is_default_only_json_module())
+        } else {
           update_module_default_export_info(module, stmt_infos, default_symbol_ref);
+          None
+        };
+        if let Some(export_bytes) = export_bytes
+          && ast.arena_spare_bytes() < export_bytes
+        {
+          // Turning keys into exports can take more memory than the JSON itself. Copy even an
+          // unshared AST then, because its arena would grow to three times its size.
+          *ast = Arc::new(ast.clone_with_extra_capacity(export_bytes));
+        } else {
+          make_ecma_ast_unique(ast, export_bytes.unwrap_or(JSON_WRAPPER_BYTES));
         }
         lazy_modules.push(LazyModuleInfo {
           idx: module.idx,
@@ -69,8 +86,8 @@ impl LinkStage<'_> {
       });
 
     for LazyModuleInfo { idx: module_idx, exports_kind, is_json } in lazy_modules {
-      let Some(ecma_ast) = &mut self.ast_table[module_idx] else { unreachable!() };
       if matches!(exports_kind, ExportsKind::CommonJs) {
+        let ecma_ast = unique_lazy_ast(&mut self.ast_table[module_idx]);
         replace_first_expr_stmt(ecma_ast, LazyExportWrap::CjsExport);
         continue;
       }
@@ -99,8 +116,7 @@ impl LinkStage<'_> {
         update_module_default_export_info(module, stmt_infos, default_export_ref);
       }
 
-      // shadowing the previous mutable ref, to avoid reference mutable ref twice at the same time.
-      let Some(ecma_ast) = &mut self.ast_table[module_idx] else { unreachable!() };
+      let ecma_ast = unique_lazy_ast(&mut self.ast_table[module_idx]);
       replace_first_expr_stmt(ecma_ast, LazyExportWrap::EsmDefault);
 
       // Ensure exports_kind is set to Esm for all modules that generate ESM export syntax.
@@ -116,6 +132,40 @@ impl LinkStage<'_> {
 enum LazyExportWrap {
   CjsExport,
   EsmDefault,
+}
+
+/// Estimates the arena bytes that turning a JSON module into exports allocates.
+///
+/// `json_object_to_exports` turns each top-level key into a `var` declaration, a reference, and an
+/// export specifier. JSON with only a default export has no specifiers. Returns `None` for JSON that
+/// is not an object, which only gets a wrapper.
+fn json_exports_bytes(ecma_ast: &EcmaAst, is_default_only_json: bool) -> Option<usize> {
+  let (node_bytes_per_key, copies_per_key) = if is_default_only_json { (240, 3) } else { (360, 5) };
+  let guard = ecma_ast.lock_program();
+  let Some(Statement::ExpressionStatement(stmt)) = guard.program().body.first() else {
+    return None;
+  };
+  let Expression::ObjectExpression(object) = stmt.expression.without_parentheses() else {
+    return None;
+  };
+  let mut bytes = JSON_WRAPPER_BYTES;
+  for property in &object.properties {
+    let ast::ObjectPropertyKind::ObjectProperty(property) = property else { continue };
+    let key_len = match &property.key {
+      ast::PropertyKey::StringLiteral(key) | ast::PropertyKey::StaticStringLiteral(key) => {
+        key.value.len()
+      }
+      ast::PropertyKey::StaticIdentifier(key) => key.name.len(),
+      _ => 0,
+    };
+    bytes += node_bytes_per_key + copies_per_key * key_len;
+  }
+  Some(bytes)
+}
+
+/// `generate_lazy_export` made the AST of each lazy module unique before the edits.
+fn unique_lazy_ast(ast_slot: &mut Option<Arc<EcmaAst>>) -> &mut EcmaAst {
+  ast_slot.as_mut().and_then(Arc::get_mut).expect("a lazy module should have a unique AST")
 }
 
 /// Takes the expression of the first statement (which must be an `ExpressionStatement`)
@@ -157,18 +207,18 @@ fn update_module_default_export_info(
     .declare_symbol_for_stmt(FIRST_TOP_LEVEL_STMT_IDX, TaggedSymbolRef::normal(default_symbol_ref));
 }
 
-/// return true if the json is a ObjectExpression
-fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -> bool {
-  let module = &mut link_staged.module_table[module_idx];
-  let Module::Normal(module) = module else {
-    return false;
-  };
-  let is_default_only_json = module.is_default_only_json_module();
+/// (local, (exported, legal_ident))
+type JsonBindingNames = FxIndexMap<CompactStr, (CompactStr, bool)>;
 
-  let ecma_ast = link_staged.ast_table[module_idx].as_mut().unwrap();
-  // (local, (exported, legal_ident))
-  let mut declaration_binding_names: FxIndexMap<CompactStr, (CompactStr, bool)> =
-    FxIndexMap::default();
+/// Turns the top-level keys of a JSON object into declarations and exports. Returns `None` and
+/// leaves the program unchanged if the JSON value is not an object.
+///
+/// `json_exports_bytes` estimates what this allocates. Update it if this allocates more.
+fn json_object_to_exports(
+  ecma_ast: &mut EcmaAst,
+  is_default_only_json: bool,
+) -> Option<JsonBindingNames> {
+  let mut declaration_binding_names = JsonBindingNames::default();
   // SAFETY: The export declarations use the program allocator and its existing properties.
   let transformed = unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
     let mut index_map = FxIndexMap::default();
@@ -271,10 +321,22 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
     program.body.extend(stmts);
     true
   });
+  transformed.then_some(declaration_binding_names)
+}
 
-  if !transformed {
+/// return true if the json is a ObjectExpression
+fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -> bool {
+  let module = &mut link_staged.module_table[module_idx];
+  let Module::Normal(module) = module else {
     return false;
-  }
+  };
+  let is_default_only_json = module.is_default_only_json_module();
+
+  let ecma_ast = unique_lazy_ast(&mut link_staged.ast_table[module_idx]);
+  let Some(declaration_binding_names) = json_object_to_exports(ecma_ast, is_default_only_json)
+  else {
+    return false;
+  };
   let original_symbol_ref_db = std::mem::take(link_staged.symbols.local_db_mut(module_idx));
   // recreate semantic data
   let facade_symbol_reserve =
@@ -378,4 +440,71 @@ fn unwrap_json_module(link_staged: &mut LinkStage, module_idx: ModuleIdx) {
   meta.import_defer_tracked_deps = None;
   meta.deferred_self_check = false;
   meta.set_wrap_kind(WrapKind::None);
+}
+
+#[cfg(test)]
+mod tests {
+  use rolldown_common::{JSON_WRAPPER_BYTES, parse_json_to_ecma_ast};
+  use serde_json::{Map, Value};
+
+  use super::{
+    LazyExportWrap, json_exports_bytes, json_object_to_exports, replace_first_expr_stmt,
+  };
+
+  /// A name and the key at an index.
+  type KeyShape = (&'static str, fn(usize) -> String);
+
+  /// If the edit needs more than the estimate, the arena adds a chunk of twice its size. If it needs
+  /// much less, the build reserves memory that it does not use.
+  #[test]
+  fn json_exports_estimate_matches_the_edit() {
+    let key_shapes: [KeyShape; 8] = [
+      ("short", |i| format!("k{i}")),
+      ("identifier", |i| format!("someReadableIdentifier{i}")),
+      // One byte more than a multiple of the arena alignment wastes the most padding.
+      ("padded identifier", |i| format!("key{i:06}")),
+      ("long identifier", |i| format!("{}{i}", "longIdentifier".repeat(15))),
+      ("renamed", |i| format!("page.section.component.title.{i}")),
+      ("starts with a digit", |i| format!("{i}")),
+      ("long", |i| format!("{}{i}", "a-long-key-".repeat(20))),
+      ("non-ASCII", |i| format!("标题 {i}")),
+    ];
+    for (shape, key) in key_shapes {
+      for count in [1, 1000] {
+        for is_default_only_json in [false, true] {
+          let object = (0..count).map(|i| (key(i), Value::from(i))).collect::<Map<_, _>>();
+          let mut ast = parse_json_to_ecma_ast(&Value::Object(object).to_string()).unwrap();
+          let estimate = json_exports_bytes(&ast, is_default_only_json).unwrap();
+          let before = ast.arena_used_bytes();
+          assert!(json_object_to_exports(&mut ast, is_default_only_json).is_some());
+          let edit = ast.arena_used_bytes() - before;
+          let case = format!("{count} {shape} keys, default only: {is_default_only_json}");
+          assert!(edit <= estimate, "{case}: the edit took {edit} bytes of {estimate}");
+          // A few keys leave the constant part unused.
+          if count == 1000 {
+            assert!(edit >= estimate / 3 * 2, "{case}: the edit took only {edit} of {estimate}");
+          }
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn exports_of_a_large_file_with_few_keys_fit_without_a_copy() {
+    let source = serde_json::json!({ "version": 1, "data": vec![0; 10_000] }).to_string();
+    let ast = parse_json_to_ecma_ast(&source).unwrap();
+    assert!(json_exports_bytes(&ast, false).unwrap() <= ast.arena_spare_bytes());
+  }
+
+  #[test]
+  fn json_wrapper_fits_the_reserved_bytes() {
+    for wrap in [LazyExportWrap::CjsExport, LazyExportWrap::EsmDefault] {
+      let mut ast = parse_json_to_ecma_ast("[1]").unwrap();
+      assert!(json_exports_bytes(&ast, false).is_none(), "an array needs no room for exports");
+      let before = ast.arena_used_bytes();
+      replace_first_expr_stmt(&mut ast, wrap);
+      let edit = ast.arena_used_bytes() - before;
+      assert!(edit <= JSON_WRAPPER_BYTES, "the wrapper took {edit} bytes");
+    }
+  }
 }

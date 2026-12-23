@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use rolldown_common::{
   ChunkIdx, ConcatenateWrappedModuleKind, ModuleIdx, ModuleRenderOutput, NormalModule,
   OutputFormat, UsedSymbolRefs,
@@ -11,17 +13,55 @@ use tracing::debug_span;
 use crate::{
   chunk_graph::ChunkGraph,
   module_finalizers::ScopeHoistingFinalizerContext,
-  type_alias::{IndexEcmaAst, IndexModuleRenderOutput},
+  type_alias::{IndexEcmaAst, IndexModuleRenderOutput, writable_ecma_ast},
   utils::render_ecma_module::{render_normal_module, render_normal_module_group_body},
 };
 
 use super::{
   FinalEsmInitMetadata, GenerateStage, Sealed,
   inline_common_chunks::{BridgeCallees, bare_bridge_callee},
+  order_wrap_state::OrderWrapState,
   resolve_file_urls::ResolvedFileUrls,
 };
 
 impl GenerateStage<'_> {
+  /// Tests whether a module is printed: it is included, or the runtime that order lowering needs,
+  /// and its chunk is in the output. Dropping ASTs and finalizing them must agree on this, or a
+  /// module goes missing from the output.
+  fn printed_module_filter<'a>(
+    &'a self,
+    chunk_graph: &'a ChunkGraph,
+    order_state: &OrderWrapState,
+  ) -> impl Fn(ModuleIdx) -> bool + Sync + 'a {
+    let has_required_order_runtime = !order_state.required_runtime_helpers().is_empty();
+    // Strict order lowering can leave assigned modules in removed chunks.
+    let strict = self.options.is_strict_execution_order_enabled();
+    move |idx| {
+      let is_required_order_runtime =
+        has_required_order_runtime && idx == self.link_output.runtime.id();
+      self.link_output.module_table[idx].as_normal().is_some()
+        && (self.link_output.metas[idx].is_included || is_required_order_runtime)
+        && chunk_graph.module_to_chunk[idx]
+          .is_some_and(|chunk_idx| !strict || chunk_graph.chunk_is_live(chunk_idx))
+    }
+  }
+
+  /// Drops ASTs that later generate passes will not print. Chunk planning and order analysis
+  /// have already read the table, so unused modules can leave memory before naming and finalize.
+  pub(super) fn drop_unused_ecma_asts(
+    &self,
+    ast_table: &mut IndexEcmaAst,
+    chunk_graph: &ChunkGraph,
+    order_state: &OrderWrapState,
+  ) {
+    let is_printed = self.printed_module_filter(chunk_graph, order_state);
+    for (idx, slot) in ast_table.iter_mut_enumerated() {
+      if !is_printed(idx) {
+        *slot = None;
+      }
+    }
+  }
+
   /// Finalizes and prints the modules. Each AST is freed as soon as it is printed, so that the
   /// memory that finalizers allocate does not add up over all modules.
   #[tracing::instrument(level = "debug", skip_all)]
@@ -31,11 +71,10 @@ impl GenerateStage<'_> {
     mut ast_table: IndexEcmaAst,
     resolved_file_urls: &ResolvedFileUrls,
     used_symbol_refs: &UsedSymbolRefs,
-    order_state: &super::order_wrap_state::OrderWrapState,
+    order_state: &OrderWrapState,
     final_esm_init_metadata: &Sealed<FinalEsmInitMetadata>,
   ) -> BuildResult<IndexModuleRenderOutput> {
     let has_enum_inlining = self.link_output.has_enum_inlining;
-    let has_required_order_runtime = !order_state.required_runtime_helpers().is_empty();
     let bridge_callees: FxHashMap<ChunkIdx, BridgeCallees> =
       if self.inline_state.reading_files().is_empty() {
         FxHashMap::default()
@@ -62,27 +101,19 @@ impl GenerateStage<'_> {
       .iter_mut()
       .flat_map(|chunk| std::mem::take(&mut chunk.insert_map))
       .collect();
-    // Strict order lowering can leave assigned modules in removed chunks.
-    let strict = self.options.is_strict_execution_order_enabled();
 
     let finalized = debug_span!("finalize_modules").in_scope(|| {
+      let is_printed = self.printed_module_filter(chunk_graph, order_state);
       ast_table
         .par_iter_mut_enumerated()
         .filter(|(idx, _ast)| {
-          self.link_output.module_table[*idx].as_normal().is_some_and(|m| {
-            let is_required_order_runtime =
-              m.idx == self.link_output.runtime.id() && has_required_order_runtime;
-            (self.link_output.metas[m.idx].is_included || is_required_order_runtime)
-              // A record's modules are finalized per carrier, on clones, by
-              // `finalize_inline_copies` below.
-              && chunk_graph.module_to_chunk[*idx].is_some_and(|chunk_idx| {
-                (!strict || chunk_graph.chunk_is_live(chunk_idx))
-                  && !self.inline_state.is_record(chunk_idx)
-              })
-          })
+          // A record's modules are finalized per carrier by `finalize_inline_copies` below.
+          is_printed(*idx)
+            && chunk_graph.module_to_chunk[*idx]
+              .is_some_and(|chunk_idx| !self.inline_state.is_record(chunk_idx))
         })
         .filter_map(|(idx, ast_slot)| {
-          let mut ast = ast_slot.take()?;
+          let mut ast = writable_ecma_ast(ast_slot.take()?);
           let module = self.link_output.module_table[idx].as_normal().unwrap();
           let ast_scope = &self.link_output.symbol_db[idx].as_ref().unwrap().ast_scopes;
           let chunk_idx = chunk_graph.module_to_chunk[idx].unwrap();
@@ -134,7 +165,7 @@ impl GenerateStage<'_> {
           }
 
           let printed = if transfer_recipients.contains_key(&idx) {
-            *ast_slot = Some(ast);
+            *ast_slot = Some(Arc::new(ast));
             None
           } else {
             let body_start = rendered_concatenated_wrapped_module_parts.body_start;
@@ -198,7 +229,7 @@ impl GenerateStage<'_> {
 
     self.finalize_inline_copies(
       chunk_graph,
-      &ast_table,
+      &mut ast_table,
       resolved_file_urls,
       used_symbol_refs,
       order_state,
@@ -215,7 +246,7 @@ impl GenerateStage<'_> {
       .par_iter_mut_enumerated()
       .filter_map(|(idx, ast_slot)| {
         let recs = transfer_recipients.get(&idx)?;
-        let mut ast = ast_slot.take()?;
+        let mut ast = writable_ecma_ast(ast_slot.take()?);
         // A recipient has `WrapKind::None`, so it is not in a deferred group and has no group body.
         debug_assert!(matches!(
           self.link_output.metas[idx].concatenated_wrapped_module_kind,

@@ -11,7 +11,8 @@ pub use crate::{
     CJS_ROLLDOWN_MODULE_REF, CJS_ROLLDOWN_MODULE_REF_IDENT,
   },
   ecma_ast::{
-    EcmaAst, ToSourceString, program_cell::WithMutFields, semantic_builder_for_transform,
+    EcmaAst, ProgramGuard, ToSourceString, program_cell::WithMutFields,
+    semantic_builder_for_transform,
   },
   ecma_compiler::{EcmaCompiler, MinifyMode, PrintCommentsOptions, PrintOptions},
 };

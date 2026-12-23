@@ -113,7 +113,7 @@ impl GenerateStage<'_> {
         // In dev mode every wrapper's closure holds the module's HMR header.
         let is_noop = !initializes_namespace
           && !self.options.is_dev_mode_enabled()
-          && init_is_noop(meta, ast_table[module_idx].as_ref(), keep_names);
+          && init_is_noop(meta, ast_table[module_idx].as_deref(), keep_names);
         let targets_by_stmt = modules[module_idx]
           .as_normal()
           .zip(module_to_chunk[module_idx])

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import nodePath from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -78,7 +79,12 @@ const defaultRuntimeInputFile = nodePath.resolve(
 
 const configs: BuildOptions[] = [
   withShared({
-    plugins: [patchBindingJs(), dts(), removeIncludeTagsFromDts()],
+    plugins: [
+      patchBindingJs(),
+      !buildMeta.desireWasmFiles && patchRawTransferDeserializerPaths(),
+      dts(),
+      removeIncludeTagsFromDts(),
+    ],
     output: {
       dir: buildMeta.buildOutputDir,
       format: 'esm',
@@ -114,6 +120,9 @@ if (buildMeta.target === 'browser-pkg') {
 
   for (const config of configs) {
     await build(config);
+  }
+  if (!buildMeta.desireWasmFiles) {
+    await buildRawTransferDeserializers();
   }
   if (buildMeta.target === 'browser-pkg') {
     await bundleBrowserWasiLoaders();
@@ -171,6 +180,7 @@ function withShared({
       target: 'node22',
       define: {
         'import.meta.browserBuild': String(isBrowserBuild),
+        'import.meta.wasmBuild': String(buildMeta.desireWasmFiles),
         __RUNTIME_STRING__: JSON.stringify(readDefaultDevRuntimeSource()),
       },
     },
@@ -291,6 +301,7 @@ function removeBuiltModules(): Plugin {
         }
         if (
           id === 'node:os' ||
+          id === 'node:module' ||
           id === 'node:worker_threads' ||
           id === 'node:url' ||
           id === 'node:fs/promises' ||
@@ -303,6 +314,43 @@ function removeBuiltModules(): Plugin {
         }
         throw new Error(`Unresolved module: ${id} from ${importer}`);
       },
+    },
+  };
+}
+
+async function buildRawTransferDeserializers() {
+  const require = createRequire(import.meta.url);
+  const names = ['ts', 'js', 'ts_range', 'js_range'] as const;
+  const input = Object.fromEntries(
+    names.map((name) => [
+      `deserialize-${name}`,
+      require.resolve(`oxc-parser/src-js/generated/deserialize/${name}.js`),
+    ]),
+  );
+  await build({
+    input,
+    platform: 'node',
+    output: {
+      dir: nodePath.join(buildMeta.buildOutputDir, 'shared'),
+      format: 'cjs',
+      entryFileNames: '[name].cjs',
+      chunkFileNames: '[name]-[hash].cjs',
+      minify: true,
+    },
+    transform: {
+      target: 'node22',
+    },
+  });
+}
+
+function patchRawTransferDeserializerPaths(): Plugin {
+  const sentinel = 'oxc-parser/src-js/generated/deserialize/__NAME__.js';
+  return {
+    name: 'patch-raw-transfer-deserializer-paths',
+    renderChunk(code, chunk) {
+      if (!code.includes(sentinel)) return null;
+      const dir = chunk.fileName.startsWith('shared/') ? './' : './shared/';
+      return code.replaceAll(sentinel, `${dir}deserialize-__NAME__.cjs`);
     },
   };
 }

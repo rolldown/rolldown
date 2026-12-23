@@ -6,6 +6,16 @@ import {
 } from '../binding.cjs';
 // @ts-ignore
 import * as oxcParserWrap from 'oxc-parser/src-js/wrap.js';
+import {
+  canAutoUseRawTransfer,
+  isRawTransferSupported,
+  parseAsyncRaw,
+  parseSyncRaw,
+} from './raw-transfer';
+
+const RAW_TRANSFER_UNSUPPORTED_ERROR =
+  '`rawTransfer` option is not supported on 32-bit or big-endian systems, ' +
+  'or runtimes that do not support external `ArrayBuffer`s (e.g. Electron, WASI/browser)';
 
 /**
  * Result of parsing a code
@@ -13,13 +23,51 @@ import * as oxcParserWrap from 'oxc-parser/src-js/wrap.js';
  * @category Utilities
  */
 export interface ParseResult extends BindingParseResult {}
-// `rawTransfer` is only read by `oxc-parser`'s own JS entry; these functions always deserialize JSON.
+
 /**
  * Options for parsing a code
  *
  * @category Utilities
  */
-export interface ParserOptions extends Omit<BindingParserOptions, 'rawTransfer'> {}
+export interface ParserOptions extends Omit<BindingParserOptions, 'rawTransfer'> {
+  /**
+   * Transfer the AST from Rust to JS via raw transfer instead of JSON.
+   *
+   * When omitted, raw transfer is used on supported platforms unless `range` is set, and JSON
+   * is used otherwise. Set to `false` to always use JSON, or `true` to require raw transfer
+   * (throws if {@linkcode rawTransferSupported} returns `false`).
+   *
+   * @since unreleased
+   */
+  rawTransfer?: boolean;
+}
+
+/**
+ * Check if raw transfer is supported on this platform.
+ *
+ * Raw transfer is supported on 64-bit little-endian platforms whose JS runtime supports
+ * external `ArrayBuffer`s (excludes 32-bit, big-endian, WASI/browser, and Electron).
+ *
+ * @category Utilities
+ * @since unreleased
+ */
+export function rawTransferSupported(): boolean {
+  if (import.meta.wasmBuild) return false;
+  return isRawTransferSupported();
+}
+
+function resolveRawTransferMode(
+  options?: ParserOptions | null,
+): 'json' | 'raw-auto' | 'raw-required' {
+  if (options?.rawTransfer === false) return 'json';
+  if (options?.rawTransfer === true) {
+    if (!isRawTransferSupported()) throw new Error(RAW_TRANSFER_UNSUPPORTED_ERROR);
+    return 'raw-required';
+  }
+  // With `range`, raw transfer also adds `range` to comments, module records and error labels.
+  if (options?.range) return 'json';
+  return canAutoUseRawTransfer() ? 'raw-auto' : 'json';
+}
 
 /**
  * Parse JS/TS source asynchronously on a separate thread.
@@ -42,6 +90,16 @@ export async function parse(
   sourceText: string,
   options?: ParserOptions | null,
 ): Promise<ParseResult> {
+  if (!import.meta.wasmBuild) {
+    const mode = resolveRawTransferMode(options);
+    if (mode !== 'json') {
+      options = options == null ? options : { ...options };
+      const result = await parseAsyncRaw(filename, sourceText, options, mode === 'raw-required');
+      if (result !== null) return result;
+    }
+  } else if (options?.rawTransfer === true) {
+    throw new Error(RAW_TRANSFER_UNSUPPORTED_ERROR);
+  }
   return oxcParserWrap.wrap(await originalParse(filename, sourceText, options));
 }
 
@@ -63,5 +121,14 @@ export function parseSync(
   sourceText: string,
   options?: ParserOptions | null,
 ): ParseResult {
+  if (!import.meta.wasmBuild) {
+    const mode = resolveRawTransferMode(options);
+    if (mode !== 'json') {
+      const result = parseSyncRaw(filename, sourceText, options, mode === 'raw-required');
+      if (result !== null) return result;
+    }
+  } else if (options?.rawTransfer === true) {
+    throw new Error(RAW_TRANSFER_UNSUPPORTED_ERROR);
+  }
   return oxcParserWrap.wrap(originalParseSync(filename, sourceText, options));
 }

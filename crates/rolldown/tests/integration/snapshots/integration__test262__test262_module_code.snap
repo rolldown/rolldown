@@ -2,7 +2,7 @@
 source: crates/rolldown/tests/integration/test262.rs
 expression: snapshot
 ---
-Summary: 552 passed, 47 failed, 599 total
+Summary: 557 passed, 44 failed, 601 total
 
 ---
 
@@ -53,13 +53,9 @@ Actual: Runtime execution succeeded
 ---
 
 # language/module-code/ambiguous-export-bindings/namespace-unambiguous-if-import-source-and-export.js
-Result: FAIL
-Reason: source phase imports are not supported in Rolldown
+Result: PASS
 Expected: success
-Actual:
-Runtime error: Failed to import test module: Error [ERR_MODULE_NOT_FOUND]: Cannot find package '<module source>' imported from <temp>/main.js
-  code: 'ERR_MODULE_NOT_FOUND'
-}
+Actual: Runtime execution succeeded
 ---
 
 # language/module-code/ambiguous-export-bindings/namespace-unambiguous-if-import-star-as-and-export.js
@@ -677,6 +673,12 @@ Result: PASS
 Expected: error (type: SyntaxError, phase: parse)
 Actual:
 Duplicate import attribute key `type`
+---
+
+# language/module-code/import-attributes/import-attribute-after-newline.js
+Result: PASS
+Expected: success
+Actual: Runtime execution succeeded
 ---
 
 # language/module-code/import-attributes/import-attribute-empty.js
@@ -2411,23 +2413,15 @@ Actual: Async test completed successfully
 ---
 
 # language/module-code/source-phase-import/reexport-source-binding-named-import.js
-Result: FAIL
-Reason: source phase imports are not supported in Rolldown
+Result: PASS
 Expected: success
-Actual:
-Runtime error: Failed to import test module: Error [ERR_MODULE_NOT_FOUND]: Cannot find package '<module source>' imported from <temp>/main.js
-  code: 'ERR_MODULE_NOT_FOUND'
-}
+Actual: Runtime execution succeeded
 ---
 
 # language/module-code/source-phase-import/reexport-source-binding-namespace-get.js
-Result: FAIL
-Reason: source phase imports are not supported in Rolldown
+Result: PASS
 Expected: success
-Actual:
-Runtime error: Failed to import test module: Error [ERR_MODULE_NOT_FOUND]: Cannot find package '<module source>' imported from <temp>/main.js
-  code: 'ERR_MODULE_NOT_FOUND'
-}
+Actual: Runtime execution succeeded
 ---
 
 # language/module-code/top-level-await/async-module-does-not-block-sibling-modules.js
@@ -2553,6 +2547,12 @@ Async test failed: Test262Error: $DONE was not called
 ---
 
 # language/module-code/top-level-await/if-await-expr.js
+Result: PASS
+Expected: success
+Actual: Async test completed successfully
+---
+
+# language/module-code/top-level-await/import-evaluated-non-root-module.js
 Result: PASS
 Expected: success
 Actual: Async test completed successfully

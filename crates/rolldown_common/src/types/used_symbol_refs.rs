@@ -24,7 +24,7 @@ use super::symbol_ref::SymbolRef;
 /// a module's retained export interface.
 #[derive(Debug)]
 pub struct UsedSymbolRefs {
-  inner: FxHashSet<SymbolRef>,
+  inner: UsedSymbolSet,
 }
 
 impl UsedSymbolRefs {
@@ -46,7 +46,7 @@ impl UsedSymbolRefs {
 /// [`UsedSymbolRefs`] artifact.
 #[derive(Clone, Copy)]
 pub struct UsedSymbolRefsView<'a> {
-  inner: &'a FxHashSet<SymbolRef>,
+  inner: &'a UsedSymbolSet,
 }
 
 impl UsedSymbolRefsView<'_> {
@@ -61,10 +61,16 @@ impl UsedSymbolRefsView<'_> {
 /// stage's unused-runtime-module sweep).
 #[derive(Debug, Default)]
 pub struct UsedSymbolRefsBuilder {
-  inner: FxHashSet<SymbolRef>,
+  inner: UsedSymbolSet,
 }
 
 impl UsedSymbolRefsBuilder {
+  pub fn with_module_count(count: usize) -> Self {
+    Self {
+      inner: UsedSymbolSet { first_64_by_module: vec![0; count], overflow: FxHashSet::default() },
+    }
+  }
+
   #[inline]
   pub fn view(&self) -> UsedSymbolRefsView<'_> {
     UsedSymbolRefsView { inner: &self.inner }
@@ -85,10 +91,67 @@ impl UsedSymbolRefsBuilder {
   /// entry-level-external walk-back invalidated the link-time reasons for
   /// including it.
   pub fn remove_owned_by(&mut self, owner: ModuleIdx) {
-    self.inner.retain(|symbol_ref| symbol_ref.owner != owner);
+    if let Some(bits) = self.inner.first_64_by_module.get_mut(owner.index()) {
+      *bits = 0;
+    }
+    self.inner.overflow.retain(|symbol_ref| symbol_ref.owner != owner);
   }
 
   pub fn seal(self) -> UsedSymbolRefs {
     UsedSymbolRefs { inner: self.inner }
+  }
+}
+
+/// Most modules use only their first few symbols. One word per module avoids hashing those
+/// references during the inclusion fixpoint. Higher symbol IDs use the sparse set.
+#[derive(Default, Debug)]
+struct UsedSymbolSet {
+  first_64_by_module: Vec<u64>,
+  overflow: FxHashSet<SymbolRef>,
+}
+
+impl UsedSymbolSet {
+  #[inline]
+  fn insert(&mut self, symbol: SymbolRef) {
+    if symbol.symbol.index() < 64
+      && let Some(bits) = self.first_64_by_module.get_mut(symbol.owner.index())
+    {
+      *bits |= 1 << symbol.symbol.index();
+    } else {
+      self.overflow.insert(symbol);
+    }
+  }
+
+  #[inline]
+  fn contains(&self, symbol: &SymbolRef) -> bool {
+    if symbol.symbol.index() < 64
+      && let Some(bits) = self.first_64_by_module.get(symbol.owner.index())
+    {
+      *bits & (1 << symbol.symbol.index()) != 0
+    } else {
+      self.overflow.contains(symbol)
+    }
+  }
+}
+
+#[test]
+fn removing_one_module_clears_its_low_and_high_symbols() {
+  use oxc::semantic::SymbolId;
+
+  let symbol =
+    |owner, index| SymbolRef::from((ModuleIdx::from_raw(owner), SymbolId::from_usize(index)));
+  let mut builder = UsedSymbolRefsBuilder::with_module_count(2);
+  for owner in 0..3 {
+    for index in [0, 63, 64, 129] {
+      builder.insert(symbol(owner, index));
+    }
+  }
+  builder.remove_owned_by(ModuleIdx::from_raw(1));
+  let symbols = builder.seal();
+  for owner in 0..3 {
+    for index in [0, 63, 64, 129] {
+      assert_eq!(symbols.contains(&symbol(owner, index)), owner != 1);
+    }
+    assert!(!symbols.contains(&symbol(owner, 62)));
   }
 }

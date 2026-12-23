@@ -131,7 +131,10 @@ pub fn escape_non_ascii(value: &str, ascii_only: bool) -> Cow<'_, str> {
 
 pub fn to_ecma_string_literal(value: &str, ascii_only: bool) -> String {
   let literal = json_escape_simd::escape(value);
-  escape_non_ascii(&literal, ascii_only).into_owned()
+  match escape_non_ascii(&literal, ascii_only) {
+    Cow::Borrowed(_) => literal,
+    Cow::Owned(escaped) => escaped,
+  }
 }
 
 /// Escape a string value as template literal raw text, without surrounding backticks.

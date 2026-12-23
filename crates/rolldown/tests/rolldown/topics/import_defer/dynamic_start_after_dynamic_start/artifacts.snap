@@ -1,0 +1,87 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] d0.js is dynamically imported by x0.js but also statically imported by t.js, dynamic import will not move module into another chunk.
+
+```
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] d1.js is dynamically imported by x1.js but also statically imported by t.js, dynamic import will not move module into another chunk.
+
+```
+
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// x0.js
+var load$1;
+function init_x0() {
+	return (init_x0 = __esmState((() => {
+		load$1 = () => Promise.resolve().then(() => (init_d0(), d0_exports));
+	}), () => []))(arguments[0]);
+}
+// x1.js
+var load;
+function init_x1() {
+	return (init_x1 = __esmState((() => {
+		load = () => Promise.resolve().then(() => (init_d1(), d1_exports));
+	}), () => []))(arguments[0]);
+}
+// d0.js
+var d0_exports = /* @__PURE__ */ __exportAll({ load: () => load });
+function init_d0() {
+	return (init_d0 = __esmState((() => {
+		init_x1(init_d0);
+	}), () => [init_x1]))(arguments[0]);
+}
+// x2.js
+function init_x2() {
+	return (init_x2 = __esmState((() => {
+		try {
+			globalThis.events.push(globalThis.read());
+		} catch (error) {
+			globalThis.events.push(error.name);
+		}
+	}), () => []))(arguments[0]);
+}
+// d1.js
+var d1_exports = /* @__PURE__ */ __exportAll({ value: () => "d1" });
+function init_d1() {
+	return (init_d1 = __esmState((() => {
+		init_x2(init_d1);
+	}), () => [init_x2]))(arguments[0]);
+}
+function init_t() {
+	return (init_t = __esmState((() => {
+		init_x0(init_t);
+		init_d0(init_t);
+		init_x1(init_t);
+		init_d1(init_t);
+		init_x2(init_t);
+	}), () => [
+		init_x0,
+		init_d0,
+		init_x1,
+		init_d1,
+		init_x2
+	]))(arguments[0]);
+}
+// main.js
+init_x0();
+globalThis.events = [];
+globalThis.read = () => (__esmDefer(init_t), "t");
+const loaded = load$1().then((d0) => d0.load()).then(() => globalThis.events);
+const read = () => (__esmDefer(init_t), "t");
+export { loaded, read };
+
+```

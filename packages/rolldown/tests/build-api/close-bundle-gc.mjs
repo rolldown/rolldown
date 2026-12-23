@@ -104,7 +104,12 @@ const cases = {
   },
   async 'onLog function captures the plugin'(marker) {
     const plugin = keepContext('buildStart', marker);
-    await classic({ plugins: [plugin], onLog: () => void plugin });
+    await classic({
+      plugins: [plugin],
+      onLog: () => {
+        Boolean(plugin);
+      },
+    });
   },
   async 'banner function captures the plugin'(marker) {
     const plugin = keepContext('renderStart', marker);

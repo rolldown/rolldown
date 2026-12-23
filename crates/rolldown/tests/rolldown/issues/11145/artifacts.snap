@@ -187,6 +187,7 @@ export { LOCAL as t };
 ### lazy.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // values.js
 const LAZY = "lazy";
 // lazy.js
@@ -230,6 +231,7 @@ Object.defineProperty(exports, "LOCAL", {
 ### lazy.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // values.js
 const LAZY = "lazy";
 // lazy.js

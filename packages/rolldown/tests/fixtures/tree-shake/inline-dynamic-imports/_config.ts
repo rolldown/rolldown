@@ -9,6 +9,7 @@ export default defineTest({
   },
   afterTest: (output) => {
     expect(output.output.length).toEqual(1);
-    expect(output.output[0].code).toContain('"b"');
+    expect(output.output[0].code).toContain('"a"');
+    expect(output.output[0].code).not.toContain('"b"');
   },
 });

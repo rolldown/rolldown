@@ -1,4 +1,5 @@
 import type {
+  CodegenOptions as BindingCodegenOptions,
   ManglePropertiesOptions as BindingManglePropertiesOptions,
   MinifyOptions as BindingMinifyOptions,
   PreRenderedChunk,
@@ -20,8 +21,8 @@ export type GeneratedCodePreset = 'es5' | 'es2015';
 
 export interface GeneratedCodeOptions {
   /**
-   * Whether to use Symbol.toStringTag for namespace objects.
-   * @default false
+   * Whether to use `Symbol.toStringTag` for namespace objects.
+   * @default `true` with the `'es2015'` preset and `false` with the `'es5'` preset
    */
   symbols?: boolean;
   /**
@@ -104,6 +105,7 @@ export type CodeSplittingNameFunction = (
 /** @inline @category Code Splitting */
 export type CodeSplittingTestFunction = (id: string) => boolean | undefined | void;
 
+/** @since 1.2.6 */
 export interface ManglePropertiesOptions extends Omit<BindingManglePropertiesOptions, 'cache'> {
   /**
    * Stable mappings from original names to output names. `false` reserves an original name.
@@ -113,7 +115,13 @@ export interface ManglePropertiesOptions extends Omit<BindingManglePropertiesOpt
   cache?: Record<string, string | false>;
 }
 
-export type MinifyOptions = Omit<BindingMinifyOptions, 'module' | 'sourcemap' | 'mangleProps'> & {
+export type MinifyCodegenOptions = Omit<BindingCodegenOptions, 'comments'>;
+
+export type MinifyOptions = Omit<
+  BindingMinifyOptions,
+  'module' | 'sourcemap' | 'mangleProps' | 'codegen'
+> & {
+  codegen?: boolean | MinifyCodegenOptions;
   /**
    * Mangle matching property names. This currently requires a single JavaScript output chunk.
    * Rolldown throws an error when this option is used with multiple JavaScript chunks.
@@ -121,6 +129,8 @@ export type MinifyOptions = Omit<BindingMinifyOptions, 'module' | 'sourcemap' | 
    * Reserve names accessed indirectly, through module namespace objects, or by code outside
    * Rolldown's minification.
    * Numeric spellings, `__proto__`, `constructor`, and `prototype` are never mangled.
+   *
+   * @since 1.2.6
    */
   mangleProps?: ManglePropertiesOptions;
 };
@@ -175,6 +185,7 @@ export interface OutputOptions {
    * {@include ./docs/output-charset.md}
    *
    * @default 'utf8'
+   * @since 1.2.14
    */
   charset?: 'ascii' | 'utf8';
   /**
@@ -239,6 +250,7 @@ export interface OutputOptions {
    * See also {@linkcode assetFileNames | output.assetFileNames}, {@linkcode chunkFileNames | output.chunkFileNames}.
    *
    * @default the corresponding chunk filename with `.map` appended
+   * @since 1.1.5
    */
   sourcemapFileNames?: string | ChunkFileNamesFunction;
   /**
@@ -291,8 +303,8 @@ export interface OutputOptions {
    *   output: {
    *     sourcemap: true,
    *     sourcemapPathTransform: (source, sourcemapPath) => {
-   *       // Remove 'src/' prefix from all source paths
-   *       return source.replace(/^src\//, '');
+   *       // Remove '../src/' prefix from all source paths
+   *       return source.replace(/^\.\.\/src\//, '');
    *     },
    *   },
    * });
@@ -331,6 +343,8 @@ export interface OutputOptions {
    * See {@linkcode banner | output.banner}, {@linkcode intro | output.intro} as well.
    *
    * {@include ./docs/output-post-banner.md}
+   *
+   * @since 1.0.0-beta.55
    */
   postBanner?: string | AddonFunction;
   /**
@@ -339,6 +353,8 @@ export interface OutputOptions {
    * See {@linkcode footer | output.footer}, {@linkcode outro | output.outro} as well.
    *
    * {@include ./docs/output-post-footer.md}
+   *
+   * @since 1.0.0-beta.55
    */
   postFooter?: string | AddonFunction;
   /**
@@ -427,7 +443,7 @@ export interface OutputOptions {
    */
   chunkFileNames?: string | ChunkFileNamesFunction;
   /**
-   * Whether to enable chunk name sanitization (removal of non-URL-safe characters like `\0`, `?` and `*`).
+   * Whether to enable chunk name sanitization (replacement of non-URL-safe characters like `\0`, `?` and `*` with `_`).
    *
    * Set `false` to disable the sanitization. You can also provide a custom sanitization function.
    *
@@ -461,9 +477,10 @@ export interface OutputOptions {
    * ```
    * ```js
    * // output
-   * var MyBundle = (function () {
+   * var MyBundle = (function (exports) {
    *   // ...
-   * })();
+   *   return exports;
+   * })({});
    * ```
    *
    * {@include ./docs/output-name.md}
@@ -489,10 +506,11 @@ export interface OutputOptions {
    * ```js
    * // input
    * import $ from 'jquery';
+   * $('body');
    * ```
    * ```js
    * // output
-   * var MyBundle = (function ($) {
+   * (function (jquery) {
    *   // ...
    * })($);
    * ```
@@ -531,9 +549,11 @@ export interface OutputOptions {
    */
   paths?: Record<string, string> | PathsFunction;
   /**
-   * Which language features Rolldown can safely use in generated code.
+   * Controls language features in the wrappers and helpers Rolldown generates.
+   * To lower syntax in input code, use {@linkcode https://rolldown.rs/reference/InputOptions.transform#target | transform.target}.
    *
-   * This will not transpile any user code but only change the code Rolldown uses in wrappers and helpers.
+   * Rolldown does not support ES5 output. Its runtime helpers can use ES2015 syntax such as
+   * arrow functions even with ES5 input and `preset` set to `'es5'`.
    */
   generatedCode?: Partial<GeneratedCodeOptions>;
   /**
@@ -646,6 +666,7 @@ export interface OutputOptions {
    * {@include ./docs/output-code-splitting-example.md}
    *
    * @default true
+   * @since 1.0.0-beta.60
    */
   codeSplitting?: boolean | CodeSplittingOptions;
   /**
@@ -743,6 +764,7 @@ export interface OutputOptions {
    *   independent of `topLevelVar`.
    * - Top-level `function` declarations are never rewritten.
    *
+   * @since 1.0.0-beta.25
    * @default false
    *
    * {@include ./docs/output-top-level-var.md}
@@ -760,6 +782,7 @@ export interface OutputOptions {
   /**
    * Clean output directory ({@linkcode dir | output.dir}) before emitting output.
    *
+   * @since 1.0.0-beta.44
    * @default false
    *
    * {@include ./docs/output-clean-dir.md}
@@ -787,10 +810,11 @@ export interface OutputOptions {
    * > [!WARNING]
    * > Enabling this option increases bundle size because wrapped modules need runtime init helpers.
    *
-   * {@linkcode CodeSplittingOptions.experimentalInlineCommonChunks | experimentalInlineCommonChunks}
+   * [`inlineChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#inlinechunks)
    * with a `maxSize` above `0` turns this option on when it is omitted.
    *
    * @default false
+   * @since 1.0.0-rc.1
    */
   strictExecutionOrder?: boolean;
   /**
@@ -810,7 +834,7 @@ export interface OutputOptions {
 /**
  * Built-in module tag names computed by rolldown.
  *
- * - `'$initial'` — the module is statically imported by at least one user-defined entry point, or is part of its static dependency chain.
+ * - `'$initial'` — the module is loaded when a user-defined entry starts, before the entry's own code runs. A module that only `import()` brings in is not `$initial`. Tags are assigned when chunks are planned, so a module stays `$initial` even if a later step, such as inlining a constant, removes the entry's import of it and only an `import()` loads it.
  *
  * @category Code Splitting
  */
@@ -822,6 +846,8 @@ export type CodeSplittingGroup = {
    * `debugName` gives this group a label in the bundler timing report.
    *
    * Set this option when `name` is a function. This option does not change the chunk name.
+   *
+   * @since 1.2.10
    */
   debugName?: string;
   /**
@@ -978,10 +1004,11 @@ export type CodeSplittingGroup = {
    * - `moduleX` is used by A, B, C
    * - `moduleY` is used by A, B only
    *
-   * With `entriesAware: false` → one `vendor.js` chunk with both modules; C loads `moduleY` unnecessarily.
-   * With `entriesAware: true`  → `vendor.js` (moduleX, loaded by all) + `vendor2.js` (moduleY, loaded by A and B only).
+   * With `entriesAware: false` → one `vendor` chunk with both modules; C loads `moduleY` unnecessarily.
+   * With `entriesAware: true`  → `vendor~A~B~C` (moduleX, loaded by all) + `vendor~A~B` (moduleY, loaded by A and B only).
    *
    * @default false
+   * @since 1.0.0-rc.5
    */
   entriesAware?: boolean;
   /**
@@ -992,6 +1019,7 @@ export type CodeSplittingGroup = {
    * is `true`. Set to `0` to disable subgroup merging.
    *
    * @default 0
+   * @since 1.0.0-rc.5
    */
   entriesAwareMergeThreshold?: number;
   /**
@@ -999,13 +1027,17 @@ export type CodeSplittingGroup = {
    *
    * Enabling this option reduces the chance of generating circular chunks.
    *
-   * If you want to disable this behavior, it's recommended to both set
-   * - {@linkcode InputOptions.preserveEntrySignatures | preserveEntrySignatures}: `false | 'allow-extension'`
-   * - {@linkcode OutputOptions.strictExecutionOrder | strictExecutionOrder}: `true`
+   * If you want to disable this behavior, it's recommended to enable
+   * {@linkcode OutputOptions.strictExecutionOrder | strictExecutionOrder} to avoid generating invalid chunks.
    *
-   * to avoid generating invalid chunks.
+   * When a group sets this to `false`, it supports setting
+   * {@linkcode InputOptions.preserveEntrySignatures | preserveEntrySignatures} to `false` or `'allow-extension'`.
+   * `'strict'` requires `strictExecutionOrder`.
+   * Rolldown rejects `'exports-only'` for these groups.
+   * If the signature is omitted, Rolldown warns and uses `'allow-extension'`.
    *
    * @default true
+   * @since 1.1.0
    */
   includeDependenciesRecursively?: boolean;
   /**
@@ -1013,7 +1045,12 @@ export type CodeSplittingGroup = {
    * are captured by this group. Combines with `test` and other filters —
    * a module must match all criteria.
    *
-   * Built-in tags: `'$initial'` (module is statically imported by a user-defined entry or part of its dependency chain).
+   * Tags only select the modules the group captures: with
+   * {@linkcode CodeSplittingGroup.includeDependenciesRecursively | includeDependenciesRecursively}
+   * enabled (the default), their dependencies join the group whatever their tags.
+   * Set it to `false` to keep only the tagged modules.
+   *
+   * Built-in tags: `'$initial'` (the module is loaded when a user-defined entry starts).
    *
    * @see {@link https://rolldown.rs/in-depth/manual-code-splitting | Manual Code Splitting}
    *
@@ -1021,6 +1058,8 @@ export type CodeSplittingGroup = {
    * ```js
    * { name: 'initial-deps', tags: ['$initial'], maxSize: 1048576 }
    * ```
+   *
+   * @since 1.0.0-rc.16
    */
   tags?: BuiltinModuleTag[];
 };
@@ -1035,16 +1074,14 @@ export type CodeSplittingGroup = {
 export type AdvancedChunksGroup = CodeSplittingGroup;
 
 /**
- * Options for [`output.codeSplitting.experimentalInlineCommonChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#experimentalinlinecommonchunks).
+ * Options for [`output.codeSplitting.inlineChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#inlinechunks).
  *
- * See the [Inline Common Chunks guide](https://rolldown.rs/in-depth/inline-common-chunks)
+ * See the [Inline Chunks guide](https://rolldown.rs/in-depth/inline-chunks)
  * for how inlining works, its tradeoffs, and compatibility with plugins.
- *
- * @experimental This feature is experimental. Its behavior and option shape may change in any release.
  *
  * @category Code Splitting
  */
-export type ExperimentalInlineCommonChunksOptions = {
+export type InlineChunksOptions = {
   /**
    * Inline eligible automatic common chunks whose size is strictly smaller than this value.
    * Size is the sum of their modules' sizes in bytes, before rendering, minification and
@@ -1063,7 +1100,8 @@ export type ExperimentalInlineCommonChunksOptions = {
    *
    * Must be a non-negative safe integer or `Infinity`. `Infinity` removes the limit.
    *
-   * @default Infinity
+   * @default 51200
+   * @since 1.3.4
    */
   maxDuplicatedSize?: number;
   /**
@@ -1076,6 +1114,13 @@ export type ExperimentalInlineCommonChunksOptions = {
     | CodeSplittingTestFunction
     | Array<StringOrRegExp | CodeSplittingTestFunction>;
 };
+
+/**
+ * @deprecated Use {@linkcode InlineChunksOptions}.
+ *
+ * @category Code Splitting
+ */
+export type ExperimentalInlineCommonChunksOptions = InlineChunksOptions;
 
 /**
  * Configuration options for advanced code splitting.
@@ -1112,17 +1157,20 @@ export type CodeSplittingOptions = {
    */
   groups?: CodeSplittingGroup[];
   /**
-   * Inline small automatic common chunks into their consumers to reduce the chunk count.
+   * Inline small automatic common chunks into their consumers.
    * This duplicates code and adds runtime overhead.
    *
    * Set `maxSize` above `0` to enable it. Requires {@linkcode OutputOptions.format | output.format: 'es'}
-   * and an explicit {@linkcode InputOptions.preserveEntrySignatures | preserveEntrySignatures: false}.
+   * and an explicit {@linkcode InputOptions.preserveEntrySignatures | preserveEntrySignatures} of
+   * `false` to allow removing unused entry exports or `'exports-only'` to preserve them.
    * Requires {@linkcode OutputOptions.strictExecutionOrder | strictExecutionOrder},
    * which is enabled automatically when omitted.
    * Incompatible with {@linkcode OutputOptions.preserveModules | output.preserveModules}.
    *
+   * With `'exports-only'`, a shared chunk stays a file when it declares a binding that an entry exports.
+   *
    * Plugins must support modules appearing in multiple output chunks. See the
-   * [Inline Common Chunks guide](https://rolldown.rs/in-depth/inline-common-chunks)
+   * [Inline Chunks guide](https://rolldown.rs/in-depth/inline-chunks)
    * for behavior, tradeoffs and plugin compatibility.
    *
    * @example
@@ -1134,7 +1182,7 @@ export type CodeSplittingOptions = {
    *   output: {
    *     format: 'es',
    *     codeSplitting: {
-   *       experimentalInlineCommonChunks: {
+   *       inlineChunks: {
    *         maxSize: 10 * 1024, // Example threshold in bytes.
    *       },
    *     },
@@ -1142,7 +1190,12 @@ export type CodeSplittingOptions = {
    * });
    * ```
    *
-   * @experimental This feature is experimental. Its behavior and option shape may change in any release.
+   * @since 1.5.0
+   */
+  inlineChunks?: InlineChunksOptions;
+  /**
+   * @deprecated Use [`inlineChunks`](https://rolldown.rs/reference/OutputOptions.codeSplitting#inlinechunks).
+   * @since 1.2.12
    */
   experimentalInlineCommonChunks?: ExperimentalInlineCommonChunksOptions;
 };

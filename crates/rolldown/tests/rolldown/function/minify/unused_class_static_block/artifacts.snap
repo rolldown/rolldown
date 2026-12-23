@@ -1,0 +1,10 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import e from"node:assert";let t=!1;(class{static{t=!0}}),e.ok(t);
+```

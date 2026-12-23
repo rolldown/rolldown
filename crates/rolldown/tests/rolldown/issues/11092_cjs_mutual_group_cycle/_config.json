@@ -1,0 +1,22 @@
+{
+  "_comment": "CJS mutual require between a manual chunk group (`grp`) and an entry (`e0` with `export * from 'ext0'`): in default mode loading `e2` hits the pre-existing `main` TypeError without running `ext0`, and under `strictExecutionOrder: true` `e2` completes with `['h', 'e2:1']`.",
+  "config": {
+    "input": [
+      { "name": "e0", "import": "./e0.js" },
+      { "name": "e2", "import": "./e2.js" }
+    ],
+    "format": "cjs",
+    "external": ["ext0"],
+    "preserveEntrySignatures": "allow-extension",
+    "codeSplitting": {
+      "includeDependenciesRecursively": false,
+      "groups": [
+        {
+          "name": "grp",
+          "test": "[\\\\/][gh]\\.js$"
+        }
+      ]
+    }
+  },
+  "configVariants": [{ "strictExecutionOrder": true }]
+}

@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ModuleInfo, RolldownWatcher, WatchOptions } from 'rolldown';
+import type { ModuleInfo, OutputOptions, RolldownWatcher, WatchOptions } from 'rolldown';
 import { rolldown, watch as _watch } from 'rolldown';
+import { viteTransformPlugin } from 'rolldown/experimental';
 import { esmExternalRequirePlugin } from 'rolldown/plugins';
 import { sleep } from 'rolldown-tests/utils';
 import { test, vi } from 'vitest';
@@ -116,6 +117,50 @@ test.concurrent(
         expect(closeWatcherFn).toBeCalledTimes(1);
       }
     }
+  },
+);
+
+test.concurrent(
+  'watch refreshes the chunk import map when the chunk graph changes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, output, dir, outputDir } = createTestInputAndOutput(
+      'watch-chunk-import-map',
+      retryCount,
+      'import("./first.js").then(console.log);',
+    );
+    fs.writeFileSync(path.join(dir, 'first.js'), 'export default 1;');
+    fs.writeFileSync(path.join(dir, 'second.js'), 'export default 2;');
+    const watcher = watch({
+      input,
+      experimental: { chunkImportMap: true },
+      output: { dir: outputDir, chunkFileNames: '[name]-[hash].js' },
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    function expectChunkImport(name: string) {
+      const { imports } = JSON.parse(
+        fs.readFileSync(path.join(outputDir, 'importmap.json'), 'utf-8'),
+      );
+      expect(Object.keys(imports)).toEqual([expect.stringMatching(new RegExp(`^/${name}-`))]);
+      const [alias] = Object.keys(imports);
+      expect(fs.readFileSync(output, 'utf-8')).toContain(`.${alias}`);
+      expect(fs.existsSync(path.join(outputDir, imports[alias]))).toBe(true);
+    }
+
+    await waitBuildFinished(watcher);
+    expectChunkImport('first');
+
+    const rebuilt = waitBuildFinished(watcher);
+    await editFile(input, 'import("./second.js").then(console.log);');
+    await rebuilt;
+    expectChunkImport('second');
   },
 );
 
@@ -552,6 +597,135 @@ test.concurrent(
       ['first', false],
       ['second', false],
     ]);
+  },
+);
+
+// Vite closes each result in `BUNDLE_END` and does not await it. The end of a close must not clear
+// the state that the driver shares with the next build, such as its emitted files.
+test.concurrent(
+  'watch keeps the emitted files of a rebuild when the previous result close ends during it',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-late-result-close',
+      retryCount,
+    );
+    let build = 0;
+    const order: string[] = [];
+    let resolveRebuildStarted!: () => void;
+    const rebuildStarted = new Promise<void>((resolve) => (resolveRebuildStarted = resolve));
+    let resolveFirstClosed!: () => void;
+    const firstClosed = new Promise<void>((resolve) => (resolveFirstClosed = resolve));
+    const watcher = watch({
+      input,
+      output: { dir: outputDir },
+      plugins: [
+        {
+          name: 'slow-close',
+          buildStart() {
+            build++;
+            order.push(`buildStart ${build}`);
+            this.emitFile({ type: 'asset', fileName: `start-${build}.txt`, source: '' });
+          },
+          async load() {
+            // The first close ends during this build.
+            if (build === 2) {
+              await firstClosed;
+              await sleep(50);
+            }
+            return null;
+          },
+          async closeBundle() {
+            const closing = build;
+            if (closing === 1) {
+              await rebuildStarted;
+              await sleep(100);
+            }
+            order.push(`closeBundle ${closing}`);
+            if (closing === 1) resolveFirstClosed();
+          },
+        },
+      ],
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    let bundleStarts = 0;
+    const closes: Promise<void>[] = [];
+    watcher.on('event', (event) => {
+      if (event.code === 'BUNDLE_START' && ++bundleStarts === 2) resolveRebuildStarted();
+      if (event.code === 'BUNDLE_END') closes.push(event.result.close());
+    });
+    await waitBuildFinished(watcher);
+    const rebuilt = waitBuildFinished(watcher);
+    await editFile(input, 'console.log(2)');
+    await rebuilt;
+    await Promise.all(closes);
+    expect(order).toEqual(['buildStart 1', 'buildStart 2', 'closeBundle 1', 'closeBundle 2']);
+    expect(fs.existsSync(path.join(outputDir, 'start-2.txt'))).toBe(true);
+  },
+);
+
+// A rebuild does not wait for the close of the previous result, as in Rollup.
+test.concurrent(
+  'watch rebuilds while a closeBundle of the previous result waits for the rebuild',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-close-bundle-waits-for-rebuild',
+      retryCount,
+    );
+    let build = 0;
+    const order: string[] = [];
+    let resolveRebuilt!: () => void;
+    const rebuiltSignal = new Promise<void>((resolve) => (resolveRebuilt = resolve));
+    const watcher = watch({
+      input,
+      output: { dir: outputDir },
+      plugins: [
+        {
+          name: 'wait-for-rebuild',
+          buildStart() {
+            build++;
+          },
+          async closeBundle() {
+            const closing = build;
+            if (closing === 1) await rebuiltSignal;
+            order.push(`closeBundle ${closing}`);
+          },
+        },
+      ],
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    let bundleEnds = 0;
+    const closes: Promise<void>[] = [];
+    watcher.on('event', (event) => {
+      if (event.code === 'BUNDLE_END') {
+        if (++bundleEnds === 2) {
+          order.push('rebuilt');
+          resolveRebuilt();
+        }
+        closes.push(event.result.close());
+      }
+    });
+    await waitBuildFinished(watcher);
+    const rebuilt = waitBuildFinished(watcher);
+    await editFile(input, 'console.log(2)');
+    await rebuilt;
+    await Promise.all(closes);
+    expect(order).toEqual(['rebuilt', 'closeBundle 1', 'closeBundle 2']);
   },
 );
 
@@ -1282,7 +1456,7 @@ if (process.platform === 'win32') {
 test.concurrent(
   'watch close immediately',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
-  async ({ task, onTestFinished }) => {
+  async ({ task, expect, onTestFinished }) => {
     const retryCount = task.result?.retryCount ?? 0;
     const { input, output, dir } = createTestInputAndOutput('watch-close-immediately', retryCount);
     onTestFinished(() => {
@@ -1294,13 +1468,20 @@ test.concurrent(
       input,
       output: { file: output },
     });
+    const eventFn = vi.fn();
+    const closeFn = vi.fn();
+    watcher.on('event', eventFn);
+    watcher.on('close', closeFn);
 
     await watcher.close();
+    expect(closeFn).toHaveBeenCalledTimes(1);
+    expect(eventFn).not.toHaveBeenCalled();
+    expect(fs.existsSync(output)).toBe(false);
   },
 );
 
 test.concurrent(
-  'ids loaded via load hook should not be watched',
+  'ids of existing files loaded via load hook should be watched',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
   async ({ task, expect, onTestFinished }) => {
     const retryCount = task.result?.retryCount ?? 0;
@@ -1333,8 +1514,214 @@ test.concurrent(
     await bundle.close();
 
     const normalized = watchFiles.map((f) => f.replace(/\\/g, '/'));
-    expect(normalized).toContainEqual(expect.stringContaining('main.js'));
-    expect(normalized).not.toContainEqual(expect.stringContaining('loaded.js'));
+    const dir = path.basename(cwd);
+    expect(normalized).toContainEqual(expect.stringContaining(`${dir}/main.js`));
+    expect(normalized).toContainEqual(expect.stringContaining(`${dir}/loaded.js`));
+  },
+);
+
+test.concurrent(
+  'virtual, query and missing ids loaded via load hook should not be watched',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('watchFiles-load-hook-not-file', retryCount, {
+      'main.js': `import 'virtual:mod'; import './note.txt?raw'; import './missing.js';`,
+      // Exists, so the test also shows that the query is not cut off to watch `note.txt`.
+      'note.txt': 'note',
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
+    const ids: Record<string, string> = {
+      'virtual:mod': '\0virtual:mod',
+      './note.txt?raw': `${path.join(cwd, 'note.txt')}?raw`,
+      './missing.js': path.join(cwd, 'missing.js'),
+    };
+    const loaded: string[] = [];
+    const bundle = await rolldown({
+      cwd,
+      input: 'main.js',
+      plugins: [
+        {
+          name: 'test-load',
+          resolveId(source) {
+            return ids[source];
+          },
+          load(id) {
+            if (Object.values(ids).includes(id)) {
+              loaded.push(id);
+              return `console.log(${JSON.stringify(id)})`;
+            }
+          },
+        },
+      ],
+    });
+    await bundle.generate();
+    const watchFiles = await bundle.watchFiles;
+    await bundle.close();
+
+    expect(loaded.sort()).toEqual(Object.values(ids).sort());
+    const normalized = watchFiles.map((f) => f.replace(/\\/g, '/'));
+    expect(normalized).toEqual([expect.stringContaining(`${path.basename(cwd)}/main.js`)]);
+  },
+);
+
+test.concurrent(
+  'watch rebuilds when a file loaded via load hook changes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('watch-load-hook-file', retryCount, {
+      'main.js': `import note from './note.txt';\nconsole.log(note);\n`,
+      'note.txt': 'NOTE-v1',
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+    const note = path.join(cwd, 'note.txt');
+    const output = path.join(cwd, 'dist/main.js');
+
+    const watcher = watch({
+      cwd,
+      input: 'main.js',
+      output: { file: output },
+      plugins: [
+        {
+          name: 'txt',
+          load(id) {
+            if (id.endsWith('.txt')) {
+              return `export default ${JSON.stringify(fs.readFileSync(id, 'utf8'))};`;
+            }
+          },
+        },
+      ],
+    });
+    try {
+      await waitBuildFinished(watcher);
+      expect(fs.readFileSync(output, 'utf-8')).toContain('NOTE-v1');
+
+      await editFile(note, 'NOTE-v2');
+      await expect
+        .poll(() => fs.readFileSync(output, 'utf-8'), { timeout: 10_000 })
+        .toContain('NOTE-v2');
+    } finally {
+      await watcher.close();
+    }
+  },
+);
+test.concurrent(
+  'the originalFileName of an emitted asset should be watched',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('watchFiles-original-file-name', retryCount, {
+      'main.js': `console.log('main')`,
+      'relative.txt': 'relative',
+      'absolute.txt': 'absolute',
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+
+    const bundle = await rolldown({
+      cwd,
+      input: 'main.js',
+      plugins: [
+        {
+          name: 'test-emit',
+          buildStart() {
+            this.emitFile({ type: 'asset', originalFileName: 'relative.txt', source: 'a' });
+            this.emitFile({
+              type: 'asset',
+              originalFileName: path.join(cwd, 'absolute.txt'),
+              source: 'b',
+            });
+            // An empty name names no file, so `cwd` itself must not be watched. The JS API drops
+            // the name before it reaches Rust.
+            this.emitFile({ type: 'asset', originalFileName: '', source: 'c' });
+          },
+        },
+      ],
+    });
+    await bundle.generate();
+    const watchFiles = await bundle.watchFiles;
+    await bundle.close();
+
+    const normalized = watchFiles.map((f) => f.replace(/\\/g, '/'));
+    const dir = path.basename(cwd);
+    expect(normalized).toContainEqual(expect.stringContaining(`${dir}/relative.txt`));
+    expect(normalized).toContainEqual(expect.stringContaining(`${dir}/absolute.txt`));
+    expect(normalized).not.toContainEqual(expect.stringMatching(new RegExp(`${dir}/?$`)));
+  },
+);
+
+test.concurrent(
+  'watch rebuilds when the originalFileName of an emitted asset changes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir: cwd } = createTestWithMultiFiles('watch-original-file-name', retryCount, {
+      'main.js': `import url from './logo.txt?url';\nconsole.log(url);\n`,
+      'logo.txt': 'LOGO-v1',
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+    const logo = path.join(cwd, 'logo.txt');
+    const outDir = path.join(cwd, 'dist');
+    const assetsText = () =>
+      fs.existsSync(outDir)
+        ? fs
+            .readdirSync(outDir, { recursive: true, encoding: 'utf-8' })
+            .filter((f) => f.endsWith('.txt'))
+            .map((f) => fs.readFileSync(path.join(outDir, f), 'utf-8'))
+            .join('\n')
+        : '';
+
+    // The shape of Vite's `vite:asset` for `?url`: the module id has a query, so the module is not
+    // watched, and the asset names its source file relative to the root.
+    const watcher = watch({
+      cwd,
+      input: 'main.js',
+      output: { dir: outDir },
+      plugins: [
+        {
+          name: 'url',
+          resolveId(source) {
+            if (source === './logo.txt?url') return `${logo}?url`;
+          },
+          load(id) {
+            if (id !== `${logo}?url`) return;
+            const referenceId = this.emitFile({
+              type: 'asset',
+              name: 'logo.txt',
+              originalFileName: 'logo.txt',
+              source: fs.readFileSync(logo, 'utf-8'),
+            });
+            return `export default import.meta.ROLLUP_FILE_URL_${referenceId};`;
+          },
+        },
+      ],
+    });
+    try {
+      await waitBuildFinished(watcher);
+      expect(assetsText()).toContain('LOGO-v1');
+
+      await editFile(logo, 'LOGO-v2');
+      await expect.poll(assetsText, { timeout: 10_000 }).toContain('LOGO-v2');
+    } finally {
+      await watcher.close();
+    }
   },
 );
 
@@ -1535,6 +1922,49 @@ test.concurrent(
   },
 );
 
+// https://github.com/rolldown/rolldown/issues/12472
+test.concurrent(
+  'watch should emit the warnings of each failed and successful build once',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir } = createTestWithMultiFiles('watch-failed-build-warning', retryCount, {
+      'main.js': `'use client'\nimport { foo } from './dep.js'\nconsole.log(foo)`,
+      'dep.js': `export const bar = 1`,
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    let codes: (string | undefined)[] = [];
+    const watcher = watch({
+      input: path.join(dir, 'main.js'),
+      output: { dir: path.join(dir, 'dist') },
+      plugins: [{ name: 'node-resolve' }],
+      onLog(_level, log) {
+        codes.push(log.code);
+      },
+    });
+    onTestFinished(async () => await watcher.close());
+    watcher.on('event', (event) => {
+      if (event.code === 'START') codes = [];
+    });
+
+    await expect(waitBuildFinished(watcher)).rejects.toThrow('MISSING_EXPORT');
+    expect(codes).toStrictEqual(['MODULE_LEVEL_DIRECTIVE', 'PREFER_BUILTIN_FEATURE']);
+
+    await editFile(path.join(dir, 'dep.js'), `export const foo = 1`);
+    await waitBuildFinished(watcher);
+    expect(codes).toStrictEqual(['MODULE_LEVEL_DIRECTIVE']);
+
+    await editFile(path.join(dir, 'dep.js'), `export const bar = 2`);
+    await expect(waitBuildFinished(watcher)).rejects.toThrow('MISSING_EXPORT');
+    expect(codes).toStrictEqual(['MODULE_LEVEL_DIRECTIVE']);
+  },
+);
+
 test.concurrent(
   'watch should preserve plugin attribution in sourcemap warnings',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
@@ -1685,7 +2115,7 @@ test.concurrent(
           buildStart() {
             this.emitFile({
               type: 'asset',
-              source: 'hello',
+              source: fs.readFileSync(path.join(dir, 'main.js'), 'utf8'),
               fileName: 'extra.txt',
             });
           },
@@ -1698,11 +2128,14 @@ test.concurrent(
     await waitBuildFinished(watcher);
     expect(filenameConflictFn).not.toBeCalled();
 
-    // Rebuild should also NOT emit FILE_NAME_CONFLICT
+    // Rebuild with changed asset content should also NOT emit FILE_NAME_CONFLICT
     filenameConflictFn.mockClear();
     await editFile(path.join(dir, 'main.js'), `console.log('updated')`);
     await waitBuildFinished(watcher);
     expect(filenameConflictFn).not.toBeCalled();
+    expect(fs.readFileSync(path.join(dir, 'dist', 'extra.txt'), 'utf8')).toBe(
+      `console.log('updated')`,
+    );
   },
 );
 
@@ -1734,6 +2167,42 @@ test.concurrent(
       .toContain('console.log(2)');
   },
 );
+
+test('warns about the deprecated inline chunks option once per output', async ({ expect }) => {
+  const { input, outputDir, dir } = createTestInputAndOutput('watch-inline-chunks-deprecation', 0);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const warnings = () =>
+    warn.mock.calls.filter(
+      ([message]) =>
+        typeof message === 'string' &&
+        message.includes('output.codeSplitting.experimentalInlineCommonChunks'),
+    );
+  const watcher = watch({
+    input,
+    preserveEntrySignatures: false,
+    watch: { skipWrite: true },
+    output: ['first', 'second'].map((name) => ({
+      dir: path.join(outputDir, name),
+      codeSplitting: { experimentalInlineCommonChunks: { maxSize: 1024 } },
+    })),
+  });
+  let completed = 0;
+  watcher.on('event', async (event) => {
+    if (event.code === 'BUNDLE_END') await event.result.close();
+    if (event.code === 'END') completed++;
+  });
+  try {
+    await expect.poll(() => completed).toBe(1);
+    expect(warnings()).toHaveLength(2);
+    await editFile(input, 'console.log(2)');
+    await expect.poll(() => completed).toBeGreaterThanOrEqual(2);
+    expect(warnings()).toHaveLength(2);
+  } finally {
+    warn.mockRestore();
+    await watcher.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 function createTestInputAndOutput(testLabel: string, retryCount: number, content?: string) {
   const uniqueId = crypto.randomUUID().slice(0, 8);
@@ -1859,6 +2328,97 @@ test.concurrent(
 
       await editFile(
         path.join(dir, 'tsconfig.build.json'),
+        JSON.stringify({
+          compilerOptions: { target: 'ESNext', useDefineForClassFields: true },
+        }),
+      );
+      await expect.poll(() => fs.readFileSync(output, 'utf-8')).not.toContain('this.bar = 1');
+      expect(fs.readFileSync(output, 'utf-8')).toContain('bar = 1');
+    } finally {
+      await watcher.close();
+    }
+  },
+);
+
+// https://github.com/rolldown/rolldown/issues/9598
+test.concurrent(
+  'rebuild when an extended tsconfig changes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir } = createTestWithMultiFiles('watch-tsconfig-extends', retryCount, {
+      'main.ts': 'export class Foo { bar = 1 }',
+      'tsconfig.json': JSON.stringify({ extends: './tsconfig.base.json' }),
+      'tsconfig.base.json': JSON.stringify({ extends: './tsconfig.root.json' }),
+      'tsconfig.root.json': JSON.stringify({
+        compilerOptions: { target: 'ESNext', useDefineForClassFields: false },
+      }),
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+    const output = path.join(dir, 'dist', 'main.js');
+
+    const watcher = watch({
+      input: path.join(dir, 'main.ts'),
+      cwd: dir,
+      tsconfig: true,
+      output: { file: output },
+    });
+
+    try {
+      await waitBuildFinished(watcher);
+      expect(fs.readFileSync(output, 'utf-8')).toContain('this.bar = 1');
+
+      await editFile(
+        path.join(dir, 'tsconfig.root.json'),
+        JSON.stringify({
+          compilerOptions: { target: 'ESNext', useDefineForClassFields: true },
+        }),
+      );
+      await expect.poll(() => fs.readFileSync(output, 'utf-8')).not.toContain('this.bar = 1');
+      expect(fs.readFileSync(output, 'utf-8')).toContain('bar = 1');
+    } finally {
+      await watcher.close();
+    }
+  },
+);
+
+test.concurrent(
+  'rebuild when tsconfig changes (viteTransformPlugin)',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir } = createTestWithMultiFiles('watch-tsconfig-vite-transform', retryCount, {
+      'main.ts': 'export class Foo { bar = 1 }',
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ESNext', useDefineForClassFields: false },
+      }),
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+    const output = path.join(dir, 'dist', 'main.js');
+
+    // The plugin finds the tsconfig with its own resolver, not with the `tsconfig` option.
+    const watcher = watch({
+      input: path.join(dir, 'main.ts'),
+      cwd: dir,
+      tsconfig: false,
+      plugins: [viteTransformPlugin({ root: dir })],
+      output: { file: output },
+    });
+
+    try {
+      await waitBuildFinished(watcher);
+      expect(fs.readFileSync(output, 'utf-8')).toContain('this.bar = 1');
+
+      await editFile(
+        path.join(dir, 'tsconfig.json'),
         JSON.stringify({
           compilerOptions: { target: 'ESNext', useDefineForClassFields: true },
         }),
@@ -2073,5 +2633,443 @@ test.concurrent(
     } finally {
       await watcher.close();
     }
+  },
+);
+
+test.concurrent(
+  'watch emits ERROR and END when setup fails in options hook',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-options-hook-error',
+      retryCount,
+    );
+    const watcher = watch({
+      input,
+      output: { dir: outputDir },
+      plugins: [
+        {
+          name: 'fail-options',
+          options() {
+            throw new Error('options setup failed');
+          },
+        },
+      ],
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    let errorMessage: string | undefined;
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'ERROR') {
+          errorMessage = event.error.message;
+          await event.result.close();
+        } else if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(['START', 'ERROR', 'END']);
+    expect(errorMessage).toBe('options setup failed');
+  },
+);
+
+test.concurrent(
+  'watch does not emit setup ERROR after immediate watcher.close()',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-close-before-setup-error',
+      retryCount,
+    );
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const watcher = watch({
+      input,
+      output: {
+        dir: outputDir,
+        codeSplitting: false,
+        manualChunks: () => 'vendor',
+      },
+    });
+    const events: string[] = [];
+    const closeFn = vi.fn();
+    watcher.on('event', (event) => {
+      events.push(event.code);
+    });
+    watcher.on('close', closeFn);
+
+    await watcher.close();
+    await sleep(50);
+
+    expect(closeFn).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([]);
+  },
+);
+
+test.concurrent.for([
+  ['configs', 'bad-first'],
+  ['configs', 'good-first'],
+  ['outputs', 'bad-first'],
+  ['outputs', 'good-first'],
+] as const)(
+  'watch isolates setup failure to its task (%s, %s)',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ([shape, order], { task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, dir } = createTestInputAndOutput(
+      `watch-sibling-setup-error-${shape}-${order}`,
+      retryCount,
+      'export const answer = 42;\n',
+    );
+    const badFile = path.join(dir, 'bad.js');
+    const validFile = path.join(dir, 'valid.js');
+    const badOutput: OutputOptions = {
+      format: 'es',
+      file: badFile,
+      codeSplitting: false,
+      manualChunks: () => 'vendor',
+    };
+    const goodOutput: OutputOptions = {
+      format: 'es',
+      file: validFile,
+    };
+    const outputs = order === 'bad-first' ? [badOutput, goodOutput] : [goodOutput, badOutput];
+    const config =
+      shape === 'configs'
+        ? outputs.map((output) => ({ input, output }))
+        : { input, output: outputs };
+
+    const watcher = watch(config);
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    const errors: string[] = [];
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'ERROR') {
+          errors.push(event.error.message);
+          await event.result.close();
+        } else if (event.code === 'BUNDLE_END') {
+          await event.result.close();
+        } else if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(
+      order === 'bad-first'
+        ? ['START', 'ERROR', 'BUNDLE_START', 'BUNDLE_END', 'END']
+        : ['START', 'BUNDLE_START', 'BUNDLE_END', 'ERROR', 'END'],
+    );
+    expect(errors).toEqual([
+      'Invalid configuration: "output.manualChunks" cannot be used when "output.codeSplitting" is set to false.',
+    ]);
+    expect(fs.existsSync(badFile)).toBe(false);
+    expect(fs.readFileSync(validFile, 'utf-8')).toContain('answer = 42');
+  },
+);
+
+test.concurrent(
+  'watch continues to END when an async setup ERROR listener rejects',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-setup-error-listener-reject',
+      retryCount,
+    );
+    const watcher = watch({
+      input,
+      output: {
+        dir: outputDir,
+        codeSplitting: false,
+        manualChunks: () => 'vendor',
+      },
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'ERROR') {
+          await event.result.close();
+          throw new Error('listener failed');
+        } else if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(['START', 'ERROR', 'END']);
+  },
+);
+
+test.concurrent(
+  'watch delivers remaining setup ERROR events and valid siblings after a listener rejects',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, dir } = createTestInputAndOutput(
+      'watch-setup-error-listener-reject-mixed',
+      retryCount,
+      'export const answer = 42;\n',
+    );
+    const validFile = path.join(dir, 'valid.js');
+    const watcher = watch([
+      {
+        input,
+        output: { format: 'es', file: path.join(dir, 'bad-1.js') },
+        plugins: [
+          {
+            name: 'fail-1',
+            options() {
+              throw new Error('first setup failure');
+            },
+          },
+        ],
+      },
+      {
+        input,
+        output: { format: 'es', file: path.join(dir, 'bad-2.js') },
+        plugins: [
+          {
+            name: 'fail-2',
+            options() {
+              throw new Error('second setup failure');
+            },
+          },
+        ],
+      },
+      {
+        input,
+        output: { format: 'es', file: validFile },
+      },
+    ]);
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    const errors: string[] = [];
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'ERROR') {
+          errors.push(event.error.message);
+          await event.result.close();
+          if (errors.length === 1) {
+            throw new Error('listener failed');
+          }
+        } else if (event.code === 'BUNDLE_END') {
+          await event.result.close();
+        } else if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(['START', 'ERROR', 'ERROR', 'BUNDLE_START', 'BUNDLE_END', 'END']);
+    expect(errors).toEqual(['first setup failure', 'second setup failure']);
+    expect(fs.readFileSync(validFile, 'utf-8')).toContain('answer = 42');
+  },
+);
+
+test.concurrent(
+  'watch isolates unprintable thrown setup values to their task',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, dir } = createTestInputAndOutput(
+      'watch-setup-error-unprintable',
+      retryCount,
+      'export const answer = 42;\n',
+    );
+    const validFile = path.join(dir, 'valid.js');
+    const throwingTag = Object.defineProperty(Object.create(null), Symbol.toStringTag, {
+      get() {
+        throw new Error('toStringTag failed');
+      },
+    });
+    const watcher = watch([
+      {
+        input,
+        output: { format: 'es', file: path.join(dir, 'bad-1.js') },
+        plugins: [
+          {
+            name: 'throw-null-proto',
+            options() {
+              throw Object.create(null);
+            },
+          },
+        ],
+      },
+      {
+        input,
+        output: { format: 'es', file: path.join(dir, 'bad-2.js') },
+        plugins: [
+          {
+            name: 'throw-to-string-tag',
+            options() {
+              throw throwingTag;
+            },
+          },
+        ],
+      },
+      {
+        input,
+        output: { format: 'es', file: validFile },
+      },
+    ]);
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    const errors: string[] = [];
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'ERROR') {
+          errors.push(event.error.message);
+          await event.result.close();
+        } else if (event.code === 'BUNDLE_END') {
+          await event.result.close();
+        } else if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(['START', 'ERROR', 'ERROR', 'BUNDLE_START', 'BUNDLE_END', 'END']);
+    expect(errors).toEqual(['[object Object]', '[unprintable object]']);
+    expect(fs.readFileSync(validFile, 'utf-8')).toContain('answer = 42');
+  },
+);
+
+test.concurrent(
+  'watch emits ERROR and END for object-form output.manualChunks',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-object-manual-chunks',
+      retryCount,
+    );
+    const watcher = watch({
+      input,
+      output: {
+        dir: outputDir,
+        // @ts-expect-error object form is not supported
+        manualChunks: { vendor: [input] },
+      },
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    let errorMessage: string | undefined;
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'ERROR') {
+          errorMessage = event.error.message;
+          await event.result.close();
+        } else if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(['START', 'ERROR', 'END']);
+    expect(errorMessage).toBe(
+      'Invalid value for "output.manualChunks": the object form is not supported. Use "output.codeSplitting.groups" instead. See https://rolldown.rs/in-depth/manual-code-splitting',
+    );
+  },
+);
+
+test.concurrent(
+  'watch preserves codeSplitting precedence when object-form manualChunks is also set',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-code-splitting-overrides-manual-chunks',
+      retryCount,
+    );
+    const watcher = watch({
+      input,
+      output: {
+        dir: outputDir,
+        codeSplitting: { groups: [] },
+        // @ts-expect-error object form is not supported
+        manualChunks: { vendor: [input] },
+      },
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const events: string[] = [];
+    const ended = new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        events.push(event.code);
+        if (event.code === 'BUNDLE_END' || event.code === 'ERROR') {
+          await event.result.close();
+        }
+        if (event.code === 'END') {
+          resolve();
+        }
+      });
+    });
+
+    await ended;
+    expect(events).toEqual(['START', 'BUNDLE_START', 'BUNDLE_END', 'END']);
   },
 );

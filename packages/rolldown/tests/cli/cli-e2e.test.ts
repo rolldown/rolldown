@@ -1,4 +1,4 @@
-import { stripAnsi } from 'consola/utils';
+import { stripVTControlCharacters as stripAnsi } from 'node:util';
 import { $, execa } from 'execa';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,7 +21,10 @@ function cleanStdout(stdout: string) {
 
 // Run the CLI entry with node directly: on Windows the `rolldown` bin is a `.cmd` shim, and
 // cancelling it kills only `cmd.exe`, leaving rolldown running.
-function startRolldown(args: string[], options: { cwd: string; cancelSignal: AbortSignal }) {
+function startRolldown(
+  args: string[],
+  options: { cwd: string; cancelSignal: AbortSignal; env?: NodeJS.ProcessEnv },
+) {
   return execa(process.execPath, [projectDir('bin/cli.mjs'), ...args], {
     ...options,
     reject: false,
@@ -290,6 +293,15 @@ describe('cli options for bundling', () => {
     const status = await $({ cwd })`rolldown -c`;
     expect(status.exitCode).toBe(0);
     expect(cleanStdout(status.stdout)).toMatchSnapshot();
+  });
+
+  it('prints final UTF-8 and binary byte lengths', async () => {
+    const cwd = cliFixturesDir('cli-output-sizes');
+    const { stdout } = await $({ cwd })`rolldown -c`;
+    const text = stripAnsi(stdout);
+    expect(text).toMatch(/entry\.js\s+chunk.*3\.00 kB/);
+    expect(text).toMatch(/text\.txt\s+asset.*2\.00 kB/);
+    expect(text).toMatch(/bytes\.bin\s+asset.*1\.23 kB/);
   });
 
   it('validate cli options', async () => {
@@ -601,6 +613,152 @@ describe('diagnostics', () => {
       expect(error.stdout).not.toContain('\x1b[');
     }
   });
+
+  it('should not color the badges when NO_COLOR is set', async () => {
+    const cwd = cliFixturesDir('diagnostic-color');
+    // Only the real logger prints badges, and `ROLLDOWN_TEST` replaces it.
+    const env = { NO_COLOR: '1', FORCE_COLOR: undefined, ROLLDOWN_TEST: undefined };
+    const status = await $({ cwd, env, reject: false })`rolldown index.js --someRandomFlag -d dist`;
+    expect(status.stderr).toContain(' WARN ');
+    expect(status.stderr).toContain(' ERROR ');
+    expect(status.stderr).not.toContain('\x1b[');
+  });
+
+  // https://github.com/rolldown/rolldown/issues/12472
+  it('should print the warnings of a failed build before the error', async () => {
+    const cwd = cliFixturesDir('failed-build-warning');
+    // The real logger prints both to stderr, and `ROLLDOWN_TEST` replaces it.
+    const env = { ROLLDOWN_TEST: undefined };
+    const status = await execa('rolldown', ['entry.js'], { cwd, env, reject: false });
+    expect(status.exitCode).toBe(1);
+    expect(status.stderr.match(/\[(MODULE_LEVEL_DIRECTIVE|MISSING_EXPORT)\]/g)).toStrictEqual([
+      '[MODULE_LEVEL_DIRECTIVE]',
+      '[MISSING_EXPORT]',
+    ]);
+  });
+});
+
+describe('--silent', () => {
+  const cwd = cliFixturesDir('cli-silent');
+  // With the WASI binding, Node prints an `ExperimentalWarning` itself.
+  const env = {
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --disable-warning=ExperimentalWarning`,
+    // In debug builds, mimalloc prints its warnings to stderr.
+    MIMALLOC_SHOW_ERRORS: '0',
+  };
+
+  function lines(output: string) {
+    return stripAnsi(output).split(/\r?\n/).filter(Boolean);
+  }
+
+  it('prints neither warnings nor the build summary', async () => {
+    const loud = await execa('rolldown', ['index.js', '-d', 'dist'], { cwd });
+    expect(loud.stderr).toContain('[EVAL]');
+    expect(loud.stdout).toContain('Finished in');
+
+    fs.rmSync(path.join(cwd, 'dist'), { recursive: true, force: true });
+    const status = await execa('rolldown', ['index.js', '-d', 'dist', '--silent'], { cwd, env });
+    expect(status.exitCode).toBe(0);
+    expect(status.stdout).toBe('');
+    expect(status.stderr).toBe('');
+    expect(fs.existsSync(path.join(cwd, 'dist/index.js'))).toBe(true);
+  });
+
+  it('still prints the bundle written to stdout', async () => {
+    const status = await execa('rolldown', ['index.js', '--silent'], { cwd, env });
+    expect(status.exitCode).toBe(0);
+    expect(status.stdout).toContain('eval(');
+    expect(status.stderr).toBe('');
+  });
+
+  it('still passes every log to the onLog option', async () => {
+    const loud = await execa('rolldown', ['-c', 'rolldown.config.mjs'], { cwd });
+    expect(loud.stdout).toContain('(test plugin) info from plugin');
+    expect(loud.stderr).toContain('(test plugin) warning from plugin');
+    expect(loud.stderr).toContain('[EVAL]');
+
+    const status = await execa('rolldown', ['-c', 'rolldown.config.mjs', '--silent'], { cwd, env });
+    expect(status.exitCode).toBe(0);
+    expect(lines(status.stdout)).toStrictEqual([
+      '[config] silent: true',
+      '[onLog] info: PLUGIN_LOG',
+      '[onLog] warn: PLUGIN_WARNING',
+      '[onLog] warn: EVAL',
+    ]);
+    expect(status.stderr).toBe('');
+  });
+
+  it('still passes warnings to the onwarn option', async () => {
+    const status = await execa('rolldown', ['-c', 'onwarn.config.mjs', '--silent'], { cwd, env });
+    expect(status.exitCode).toBe(0);
+    expect(lines(status.stdout)).toStrictEqual(['[onwarn] EVAL']);
+    expect(status.stderr).toBe('');
+  });
+
+  it('still fails when onLog turns a warning into an error', async () => {
+    const status = await execa('rolldown', ['-c', 'log-to-error.config.mjs', '--silent'], {
+      cwd,
+      reject: false,
+    });
+    expect(status.exitCode).toBe(1);
+    expect(status.stdout).toContain('Use of direct `eval`');
+  });
+
+  it('prints no warnings about the CLI arguments', async () => {
+    const args = ['index.js', '-d', 'dist', '--someRandomFlag', '--module-types', '.txt=text'];
+    const loud = await execa('rolldown', args, { cwd });
+    expect(loud.stdout).toContain('unrecognized');
+    expect(loud.stdout).toContain('`key=value` syntax');
+
+    const status = await execa('rolldown', [...args, '--silent'], { cwd, env });
+    expect(status.exitCode).toBe(0);
+    expect(status.stdout).toBe('');
+    expect(status.stderr).toBe('');
+  });
+
+  it('prints no logs of bundling a TypeScript config', async () => {
+    const loud = await execa('rolldown', ['-c', 'warning.config.ts'], { cwd });
+    expect(loud.stderr).toContain('warning.config.ts');
+
+    const status = await execa('rolldown', ['-c', 'warning.config.ts', '--silent'], { cwd, env });
+    expect(status.exitCode).toBe(0);
+    expect(status.stdout).toBe('');
+    expect(status.stderr).toBe('');
+  });
+
+  it('prints no watch progress', async () => {
+    const watchCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-watch-silent-'));
+    try {
+      fs.cpSync(cwd, watchCwd, { recursive: true });
+      const controller = new AbortController();
+      const child = startRolldown(['-c', 'watch.config.mjs', '-w', '--silent'], {
+        cwd: watchCwd,
+        cancelSignal: controller.signal,
+        env,
+      });
+      const stdoutWaiter = createStreamWaiter(child.stdout);
+      try {
+        await stdoutWaiter.waitFor('[writeBundle 1]', { timeout: 5_000 });
+        // A second round makes sure the first one has printed everything it would print.
+        fs.appendFileSync(path.join(watchCwd, 'index.js'), '// changed\n');
+        await stdoutWaiter.waitFor('[writeBundle 2]', { timeout: 5_000 });
+      } finally {
+        controller.abort();
+      }
+      const { stdout, stderr } = await child;
+      // A file system event for the copied files can start another round, so allow more rounds.
+      const output = lines(stdout);
+      expect(output.length).toBeGreaterThanOrEqual(2);
+      for (const line of output) {
+        expect(line).toMatch(/^\[writeBundle \d+\]$/);
+      }
+      // Killing the process can make a debug build of the WASI binding print a panic, so only
+      // look for the warning about `eval` in `index.js`.
+      expect(stderr).not.toContain('[EVAL]');
+    } finally {
+      fs.rmSync(watchCwd, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('watch cli', () => {
@@ -712,6 +870,56 @@ describe('watch cli', () => {
           return [];
         });
       expect(messages).toMatchSnapshot();
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('should report the build error before a closeBundle rejection and keep watching', async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-watch-close-error-'));
+    try {
+      fs.writeFileSync(
+        path.join(cwd, 'rolldown.config.mjs'),
+        `let build = 0;
+export default {
+  input: 'entry.js',
+  output: { dir: 'dist' },
+  watch: { watcher: { usePolling: true, compareContentsForPolling: true } },
+  plugins: [{
+    name: 'watch-close-error',
+    buildStart() {
+      build++;
+    },
+    generateBundle() {
+      if (build === 1) throw new Error('original output error');
+    },
+    async closeBundle() {
+      if (build === 1) throw new Error('cleanup error');
+    },
+  }],
+};`,
+      );
+      const entry = path.join(cwd, 'entry.js');
+      fs.writeFileSync(entry, `console.log('first build');\n`);
+
+      const controller = new AbortController();
+      const child = startRolldown(['-c', '-w'], {
+        cwd,
+        cancelSignal: controller.signal,
+        env: { ROLLDOWN_TEST: undefined },
+      });
+      let stderr: string;
+      try {
+        const stdoutWaiter = createStreamWaiter(child.stdout);
+        await stdoutWaiter.waitFor('waiting for changes...', { timeout: 5_000 });
+        fs.writeFileSync(entry, `console.log('second build');\n`);
+        await stdoutWaiter.waitFor('Rebuilt', { timeout: 5_000 });
+      } finally {
+        controller.abort();
+        ({ stderr } = await child);
+      }
+      expect(stderr).toMatch(/original output error[\s\S]*watcher on_event listener error/);
+      expect(fs.readFileSync(path.join(cwd, 'dist/entry.js'), 'utf8')).toContain('second build');
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }

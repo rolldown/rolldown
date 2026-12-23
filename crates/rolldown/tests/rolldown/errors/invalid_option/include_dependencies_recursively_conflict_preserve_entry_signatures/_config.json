@@ -11,5 +11,37 @@
       "includeDependenciesRecursively": false
     }
   },
-  "expectError": true
+  "expectError": true,
+  "configVariants": [
+    {
+      "_configName": "strict-order-disabled",
+      "strictExecutionOrder": false
+    },
+    {
+      "_configName": "on-demand-only",
+      "onDemandWrapping": true
+    },
+    {
+      "_configName": "zero-inline-limit",
+      "codeSplitting": {
+        "includeDependenciesRecursively": false,
+        "experimentalInlineCommonChunks": { "maxSize": 0 }
+      }
+    },
+    {
+      "_configName": "exports-only-with-strict-order",
+      "strictExecutionOrder": true,
+      "preserveEntrySignatures": "exports-only",
+      "codeSplitting": {
+        "includeDependenciesRecursively": true,
+        "groups": [
+          {
+            "name": "lib",
+            "test": "lib\\.js$",
+            "includeDependenciesRecursively": false
+          }
+        ]
+      }
+    }
+  ]
 }

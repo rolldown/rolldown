@@ -9,13 +9,11 @@ use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use itertools::{Either, Itertools};
 use oxc::semantic::{ScopeId, Scoping};
 use oxc::span::Span;
-use oxc::transformer_plugins::ReplaceGlobalDefinesConfig;
 use oxc_index::IndexVec;
-use rolldown_common::dynamic_import_usage::DynamicImportExportsUsage;
 use rolldown_common::{
   AddEntryModuleMsg, EcmaModuleAstUsage, EcmaRelated, EntryPoint, EntryPointKind, ExternalModule,
   ExternalModuleTaskResult, FlatOptions, HybridIndexVec, ImportKind, ImportRecordMeta,
-  ImportedExports, ImporterRecord, Module, ModuleId, ModuleIdx, ModuleLoaderMsg, ModuleType,
+  ImportedExports, ImporterRecord, Module, ModuleId, ModuleIdx, ModuleLoaderMsg,
   NormalModuleTaskResult, PreserveEntrySignatures, RUNTIME_MODULE_ID, ResolvedId,
   RuntimeModuleBrief, RuntimeModuleTaskResult, ScanMode, SourceMapGenMsg, StmtInfos, SymbolRefDb,
   SymbolRefDbForModule,
@@ -40,12 +38,14 @@ use tracing::Instrument;
 use crate::module_loader::module_task::ModuleTaskOwner;
 use crate::types::scan_stage_cache::ScanStageCache;
 use crate::utils::load_entry_module::load_entry_module;
-use crate::{SharedOptions, SharedResolver};
+use crate::utils::pre_process_ecma_ast::GlobalDefineConfig;
+use crate::{SharedOptions, SharedResolver, persistent_cache::ScanCacheSession};
 
 use super::external_module_task::ExternalModuleTask;
 use super::module_task::ModuleTask;
 use super::resolve_utils::refresh_package_json;
 use super::runtime_module_task::RuntimeModuleTask;
+use super::source_phase;
 use super::task_context::{TaskContext, TaskContextMeta};
 
 pub struct IntermediateNormalModules {
@@ -136,6 +136,18 @@ pub struct ModuleLoader<'a, Fs: FileSystem + Clone + 'static> {
   /// scan takes from the queue only the ids it fetches, and the other files stay queued. See
   /// [`Self::set_retry_pending_rescans`].
   retry_pending_rescans: bool,
+  /// How `fetch_modules` handles scan-stage warnings.
+  ///
+  /// - `Keep`: leave them in `ModuleLoaderOutput::warnings` (normal builds).
+  /// - `Emit`: dispatch unemitted warnings via `on_log` before returning so a throwing handler
+  ///   reverts the partial scan cleanly via `revert_partial_scan`, then clear them so later
+  ///   stages do not re-emit.
+  scan_warnings_mode: crate::ScanWarningsMode,
+  /// Set when `emit_warnings` returned an error during `fetch_modules`.
+  emit_warnings_error: Option<String>,
+  /// Per-module scan warnings recorded in `Emit` mode so a follow-up rebuild in an `HmrRebuild`
+  /// task can skip only those exact duplicates.
+  emitted_scan_warnings: crate::EmittedScanWarnings,
   new_added_modules_from_partial_scan: FxIndexSet<ModuleIdx>,
   /// Ids inserted into `module_id_to_idx` by this partial scan;
   /// `revert_partial_scan` removes them again on failure.
@@ -156,6 +168,8 @@ pub struct ModuleLoader<'a, Fs: FileSystem + Clone + 'static> {
   /// such as `try_spawn_new_task` add errors to it. `fetch_modules` returns the
   /// list after the scan.
   errors: Vec<BuildDiagnostic>,
+  /// The warnings that `fetch_modules` collected before it returned `errors`.
+  failed_scan_warnings: Vec<BuildDiagnostic>,
 }
 
 pub struct ModuleLoaderOutput {
@@ -172,7 +186,6 @@ pub struct ModuleLoaderOutput {
   pub entry_points: Vec<EntryPoint>,
   pub runtime: RuntimeModuleBrief,
   pub warnings: Vec<BuildDiagnostic>,
-  pub dynamic_import_exports_usage_map: FxHashMap<ModuleIdx, DynamicImportExportsUsage>,
   // Empty if it is a full scan
   pub new_added_modules_from_partial_scan: FxIndexSet<ModuleIdx>,
   pub overrode_preserve_entry_signature_map: FxHashMap<ModuleIdx, PreserveEntrySignatures>,
@@ -184,6 +197,27 @@ pub struct ModuleLoaderOutput {
   pub user_defined_entry_modules: FxHashSet<ModuleIdx>,
   pub tla_module_count: usize,
   pub tla_keyword_span_map: FxHashMap<ModuleIdx, Span>,
+}
+
+/// Gives `this.load` the sender of a loader while the loader fetches. Dropping it clears the
+/// sender, also when the fetch fails, panics or is cancelled.
+struct ContextLoadSender(SharedPluginDriver);
+
+impl ContextLoadSender {
+  fn set(
+    plugin_driver: SharedPluginDriver,
+    tx: futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>,
+  ) -> anyhow::Result<Self> {
+    plugin_driver.set_context_load_modules_tx(Some(tx))?;
+    Ok(Self(plugin_driver))
+  }
+}
+
+impl Drop for ContextLoadSender {
+  fn drop(&mut self) {
+    // It fails only when a panic poisoned the lock, and then no `this.load` can read it either.
+    let _ = self.0.set_context_load_modules_tx(None);
+  }
 }
 
 /// Covers a module task until its first poll. From then on the task's own `TaskMessageGuard`
@@ -212,7 +246,10 @@ impl Drop for ModuleTaskSupervisor {
     let diagnostic = BuildDiagnostic::unhandleable_error(anyhow::anyhow!(
       "module loader task was dropped before it started"
     ));
-    let _ = tx.unbounded_send(ModuleLoaderMsg::BuildErrors(vec![diagnostic].into_boxed_slice()));
+    let _ = tx.unbounded_send(ModuleLoaderMsg::BuildErrors {
+      errors: vec![diagnostic].into_boxed_slice(),
+      warnings: vec![],
+    });
   }
 }
 
@@ -258,6 +295,7 @@ impl<Fs: FileSystem + Clone> Drop for ModuleLoader<'_, Fs> {
 }
 
 impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
+  #[expect(clippy::too_many_arguments)]
   pub fn new(
     fs: Fs,
     options: SharedOptions,
@@ -266,13 +304,13 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     cache: &'a mut ScanStageCache,
     is_full_scan: bool,
     magic_string_tx: Option<std::sync::mpsc::Sender<SourceMapGenMsg>>,
+    persistent_cache: Option<Arc<ScanCacheSession>>,
   ) -> BuildResult<Self> {
     plugin_driver.module_side_effects_overrides.start_scan();
     if is_full_scan {
-      // TODO: drop the cache in another thread
       // Since we may also run a full fetch in hmr mode when multiple files changed at the same time, we need to clear the cache
       // if we are in full scan mode
-      std::mem::take(cache);
+      crate::utils::defer_drop::spawn_drop(std::mem::take(cache));
     }
 
     let flat_options = FlatOptions::from_shared_options(&options);
@@ -281,7 +319,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       replace_global_define_config: if options.define.is_empty() {
         None
       } else {
-        ReplaceGlobalDefinesConfig::new(&options.define).map(Some).map_err(|errs| {
+        GlobalDefineConfig::new(&options.define).map(Some).map_err(|errs| {
           errs
             .into_iter()
             .map(|err| BuildDiagnostic::invalid_define_config(err.message.to_string()))
@@ -304,6 +342,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       plugin_driver,
       meta,
       late_entries: FxDashSet::default(),
+      persistent_cache,
     });
 
     let importers = std::mem::take(&mut cache.importers);
@@ -315,6 +354,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       remaining: 0,
       is_full_scan,
       retry_pending_rescans: true,
+      scan_warnings_mode: crate::ScanWarningsMode::Keep,
+      emit_warnings_error: None,
+      emitted_scan_warnings: crate::EmittedScanWarnings::default(),
       shared_context,
       symbol_ref_db,
       intermediate_normal_modules,
@@ -326,6 +368,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       tla_keyword_span_map: FxHashMap::default(),
       external_module_idxs: FxHashSet::default(),
       errors: Vec::new(),
+      failed_scan_warnings: Vec::new(),
     })
   }
 
@@ -336,11 +379,34 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     self.retry_pending_rescans = retry;
   }
 
+  /// Configure how `fetch_modules` handles scan-stage warnings.
+  pub fn set_scan_warnings_mode(&mut self, mode: crate::ScanWarningsMode) {
+    self.scan_warnings_mode = mode;
+  }
+
+  /// Returns the error message if `fetch_modules` failed because `on_log` threw while emitting
+  /// scan-stage warnings.
+  #[cfg(feature = "experimental")]
+  pub fn take_emit_warnings_error(&mut self) -> Option<String> {
+    self.emit_warnings_error.take()
+  }
+
+  /// Takes the scan warnings recorded for modules emitted in `ScanWarningsMode::Emit`.
+  #[cfg(feature = "experimental")]
+  pub fn take_emitted_scan_warnings(&mut self) -> crate::EmittedScanWarnings {
+    std::mem::take(&mut self.emitted_scan_warnings)
+  }
+
+  /// Takes the warnings collected before the scan failed.
+  pub fn take_failed_scan_warnings(&mut self) -> Vec<BuildDiagnostic> {
+    std::mem::take(&mut self.failed_scan_warnings)
+  }
+
   /// Restores the cache to its pre-scan state so the next build can stay
   /// incremental. The snapshot is never touched by a scan; everything else
   /// is re-derived from it or reset. Existing `module_id_to_idx` entries are
   /// self-healing (`Seen` -> `Invalidate` -> `Seen`), so only new keys need
-  /// removal. A failed full scan needs nothing: its cache reset already
+  /// removal, and the modules of `fetch_when_reached` go back to `Invalidate`. A failed full scan needs nothing: its cache reset already
   /// forces a full retry.
   /// See internal-docs/bundler-data-lifecycle/implementation.md ("Cache integrity on a failed build").
   fn revert_partial_scan(
@@ -363,8 +429,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     // Retry only files the graph still needs, judged on the freshest edge
     // state, where modules re-scanned by this failed scan already updated
     // their edges.
-    let pending_rescans =
+    let (pending_rescans, unreached) =
       self.cache.still_needed(&self.intermediate_normal_modules.importers, scanned_resolved_ids);
+    self.cache.mark_fetch_when_reached(unreached);
     self.intermediate_normal_modules.importers = self.cache.derive_importers_from_snapshot();
     self.cache.modules_with_changed_importers.clear();
     if let Some(backup) = barrel_state_backup {
@@ -470,7 +537,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     resolved_id: ResolvedId,
     owner: Option<ModuleTaskOwner>,
     is_user_defined_entry: bool,
-    assert_module_type: Option<&ModuleType>,
   ) -> ModuleIdx {
     let mut is_new_module = true;
     let idx = match self.cache.module_id_to_idx.get(&resolved_id.id).copied() {
@@ -506,10 +572,24 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     if self.flat_options.is_lazy_barrel_enabled() && owner.is_none() {
       self.request_all_exports_for_entry(idx);
     }
+    self.spawn_task(idx, resolved_id, owner, is_user_defined_entry, is_new_module);
+    idx
+  }
+
+  fn spawn_task(
+    &mut self,
+    idx: ModuleIdx,
+    resolved_id: ResolvedId,
+    owner: Option<ModuleTaskOwner>,
+    is_user_defined_entry: bool,
+    is_new_module: bool,
+  ) {
     // A full scan starts with no JS module options, so JS needs the call only for a module that a
-    // JS resolution created. A partial scan may still hold options for the id.
-    let create_js_module_options =
-      is_new_module && (resolved_id.module_options_receipt.is_some() || !self.is_full_scan);
+    // JS resolution created, live or reused. A partial scan may still hold options for the id.
+    let create_js_module_options = is_new_module
+      && (resolved_id.module_options_receipt.is_some()
+        || resolved_id.js_meta.is_some()
+        || !self.is_full_scan);
     let ctx = Arc::clone(&self.shared_context);
     let tx = self.shared_context.tx.clone();
     let plugin_driver = Arc::clone(&self.shared_context.plugin_driver);
@@ -530,7 +610,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         resolved_id,
         owner,
         is_user_defined_entry,
-        assert_module_type.cloned(),
         self.flat_options,
         self.magic_string_tx.clone(),
         create_js_module_options,
@@ -543,7 +622,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       );
     }
     self.remaining += 1;
-    idx
   }
 
   /// For `fetch_modules` we need to support three scenarios:
@@ -559,6 +637,15 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     &mut self,
     fetch_mode: ScanMode<ResolvedId>,
   ) -> BuildResult<ModuleLoaderOutput> {
+    // `this.load` sends its module to the loader that is fetching now. The build scan, the HMR
+    // stage and a lazy compile all fetch here. Do not move this before `buildStart`: a
+    // `this.load` there would wait for a loader that has not started.
+    // See internal-docs/dev-engine/implementation.md ("`this.load` in a partial scan").
+    let _context_load_sender = ContextLoadSender::set(
+      Arc::clone(&self.shared_context.plugin_driver),
+      self.shared_context.tx.clone(),
+    )?;
+
     let mut all_warnings = vec![];
 
     // Barrel state is accumulated demand, not derivable from the snapshot;
@@ -622,9 +709,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     // If it is in partial scan mode, we need to invalidate the changed modules
     // and re-fetch them, do nothing in full scan mode. Files re-queued by a
     // previous aborted scan (`pending_rescans`) are retried alongside, unless
-    // `retry_pending_rescans` is off.
+    // `retry_pending_rescans` is off. A file deleted since it was queued is dropped:
+    // a rebuild can queue it from `pending_build_rescans` after the HMR stage of
+    // its task left the queue.
     let retried_rescans = if self.retry_pending_rescans {
-      std::mem::take(&mut self.cache.pending_rescans)
+      let queued = std::mem::take(&mut self.cache.pending_rescans);
+      queued.into_iter().filter(|queued| !self.cache.is_deleted_module(&queued.id)).collect()
     } else {
       self.cache.pending_rescans.retain(|queued| fetch_mode.iter().all(|id| id.id != queued.id));
       Vec::new()
@@ -642,7 +732,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     // Each changed module starts again from the resolution that created it (`changed_resolved_ids`
     // in `scan_stage.rs`), so drop the module options that its hooks and writes set after that.
     // `ScanStage::scan` reset them before `buildStart` too. This reset also drops what
-    // `buildStart` set.
+    // `buildStart` set, and the JS `this.load` promises of the last scan.
     for resolved_id in &changed_resolved_ids {
       self
         .shared_context
@@ -660,6 +750,18 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         return Err(err.into());
       }
     }
+    // A module of `fetch_when_reached` is fetched again when an import reaches it, so it gets the
+    // resets of a changed module too. They run before any task starts: a reset after a
+    // `this.load` call would drop the call's waiter.
+    let fetch_when_reached = self.cache.fetch_when_reached.iter().copied().collect::<Vec<_>>();
+    for idx in fetch_when_reached {
+      self.cache.barrel_state.barrel_infos.remove(&idx);
+      if let Some(module) =
+        self.cache.snapshot().and_then(|cache| cache.module_table.modules.get(idx))
+      {
+        self.shared_context.plugin_driver.invalidate_context_load_module(module.id());
+      }
+    }
     for resolved_id in changed_resolved_ids.iter().cloned() {
       self.shared_context.plugin_driver.invalidate_context_load_module(&resolved_id.id);
       if let Entry::Occupied(mut occ) = self.cache.module_id_to_idx.entry(resolved_id.id.clone()) {
@@ -672,14 +774,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       let is_user_defined_entry = self.cache.user_defined_entry.contains(&resolved_id.id);
       // Setting `Owner` to `None` is safe here since `Owner` is only used to emit
       // `Unloadable` diagnostics, and we know this module exists in the filesystem.
-      // TODO: copy assert_module_type
-      self.try_spawn_new_task(resolved_id, None, is_user_defined_entry, None);
+      self.try_spawn_new_task(resolved_id, None, is_user_defined_entry);
     }
 
     let mut runtime_brief = None;
     let mut work_queue: VecDeque<(ModuleIdx, ImportedExports)> = VecDeque::new();
     let mut dynamic_import_entry_ids = FxHashMap::default();
-    let mut dynamic_import_exports_usage_pairs = vec![];
 
     loop {
       let event = if self.remaining == 0 && pending_entries.is_empty() {
@@ -709,7 +809,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
             if self.cache.module_id_to_idx.contains_key(&resolved_id.id) {
               self.shared_context.mark_entry(&resolved_id.id);
             }
-            let idx = self.try_spawn_new_task(resolved_id.clone(), None, true, None);
+            let idx = self.try_spawn_new_task(resolved_id.clone(), None, true);
             user_defined_entry_ids.insert(idx);
             (resolved_id, idx)
           });
@@ -730,20 +830,35 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
           let NormalModuleTaskResult {
             mut module,
             mut barrel_info,
-            ecma_related:
-              EcmaRelated {
-                ast,
-                symbols,
-                mut dynamic_import_rec_exports_usage,
-                preserve_jsx,
-                stmt_infos,
-              },
+            ecma_related: EcmaRelated { ast, symbols, preserve_jsx, stmt_infos },
             resolved_deps,
             raw_import_records,
-            warnings,
+            mut warnings,
             tla_keyword_span,
           } = *task_result;
-          all_warnings.extend(warnings);
+          if !warnings.is_empty() {
+            match &mut self.scan_warnings_mode {
+              crate::ScanWarningsMode::Keep => {
+                all_warnings.extend(warnings);
+              }
+              crate::ScanWarningsMode::Emit { already_emitted } => {
+                let normal_module = module.as_normal().unwrap();
+                already_emitted.filter_unemitted(
+                  normal_module.id.as_str(),
+                  normal_module.ecma_view.source.as_str(),
+                  &mut warnings,
+                );
+                if !warnings.is_empty() {
+                  self.emitted_scan_warnings.record(
+                    normal_module.id.as_arc_str().clone(),
+                    normal_module.ecma_view.source.clone(),
+                    &warnings,
+                  );
+                  all_warnings.extend(warnings);
+                }
+              }
+            }
+          }
 
           let module_idx = module.idx();
 
@@ -786,6 +901,32 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
           for ((rec_idx, mut raw_rec), resolved_id) in
             raw_import_records.into_iter_enumerated().zip(resolved_deps)
           {
+            // The importer already emitted the file of a `new URL()` target.
+            // See internal-docs/plugin-asset-module/implementation.md.
+            if raw_rec.kind == ImportKind::NewUrl {
+              import_records.push(raw_rec.into_resolved(None));
+              continue;
+            }
+            if raw_rec.is_source_phase()
+              && let Some(diagnostic) = source_phase::check_source_phase_importee(
+                normal_module,
+                &raw_rec,
+                &resolved_id,
+                &self.shared_context.options,
+              )
+            {
+              // The importee has no source representation, so it is never loaded. A static
+              // import is an error. A dynamic import is a warning, and the finalizer renders a
+              // rejected promise for it.
+              if matches!(diagnostic.severity(), rolldown_error::Severity::Error) {
+                self.errors.push(diagnostic);
+              } else {
+                all_warnings.push(diagnostic);
+              }
+              import_records.push(raw_rec.into_resolved(None));
+              continue;
+            }
+
             if self.shared_context.options.experimental.vite_mode.unwrap_or_default()
               && resolved_id.id.raw_id().ends_with(".json")
             {
@@ -815,7 +956,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
               resolved_id,
               Some(ModuleTaskOwner::new(normal_module, raw_rec.span)),
               false,
-              raw_rec.asserted_module_type.as_ref(),
             );
 
             if let Some((_, ref mut initial_needed_records)) = initialized_barrel_tracking {
@@ -837,10 +977,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
             });
             self.mark_module_importers_changed(idx);
 
-            // Defer usage merging - with only one consumer, keep fetch actions simple
-            if let Some(usage) = dynamic_import_rec_exports_usage.remove(&rec_idx) {
-              dynamic_import_exports_usage_pairs.push((idx, usage));
-            }
             // This filter excludes external modules, so that each bit position in code
             // splitting stays equal to a `ChunkIdx`. `is_external` comes from this import
             // record, but it is the same as the kind of the module at `idx`. If the two
@@ -937,8 +1073,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
 
           let mut import_records = IndexVec::with_capacity(raw_import_records.len());
           for (raw_rec, info) in raw_import_records.into_iter().zip(resolved_deps) {
-            let idx =
-              self.try_spawn_new_task(info, None, false, raw_rec.asserted_module_type.as_ref());
+            let idx = self.try_spawn_new_task(info, None, false);
             self.intermediate_normal_modules.importers[idx].push(ImporterRecord {
               kind: raw_rec.kind,
               importer_path: module.id.clone(),
@@ -978,8 +1113,9 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
           resolved_entries.emitted.push(None);
           pending_entries.push(resolve_entry(specifier, importer, entry));
         }
-        ModuleLoaderMsg::BuildErrors(e) => {
-          self.errors.extend(e);
+        ModuleLoaderMsg::BuildErrors { errors, warnings } => {
+          all_warnings.extend(warnings);
+          self.errors.extend(errors.into_vec());
           self.remaining -= 1;
         }
       }
@@ -1057,7 +1193,22 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         }
       }
       self.revert_partial_scan(changed_resolved_ids, barrel_state_backup);
+      self.failed_scan_warnings = all_warnings;
       return Err(consolidate_diagnostics(errors).into());
+    }
+    match self.scan_warnings_mode {
+      crate::ScanWarningsMode::Keep => {}
+      crate::ScanWarningsMode::Emit { .. } => {
+        if !all_warnings.is_empty() {
+          if let Err(err) = crate::emit_warnings(&all_warnings, &self.shared_context.options).await
+          {
+            self.emit_warnings_error = Some(format!("{err:#}"));
+            self.revert_partial_scan(changed_resolved_ids, barrel_state_backup);
+            return Err(err.into());
+          }
+          all_warnings.clear();
+        }
+      }
     }
     if let Some(tx) = self.magic_string_tx.as_ref() {
       tx.send(SourceMapGenMsg::Terminate).expect(
@@ -1065,47 +1216,52 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       );
     }
 
-    let dynamic_import_exports_usage_map = dynamic_import_exports_usage_pairs.into_iter().fold(
-      FxHashMap::default(),
-      |mut acc, (idx, usage)| {
-        match acc.entry(idx) {
-          Entry::Vacant(vac) => {
-            vac.insert(usage);
-          }
-          Entry::Occupied(mut occ) => {
-            occ.get_mut().merge(usage);
-          }
-        }
-        acc
-      },
-    );
-
-    let mut idx_of_module_info_need_update = vec![];
     let is_dense_index_vec = self.intermediate_normal_modules.modules.is_index_vec();
-
-    let modules_iter = std::mem::take(&mut self.intermediate_normal_modules.modules)
-      .into_iter_enumerated()
-      .into_iter()
-      .map(|(idx, module)| {
-        let mut module = module.expect("Module tasks did't complete as expected");
-        if let Some(module) = module.as_normal_mut() {
-          // Note: (Compat to rollup)
-          // The `dynamic_importers/importers` should be added after `module_parsed` hook.
-          let importers = &self.intermediate_normal_modules.importers[idx];
-          module.ecma_view.rebuild_importer_sets(importers);
-          if !importers.is_empty() {
-            idx_of_module_info_need_update.push(idx);
-          }
+    let driver = &self.shared_context.plugin_driver;
+    // A full non-barrel scan has already published the final exports and outgoing edges.
+    // Partial scans and lazy barrels can replace import records after moduleParsed.
+    let reuse_parsed_info =
+      is_dense_index_vec && !self.shared_context.options.experimental.is_lazy_barrel_enabled();
+    let update_info = |module: &rolldown_common::NormalModule, is_entry| {
+      if reuse_parsed_info
+        && let Some(mut entry) = driver.module_infos.get_mut(module.id.as_arc_str())
+      {
+        let info = Arc::make_mut(entry.value_mut());
+        info.is_entry = is_entry;
+        info.importers = module.ecma_view.importers.clone();
+        info.dynamic_importers = module.ecma_view.dynamic_importers.clone();
+      } else {
+        driver.set_module_info(
+          &module.id,
+          Arc::new(module.to_module_info(
+            None,
+            is_entry,
+            driver.module_info_side_effects(&module.id),
+          )),
+        );
+      }
+    };
+    let importers = &self.intermediate_normal_modules.importers;
+    let finish_module = |module: Option<Module>| {
+      let mut module = module.expect("module tasks have finished");
+      if let Some(normal) = module.as_normal_mut() {
+        // Rollup only exposes incoming edges after all moduleParsed hooks have finished.
+        let records = &importers[normal.idx];
+        normal.ecma_view.rebuild_importer_sets(records);
+        let is_entry = user_defined_entry_ids.contains(&normal.idx);
+        if !records.is_empty() || is_entry {
+          update_info(normal, is_entry);
         }
-        (idx, module)
-      });
-
-    let module_table = if is_dense_index_vec {
-      let vec = modules_iter.map(|(_, module)| module).collect();
-      HybridIndexVec::IndexVec(IndexVec::from_vec(vec))
-    } else {
-      let map = modules_iter.collect::<FxHashMap<_, _>>();
-      HybridIndexVec::Map(map)
+      }
+      module
+    };
+    let module_table = match std::mem::take(&mut self.intermediate_normal_modules.modules) {
+      HybridIndexVec::IndexVec(modules) => HybridIndexVec::IndexVec(IndexVec::from_vec(
+        modules.raw.into_par_iter().map(finish_module).collect(),
+      )),
+      HybridIndexVec::Map(modules) => {
+        HybridIndexVec::Map(modules.into_iter().map(|(idx, m)| (idx, finish_module(m))).collect())
+      }
     };
 
     // Build the side `stmt_infos` table parallel to `module_table`. Slots that
@@ -1123,30 +1279,17 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       HybridIndexVec::Map(map)
     };
 
-    // An import, `this.load` or an emitted chunk (#5030) can load an entry module before its
-    // entry resolves. Then its module info says that it is not an entry.
-    idx_of_module_info_need_update.extend(user_defined_entry_ids.iter().copied());
-    idx_of_module_info_need_update.into_par_iter().for_each(|idx| {
-      // A partial scan only holds re-scanned modules. A chunk emitted for an
-      // unchanged module (e.g. by `buildStart` on the rebuild after a lazy
-      // compile) is read from the last successful build's snapshot.
-      let module = match module_table.try_get(idx) {
-        Some(module) => Some(module),
-        None => self.cache.snapshot().and_then(|snapshot| snapshot.module_table.modules.get(idx)),
-      };
-      let Some(module) = module.and_then(Module::as_normal) else {
-        return;
-      };
-      let plugin_driver = &self.shared_context.plugin_driver;
-      plugin_driver.set_module_info(
-        &module.id,
-        Arc::new(module.to_module_info(
-          None,
-          user_defined_entry_ids.contains(&module.idx),
-          plugin_driver.module_info_side_effects(&module.id),
-        )),
-      );
-    });
+    // A partial scan may promote an unchanged module to an entry. Its metadata
+    // comes from the last successful scan since it has no task in this one.
+    if !is_dense_index_vec && let Some(snapshot) = self.cache.snapshot() {
+      for idx in &user_defined_entry_ids {
+        if module_table.try_get(*idx).is_none()
+          && let Some(module) = snapshot.module_table.modules.get(*idx).and_then(Module::as_normal)
+        {
+          update_info(module, true);
+        }
+      }
+    }
 
     // When a module is both dynamically imported and a user-defined or emitted entry, the
     // entry takes priority (it has user-specified name, fileName, preserveSignature)
@@ -1186,7 +1329,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
       entry_points,
       module_table,
       warnings: all_warnings,
-      dynamic_import_exports_usage_map,
       overrode_preserve_entry_signature_map,
       entry_point_to_reference_ids,
       symbol_ref_db: std::mem::take(&mut self.symbol_ref_db),
@@ -1237,7 +1379,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
 
   fn fetch_module(&mut self, resolve_id: ResolvedId) {
     let module_id = resolve_id.id.clone();
-    let idx = self.try_spawn_new_task(resolve_id, None, false, None);
+    let idx = self.try_spawn_new_task(resolve_id, None, false);
     // `this.load` waits for a load signal, and only a normal module task sends it.
     // A `this.load` of an id that is already external is a conflict, and
     // `try_spawn_new_task` records it as an error. The code below ends the wait, so
@@ -1405,7 +1547,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
               resolved_id.clone(),
               Some(ModuleTaskOwner::new(barrel_normal_module, import_record_state.span)),
               false,
-              import_record_state.asserted_module_type.as_ref(),
             );
             self.intermediate_normal_modules.importers[new_idx].push(importer_record);
             self.mark_module_importers_changed(new_idx);
@@ -1492,23 +1633,14 @@ mod tests {
       plugin_driver: bundle.plugin_driver,
       meta: TaskContextMeta { replace_global_define_config: None },
       late_entries: FxDashSet::default(),
+      persistent_cache: None,
     });
 
     let normal = ResolvedId { id: ModuleId::new_empty("empty"), ..Default::default() };
     let flat_options = FlatOptions::from_shared_options(&ctx.options);
-    ModuleTask::new(
-      Arc::clone(&ctx),
-      0.into(),
-      normal,
-      None,
-      false,
-      None,
-      flat_options,
-      None,
-      false,
-    )
-    .run()
-    .await;
+    ModuleTask::new(Arc::clone(&ctx), 0.into(), normal, None, false, flat_options, None, false)
+      .run()
+      .await;
 
     let external =
       ResolvedId { id: ModuleId::new("external"), external: true.into(), ..Default::default() };
@@ -1557,7 +1689,7 @@ mod tests {
     let message = futures::executor::block_on(async { rx.next().await })
       .expect("a module task dropped before its first poll must retire loader accounting");
     match message {
-      ModuleLoaderMsg::BuildErrors(errors) => assert_eq!(errors.len(), 1),
+      ModuleLoaderMsg::BuildErrors { errors, .. } => assert_eq!(errors.len(), 1),
       _ => panic!("a module task dropped before its first poll must become BuildErrors"),
     }
     assert!(rx.try_recv().is_err(), "the drop must produce exactly one completion error");

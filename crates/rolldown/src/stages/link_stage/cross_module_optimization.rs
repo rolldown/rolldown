@@ -4,11 +4,11 @@ use oxc::{
   ast::{
     AstKind,
     ast::{
-      Argument, ArrowFunctionExpression, BindingIdentifier, BindingPattern, CallExpression,
-      Declaration, ExportDeclaration, ExportDefaultDeclaration, ExportDefaultDeclarationKind,
-      Expression, Function, IdentifierReference, MemberExpression, Statement,
+      Argument, ArrowFunctionExpression, BindingPattern, CallExpression, ExportDefaultDeclaration,
+      Expression, Function, IdentifierReference, MemberExpression, ObjectMethodProperty, Statement,
+      VariableDeclarator,
     },
-    builder::AstBuilder,
+    builder::DummyAstBuilder,
   },
   ast_visit::{VisitJs, walk_js},
   semantic::{NodeId, ScopeFlags, SymbolId},
@@ -17,14 +17,15 @@ use oxc_ecmascript::ToBoolean;
 use rolldown_common::{
   AstScopes, ConstExportMeta, EcmaViewMeta, ExportsKind, FlatOptions, GetLocalDb, IndexModules,
   MemberExprRefResolutionMap, ModuleIdx, SharedNormalizedBundlerOptions, Specifier, StmtEvalFlags,
-  StmtInfoIdx, SymbolRef, SymbolRefDb, SymbolRefFlags,
+  StmtInfoIdx, StmtInfoMeta, SymbolRef, SymbolRefDb, SymbolRefFlags,
 };
 use rolldown_ecmascript_utils::ExpressionExt;
-use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
+use rolldown_utils::{index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
   ast_scanner::{
+    StmtInfoSource,
     const_eval::{ConstEvalCtx, eval_can_assign, try_extract_const_literal},
     stmt_eval_analyzer::{StmtEvalAnalyzer, chain_root_ident},
   },
@@ -234,25 +235,28 @@ impl LinkStage<'_> {
     all_unreachable_node_ids: &mut FxHashSet<(ModuleIdx, NodeId)>,
     modules_to_process: Option<&FxHashSet<ModuleIdx>>,
   ) -> FxHashSet<SymbolRef> {
+    // Each worker reads the previous pass's constants and returns updates for its own module.
+    // The merge below can therefore consume results in AST table order.
     let mutation_result: Vec<MutationResult> = self
-      .sorted_modules
-      .par_iter()
-      .filter_map(|item| {
-        if modules_to_process.is_some_and(|filter| !filter.contains(item)) {
+      .ast_table
+      .par_iter_mut_enumerated()
+      .filter_map(|(module_idx, ast)| {
+        if modules_to_process.is_some_and(|filter| !filter.contains(&module_idx)) {
           return None;
         }
-        let module = self.module_table[*item].as_normal()?;
-        let module_idx = module.idx;
-        let ast =
-          self.ast_table[module_idx].as_ref().expect("ast should be set in a normal module");
-        // A dummy map to fits the api of `ConstEvalCtx`
+        let module = self.module_table[module_idx].as_normal()?;
+        // sort_modules assigns an execution order to each reachable module.
+        if module.exec_order == u32::MAX {
+          return None;
+        }
+        let ast = ast.as_mut().expect("ast should be set in a normal module");
         let constant_map = FxHashMap::default();
-        ast.program.with_dependent(|owner, dep| {
+        ast.program_cell().with_dependent(|owner, dep| {
           let module_symbol_table = self.symbols.local_db(module_idx);
           // `0` is preserved for namespace stmt
           let toplevel_stmt_idx = Cell::new(StmtInfoIdx::from_raw_unchecked(1));
           let eval_ctx = ConstEvalCtx {
-            ast: AstBuilder::new(&owner.allocator),
+            ast: DummyAstBuilder::new(&owner.allocator),
             scope: module_symbol_table.scoping(),
             overrode_get_constant_value_from_reference_id: Some(&|reference_id| {
               let reference = module_symbol_table.scoping().get_reference(reference_id);
@@ -525,9 +529,9 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
 
   fn visit_program(&mut self, program: &oxc::ast::ast::Program<'ast>) {
     // Custom visit
-    for (idx, stmt) in program.body.iter().enumerate() {
+    for stmt in program.body.iter().flat_map(StmtInfoSource::iter) {
       let pre_node_id_len = self.side_effect_free_call_expr_node_ids.len();
-      self.visit_statement(stmt);
+      stmt.visit(self);
       let has_separately_exported_call = std::mem::take(&mut self.has_separately_exported_call);
       let parameter_return_calls = std::mem::take(&mut self.parameter_return_calls);
       let mut has_parameter_return = !parameter_return_calls.is_empty();
@@ -539,8 +543,12 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
         }
         has_parameter_return = false;
       }
-      if pre_node_id_len != self.side_effect_free_call_expr_node_ids.len() {
-        let stmt_info_idx = StmtInfoIdx::new(idx + 1);
+      if pre_node_id_len != self.side_effect_free_call_expr_node_ids.len()
+        && !self.stmt_infos[self.immutable_ctx.module_idx][self.toplevel_stmt_idx.get()]
+          .meta
+          .contains(StmtInfoMeta::MayReadUninitializedBinding)
+      {
+        let stmt_info_idx = self.toplevel_stmt_idx.get();
         let constants = LinkedConstantLookup {
           module_idx: self.immutable_ctx.module_idx,
           stmt_idx: stmt_info_idx,
@@ -643,34 +651,34 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
     self.latest_side_effect_free_call_expr_node_id = previous_lazy_call;
   }
 
-  fn visit_export_declaration(&mut self, it: &ExportDeclaration<'ast>) {
+  fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'ast>) {
     if self.immutable_ctx.config.inline_const_optimization
-      && let Declaration::VariableDeclaration(var_decl) = &it.declaration
+      && matches!(
+        self.visit_path.as_slice(),
+        [AstKind::ExportDeclaration(_), AstKind::VariableDeclaration(_)]
+      )
     {
-      var_decl.declarations.iter().for_each(|declarator| {
-        if let BindingPattern::BindingIdentifier(ref binding) = declarator.id {
-          let symbol_ref: SymbolRef = (self.immutable_ctx.module_idx, binding.symbol_id()).into();
-          let local_db = self.immutable_ctx.symbols.local_db(self.immutable_ctx.module_idx);
-          // `IsNotReassigned` does not see an assignment inside direct `eval`.
-          let is_not_assigned = symbol_ref.is_not_reassigned(self.immutable_ctx.symbols)
-            && !eval_can_assign(local_db.scoping(), symbol_ref.symbol);
+      if let BindingPattern::BindingIdentifier(ref binding) = declarator.id {
+        let symbol_ref: SymbolRef = (self.immutable_ctx.module_idx, binding.symbol_id()).into();
+        let local_db = self.immutable_ctx.symbols.local_db(self.immutable_ctx.module_idx);
+        // `IsNotReassigned` does not see an assignment inside direct `eval`.
+        let is_not_assigned = symbol_ref.is_not_reassigned(self.immutable_ctx.symbols)
+          && !eval_can_assign(local_db.scoping(), symbol_ref.symbol);
 
-          if is_not_assigned
-            && let Some(value) = declarator
-              .init
-              .as_ref()
-              .and_then(|expr| try_extract_const_literal(self.immutable_ctx.eval_ctx, expr))
+        if is_not_assigned
+          && let Some(value) = declarator
+            .init
+            .as_ref()
+            .and_then(|expr| try_extract_const_literal(self.immutable_ctx.eval_ctx, expr))
+        {
+          if self.local_constant_symbol_map.get(&symbol_ref).map(|meta| &meta.value) != Some(&value)
           {
-            if self.local_constant_symbol_map.get(&symbol_ref).map(|meta| &meta.value)
-              != Some(&value)
-            {
-              self.local_constant_symbol_map.insert(symbol_ref, ConstExportMeta::new(value, false));
-            }
+            self.local_constant_symbol_map.insert(symbol_ref, ConstExportMeta::new(value, false));
           }
         }
-      });
+      }
     }
-    walk_js::walk_export_declaration(self, it);
+    walk_js::walk_variable_declarator(self, declarator);
   }
 
   fn visit_export_default_declaration(&mut self, it: &ExportDefaultDeclaration<'ast>) {
@@ -689,20 +697,8 @@ impl<'a, 'ast: 'a> VisitJs<'ast> for CrossModuleOptimizationRunnerContext<'a, 'a
     let Some(expr) = it.declaration.as_expression() else {
       return;
     };
-    let local_binding_for_default_export = match &it.declaration {
-      oxc::ast::match_expression!(ExportDefaultDeclarationKind) => None,
-      ExportDefaultDeclarationKind::FunctionDeclaration(fn_decl) => {
-        fn_decl.id.as_ref().map(BindingIdentifier::symbol_id)
-      }
-      ExportDefaultDeclarationKind::ClassDeclaration(cls_decl) => {
-        cls_decl.id.as_ref().map(BindingIdentifier::symbol_id)
-      }
-      ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) => unreachable!(),
-    };
-
-    let symbol_id =
-      local_binding_for_default_export.unwrap_or(self.immutable_ctx.export_default_symbol.symbol);
-    let symbol_ref: SymbolRef = (self.immutable_ctx.module_idx, symbol_id).into();
+    let symbol_ref: SymbolRef =
+      (self.immutable_ctx.module_idx, self.immutable_ctx.export_default_symbol.symbol).into();
     if let Some(v) = try_extract_const_literal(self.immutable_ctx.eval_ctx, expr) {
       if self.local_constant_symbol_map.get(&symbol_ref).map(|meta| &meta.value) != Some(&v) {
         self.local_constant_symbol_map.insert(symbol_ref, ConstExportMeta::new(v, false));
@@ -723,30 +719,20 @@ struct StatementRemovalGuard<'ctx, 'a, 'ast> {
 impl<'ast> StatementRemovalGuard<'_, '_, 'ast> {
   fn can_remove(
     ctx: &CrossModuleOptimizationRunnerContext<'_, 'ast>,
-    stmt: &Statement<'ast>,
+    stmt: StmtInfoSource<'_, 'ast>,
     only_plain_values: bool,
   ) -> bool {
     if only_plain_values {
       // The proof covers values stored or discarded without any operation on the result.
-      let declaration = match stmt {
-        Statement::VariableDeclaration(decl) => Some(decl.as_ref()),
-        Statement::ExportDeclaration(export)
-          if let Declaration::VariableDeclaration(decl) = &export.declaration =>
-        {
-          Some(decl.as_ref())
-        }
-        Statement::ExpressionStatement(_) => None,
+      match stmt {
+        StmtInfoSource::Statement(Statement::ExpressionStatement(_)) => {}
+        StmtInfoSource::Declarator { declaration, declarator, .. }
+          if !declaration.kind.is_using() && declarator.id.is_binding_identifier() => {}
         _ => return false,
-      };
-      if declaration.is_some_and(|decl| {
-        decl.kind.is_using()
-          || decl.declarations.iter().any(|item| !item.id.is_binding_identifier())
-      }) {
-        return false;
       }
     }
     let mut guard = StatementRemovalGuard { ctx, can_remove: true, only_plain_values };
-    guard.visit_statement(stmt);
+    stmt.visit(&mut guard);
     guard.can_remove
   }
 }
@@ -757,10 +743,9 @@ impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
       self.can_remove &= match expr.get_inner_expression() {
         // Creating a function does not evaluate its body or parameters.
         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => return,
-        Expression::ObjectExpression(obj) => obj
-          .properties
-          .iter()
-          .all(|prop| prop.as_property().is_some_and(|property| !property.key.is_computed())),
+        Expression::ObjectExpression(obj) => {
+          obj.properties.iter().all(|prop| prop.key().is_some_and(|key| !key.is_computed()))
+        }
         Expression::ArrayExpression(array) => array
           .elements
           .iter()
@@ -768,6 +753,8 @@ impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
         Expression::CallExpression(call) => {
           self.ctx.pure_callee_node_ids.contains(&call.callee.node_id())
         }
+        // The walk below checks each item.
+        Expression::SequenceExpression(_) => true,
         expr => expr.as_identifier().is_some() || expr.is_literal(),
       };
     }
@@ -786,6 +773,14 @@ impl<'ast> VisitJs<'ast> for StatementRemovalGuard<'_, '_, 'ast> {
       .is_none_or(|test| test.get_inner_expression().to_boolean(self.ctx.eval_ctx) == Some(false));
     if self.can_remove {
       walk_js::walk_statement(self, stmt);
+    }
+  }
+
+  fn visit_object_method_property(&mut self, method: &ObjectMethodProperty<'ast>) {
+    if self.only_plain_values {
+      self.visit_property_key(&method.key);
+    } else {
+      walk_js::walk_object_method_property(self, method);
     }
   }
 

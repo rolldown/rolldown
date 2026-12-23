@@ -1,0 +1,11 @@
+{
+  "_comment": "`a.js` can only be loaded through `z.js` but does not import it, so `z.js` keeps its place by module id. Walking `z.js` before `a.js` would also walk it before `m-w.js`, which `main.js` loads first, and the `p.js`/`q.js` cycle would then run `p.js` first, while at runtime `m-w.js` enters it at `p.js` and runs `q.js` first.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ]
+  }
+}

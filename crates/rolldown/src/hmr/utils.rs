@@ -1,5 +1,5 @@
 use oxc::allocator::GetAllocator;
-use oxc::ast::builder::AstBuilder;
+use oxc::ast::builder::{AstBuilder, GetAstBuilder};
 use oxc::{
   ast::ast,
   span::{GetSpan, SPAN},
@@ -61,9 +61,7 @@ pub static MODULE_EXPORTS_NAME_FOR_ESM: &str = "__rolldown_exports__";
 #[cfg(feature = "experimental")]
 pub static MODULE_ID_PARAM_FOR_HMR: &str = "__rolldown_module_id__";
 
-pub trait HmrAstBuilder<'any, 'ast> {
-  fn builder(&self) -> AstBuilder<'ast>;
-
+pub trait HmrAstBuilder<'any, 'ast>: GetAstBuilder<'ast> {
   fn module(&self) -> &NormalModule;
 
   // `${ns_name}` in `var ${ns_name} = ...`
@@ -83,9 +81,9 @@ pub trait HmrAstBuilder<'any, 'ast> {
   fn module_id_argument(&self) -> ast::Argument<'ast> {
     ast::Argument::new_string_literal(
       SPAN,
-      ast::Str::from_str_in(&self.module().stable_id, &self.builder()),
+      ast::Str::from_str_in(&self.module().stable_id, self.builder()),
       None,
-      &self.builder(),
+      self.builder(),
     )
   }
 
@@ -98,7 +96,7 @@ pub trait HmrAstBuilder<'any, 'ast> {
         let namespace_object_ref_expr = ast::Expression::new_identifier(
           SPAN,
           binding_name_for_namespace_object_ref_atom,
-          &self.builder(),
+          self.builder(),
         );
 
         // { exports: namespace }
@@ -106,30 +104,28 @@ pub trait HmrAstBuilder<'any, 'ast> {
           SPAN,
           [ast::ObjectPropertyKind::new_object_property(
             SPAN,
-            ast::PropertyKind::Init,
-            ast::PropertyKey::new_static_identifier(SPAN, "exports", &self.builder()),
+            ast::PropertyKey::new_static_identifier(SPAN, "exports", self.builder()),
             namespace_object_ref_expr,
-            true,
             false,
-            &self.builder(),
+            self.builder(),
           )],
-          &self.builder(),
+          self.builder(),
         ))
       }
       rolldown_common::ExportsKind::CommonJs => {
         // `module`
-        Some(ast::Argument::new_identifier(SPAN, Self::cjs_module_name(), &self.builder()))
+        Some(ast::Argument::new_identifier(SPAN, Self::cjs_module_name(), self.builder()))
       }
       rolldown_common::ExportsKind::None => None,
     };
 
     let mut arguments = oxc::allocator::Vec::from_iter_in(
       std::iter::once(self.module_id_argument()).chain(module_exports),
-      &self.builder(),
+      self.builder(),
     );
     // CommonJS passes a third argument `1`; `requestLazy` reads it to apply `__toESM`.
     if self.module().exports_kind.is_commonjs() {
-      arguments.push(ast::Argument::new_numeric_literal(SPAN, 1.0, None, &self.builder()));
+      arguments.push(ast::Argument::new_numeric_literal(SPAN, 1.0, None, self.builder()));
     }
 
     // __rolldown_runtime__.registerModule(moduleId[, module[, 1]])
@@ -137,14 +133,14 @@ pub trait HmrAstBuilder<'any, 'ast> {
     // string literal (main-bundle path).
     let register_call = ast::Expression::new_call_expression(
       SPAN,
-      ast::Expression::new_identifier(SPAN, "__rolldown_runtime__.registerModule", &self.builder()),
+      ast::Expression::new_identifier(SPAN, "__rolldown_runtime__.registerModule", self.builder()),
       None,
       arguments,
       false,
-      &self.builder(),
+      self.builder(),
     );
 
-    ast::Statement::new_expression_statement(SPAN, register_call, &self.builder())
+    ast::Statement::new_expression_statement(SPAN, register_call, self.builder())
   }
 
   /// `var $hot_name = __rolldown_runtime__.createModuleHotContext($stable_id);`
@@ -161,7 +157,7 @@ pub trait HmrAstBuilder<'any, 'ast> {
           ast::BindingPattern::new_binding_identifier(
             SPAN,
             self.alias_name_for_import_meta_hot(),
-            &self.builder(),
+            self.builder(),
           ),
           None,
           // __rolldown_runtime__.createModuleHotContext($stable_id)
@@ -170,30 +166,26 @@ pub trait HmrAstBuilder<'any, 'ast> {
             ast::Expression::new_identifier(
               SPAN,
               "__rolldown_runtime__.createModuleHotContext",
-              &self.builder(),
+              self.builder(),
             ),
             None,
             [self.module_id_argument()],
             false,
-            &self.builder(),
+            self.builder(),
           )),
           false,
-          &self.builder(),
+          self.builder(),
         ),
-        &self.builder(),
+        self.builder(),
       ),
       false,
-      &self.builder(),
+      self.builder(),
     )
   }
 }
 
 #[cfg(feature = "experimental")]
 impl<'any, 'ast> HmrAstBuilder<'any, 'ast> for HmrAstFinalizer<'any, 'ast> {
-  fn builder(&self) -> AstBuilder<'ast> {
-    AstBuilder::new(self.ast_builder.allocator())
-  }
-
   fn module(&self) -> &NormalModule {
     self.module
   }
@@ -203,7 +195,7 @@ impl<'any, 'ast> HmrAstBuilder<'any, 'ast> for HmrAstFinalizer<'any, 'ast> {
   }
 
   fn alias_name_for_import_meta_hot(&self) -> ast::Str<'ast> {
-    ast::Str::from_str_in(&format!("hot_{}", self.module.repr_name), &self.builder())
+    ast::Str::from_str_in(&format!("hot_{}", self.module.repr_name), self.builder())
   }
 
   fn cjs_module_name() -> &'static str {
@@ -214,28 +206,24 @@ impl<'any, 'ast> HmrAstBuilder<'any, 'ast> for HmrAstFinalizer<'any, 'ast> {
   /// `registerFactory(id, function (__rolldown_module_id__) { … })`,
   /// so the id is in lexical scope as a parameter.
   fn module_id_argument(&self) -> ast::Argument<'ast> {
-    ast::Argument::new_identifier(SPAN, MODULE_ID_PARAM_FOR_HMR, &self.builder())
+    ast::Argument::new_identifier(SPAN, MODULE_ID_PARAM_FOR_HMR, self.builder())
   }
 }
 
 impl<'any, 'ast> HmrAstBuilder<'any, 'ast> for ScopeHoistingFinalizer<'any, 'ast> {
-  fn builder(&self) -> AstBuilder<'ast> {
-    AstBuilder::new(self.ast_builder.allocator())
-  }
-
   fn module(&self) -> &NormalModule {
     self.ctx.module
   }
 
   fn binding_name_for_namespace_object_ref_atom(&self) -> ast::Str<'ast> {
     let name = self.canonical_name_for(self.ctx.module.namespace_object_ref);
-    ast::Str::from_str_in(name, &self.builder())
+    ast::Str::from_str_in(name, self.builder())
   }
 
   fn alias_name_for_import_meta_hot(&self) -> ast::Str<'ast> {
     let name =
       self.canonical_name_for(self.ctx.module.hmr_hot_ref.expect("HMR hot ref should be set"));
-    ast::Str::from_str_in(name, &self.builder())
+    ast::Str::from_str_in(name, self.builder())
   }
 
   fn cjs_module_name() -> &'static str {
@@ -243,18 +231,18 @@ impl<'any, 'ast> HmrAstBuilder<'any, 'ast> for ScopeHoistingFinalizer<'any, 'ast
   }
 }
 
-/// `__rolldown_runtime__.requestLazy("<stable_real_id>", "<proxy_module_id>"[, 1])`
+/// `__rolldown_runtime__.requestLazy("<stable_real_id>"[, 1])`
 ///
 /// The one shape both codegen paths emit for a lazy boundary, so a boundary never becomes a
 /// chunk the browser fetches.
 ///
-/// The emitted code carries ids only. The runtime's `loadLazyChunk` builds the request, so the
-/// dev server decides the URL (Vite adds its `base`).
+/// The emitted code carries the stable id only, never an absolute path. The runtime names the
+/// module by its session number in the pull request, so the dev server decides the URL (Vite
+/// adds its `base`).
 ///
 /// `is_node_mode` is the importer's interop choice, as in a production build. Whether the
 /// importee is CommonJS is unknown here, so the runtime decides that from its registration.
 pub fn create_request_lazy_call<'ast, B>(
-  proxy_module_id: &str,
   stable_proxy_id: &str,
   is_node_mode: bool,
   builder: &B,
@@ -263,23 +251,12 @@ where
   B: oxc::ast::builder::GetAstBuilder<'ast> + GetAllocator<'ast>,
 {
   let mut arguments = oxc::allocator::Vec::from_iter_in(
-    [
-      ast::Argument::new_string_literal(
-        SPAN,
-        ast::Str::from_str_in(
-          lazy_proxy_target(stable_proxy_id).unwrap_or(stable_proxy_id),
-          builder,
-        ),
-        None,
-        builder,
-      ),
-      ast::Argument::new_string_literal(
-        SPAN,
-        ast::Str::from_str_in(proxy_module_id, builder),
-        None,
-        builder,
-      ),
-    ],
+    [ast::Argument::new_string_literal(
+      SPAN,
+      ast::Str::from_str_in(lazy_proxy_target(stable_proxy_id).unwrap_or(stable_proxy_id), builder),
+      None,
+      builder,
+    )],
     builder,
   );
   if is_node_mode {

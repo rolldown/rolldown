@@ -1,10 +1,8 @@
-import { stripAnsi } from 'consola/utils';
+import { stripVTControlCharacters as stripAnsi } from 'node:util';
 import { defineTest } from 'rolldown-tests';
-import { expect } from 'vitest';
 
 let warnings: string[] = [];
 export default defineTest({
-  sequential: true,
   config: {
     plugins: [
       {
@@ -18,7 +16,7 @@ export default defineTest({
       warnings.push(stripAnsi(warning.message));
     },
   },
-  afterTest() {
+  afterTest(_output, { expect }) {
     expect(warnings).toMatchInlineSnapshot(`
       [
         "[PREFER_BUILTIN_FEATURE] The functionality provided by \`@rollup/plugin-json\` is already covered natively, maybe you could remove the plugin from your configuration.

@@ -31,6 +31,7 @@ export interface MinifyResult extends OriginalMinifyResult {}
  *
  * @category Utilities
  * @experimental
+ * @since 1.0.0-rc.4
  */
 export async function minify(
   filename: string,
@@ -53,6 +54,7 @@ export async function minify(
  *
  * @category Utilities
  * @experimental
+ * @since 1.0.0-rc.4
  */
 export function minifySync(
   filename: string,

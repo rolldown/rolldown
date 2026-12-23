@@ -3,13 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 import { rolldown } from 'rolldown';
 import type { InputOptions, OutputOptions, RolldownLog } from 'rolldown';
 import { afterAll, describe, expect, test } from 'vitest';
 
 // A build that `experimental.importDefer` does not support lowers each deferred import to a normal
-// import. Its output must be the output of the build with the option off, and its warnings must
-// differ only in the reason.
+// import. An async-order fallback can split an ESM chunk to preserve evaluation order.
+// Other fallbacks keep the option-off output. The warnings identify the reason.
 
 const LOG_JS = 'export const log = [];\n';
 const X_JS = "import { log } from './log.js';\nlog.push('x');\nexport const value = 1;\n";
@@ -21,12 +22,19 @@ const AFTER_ASYNC_DEFER = {
   't.js': 'await 0;\n',
   'y.js': "import { log } from './log.js';\nlog.push('y');\n",
 };
+const AFTER_ASYNC_DEFER_LOGS = { on: ['y', 'x'], off: ['x', 'y'] };
 const AFTER_ASYNC_DEFER_REASON =
   'an import in `main.js` comes after a deferred import of a module that has a top-level `await` or imports one';
 const CJS_MAIN_JS = "import defer * as ns from './x.cjs';\nexport const read = () => ns.value;\n";
 const CJS_X = 'exports.value = 1;\n';
 const CJS_RUN_AT_LOAD_REASON = (id: string) =>
   `a deferred import evaluates the CommonJS module \`${id}\`, and the output file of that module runs it when the file loads`;
+const EXTERNAL_MAIN_JS = "import defer * as ns from 'ext';\nexport const read = () => ns.value;\n";
+const EXTERNAL_REASON = (format: 'iife' | 'umd') =>
+  `a deferred import evaluates the external module \`ext\`, and \`${format}\` output gets that module as a global or as a wrapper argument`;
+const EXTERNAL_STAR_X_JS = "export * from 'ext';\n" + X_JS;
+const EXTERNAL_STAR_REASON =
+  'a deferred import evaluates the external module `ext` through `export *`, and the `cjs` output file of an entry module loads the external modules of its `export *` when the file loads';
 
 interface Case {
   name: string;
@@ -36,27 +44,16 @@ interface Case {
   output?: OutputOptions;
   // A text of the warning when the build falls back. `undefined` when the build keeps the deferral.
   reason?: string;
+  expectedLogs?: { on: string[]; off: string[] };
 }
 
 const cases: Case[] = [
   {
-    name: 'iife output',
-    files: { 'main.js': MAIN_JS },
-    output: { format: 'iife', name: 'lib' },
-    reason: 'the output format is not `esm` or `cjs`',
-  },
-  {
-    name: 'umd output',
-    files: { 'main.js': MAIN_JS },
-    output: { format: 'umd', name: 'lib' },
-    reason: 'the output format is not `esm` or `cjs`',
-  },
-  {
-    name: 'inline common chunks',
-    files: { 'main.js': MAIN_JS },
-    inputOptions: { preserveEntrySignatures: false },
-    output: { codeSplitting: { experimentalInlineCommonChunks: { maxSize: 4096 } } },
-    reason: '`output.codeSplitting.experimentalInlineCommonChunks` is on',
+    name: 'inline chunks with an external dependency in the deferred closure',
+    files: { 'main.js': MAIN_JS, 'x.js': "import 'ext';\n" + X_JS },
+    inputOptions: { preserveEntrySignatures: false, external: ['ext'] },
+    output: { codeSplitting: { inlineChunks: { maxSize: 4096 } } },
+    reason: 'a deferred import evaluates the external module `ext`',
   },
   {
     name: 'a code splitting group with includeDependenciesRecursively: false',
@@ -69,10 +66,26 @@ const cases: Case[] = [
     },
     reason: 'a code splitting group sets `includeDependenciesRecursively: false`',
   },
+  ...[
+    ['anonymous default function', 'export default function () { return ns.value; }'],
+    ['re-exported namespace', 'export { ns as default };'],
+  ].map(([name, declaration]) => ({
+    name: `preserved importer cycle (${name})`,
+    files: {
+      'main.js': `import defer * as ns from './x.js';\nimport './reader.js';\n${declaration}\n`,
+      'reader.js': "import value from './main.js';\nconsole.log(value);\n",
+    },
+    output: { preserveModules: true },
+    reason: 'a static import cycle can access the deferred namespace in `main.js`',
+  })),
   {
     name: 'an import after a deferred import of a module with top-level await',
-    files: { 'main.js': MAIN_JS + "import './y.js';\n", ...AFTER_ASYNC_DEFER },
+    files: {
+      'main.js': MAIN_JS + "import './y.js';\nexport { log } from './log.js';\n",
+      ...AFTER_ASYNC_DEFER,
+    },
     reason: AFTER_ASYNC_DEFER_REASON,
+    expectedLogs: AFTER_ASYNC_DEFER_LOGS,
   },
   {
     // With more than one chunk, the file of `main.js` imports `ext` before its body prepares the
@@ -84,16 +97,78 @@ const cases: Case[] = [
     reason: AFTER_ASYNC_DEFER_REASON,
   },
   {
-    name: 'external target',
-    files: { 'main.js': "import defer * as ns from 'ext';\nexport const read = () => ns.value;\n" },
+    name: 'external target, iife output',
+    files: { 'main.js': EXTERNAL_MAIN_JS },
     inputOptions: { external: ['ext'] },
-    reason: 'a deferred import evaluates the external module `ext`',
+    output: { format: 'iife', name: 'lib', globals: { ext: 'Ext' } },
+    reason: EXTERNAL_REASON('iife'),
+  },
+  {
+    name: 'external target, umd output',
+    files: { 'main.js': EXTERNAL_MAIN_JS },
+    inputOptions: { external: ['ext'] },
+    output: { format: 'umd', name: 'lib', globals: { ext: 'Ext' } },
+    reason: EXTERNAL_REASON('umd'),
+  },
+  {
+    // The output keeps a native `import()` of the external module.
+    name: 'external target of import.defer(), iife output',
+    files: { 'main.js': "export const load = () => import.defer('ext');\n" },
+    inputOptions: { external: ['ext'] },
+    output: { format: 'iife', name: 'lib' },
+    reason: EXTERNAL_REASON('iife'),
+  },
+  {
+    name: 'import.defer() of a CommonJS module',
+    files: {
+      'main.js': MAIN_JS + "export const load = () => import.defer('./c.cjs');\n",
+      'c.cjs': CJS_X,
+    },
+    reason: 'an `import.defer()` call targets the CommonJS module `c.cjs`',
+  },
+  {
+    // With code splitting off, the `import()` makes `c.js` a CommonJS module, though `c.js` has no
+    // module syntax.
+    name: 'import.defer() of a module with no module syntax, with code splitting off',
+    files: {
+      'main.js': MAIN_JS + "export const load = () => import.defer('./c.js');\n",
+      'c.js': 'globalThis.c = 1;\n',
+    },
+    output: { codeSplitting: false },
+    reason: 'an `import.defer()` call targets the CommonJS module `c.js`',
   },
   {
     name: 'external module in the closure',
     files: { 'main.js': MAIN_JS, 'x.js': "import 'ext';\n" + X_JS },
     inputOptions: { external: ['ext'] },
-    reason: 'a deferred import evaluates the external module `ext`',
+    reason:
+      'a deferred import evaluates the external module `ext`, and `esm` output imports that module at the start of the chunk',
+  },
+  {
+    name: 'external module in the closure, umd output',
+    files: { 'main.js': MAIN_JS, 'x.js': "import 'ext';\n" + X_JS },
+    inputOptions: { external: ['ext'] },
+    output: { format: 'umd', name: 'lib', globals: { ext: 'Ext' } },
+    reason: EXTERNAL_REASON('umd'),
+  },
+  {
+    // The file of `x.js` loads `ext` for its `export *` when the file loads.
+    name: 'export * of an external module in a deferred closure, cjs output with preserveModules',
+    files: { 'main.js': MAIN_JS, 'x.js': EXTERNAL_STAR_X_JS },
+    inputOptions: { external: ['ext'] },
+    output: { format: 'cjs', preserveModules: true },
+    reason: EXTERNAL_STAR_REASON,
+  },
+  {
+    // The chunk of the target `x.js` loads `ext` for its `export *` when the chunk loads.
+    name: 'export * of an external module in the target of import.defer(), cjs output',
+    files: {
+      'main.js': "export const load = () => import.defer('./x.js');\n",
+      'x.js': EXTERNAL_STAR_X_JS,
+    },
+    inputOptions: { external: ['ext'] },
+    output: { format: 'cjs' },
+    reason: EXTERNAL_STAR_REASON,
   },
   {
     // The file of `x.cjs` ends with `export default require_x();`.
@@ -124,10 +199,12 @@ const cases: Case[] = [
   {
     name: 'a read statement',
     files: {
-      'main.js': "import defer * as ns from './x.js';\nimport './y.js';\nns.value;\n",
+      'main.js':
+        "import defer * as ns from './x.js';\nimport './y.js';\nns.value;\nexport { log } from './log.js';\n",
       ...AFTER_ASYNC_DEFER,
     },
     reason: AFTER_ASYNC_DEFER_REASON,
+    expectedLogs: AFTER_ASYNC_DEFER_LOGS,
   },
 ];
 
@@ -205,6 +282,16 @@ const keptCases: KeptCase[] = [
     ],
   },
   {
+    // The early evaluation of a builtin module is not observable.
+    name: 'a closure module that imports a builtin module',
+    files: {
+      'main.js': LOGGED_MAIN('./x.js'),
+      'x.js': "import { sep } from 'node:path';\n" + X_JS + 'export const s = sep;\n',
+    },
+    inputOptions: { external: ['node:path'] },
+    steps: [['read', 1, ['x']]],
+  },
+  {
     name: 'a cycle through the deferred import',
     files: { 'main.js': LOGGED_MAIN('./x.js'), 'x.js': "import './main.js';\n" + X_JS },
     steps: [['read', 1, ['x']]],
@@ -243,6 +330,24 @@ const keptCases: KeptCase[] = [
         },
       ],
     },
+    steps: [['read', 1, ['x']]],
+  },
+  {
+    name: 'preserved importer with a self-import',
+    files: {
+      'main.js':
+        "import './main.js';\nimport defer * as ns from './x.js';\nexport { log } from './log.js';\nexport function read() { return ns.value; }\n",
+    },
+    output: { preserveModules: true },
+    steps: [['read', 1, ['x']]],
+  },
+  {
+    name: 'preserved importer in a cycle with only a lexical export',
+    files: {
+      'main.js': "import './reader.js';\n" + LOGGED_MAIN('./x.js'),
+      'reader.js': "import './main.js';\n",
+    },
+    output: { preserveModules: true },
     steps: [['read', 1, ['x']]],
   },
   {
@@ -295,11 +400,17 @@ const keptCases: KeptCase[] = [
   {
     name: 'import.defer()',
     files: {
-      'main.js': LOGGED_MAIN('./x.js', "export const load = () => import.defer('./other.js');\n"),
-      'other.js': OTHER_JS,
+      'main.js': LOGGED_MAIN(
+        './x.js',
+        "let other;\nexport const load = async () => ((other = await import.defer('./other.js')), 0);\nexport const readOther = () => other.other;\n",
+      ),
+      'other.js': "import { log } from './log.js';\nlog.push('other');\n" + OTHER_JS,
     },
-    warnings: ['`import.defer()` is currently lowered to `import()`'],
-    steps: [['read', 1, ['x']]],
+    steps: [
+      ['load', 0, []],
+      ['readOther', 1, ['other']],
+      ['read', 1, ['other', 'x']],
+    ],
   },
   {
     name: 'new URL() in a closure module',
@@ -380,7 +491,13 @@ async function build(root: string, c: Case, importDefer: boolean): Promise<Build
 }
 
 // Runs the entry in a new Node.js process, and calls the exports of `steps` in this order.
-function run(dir: string, entry: string, steps: string[]): unknown {
+function run(root: string, output: BuildResult['output'], steps: string[]): unknown {
+  const dir = path.join(root, 'out');
+  for (const file of output) {
+    fs.mkdirSync(path.dirname(path.join(dir, file.fileName)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file.fileName), file.content);
+  }
+  const entry = output[0].fileName;
   const url = pathToFileURL(path.join(dir, entry)).href;
   const script = `
     const ns = await import(${JSON.stringify(url)});
@@ -408,7 +525,12 @@ describe('import defer fallback', () => {
     const on = await build(root, c, true);
     expect(off.error).toBeUndefined();
     expect(on.error).toBeUndefined();
-    expect(on.output).toStrictEqual(off.output);
+    if (c.expectedLogs) {
+      expect(run(root, on.output, [])).toStrictEqual({ before: c.expectedLogs.on, steps: [] });
+      expect(run(root, off.output, [])).toStrictEqual({ before: c.expectedLogs.off, steps: [] });
+    } else {
+      expect(on.output).toStrictEqual(off.output);
+    }
     expect(positions(on.warnings)).toStrictEqual(positions(off.warnings));
     const deferWarnings = on.warnings.filter((log) => log.code === 'UNSUPPORTED_FEATURE');
     expect(deferWarnings.some((log) => log.message.includes(c.reason!))).toBe(true);
@@ -435,14 +557,38 @@ describe('import defer fallback', () => {
     { name: 'esm output', output: { format: 'esm' } as OutputOptions },
     { name: 'cjs output', output: { format: 'cjs' } as OutputOptions },
   ])('a build with one chunk keeps the deferral: $name', async ({ output }) => {
-    const c: Case = { name: 'supported', files: { 'main.js': MAIN_JS }, output };
+    const c: Case = {
+      name: 'supported',
+      files: { 'main.js': LOGGED_MAIN('./x.js') },
+      output: { ...output, entryFileNames: output.format === 'cjs' ? '[name].cjs' : '[name].mjs' },
+    };
     const root = writeFiles(c.files);
     const off = await build(root, c, false);
     const on = await build(root, c, true);
     expect(on.warnings).toStrictEqual([]);
     expect(off.warnings.map((log) => log.code)).toStrictEqual(['UNSUPPORTED_FEATURE']);
     expect(on.output).not.toStrictEqual(off.output);
-    expect(on.output[0].content).toContain('(init_x(), 1)');
+    expect(on.output).toHaveLength(1);
+    expect(run(root, on.output, ['read'])).toStrictEqual({ before: [], steps: [[1, ['x']]] });
+  });
+
+  // IIFE and UMD output make one chunk. The output sets the global `lib`.
+  test.each(['iife', 'umd'] as const)('a build keeps the deferral: %s output', async (format) => {
+    const c: Case = {
+      name: format,
+      files: { 'main.js': LOGGED_MAIN('./x.js') },
+      output: { format, name: 'lib' },
+    };
+    const root = writeFiles(c.files);
+    const on = await build(root, c, true);
+    expect(on.error).toBeUndefined();
+    expect(on.warnings).toStrictEqual([]);
+    const context: { lib?: { log: string[]; read: () => unknown } } = {};
+    vm.runInNewContext(on.output[0].content, context);
+    const lib = context.lib!;
+    expect([...lib.log]).toStrictEqual([]);
+    expect(lib.read()).toBe(1);
+    expect([...lib.log]).toStrictEqual(['x']);
   });
 
   test.each(
@@ -461,15 +607,10 @@ describe('import defer fallback', () => {
     expect(on.warnings.map((log) => log.message)).toStrictEqual(
       (c.warnings ?? []).map((text) => expect.stringContaining(text)),
     );
-    const dir = path.join(root, 'out');
-    for (const file of on.output) {
-      fs.mkdirSync(path.dirname(path.join(dir, file.fileName)), { recursive: true });
-      fs.writeFileSync(path.join(dir, file.fileName), file.content);
-    }
     expect(
       run(
-        dir,
-        on.output[0].fileName,
+        root,
+        on.output,
         c.steps.map(([name]) => name),
       ),
     ).toStrictEqual({ before: [], steps: c.steps.map(([, value, log]) => [value, log]) });

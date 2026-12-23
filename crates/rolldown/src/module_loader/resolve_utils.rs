@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use arcstr::ArcStr;
 use futures::future::join_all;
@@ -13,15 +13,22 @@ use rolldown_error::{
 use rolldown_fs::FileSystem;
 use rolldown_plugin::{
   __inner::{infer_module_def_format, resolve_id_check_external},
-  PluginDriver, SharedPluginDriver,
+  PluginDriver, SharedModuleCacheRecorder, SharedPluginDriver,
 };
 use rolldown_resolver::{ResolveError, Resolver};
 use rolldown_utils::{ecmascript, url::clean_url};
 use rustc_hash::FxHashMap;
 
-use crate::{SharedOptions, SharedResolver};
+use crate::{
+  SharedOptions, SharedResolver,
+  persistent_cache::{
+    ScanCacheSession,
+    saved_result::{SavedResolve, SavedResolvedId},
+  },
+};
 
 #[tracing::instrument(skip_all, fields(CONTEXT_hook_resolve_id_trigger = "automatic"))]
+#[expect(clippy::too_many_arguments)]
 pub async fn resolve_id<Fs: FileSystem>(
   bundle_options: &NormalizedBundlerOptions,
   resolver: &Resolver<Fs>,
@@ -30,6 +37,7 @@ pub async fn resolve_id<Fs: FileSystem>(
   specifier: &str,
   kind: ImportKind,
   attributes: &ImportAttributes,
+  cache_recorder: Option<&SharedModuleCacheRecorder>,
 ) -> anyhow::Result<Result<ResolvedId, ResolveError>> {
   // Check runtime module
   if specifier == RUNTIME_MODULE_KEY {
@@ -54,6 +62,8 @@ pub async fn resolve_id<Fs: FileSystem>(
     attributes,
     Some(importer.id.raw_id()),
     &importer.attributes,
+    importer.id.is_source_phase(),
+    cache_recorder,
   )
   .await
 }
@@ -95,6 +105,114 @@ pub fn refresh_package_json<Fs: FileSystem>(
   resolved_id.package_json = package_json;
 }
 
+/// Saved resolve results, filled in again, indexed by specifier for allocation-free lookup.
+pub struct RestoredResolveMap {
+  by_specifier: FxHashMap<String, Vec<(ImportKind, ImportAttributes, Option<ResolvedId>)>>,
+}
+
+enum RestoredResolve<'a> {
+  Found(&'a ResolvedId),
+  NotFound,
+}
+
+impl RestoredResolveMap {
+  fn get(
+    &self,
+    specifier: &str,
+    kind: ImportKind,
+    attributes: &ImportAttributes,
+  ) -> Option<RestoredResolve<'_>> {
+    self
+      .by_specifier
+      .get(specifier)?
+      .iter()
+      .find(|(k, attrs, _)| *k == kind && attrs == attributes)
+      .map(|(_, _, resolved)| match resolved {
+        Some(resolved_id) => RestoredResolve::Found(resolved_id),
+        None => RestoredResolve::NotFound,
+      })
+  }
+}
+
+/// How `resolve_dependencies` works with the persistent cache.
+pub enum DependencyCache<'a> {
+  Off,
+  /// Runs the hooks and returns their results, so they can be saved.
+  Record(&'a SharedModuleCacheRecorder, &'a ScanCacheSession),
+  /// Takes the results from a saved result instead of running the hooks.
+  Reuse(&'a RestoredResolveMap),
+}
+
+impl<'a> DependencyCache<'a> {
+  /// Saved resolve results win over a recorder: a module that reuses its saved result records
+  /// nothing. A recorder always comes with a session.
+  pub fn new(
+    saved: Option<&'a RestoredResolveMap>,
+    recorder: Option<&'a SharedModuleCacheRecorder>,
+    session: Option<&'a ScanCacheSession>,
+  ) -> Self {
+    match (saved, recorder.zip(session)) {
+      (Some(saved), _) => Self::Reuse(saved),
+      (None, Some((recorder, session))) => Self::Record(recorder, session),
+      (None, None) => Self::Off,
+    }
+  }
+}
+
+/// Fills in the fields that saved resolve results do not hold. `None` when a `package.json` that
+/// one of them names cannot be read any more, or when the file that one of them resolved to is
+/// gone: then the whole saved result is not used.
+pub fn restore_resolved_ids<Fs: FileSystem>(
+  saved: Vec<SavedResolve>,
+  resolver: &Resolver<Fs>,
+  fs: &Fs,
+  session: &ScanCacheSession,
+) -> Option<RestoredResolveMap> {
+  let mut by_specifier: FxHashMap<String, Vec<(ImportKind, ImportAttributes, Option<ResolvedId>)>> =
+    FxHashMap::with_capacity_and_hasher(saved.len(), rustc_hash::FxBuildHasher);
+  for saved in saved {
+    let resolved_id = match saved.resolved {
+      Some(resolved) => Some(restore_resolved_id(resolved, resolver, fs, session)?),
+      None => None,
+    };
+    by_specifier.entry(saved.specifier).or_default().push((
+      saved.kind,
+      saved.attributes,
+      resolved_id,
+    ));
+  }
+  Some(RestoredResolveMap { by_specifier })
+}
+
+fn restore_resolved_id<Fs: FileSystem>(
+  saved: SavedResolvedId,
+  resolver: &Resolver<Fs>,
+  fs: &Fs,
+  session: &ScanCacheSession,
+) -> Option<ResolvedId> {
+  if saved.is_file && !saved.target_is_file(|path| session.is_file(fs, path)) {
+    return None;
+  }
+  let package_json = match &saved.package_json_path {
+    Some(path) => Some(resolver.try_get_package_json_or_create(Path::new(path)).ok()?),
+    None => None,
+  };
+  Some(ResolvedId {
+    module_def_format: saved.module_def_format.infer(saved.id.raw_id(), package_json.as_ref()),
+    id: saved.id,
+    attributes: saved.attributes,
+    external: saved.external,
+    normalize_external_id: saved.normalize_external_id,
+    package_json,
+    side_effects: saved.side_effects,
+    is_external_without_side_effects: saved.is_external_without_side_effects,
+    // JS holds no receipt for a reused resolution. A module that it creates gets `js_meta`.
+    module_options_receipt: None,
+    js_meta: saved.js_meta,
+  })
+}
+
+#[expect(clippy::too_many_arguments)]
 pub async fn resolve_dependencies<Fs: FileSystem>(
   self_resolved_id: &ResolvedId,
   options: &SharedOptions,
@@ -103,17 +221,35 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
   dependencies: &IndexVec<ImportRecordIdx, RawImportRecord>,
   source: ArcStr,
   warnings: &mut Vec<BuildDiagnostic>,
-) -> BuildResult<IndexVec<ImportRecordIdx, ResolvedId>> {
+  cache: DependencyCache<'_>,
+) -> BuildResult<(IndexVec<ImportRecordIdx, ResolvedId>, Vec<SavedResolve>)> {
   // NOTE: this dedupes the identical (specifier, kind, attributes) resolve calls
   let dedup_map: FxHashMap<(&str, ImportKind, &ImportAttributes), ImportRecordIdx> = dependencies
     .iter_enumerated()
     .map(|(idx, item)| ((item.module_request.as_str(), item.kind, &item.attributes), idx))
     .collect();
 
+  let cache = &cache;
   let jobs = dedup_map.values().map(|&idx| async move {
     let item = &dependencies[idx];
     let specifier = &item.module_request;
-    resolve_id(
+    if let DependencyCache::Reuse(saved) = cache {
+      match saved.get(specifier.as_str(), item.kind, &item.attributes) {
+        Some(RestoredResolve::NotFound) => {
+          return Ok((idx, Err(ResolveError::NotFound(specifier.to_string())), None));
+        }
+        Some(RestoredResolve::Found(resolved_id)) => {
+          return Ok((idx, Ok(resolved_id.clone()), None));
+        }
+        // The runtime module, which is resolved without hooks and never saved.
+        None => {}
+      }
+    }
+    let cache_recorder = match cache {
+      DependencyCache::Record(recorder, _) => Some(*recorder),
+      _ => None,
+    };
+    let resolved = resolve_id(
       options,
       resolver,
       plugin_driver,
@@ -121,15 +257,56 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
       specifier,
       item.kind,
       &item.attributes,
+      cache_recorder,
     )
-    .await
-    .map(|id| (idx, id))
+    .await?;
+    // A module that cannot be cached any more saves nothing, so it needs no `is_file` check.
+    let saved = match (&resolved, cache) {
+      (Ok(resolved_id), DependencyCache::Record(recorder, session))
+        if recorder.is_cacheable() && specifier.as_str() != RUNTIME_MODULE_KEY =>
+      {
+        let fs = resolver.fs();
+        Some(SavedResolvedId::from_resolved_id(resolved_id, |path| session.is_file(fs, path)))
+      }
+      _ => None,
+    };
+    BuildResult::Ok((idx, resolved, saved))
   });
   let mut sparse_results: IndexVec<ImportRecordIdx, Option<Result<ResolvedId, ResolveError>>> =
     index_vec![None; dependencies.len()];
+  let mut saved_ids: IndexVec<ImportRecordIdx, Option<SavedResolvedId>> =
+    dependencies.iter().map(|_| None).collect();
   for result in join_all(jobs).await {
-    let (idx, resolved) = result?;
+    let (idx, resolved, saved) = result?;
     sparse_results[idx] = Some(resolved);
+    saved_ids[idx] = saved;
+  }
+
+  let mut saved_resolves = vec![];
+  if let DependencyCache::Record(..) = cache {
+    for &idx in dedup_map.values() {
+      let item = &dependencies[idx];
+      // The runtime module is resolved without hooks, and with a format that the saved fields
+      // cannot give back.
+      if item.module_request.as_str() == RUNTIME_MODULE_KEY {
+        continue;
+      }
+      let resolved = match sparse_results[idx].as_ref() {
+        Some(Ok(_)) => match saved_ids[idx].take() {
+          Some(saved) => Some(saved),
+          None => continue,
+        },
+        Some(Err(ResolveError::NotFound(..))) => None,
+        // Any other error fails the module task, so nothing is saved.
+        _ => continue,
+      };
+      saved_resolves.push(SavedResolve {
+        specifier: item.module_request.to_string(),
+        kind: item.kind,
+        attributes: item.attributes.clone(),
+        resolved,
+      });
+    }
   }
   let resolved_results = dependencies.iter().map(|dep| {
     let repr_idx = dedup_map[&(dep.module_request.as_str(), dep.kind, &dep.attributes)];
@@ -218,7 +395,7 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
     }
   }
 
-  if build_errors.is_empty() { Ok(ret) } else { Err(build_errors.into()) }
+  if build_errors.is_empty() { Ok((ret, saved_resolves)) } else { Err(build_errors.into()) }
 }
 
 /// The message names `module_request`. The span only underlines the import in source.

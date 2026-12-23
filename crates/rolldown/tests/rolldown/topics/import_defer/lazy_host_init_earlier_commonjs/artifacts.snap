@@ -7,7 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __commonJSMin, __esmMin, __toESM };
+export { __commonJSMin, __esmSync, __toESM };
 
 ```
 
@@ -22,9 +22,9 @@ init_a();
 ## a.js
 
 ```js
-import { __esmMin } from "./_virtual/_rolldown/runtime.js";
+import { __esmSync } from "./_virtual/_rolldown/runtime.js";
 function init_a() {
-	return (init_a = __esmMin((() => {
+	return (init_a = __esmSync((() => {
 		globalThis.__initLog.push("a");
 	})))();
 }
@@ -35,13 +35,14 @@ export { init_a };
 ## b.js
 
 ```js
-import "./_virtual/_rolldown/runtime.js";
+import { __toESM } from "./_virtual/_rolldown/runtime.js";
 import { require_x } from "./x.js";
 import "./a.js";
 import "./_virtual/a.init.js";
 import "./y.js";
-require_x();
-globalThis.__initLog.push("b:1");
+// b.js
+var import_x = /* @__PURE__ */ __toESM(require_x());
+globalThis.__initLog.push("b:" + import_x.p);
 
 ```
 
@@ -51,7 +52,7 @@ globalThis.__initLog.push("b:1");
 import "./b.js";
 import { init_a } from "./a.js";
 // main.js
-const read = () => (init_a(), "a");
+const read = () => (init_a(true), "a");
 export { read };
 
 ```
@@ -87,7 +88,7 @@ globalThis.__ySawA = globalThis.__initLog.includes("a");
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 exports.__commonJSMin = __commonJSMin;
-exports.__esmMin = __esmMin;
+exports.__esmSync = __esmSync;
 exports.__toESM = __toESM;
 
 ```
@@ -97,7 +98,7 @@ exports.__toESM = __toESM;
 ```js
 const require_runtime = require("./_virtual/_rolldown/runtime.js");
 function init_a() {
-	return (init_a = require_runtime.__esmMin((() => {
+	return (init_a = require_runtime.__esmSync((() => {
 		globalThis.__initLog.push("a");
 	})))();
 }
@@ -113,12 +114,13 @@ Object.defineProperty(exports, "init_a", {
 ### b.js
 
 ```js
-require("./_virtual/_rolldown/runtime.js");
+const require_runtime = require("./_virtual/_rolldown/runtime.js");
 const require_x$1 = require("./x.js");
 require("./a.js").init_a();
 require("./y.js");
-require_x$1.default;
-globalThis.__initLog.push("b:1");
+// b.js
+var import_x = /* @__PURE__ */ require_runtime.__toESM(require_x$1.default);
+globalThis.__initLog.push("b:" + import_x.p);
 
 ```
 
@@ -129,7 +131,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./b.js");
 const require_a = require("./a.js");
 // main.js
-const read = () => (require_a.init_a(), "a");
+const read = () => (require_a.init_a(true), "a");
 exports.read = read;
 
 ```

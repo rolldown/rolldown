@@ -9,7 +9,7 @@ export default defineDevConfig({
     platform: 'browser',
     output: {
       codeSplitting: {
-        experimentalInlineCommonChunks: { maxSize: 4096 },
+        inlineChunks: { maxSize: 4096 },
       },
     },
   },

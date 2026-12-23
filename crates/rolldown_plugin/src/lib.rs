@@ -24,8 +24,8 @@ pub use crate::{
   generated::hook_usage::HookUsage,
   plugin::{
     HookAugmentChunkHashReturn, HookHotUpdateReturn, HookInjectionOutputReturn, HookLoadReturn,
-    HookNoopReturn, HookRenderChunkReturn, HookResolveFileUrlReturn, HookResolveIdReturn,
-    HookTransformAstReturn, HookTransformReturn, Plugin,
+    HookNoopReturn, HookRenderBundleReturn, HookRenderChunkReturn, HookResolveFileUrlReturn,
+    HookResolveIdReturn, HookTransformAstReturn, HookTransformReturn, Plugin,
   },
   plugin_context::{
     LoadPluginContext, PluginContext, SharedLoadPluginContext, SharedNativePluginContext,
@@ -44,6 +44,7 @@ pub use crate::{
   types::hook_hot_update_args::HookHotUpdateArgs,
   types::hook_load_args::HookLoadArgs,
   types::hook_load_output::HookLoadOutput,
+  types::hook_render_bundle_args::{HookRenderBundleArgs, RenderBundleChunk},
   types::hook_render_chunk_args::HookRenderChunkArgs,
   types::hook_render_chunk_output::HookRenderChunkOutput,
   types::hook_render_error::HookRenderErrorArgs,
@@ -56,8 +57,14 @@ pub use crate::{
   types::hook_transform_ast_args::HookTransformAstArgs,
   types::hook_transform_output::{HookTransformOutput, HookTransformOutputMap},
   types::hook_write_bundle_args::HookWriteBundleArgs,
+  types::module_cache_recorder::{
+    ModuleCacheRecorder, RecordedAction, RecordedEffects, SharedModuleCacheRecorder,
+    TransformDependencyObserver,
+  },
+  types::module_meta_store::{ModuleMetaStore, SharedModuleMetaStore},
   types::plugin_context_resolve_options::PluginContextResolveOptions,
   types::plugin_hook_meta::{PluginHookMeta, PluginOrder},
+  types::watch_files::{FileStamp, WatchFiles},
 };
 
 pub use rolldown_common::PluginIdx;

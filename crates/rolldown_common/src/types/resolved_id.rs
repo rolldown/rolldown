@@ -6,7 +6,9 @@ use rolldown_utils::{
 };
 
 use super::module_id::ModuleId;
-use crate::{ImportAttributes, ModuleDefFormat, PackageJson, side_effects::HookSideEffects};
+use crate::{
+  ImportAttributes, JsModuleMeta, ModuleDefFormat, PackageJson, side_effects::HookSideEffects,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub enum ResolvedExternal {
@@ -50,6 +52,9 @@ pub struct ResolvedId {
   /// Set when a JS hook returned this resolution as an object. JS keeps the `meta` of that
   /// result under this receipt, and a module created from this resolution starts with it.
   pub module_options_receipt: Option<u32>,
+  /// The `meta` of this resolution, when the persistent cache saves it or gave it back. A module
+  /// created from a reused resolution starts with it, since JS holds no receipt for it.
+  pub js_meta: Option<Arc<JsModuleMeta>>,
 }
 
 impl ResolvedId {
@@ -79,21 +84,48 @@ impl ResolvedId {
       side_effects: None,
       is_external_without_side_effects: false,
       module_options_receipt: None,
+      js_meta: None,
     }
   }
 
-  /// Created a pretty string representation of the path. The path
+  /// Created a pretty string representation of the path for diagnostics. The path
   /// 1. doesn't guarantee to be unique
-  /// 2. relative to the cwd, so it could show stable path across different machines
+  /// 2. relative to the cwd
   /// 3. has its line terminators escaped, so it can go in a `//` comment
   pub fn debug_id(&self, cwd: impl AsRef<Path>) -> String {
-    let raw_id = self.id.raw_id();
+    self.format_debug_id(|path| stabilize_id(path, cwd.as_ref()))
+  }
+
+  /// The [`Self::debug_id`] that the output shows. A file in a `node_modules` outside the cwd
+  /// shows its path from the last `node_modules`, since a package manager can install packages
+  /// in a store outside the project, like the global virtual store of pnpm, and the path to that
+  /// store differs between machines. A `node_modules` in a parent directory of the cwd, like the
+  /// root of a monorepo, keeps the full path, since that path is the same on every machine.
+  pub fn output_debug_id(&self, cwd: impl AsRef<Path>) -> String {
+    self.format_debug_id(|path| {
+      let mut id = stabilize_id(path, cwd.as_ref());
+      // An absolute result is a path on another drive or share.
+      let outside_cwd = id.starts_with("../") || Path::new(&id).is_absolute();
+      let in_parent_node_modules = id.trim_start_matches("../").starts_with("node_modules/");
+      if outside_cwd
+        && !in_parent_node_modules
+        && let Some(idx) = id.rfind("/node_modules/")
+      {
+        id.drain(..=idx);
+      }
+      id
+    })
+  }
+
+  fn format_debug_id(&self, stabilize: impl Fn(&str) -> String) -> String {
+    // Keep the source phase marker, so the two modules of one file stay apart.
+    let raw_id = self.id.without_attributes();
     let debug_id = if is_data_url(raw_id) {
       concat_string!("<", raw_id, ">")
     } else if let Some(original) = self.id.strip_empty_prefix() {
-      concat_string!("(ignored) ", stabilize_id(original, cwd.as_ref()))
+      concat_string!("(ignored) ", stabilize(original))
     } else {
-      stabilize_id(raw_id, cwd.as_ref())
+      stabilize(raw_id)
     };
     let debug_id = match self.attributes.to_with_clause(false) {
       Some(with_clause) => concat_string!(debug_id, " ", with_clause),
@@ -147,4 +179,50 @@ fn debug_id_escapes_comments_without_changing_module_identity() {
   let resolved = ResolvedId { id: ModuleId::new(path.expect_to_str()), ..Default::default() };
   assert_eq!(resolved.debug_id(&cwd), r"module\n\r\u2028\u2029.js");
   assert_eq!(resolved.id.as_str(), path.expect_to_str());
+}
+
+#[test]
+fn output_debug_id_leaves_out_install_paths_outside_cwd() {
+  use rolldown_std_utils::PathExt as _;
+
+  // Joins segment by segment, so the id has native separators like a resolved id.
+  let join = |base: &Path, path: &str| path.split('/').fold(base.to_path_buf(), |p, s| p.join(s));
+  let root = std::env::current_dir().unwrap();
+  let cwd = join(&root, "apps/web");
+  let store = join(&root, "store/v11/links/@scope/pkg/1.0.0/hash/node_modules/@scope/pkg/index.js");
+  for (id, debug_id, output_debug_id) in [
+    (
+      ModuleId::new(
+        join(&cwd, "node_modules/.pnpm/a@1.0.0/node_modules/a/index.js").expect_to_str(),
+      ),
+      "node_modules/.pnpm/a@1.0.0/node_modules/a/index.js",
+      "node_modules/.pnpm/a@1.0.0/node_modules/a/index.js",
+    ),
+    (
+      ModuleId::new(store.expect_to_str()),
+      "../../store/v11/links/@scope/pkg/1.0.0/hash/node_modules/@scope/pkg/index.js",
+      "node_modules/@scope/pkg/index.js",
+    ),
+    (
+      ModuleId::new_empty(store.expect_to_str()),
+      "(ignored) ../../store/v11/links/@scope/pkg/1.0.0/hash/node_modules/@scope/pkg/index.js",
+      "(ignored) node_modules/@scope/pkg/index.js",
+    ),
+    (
+      ModuleId::new(
+        join(&root, "node_modules/.pnpm/b@1.0.0/node_modules/b/index.js").expect_to_str(),
+      ),
+      "../../node_modules/.pnpm/b@1.0.0/node_modules/b/index.js",
+      "../../node_modules/.pnpm/b@1.0.0/node_modules/b/index.js",
+    ),
+    (
+      ModuleId::new(join(&root, "shared/index.js").expect_to_str()),
+      "../../shared/index.js",
+      "../../shared/index.js",
+    ),
+  ] {
+    let resolved = ResolvedId { id, ..Default::default() };
+    assert_eq!(resolved.debug_id(&cwd), debug_id);
+    assert_eq!(resolved.output_debug_id(&cwd), output_debug_id);
+  }
 }

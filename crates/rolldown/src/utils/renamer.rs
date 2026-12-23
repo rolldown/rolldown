@@ -12,6 +12,8 @@ use rolldown_common::{
   SymbolRefDbForModule, WrapKind,
 };
 use rolldown_utils::concat_string;
+#[cfg(not(target_family = "wasm"))]
+use rolldown_utils::rayon::{ParallelIterator, ParallelSlice};
 
 use crate::stages::link_stage::LinkStageOutput;
 use crate::utils::chunk::conflict_resolver::ConflictResolver;
@@ -52,23 +54,39 @@ impl<'a> InnerBindingNames<'a> {
     self
       .names
       .get_or_init(|| {
-        let mut names = IdentHashSet::default();
-        for (scoping, root_is_inner) in &self.scopings {
-          // Walk the symbol table rather than each scope's bindings map: it is one contiguous
-          // array, and nearly every symbol is a binding of some scope.
-          let root_scope_id = scoping.root_scope_id();
-          for symbol_id in scoping.symbol_ids() {
-            let name = scoping.symbol_ident(symbol_id);
-            if scoping.symbol_scope_id(symbol_id) == root_scope_id
-              // Facades are created in the root scope but never bound there.
-              && (!root_is_inner || scoping.get_binding(root_scope_id, name) != Some(symbol_id))
-            {
-              continue;
+        let collect_slice = |slice: &[(&'a Scoping, bool)]| {
+          let mut names = IdentHashSet::default();
+          for (scoping, root_is_inner) in slice {
+            // Walk the symbol table rather than each scope's bindings map: it is one contiguous
+            // array, and nearly every symbol is a binding of some scope.
+            let root_scope_id = scoping.root_scope_id();
+            for symbol_id in scoping.symbol_ids() {
+              let name = scoping.symbol_ident(symbol_id);
+              if scoping.symbol_scope_id(symbol_id) == root_scope_id
+                // Facades are created in the root scope but never bound there.
+                && (!root_is_inner || scoping.get_binding(root_scope_id, name) != Some(symbol_id))
+              {
+                continue;
+              }
+              names.insert(name);
             }
-            names.insert(name);
           }
+          names
+        };
+        #[cfg(not(target_family = "wasm"))]
+        if self.scopings.len() >= 256 {
+          return self.scopings.par_chunks(256).map(collect_slice).reduce(
+            IdentHashSet::default,
+            |mut acc, mut set| {
+              if acc.len() < set.len() {
+                std::mem::swap(&mut acc, &mut set);
+              }
+              acc.extend(set);
+              acc
+            },
+          );
         }
-        names
+        collect_slice(&self.scopings)
       })
       .contains(&Ident::from(name))
   }
@@ -92,37 +110,43 @@ pub struct Renamer<'name> {
 }
 
 impl<'name> Renamer<'name> {
-  pub fn new(
+  pub fn with_capacity(
     symbol_db: &'name SymbolRefDb,
     format: OutputFormat,
     inner_binding_names: InnerBindingNames<'name>,
+    estimated_symbols: usize,
   ) -> Self {
     // The fixed names the format prints: names rolldown prints without choosing them, which must
     // resolve to the host's or the language's binding. See internal-docs/renaming/design.md.
     // The format's own bindings are ported from
     // https://github.com/rollup/rollup/blob/master/src/Chunk.ts#L1377-L1394, plus `Symbol` for the
     // export code's `Object.defineProperty(exports, Symbol.toStringTag, ...)`.
-    let mut manual_reserved = match format {
-      OutputFormat::Esm => vec![],
-      OutputFormat::Cjs => {
-        vec!["module", "require", "__filename", "__dirname", "exports", "Symbol"]
-      }
-      OutputFormat::Iife | OutputFormat::Umd => vec!["exports", "Symbol"], // Also for AMD, but we don't support it yet.
+    let format_reserved: &[&str] = match format {
+      OutputFormat::Esm => &[],
+      OutputFormat::Cjs => &["module", "require", "__filename", "__dirname", "exports", "Symbol"],
+      OutputFormat::Iife | OutputFormat::Umd => &["exports", "Symbol"], // Also for AMD, but we don't support it yet.
     };
     // Reserved in every chunk, as Rollup does
     // (https://github.com/rollup/rollup/blob/bfbea66569491f5466fbba99de2ba6a0225f851b/src/Chunk.ts#L1359).
     // The fixed names a module body prints are reserved per chunk (`fixed_names_in_module_body`).
-    manual_reserved.extend(["Object", "Promise"]);
+    let chunk_globals = ["Object", "Promise"];
 
+    let reserved_count =
+      format_reserved.len() + chunk_globals.len() + RESERVED_KEYWORDS.len() + GLOBAL_OBJECTS.len();
     Self {
-      canonical_names: FxHashMap::default(),
+      canonical_names: FxHashMap::with_capacity_and_hasher(
+        estimated_symbols,
+        rustc_hash::FxBuildHasher,
+      ),
       symbol_db,
-      resolver: ConflictResolver::new(
-        manual_reserved
+      resolver: ConflictResolver::new_with_reserved_and_capacity(
+        format_reserved
           .iter()
-          .chain(RESERVED_KEYWORDS.iter())
-          .chain(GLOBAL_OBJECTS.iter())
+          .chain(&chunk_globals)
+          .chain(RESERVED_KEYWORDS)
+          .chain(GLOBAL_OBJECTS)
           .map(|s| CompactStr::new(s)),
+        reserved_count + estimated_symbols,
       ),
       inner_binding_names,
       catch_var_name_groups: FxHashMap::default(),
@@ -132,6 +156,9 @@ impl<'name> Renamer<'name> {
   /// Coordinate catch/var names without linking their values. Same-named Annex B block
   /// functions must follow too. See internal-docs/renaming/implementation.md.
   pub fn add_catch_var_name_groups(&mut self, module_idx: ModuleIdx, scoping: &Scoping) {
+    if scoping.catch_var_bindings().next().is_none() {
+      return;
+    }
     let groups = scoping
       .catch_var_bindings()
       .map(|(_, var)| ((scoping.symbol_scope_id(var), scoping.symbol_ident(var)), var))
@@ -180,8 +207,9 @@ impl<'name> Renamer<'name> {
     self.get_canonical_name(symbol_ref).map(|name| (symbol_ref, name.clone()))
   }
 
-  pub fn reserve(&mut self, name: CompactStr) {
-    self.resolver.reserve(name);
+  #[inline]
+  pub fn reserve_str(&mut self, name: &str) {
+    self.resolver.reserve_str(name);
   }
 
   /// Check if a candidate name is available for a top-level symbol, so that no binding of its
@@ -363,17 +391,41 @@ pub fn fixed_names_in_module_body(
   module: &NormalModule,
   link_output: &LinkStageOutput,
   output_format: OutputFormat,
+  generated_code_symbols: bool,
 ) -> Vec<&'static str> {
   let stmt_infos = &link_output.stmt_infos[module.idx];
   let mut names = vec![];
+  let has_static_dynamic_import = module.import_records.iter().any(|rec| rec.kind.is_dynamic());
   // A lowered `import()`: `Promise.resolve().then(...)`, and `Object.freeze(...)` for a dead one.
   // Under CommonJS output even an `import(expr)` without an import record is lowered.
-  if module.import_records.iter().any(|rec| rec.kind.is_dynamic())
+  if has_static_dynamic_import
     || stmt_infos
       .iter()
       .any(|stmt_info| stmt_info.meta.contains(StmtInfoMeta::NonStaticDynamicImport))
   {
     names.extend(["Promise", "Object"]);
+  }
+  // A lowered CommonJS `import()` of a default-only chunk prints
+  // `Object.defineProperty(..., Symbol.toStringTag, { value: "Module" })`.
+  if matches!(output_format, OutputFormat::Cjs)
+    && generated_code_symbols
+    && has_static_dynamic_import
+  {
+    names.push("Symbol");
+  }
+  // `import.source()` of a module with no source: `Promise.reject(new SyntaxError(...))`.
+  // See internal-docs/source-phase-imports/implementation.md.
+  if module
+    .import_records
+    .iter()
+    .any(|rec| rec.kind.is_dynamic() && rec.is_source_phase() && rec.resolved_module.is_none())
+  {
+    names.push("SyntaxError");
+  }
+  // Lowered deferred namespace writes: `throw new TypeError(...)` and `new Proxy(...)`.
+  // See internal-docs/import-defer/implementation.md.
+  if !link_output.metas[module.idx].deferred_namespace_writes.is_empty() {
+    names.extend(["TypeError", "Proxy"]);
   }
   // `import.meta.ROLLDOWN_FILE_URL_*`: `new URL(...)`.
   if !module.ecma_view.rolldown_file_url_references.is_empty() {
@@ -601,8 +653,17 @@ impl NestedScopeRenamer<'_, '_> {
   /// ```js
   /// var require = createRequire(require("url").pathToFileURL(__filename).href);
   /// ```
-  pub fn rename_bindings_shadowing_fixed_names(&mut self, output_format: OutputFormat) {
-    let fixed_names = fixed_names_in_module_body(self.module, self.link_output, output_format);
+  pub fn rename_bindings_shadowing_fixed_names(
+    &mut self,
+    output_format: OutputFormat,
+    generated_code_symbols: bool,
+  ) {
+    let fixed_names = fixed_names_in_module_body(
+      self.module,
+      self.link_output,
+      output_format,
+      generated_code_symbols,
+    );
     if fixed_names.is_empty() {
       return;
     }
@@ -623,4 +684,15 @@ impl NestedScopeRenamer<'_, '_> {
       }
     }
   }
+}
+
+#[test]
+fn synthesized_names_avoid_keywords_and_globals() {
+  let symbols = SymbolRefDb::new();
+  let mut renamer =
+    Renamer::with_capacity(&symbols, OutputFormat::Esm, InnerBindingNames::new(vec![]), 0);
+  for name in ["class", "Infinity", "NaN", "globalThis", "undefined", "Object", "Promise"] {
+    assert_ne!(renamer.create_conflictless_name(name).as_str(), name);
+  }
+  assert_eq!(renamer.create_conflictless_name("value").as_str(), "value");
 }

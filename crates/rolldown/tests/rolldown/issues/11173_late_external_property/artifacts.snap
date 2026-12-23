@@ -1,0 +1,64 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+(function(global, factory) {
+	typeof exports === "object" && typeof module !== "undefined" ? factory(require("vue")) : typeof define === "function" && define.amd ? define(["vue"], factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, factory(global.Vue));
+})(this, function(vue$2) {
+	// HIDDEN [\0rolldown/runtime.js]
+	let vue = __toESM(vue$2);
+	// first.js
+	vue.default.late = () => 42;
+	// demi.js
+	var demi_exports = /* @__PURE__ */ __exportAll({ isVue3: () => true }, 2);
+	__reExport(demi_exports, vue$2);
+	// main.js
+	globalThis.result = (0, demi_exports.late)();
+});
+
+```
+
+# Variant: iife: [format: Iife]
+
+## Assets
+
+### main.js
+
+```js
+(function(vue$2) {
+	// HIDDEN [\0rolldown/runtime.js]
+	let vue = __toESM(vue$2);
+	// first.js
+	vue.default.late = () => 42;
+	// demi.js
+	var demi_exports = /* @__PURE__ */ __exportAll({ isVue3: () => true }, 2);
+	__reExport(demi_exports, vue$2);
+	// main.js
+	globalThis.result = (0, demi_exports.late)();
+})(Vue);
+
+```
+
+# Variant: cjs: [format: Cjs]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+let vue = require("vue");
+vue = __toESM(vue);
+// first.js
+vue.default.late = () => 42;
+// demi.js
+var demi_exports = /* @__PURE__ */ __exportAll({ isVue3: () => true }, 2);
+__reExport(demi_exports, require("vue"));
+// main.js
+globalThis.result = (0, demi_exports.late)();
+
+```

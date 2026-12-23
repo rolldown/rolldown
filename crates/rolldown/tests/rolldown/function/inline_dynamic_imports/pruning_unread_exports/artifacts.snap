@@ -1,0 +1,35 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// messages.js
+function live() {
+	return "LIVE";
+}
+// cycle.js
+var cycle_exports = /* @__PURE__ */ __exportAll({ run: () => run });
+function run() {
+	return prefix + "b" + live();
+}
+var init_cycle = __esmMin((() => {
+	init_main();
+}));
+// main.js
+async function load() {
+	return (await Promise.resolve().then(() => (init_cycle(), cycle_exports))).run();
+}
+var prefix, eager;
+var init_main = __esmMin((() => {
+	init_cycle();
+	prefix = globalThis.prefix ?? "a";
+	eager = () => run();
+}));
+init_main();
+export { eager, load, prefix };
+
+```

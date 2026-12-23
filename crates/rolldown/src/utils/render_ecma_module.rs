@@ -1,18 +1,34 @@
 use std::sync::Arc;
 
+use rustc_hash::FxHashSet;
+
+use oxc::{
+  allocator::{Allocator, Vec as ArenaVec},
+  ast::{
+    AstKind,
+    ast::{Comment, CommentPlacement, Program},
+    builder::AstBuilder,
+  },
+  ast_visit::VisitJs,
+  semantic::NodeId,
+};
+
 use rolldown_common::{
-  AttachDebugInfo, ModuleRenderOutput, NormalModule, NormalizedBundlerOptions,
+  AttachDebugInfo, ModuleRenderOutput, NormalModule, NormalizedBundlerOptions, RenderedModuleCode,
   SourcemapChainElement,
 };
 use rolldown_error::BuildDiagnostic;
 use rolldown_sourcemap::{
-  Source, SourceMap, SourceMapSource, collapse_sourcemaps_traced, empty_sourcemap,
+  SharedSourceMapSource, Source, SourceMap, collapse_sourcemaps_traced, empty_sourcemap,
 };
 use rolldown_utils::concat_string;
 
 pub struct RenderEcmaModuleOutput {
-  pub sources: Option<Arc<[Box<dyn Source + Send + Sync>]>>,
+  pub code: RenderedModuleCode,
+  pub sources: Vec<Box<dyn Source + Send + Sync>>,
   pub warnings: Vec<BuildDiagnostic>,
+  /// Number of declaration sources when a deferred group body follows them.
+  pub group_split: Option<usize>,
 }
 
 /// Prints `ast` and collapses the module sourcemap chain against the
@@ -22,7 +38,50 @@ pub struct RenderEcmaModuleOutput {
 pub fn render_normal_module(
   module: &NormalModule,
   options: &NormalizedBundlerOptions,
-  ast: &rolldown_ecmascript::EcmaAst,
+  ast: &mut rolldown_ecmascript::EcmaAst,
+  initial_indent: u32,
+) -> ModuleRenderOutput {
+  render_program(module, options, ast.program(), initial_indent)
+}
+
+/// Moves the body of a root or a member of a deferred group (the statements from
+/// `body_start` on) out of the program of `ast`, and prints it on its own, as
+/// `render_normal_module` does. The program keeps the top-level declarations, which
+/// `render_normal_module` prints later. Each comment goes to the part where a print of the
+/// whole program puts it (`take_group_body_comments`).
+/// See internal-docs/import-defer/implementation.md ("Rendering").
+pub fn render_normal_module_group_body(
+  module: &NormalModule,
+  options: &NormalizedBundlerOptions,
+  ast: &mut rolldown_ecmascript::EcmaAst,
+  body_start: usize,
+) -> ModuleRenderOutput {
+  // SAFETY: The split moves statements and comments within the program allocator.
+  unsafe { ast.program_cell_mut() }.with_mut(|fields| {
+    let program = fields.program;
+    let allocator = fields.allocator;
+    let builder = AstBuilder::from_program(allocator, program);
+    let comments = take_group_body_comments(program, body_start, allocator);
+    let body = ArenaVec::from_iter_in(program.body.drain(body_start..), &allocator);
+    let body_program = Program::new(
+      program.span,
+      program.source_type,
+      program.source_text,
+      comments,
+      None,
+      [],
+      body,
+      &builder,
+    );
+    render_program(module, options, &body_program, 0)
+  })
+}
+
+/// Prints `program`, the program of a module or a part of it (see `render_normal_module`).
+fn render_program(
+  module: &NormalModule,
+  options: &NormalizedBundlerOptions,
+  program: &Program<'_>,
   initial_indent: u32,
 ) -> ModuleRenderOutput {
   let enable_sourcemap = options.sourcemap.is_some() && !module.is_virtual();
@@ -33,8 +92,8 @@ pub fn render_normal_module(
   // `minify_chunks` codegen will honour the user's `comments.annotation`
   // setting when it emits the final output.
   print_comments.annotation = true;
-  let printed = rolldown_ecmascript::EcmaCompiler::print_with(
-    ast,
+  let printed = rolldown_ecmascript::EcmaCompiler::print_program_with(
+    program,
     rolldown_ecmascript::PrintOptions {
       sourcemap: enable_sourcemap,
       filename: module.id.to_string(),
@@ -56,7 +115,59 @@ pub fn render_normal_module(
   } else {
     None
   };
-  ModuleRenderOutput { code: printed.code, map, warnings }
+  ModuleRenderOutput { code: printed.code, map, warnings, group_body: None }
+}
+
+/// Start with all comment owners and remove those visited in the hoisted declarations.
+/// This bounds the set by the number of comments even for large functions.
+struct BodyCommentOwners(FxHashSet<NodeId>);
+
+impl<'ast> VisitJs<'ast> for BodyCommentOwners {
+  fn enter_node(&mut self, kind: AstKind<'ast>) {
+    self.0.remove(&kind.node_id());
+  }
+}
+
+/// Keep program headers and comments owned by hoisted declarations with the declarations.
+/// See internal-docs/import-defer/implementation.md.
+fn take_group_body_comments<'a>(
+  program: &mut Program<'a>,
+  body_start: usize,
+  allocator: &'a Allocator,
+) -> ArenaVec<'a, Comment> {
+  let mut body_owners = BodyCommentOwners(
+    program
+      .comments
+      .iter()
+      .filter_map(|comment| comment.node_id.get())
+      .filter(|&id| id != NodeId::ROOT)
+      .collect(),
+  );
+  for stmt in &program.body[..body_start] {
+    if body_owners.0.is_empty() {
+      break;
+    }
+    body_owners.visit_statement(stmt);
+  }
+  let in_declarations = |comment: &Comment| {
+    if comment.is_coverage_ignore_file() {
+      return true;
+    }
+    match comment.node_id.get() {
+      Some(NodeId::ROOT) => comment.placement != CommentPlacement::Trailing,
+      Some(id) => !body_owners.0.contains(&id),
+      None => false,
+    }
+  };
+  let mut body_comments = ArenaVec::new_in(&allocator);
+  program.comments.retain(|comment| {
+    let keep = in_declarations(comment);
+    if !keep {
+      body_comments.push(comment.clone());
+    }
+    keep
+  });
+  body_comments
 }
 
 pub fn render_ecma_module(
@@ -68,36 +179,121 @@ pub fn render_ecma_module(
     // Match Rollup: `SOURCEMAP_BROKEN` is reported only for modules whose
     // code actually reaches a chunk. A module rewritten to imports only
     // prints an empty body and must not warn.
-    return RenderEcmaModuleOutput { sources: None, warnings: vec![] };
+    return RenderEcmaModuleOutput {
+      code: RenderedModuleCode::Empty,
+      sources: vec![],
+      warnings: vec![],
+      group_split: None,
+    };
   }
-  let mut sources: Vec<Box<dyn rolldown_sourcemap::Source + Send + Sync>> = Vec::with_capacity(6);
+  let mut sources: Vec<Box<dyn rolldown_sourcemap::Source + Send + Sync>> = Vec::with_capacity(2);
+  let mut code_pieces = Vec::with_capacity(2);
+  let warnings =
+    push_module_sources(module, options, render_output, true, &mut sources, &mut code_pieces);
+  RenderEcmaModuleOutput {
+    code: RenderedModuleCode::from_pieces(code_pieces),
+    sources,
+    warnings,
+    group_split: None,
+  }
+}
+
+/// Renders a root or a member of a deferred group in two parts: its top-level declarations, and
+/// its body, which `render_normal_module_group_body` printed on its own. Returns the sources of
+/// both parts in one list, and the number of sources of the first part. The chunk renderer puts
+/// the second part in the init wrapper of the root.
+/// See internal-docs/import-defer/implementation.md ("Rendering").
+pub fn render_grouped_ecma_module(
+  module: &NormalModule,
+  options: &NormalizedBundlerOptions,
+  mut declarations: ModuleRenderOutput,
+) -> RenderEcmaModuleOutput {
+  let mut sources: Vec<Box<dyn rolldown_sourcemap::Source + Send + Sync>> = Vec::with_capacity(4);
+  let mut code_pieces = Vec::with_capacity(4);
+  let mut warnings = vec![];
+  let body = declarations.group_body.take().map(|b| *b);
+  let declarations = without_end_newline(declarations);
+  if !declarations.code.is_empty() {
+    warnings =
+      push_module_sources(module, options, declarations, true, &mut sources, &mut code_pieces);
+  }
+  let declarations_len = sources.len();
+  if let Some(body) = body.map(without_end_newline)
+    && !body.code.trim().is_empty()
+  {
+    // The chunk renderer adds the debug comment of the body, because only it knows if a member
+    // body comes before it. The two parts have the same sourcemap warnings.
+    let body_warnings =
+      push_module_sources(module, options, body, false, &mut sources, &mut code_pieces);
+    if declarations_len == 0 {
+      warnings = body_warnings;
+    }
+  }
+  RenderEcmaModuleOutput {
+    code: RenderedModuleCode::from_pieces(code_pieces),
+    sources,
+    warnings,
+    group_split: Some(declarations_len),
+  }
+}
+
+/// The source joiner adds a newline between two sources.
+fn without_end_newline(mut output: ModuleRenderOutput) -> ModuleRenderOutput {
+  let len = output.code.trim_end_matches('\n').len();
+  output.code.truncate(len);
+  output
+}
+
+/// Pushes the code of `render_output` to `sources`, and returns its sourcemap warnings.
+#[expect(clippy::rc_buffer, reason = "Arc<String> wraps owned codegen String without copying")]
+fn push_module_sources(
+  module: &NormalModule,
+  options: &NormalizedBundlerOptions,
+  render_output: ModuleRenderOutput,
+  debug_comment: bool,
+  sources: &mut Vec<Box<dyn rolldown_sourcemap::Source + Send + Sync>>,
+  code_pieces: &mut Vec<Arc<String>>,
+) -> Vec<BuildDiagnostic> {
   // Mark only where a module starts, like esbuild and bun.
-  if matches!(
-    options.experimental.attach_debug_info,
-    Some(AttachDebugInfo::Simple | AttachDebugInfo::Full)
-  ) {
-    sources.push(Box::new(concat_string!("// ", module.debug_id)));
+  if debug_comment && let Some(comment) = module_debug_comment(module, options) {
+    let comment = Arc::new(comment);
+    code_pieces.push(Arc::clone(&comment));
+    sources.push(Box::new(comment));
   }
 
   let enable_sourcemap = options.sourcemap.is_some() && !module.is_virtual();
   // Chain collapse (and its `SOURCEMAP_BROKEN` warnings) already ran in
   // `render_normal_module` while the codegen map was still borrowed.
-  let warnings = render_output.warnings;
+  let ModuleRenderOutput { code, map, warnings, .. } = render_output;
+  let code = Arc::new(code);
+  code_pieces.push(Arc::clone(&code));
 
   if enable_sourcemap {
-    if let Some(sourcemap) = render_output.map {
+    if let Some(sourcemap) = map {
       sources.push(Box::new(
-        SourceMapSource::new(render_output.code, sourcemap)
+        SharedSourceMapSource::new(code, sourcemap)
           .with_pre_compute_sourcemap_data(options.is_sourcemap_enabled()),
       ));
     } else {
-      sources.push(Box::new(render_output.code));
+      sources.push(Box::new(code));
     }
   } else {
-    sources.push(Box::new(render_output.code));
+    sources.push(Box::new(code));
   }
+  warnings
+}
 
-  RenderEcmaModuleOutput { sources: Some(Arc::from(sources.into_boxed_slice())), warnings }
+/// The comment that marks the start of the code of a module (`// <debug id>`), if the
+/// `attachDebugInfo` option asks for it.
+pub fn module_debug_comment(
+  module: &NormalModule,
+  options: &NormalizedBundlerOptions,
+) -> Option<String> {
+  matches!(
+    options.experimental.attach_debug_info,
+    Some(AttachDebugInfo::Simple | AttachDebugInfo::Full)
+  )
+  .then(|| concat_string!("// ", module.debug_id))
 }
 
 /// Collapses a module's `sourcemap_chain` together with the oxc codegen map

@@ -4,6 +4,7 @@ use std::{borrow::Cow, path::Path};
 use cow_utils::CowUtils;
 use rolldown_plugin::{
   HookResolveIdOutput, HookUsage, Plugin, PluginContext, PluginContextResolveOptions,
+  PluginHookMeta,
 };
 use rolldown_utils::pattern_filter::StringOrRegex;
 
@@ -31,20 +32,20 @@ impl Plugin for ViteAliasPlugin {
     args: &rolldown_plugin::HookResolveIdArgs<'_>,
   ) -> rolldown_plugin::HookResolveIdReturn {
     let importee = args.specifier;
-    let matched_entry = self.entries.iter().find(|alias| match &alias.find {
+    let Some(specifier) = self.entries.iter().find_map(|alias| match &alias.find {
       StringOrRegex::String(p) => {
         if importee.len() < p.len() {
-          return false;
+          return None;
         }
-        importee == p || (importee.starts_with(p) && importee.as_bytes()[p.len()] == b'/')
+        if importee == p || (importee.starts_with(p) && importee.as_bytes()[p.len()] == b'/') {
+          Some(importee.cow_replacen(p, &alias.replacement, 1))
+        } else {
+          None
+        }
       }
-      StringOrRegex::Regex(regex) => regex.matches(importee),
-    });
-
-    let Some(matched_entry) = matched_entry else { return Ok(None) };
-    let specifier = match &matched_entry.find {
-      StringOrRegex::String(find) => importee.cow_replacen(find, &matched_entry.replacement, 1),
-      StringOrRegex::Regex(find) => find.replace(importee, &matched_entry.replacement),
+      StringOrRegex::Regex(regex) => regex.try_replace(importee, &alias.replacement),
+    }) else {
+      return Ok(None);
     };
 
     let resolved_id = ctx
@@ -73,6 +74,10 @@ impl Plugin for ViteAliasPlugin {
         HookResolveIdOutput::from_id(specifier)
       }
     }))
+  }
+
+  fn resolve_id_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
   }
 
   fn register_hook_usage(&self) -> HookUsage {

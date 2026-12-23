@@ -40,10 +40,10 @@ impl<Fs: FileSystem> ExternalModuleTask<Fs> {
     if let Err(errs) = self.run_inner().await {
       // The send fails only when the build was dropped before this task finished.
       // Then nothing reads the result, so ignore the error.
-      let _ = self
-        .ctx
-        .tx
-        .unbounded_send(ModuleLoaderMsg::BuildErrors(errs.into_vec().into_boxed_slice()));
+      let _ = self.ctx.tx.unbounded_send(ModuleLoaderMsg::BuildErrors {
+        errors: errs.into_vec().into_boxed_slice(),
+        warnings: vec![],
+      });
     }
     guard.mark_sent();
   }
@@ -51,7 +51,7 @@ impl<Fs: FileSystem> ExternalModuleTask<Fs> {
   async fn run_inner(&self) -> BuildResult<()> {
     let resolved_id = &self.resolved_id;
     if self.create_js_module_options {
-      self.ctx.create_js_module_options(resolved_id).await?;
+      self.ctx.create_js_module_options(resolved_id, None).await?;
     }
     let overrides = &self.ctx.plugin_driver.module_side_effects_overrides;
     let external_module_side_effects = normalize_side_effects(

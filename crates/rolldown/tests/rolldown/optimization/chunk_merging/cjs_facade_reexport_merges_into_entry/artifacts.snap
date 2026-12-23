@@ -10,7 +10,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 import { t as require_b } from "./entry.js";
 // child.js
 var import_b = require_b();
-console.log("child", (0, import_b.b)());
+console.log("child", import_b.b());
 
 ```
 
@@ -38,7 +38,7 @@ var require_b = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 // entry.js
 var import_a = /* @__PURE__ */ __toESM(require_a());
 var import_b = require_b();
-console.log("entry", import_a.default, (0, import_b.b)());
+console.log("entry", import_a.default, import_b.b());
 import("./route.js");
 export { require_a as n, __toESM as r, require_b as t };
 
@@ -52,7 +52,7 @@ import { n as require_a, r as __toESM, t as require_b } from "./entry.js";
 // route.js
 var import_a = /* @__PURE__ */ __toESM(require_a());
 var import_b = require_b();
-console.log("route", import_a.default, (0, import_b.b)());
+console.log("route", import_a.default, import_b.b());
 import("./child.js");
 
 ```

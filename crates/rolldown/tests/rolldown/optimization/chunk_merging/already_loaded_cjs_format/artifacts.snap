@@ -31,6 +31,7 @@ exports.f0 = f0;
 ## lazy.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_app = require("./app.js");
 // lazy.js
 function fn() {

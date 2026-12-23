@@ -7,6 +7,7 @@ use rolldown_plugin::{
   __inner::SharedPluginable, HookFilterArgs, HookUsage, Plugin, typedmap::TypedMapKey,
 };
 use rolldown_utils::filter_expression::filter_exprs_interpreter;
+use rustc_hash::FxHashMap;
 use tracing::{Instrument, debug_span};
 
 use super::{
@@ -21,6 +22,7 @@ use super::{
     binding_hot_update_args::BindingHotUpdateArgs,
     binding_import_attributes::to_binding_import_attributes,
     binding_plugin_transform_extra_args::BindingTransformHookExtraArgs,
+    binding_render_bundle::BindingRenderBundleChunk,
     binding_render_chunk_meta_chunks::BindingRenderedChunkMeta,
     binding_shared_string::BindingSharedString,
   },
@@ -42,7 +44,6 @@ impl TypedMapKey for JsPluginContextResolveCustomArgId {
 #[derive(Debug)]
 pub struct JsPlugin {
   pub(crate) inner: BindingPluginOptions,
-  /// Since there at most three key in the cache, use vec should always faster than hashmap
   pub(crate) filter_expr_cache: FilterExprCache,
 }
 
@@ -80,6 +81,10 @@ impl Plugin for JsPlugin {
     Cow::Owned(self.name.clone())
   }
 
+  fn is_js(&self) -> bool {
+    true
+  }
+
   // --- Build hooks ---
 
   async fn build_start(
@@ -108,14 +113,12 @@ impl Plugin for JsPlugin {
     args: &rolldown_plugin::HookResolveIdArgs<'_>,
   ) -> rolldown_plugin::HookResolveIdReturn {
     let Some(cb) = &self.resolve_id else { return Ok(None) };
-    if !self.hook_filter_matches(ctx, HookFilterArgs::ResolveId(args)) {
-      return Ok(None);
-    }
 
     let BindingHookResolveDynamicImportExtraArgs {
       attributes,
       importer_raw_id,
       importer_attributes,
+      importer_source_phase,
     } = args.into();
     let extra_args = BindingHookResolveIdExtraArgs {
       is_entry: args.is_entry,
@@ -127,6 +130,7 @@ impl Plugin for JsPlugin {
       attributes,
       importer_raw_id,
       importer_attributes,
+      importer_source_phase,
     };
 
     let span =
@@ -207,15 +211,15 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookLoadReturn {
     let Some(cb) = &self.load else { return Ok(None) };
 
-    if !self.hook_filter_matches(&ctx, HookFilterArgs::Load(args)) {
-      return Ok(None);
-    }
-
     let binding_ctx = BindingLoadPluginContext::new(Arc::clone(&ctx));
     let span =
       debug_span!("load_hook", plugin_name = self.name, result_kind = tracing::field::Empty);
-    let extra_args = to_binding_import_attributes(args.attributes)
-      .map(|attributes| BindingHookLoadExtraArgs { raw_id: args.raw_id.to_string(), attributes });
+    let extra_args =
+      (!args.attributes.is_empty() || args.source_phase).then(|| BindingHookLoadExtraArgs {
+        raw_id: args.raw_id.to_string(),
+        attributes: to_binding_import_attributes(args.attributes).unwrap_or_default(),
+        source_phase: args.source_phase,
+      });
     let result = cb
       .await_call((binding_ctx, args.id.to_string(), extra_args).into())
       .instrument(span.clone())
@@ -237,15 +241,12 @@ impl Plugin for JsPlugin {
     args: &rolldown_plugin::HookTransformArgs<'_>,
   ) -> rolldown_plugin::HookTransformReturn {
     let Some(cb) = &self.transform else { return Ok(None) };
-    // Custom field have higher priority, it will override the default filter
-    if !self.hook_filter_matches(&ctx, HookFilterArgs::Transform(args)) {
-      return Ok(None);
-    }
 
     let extra_args = BindingTransformHookExtraArgs {
       module_type: args.module_type.to_string(),
-      raw_id: (!args.attributes.is_empty()).then(|| args.raw_id.to_string()),
+      raw_id: (!args.attributes.is_empty() || args.source_phase).then(|| args.raw_id.to_string()),
       attributes: to_binding_import_attributes(args.attributes),
+      source_phase: args.source_phase.then_some(true),
     };
 
     let span =
@@ -449,10 +450,6 @@ impl Plugin for JsPlugin {
   ) -> rolldown_plugin::HookRenderChunkReturn {
     let Some(cb) = &self.render_chunk else { return Ok(None) };
 
-    if !self.hook_filter_matches(ctx, HookFilterArgs::RenderChunk(args)) {
-      return Ok(None);
-    }
-
     let span = debug_span!(
       "render_chunk_hook",
       plugin_name = self.name,
@@ -482,6 +479,51 @@ impl Plugin for JsPlugin {
 
   fn render_chunk_meta(&self) -> Option<rolldown_plugin::PluginHookMeta> {
     self.render_chunk_meta.as_ref().map(Into::into)
+  }
+
+  async fn render_bundle(
+    &self,
+    ctx: &rolldown_plugin::PluginContext,
+    args: rolldown_plugin::HookRenderBundleArgs<'_>,
+  ) -> rolldown_plugin::HookRenderBundleReturn {
+    let Some(cb) = &self.render_bundle else { return Ok(None) };
+    // The filename-keyed JS bundle exposes the same chunk as renderChunk's graph on collisions.
+    let chunk_indexes: FxHashMap<_, _> = args
+      .chunks()
+      .iter_enumerated()
+      .map(|(index, chunk)| (chunk.chunk.filename.as_str(), index))
+      .collect();
+    let chunks = args
+      .chunks()
+      .iter_enumerated()
+      .filter(|(index, chunk)| chunk_indexes[chunk.chunk.filename.as_str()] == *index)
+      .map(|(_, chunk)| BindingRenderBundleChunk::new(chunk))
+      .collect();
+    let edits = cb
+      .await_call(
+        (ctx.clone().into(), BindingNormalizedOptions::new(Arc::clone(args.options)), chunks)
+          .into(),
+      )
+      .instrument(debug_span!("render_bundle_hook", plugin_name = self.name))
+      .await
+      .context("renderBundle hook threw an error")?;
+    edits
+      .map(|edits| {
+        edits
+          .into_iter()
+          .map(|edit| {
+            let index = *chunk_indexes.get(edit.file_name.as_str()).with_context(|| {
+              format!("renderBundle returned an edit for an unknown chunk: {}", edit.file_name)
+            })?;
+            Ok((index, edit.output.try_into()?))
+          })
+          .collect()
+      })
+      .transpose()
+  }
+
+  fn render_bundle_meta(&self) -> Option<rolldown_plugin::PluginHookMeta> {
+    self.render_bundle_meta.as_ref().map(Into::into)
   }
 
   async fn augment_chunk_hash(
@@ -589,6 +631,9 @@ impl Plugin for JsPlugin {
         .instrument(debug_span!("generate_bundle_hook", plugin_name = self.name))
         .await
         .context("generateBundle hook threw an error")?;
+      for filename in changed.removed_filenames() {
+        ctx.file_emitter().release_filename(filename);
+      }
       changed.apply_changes(args.bundle)?;
     }
     Ok(())
@@ -616,6 +661,9 @@ impl Plugin for JsPlugin {
         .instrument(debug_span!("write_bundle_hook", plugin_name = self.name))
         .await
         .context("writeBundle hook threw an error")?;
+      for filename in changed.removed_filenames() {
+        ctx.file_emitter().release_filename(filename);
+      }
       changed.apply_changes(args.bundle)?;
     }
     Ok(())

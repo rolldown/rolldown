@@ -1,0 +1,134 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] barrel.js is dynamically imported by main.js but also statically imported by user.js, dynamic import will not move module into another chunk.
+
+```
+
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// x.cjs
+var require_x = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.x = "x";
+}));
+var import_x;
+function init_inner_cjs_0() {
+	return (init_inner_cjs_0 = __esmMin((() => {
+		import_x = require_x();
+	})))();
+}
+function init_a() {
+	return (init_a = __esmMin((() => {})))();
+}
+// b.js
+var b;
+function init_b() {
+	return (init_b = __esmMin((() => {
+		b = ["b"];
+	})))();
+}
+// barrel.js
+var barrel_exports = /* @__PURE__ */ __exportAll({ a: () => "a" });
+// user.js
+function init_user() {
+	return (init_user = __esmMin((() => {
+		init_inner_cjs_0(), init_b();
+		globalThis.userResult = [
+			"a",
+			b[0],
+			import_x.x
+		];
+	})))();
+}
+// other.js
+function init_other() {
+	return (init_other = __esmMin((() => {
+		init_inner_cjs_0();
+		globalThis.otherResult = import_x.x;
+	})))();
+}
+// main.js
+var load;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_user();
+		init_other();
+		load = () => Promise.resolve().then(() => (init_inner_cjs_0(), init_a(), init_b(), barrel_exports)).then(({ a }) => a);
+	})))();
+}
+init_main();
+export { load };
+
+```
+
+# Variant: on-demand: [on_demand_wrapping: true]
+
+## warnings
+
+### INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] barrel.js is dynamically imported by main.js but also statically imported by user.js, dynamic import will not move module into another chunk.
+
+```
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// x.cjs
+var require_x = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.x = "x";
+}));
+var import_x;
+function init_inner_cjs_0() {
+	return (init_inner_cjs_0 = __esmMin((() => {
+		import_x = require_x();
+	})))();
+}
+// b.js
+const b = ["b"];
+// barrel.js
+var barrel_exports = /* @__PURE__ */ __exportAll({ a: () => "a" });
+// user.js
+function init_user() {
+	return (init_user = __esmMin((() => {
+		init_inner_cjs_0();
+		globalThis.userResult = [
+			"a",
+			b[0],
+			import_x.x
+		];
+	})))();
+}
+// other.js
+function init_other() {
+	return (init_other = __esmMin((() => {
+		init_inner_cjs_0();
+		globalThis.otherResult = import_x.x;
+	})))();
+}
+// main.js
+var load;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_user();
+		init_other();
+		load = () => Promise.resolve().then(() => (init_inner_cjs_0(), barrel_exports)).then(({ a }) => a);
+	})))();
+}
+init_main();
+export { load };
+
+```

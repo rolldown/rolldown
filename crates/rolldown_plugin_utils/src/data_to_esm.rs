@@ -105,8 +105,9 @@ fn json_with_surrogates_to_esm(
   named_exports: bool,
 ) -> Result<String, serde_json::Error> {
   let mut parsed = parse_json_to_ecma_ast(source)?;
-  Ok(parsed.program.with_mut(|fields| {
-    let builder = AstBuilder::new(fields.allocator);
+  // SAFETY: Replacement identifiers and their names use the program allocator.
+  Ok(unsafe { parsed.program_cell_mut() }.with_mut(|fields| {
+    let builder = AstBuilder::from_program(fields.allocator, fields.program);
     let ast::Statement::ExpressionStatement(statement) = &mut fields.program.body[0] else {
       unreachable!("JSON produces an expression statement");
     };

@@ -40,12 +40,8 @@ impl GenerateStage<'_> {
     }
     let ids = candidates.iter().map(|module| module.id.as_str()).collect_vec();
     for test in &options.exclude {
-      let matched = match_module_ids(
-        test,
-        &ids,
-        "`output.codeSplitting.experimentalInlineCommonChunks.exclude`",
-      )
-      .await?;
+      let matched =
+        match_module_ids(test, &ids, "`output.codeSplitting.inlineChunks.exclude`").await?;
       for (module, matched) in candidates.iter().zip(matched) {
         if matched {
           excluded_modules.insert(module.idx);

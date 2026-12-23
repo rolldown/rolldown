@@ -61,6 +61,7 @@ export type ImportKind = BindingHookResolveIdExtraArgs['kind'];
  * Set it via the {@linkcode Plugin.meta | meta} property of the plugin object.
  *
  * @category Plugin APIs
+ * @since 1.1.5
  */
 export interface PluginMeta {
   /**
@@ -111,6 +112,8 @@ export interface ModuleOptions {
    *   };
    * }
    * ```
+   *
+   * @since 1.1.5
    */
   description?: string;
   packageJsonPath?: string;
@@ -177,6 +180,7 @@ export interface PartialResolvedId
    *
    * - If `true`, absolute ids will be converted to relative ids based on the user's choice for the {@linkcode InputOptions.makeAbsoluteExternalsRelative | makeAbsoluteExternalsRelative} option.
    * - If `'relative'`, absolute ids will always be converted to relative ids.
+   *   As with {@linkcode InputOptions.makeAbsoluteExternalsRelative | makeAbsoluteExternalsRelative} set to `true`, the path is relative to the common parent directory of all entry points, adjusted for the chunk's subdirectory; `output.dir` and `output.file` are not taken into account.
    * - If `'absolute'`, absolute ids will always be kept as absolute ids.
    */
   external?: boolean | 'absolute' | 'relative';
@@ -222,6 +226,8 @@ export interface SourceDescription
    *   }
    * }
    * ```
+   *
+   * @since 1.3.4
    */
   declaredModuleSize?: number;
 }
@@ -230,6 +236,7 @@ export interface SourceDescription
  * Argument passed to the {@linkcode FunctionPluginHooks.resolveFileUrl | resolveFileUrl} hook.
  *
  * @category Plugin APIs
+ * @since 1.2.1
  */
 export interface ResolveFileUrlArgs {
   /**
@@ -262,6 +269,7 @@ export interface ResolveFileUrlArgs {
    * `import.meta.ROLLUP_FILE_URL_<referenceId>` form never carries a `urlId`.
    *
    * @experimental This API may change in minor versions.
+   * @since 1.2.1
    */
   urlId?: string | undefined;
 }
@@ -299,7 +307,8 @@ export interface ResolveIdExtraOptions {
    */
   attributes: Record<string, string>;
   /**
-   * The `importer` without its import attributes. Use it to read or compare the importing file.
+   * The `importer` without its source phase marker and import attributes. Use it to read or
+   * compare the importing file.
    *
    * `undefined` when `importer` is `undefined`.
    */
@@ -311,13 +320,24 @@ export interface ResolveIdExtraOptions {
    * {@linkcode InputOptions.experimental | experimental.importAttributes}, it is always `{}`.
    */
   importerAttributes: Record<string, string>;
+  /**
+   * `'source'` when the importer is the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), for example the
+   * module that a `.wasm` file gives to `import source`, and `'evaluation'` for other importers.
+   *
+   * The phase of the import being resolved is not given: the phase does not change which module a
+   * specifier resolves to.
+   */
+  importerPhase: 'evaluation' | 'source';
 }
 
-/** @inline */
+/**
+ * @inline
+ * @since 1.3.0
+ */
 export interface LoadExtraOptions {
   /**
-   * The module id without import attributes. Read the file from it. Without
-   * {@linkcode InputOptions.experimental | experimental.importAttributes}, it equals `id`.
+   * The module id without the source phase marker and import attributes. Read the file from it.
    */
   rawId: string;
   /**
@@ -326,14 +346,23 @@ export interface LoadExtraOptions {
    * even when the import has attributes.
    */
   attributes: Record<string, string>;
+  /**
+   * `'source'` for the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), and `'evaluation'`
+   * for other modules. The source module gives the source of the file at `rawId`, for example the
+   * `WebAssembly.Module` of a `.wasm` file.
+   */
+  phase: 'evaluation' | 'source';
 }
 
-/** @inline */
+/**
+ * @inline
+ * @since 1.4.0
+ */
 export interface TransformExtraOptions {
   moduleType: ModuleType;
   /**
-   * The module id without import attributes. Without
-   * {@linkcode InputOptions.experimental | experimental.importAttributes}, it equals `id`.
+   * The module id without the source phase marker and import attributes.
    */
   rawId: string;
   /**
@@ -342,6 +371,12 @@ export interface TransformExtraOptions {
    * even when the import has attributes.
    */
   attributes: Record<string, string>;
+  /**
+   * `'source'` for the source module of a
+   * [source phase import](https://rolldown.rs/in-depth/source-phase-imports), and `'evaluation'`
+   * for other modules.
+   */
+  phase: 'evaluation' | 'source';
   /**
    * @experimental
    */
@@ -376,6 +411,15 @@ export type RenderedChunkMeta = {
    */
   magicString?: RolldownMagicString;
 };
+
+/**
+ * A snapshot of the rendered chunks keyed by their preliminary file names. Treat the
+ * snapshot as read-only. If several chunks share a file name, the bundle exposes the
+ * same chunk as the `renderChunk` graph.
+ *
+ * @category Plugin APIs
+ */
+export type RenderedBundle = Record<string, RenderedChunk & { code: string }>;
 
 /** @category Plugin APIs */
 export interface FunctionPluginHooks {
@@ -537,7 +581,7 @@ export interface FunctionPluginHooks {
     importer: string | undefined,
     extraOptions: Pick<
       ResolveIdExtraOptions,
-      'attributes' | 'importerRawId' | 'importerAttributes'
+      'attributes' | 'importerRawId' | 'importerAttributes' | 'importerPhase'
     >,
   ) => ResolveIdResult;
 
@@ -554,9 +598,9 @@ export interface FunctionPluginHooks {
   [DEFINED_HOOK_NAMES.load]: (
     this: PluginContext,
     /**
-     * The module id. With
-     * {@linkcode InputOptions.experimental | experimental.importAttributes}, it contains the
-     * import attributes of the module, so read the file from
+     * The module id. It contains the source phase marker of a source module and, with
+     * {@linkcode InputOptions.experimental | experimental.importAttributes}, the import
+     * attributes of the module. Read the file from
      * {@linkcode LoadExtraOptions.rawId | options.rawId}.
      */
     id: string,
@@ -579,9 +623,9 @@ export interface FunctionPluginHooks {
     this: TransformPluginContext,
     code: string,
     /**
-     * The module id. With
-     * {@linkcode InputOptions.experimental | experimental.importAttributes}, it contains the
-     * import attributes of the module, so read the file from `meta.rawId`.
+     * The module id. It contains the source phase marker of a source module and, with
+     * {@linkcode InputOptions.experimental | experimental.importAttributes}, the import
+     * attributes of the module. Read the file from `meta.rawId`.
      */
     id: string,
     meta: TransformExtraOptions,
@@ -670,6 +714,33 @@ export interface FunctionPluginHooks {
       };
 
   /**
+   * Called once per output after all {@linkcode renderChunk} hooks and before minification
+   * and hashing. Use this hook when editing one chunk requires inspecting the rendered code
+   * of others, for example to inject a list of files to preload for a dynamic import.
+   *
+   * Return a map of edits keyed by preliminary file name. Mutating `bundle` or its chunks
+   * directly has no effect on the output. Later `renderBundle` hooks see the edited code
+   * and may change it again.
+   *
+   * - Do not add, remove, or redirect imports (including dynamic imports) or change exports.
+   *   Rolldown does not recompute chunk metadata from edited code.
+   * - Keep hash placeholders intact when embedding preliminary file names in code so Rolldown
+   *   can resolve them during hashing. Use {@linkcode generateBundle} if you need final file names.
+   *
+   * @experimental
+   *
+   * @kind async sequential
+   * @group Output Generation Hooks
+   */
+  [DEFINED_HOOK_NAMES.renderBundle]: (
+    this: PluginContext,
+    outputOptions: NormalizedOutputOptions,
+    bundle: RenderedBundle,
+  ) =>
+    | NullValue
+    | ReadonlyMap<string, { code: string | RolldownMagicString; map?: SourceMapInput }>;
+
+  /**
    * Can be used to augment the hash of individual chunks. Called for each Rolldown output chunk.
    *
    * Returning a falsy value will not modify the hash.
@@ -689,6 +760,7 @@ export interface FunctionPluginHooks {
    * {@include ./docs/plugin-hooks-resolvefileurl.md}
    *
    * @group Output Generation Hooks
+   * @since 1.2.1
    */
   [DEFINED_HOOK_NAMES.resolveFileUrl]: (
     this: PluginContext,
@@ -846,6 +918,7 @@ type SequentialPluginHooks = DefinedHookNames[
   | 'onLog'
   | 'options'
   | 'outputOptions'
+  | 'renderBundle'
   | 'renderChunk'
   | 'transform'];
 
@@ -884,6 +957,7 @@ type OutputPluginHooks = DefinedHookNames[
   | 'augmentChunkHash'
   | 'generateBundle'
   | 'outputOptions'
+  | 'renderBundle'
   | 'renderChunk'
   // | 'renderDynamicImport'
   | 'renderError'
@@ -891,6 +965,12 @@ type OutputPluginHooks = DefinedHookNames[
   | 'resolveFileUrl'
   // | 'resolveImportMeta'
   | 'writeBundle'];
+
+type CacheablePluginHooks = DefinedHookNames[
+  | 'load'
+  | 'resolveDynamicImport'
+  | 'resolveId'
+  | 'transform'];
 
 /** @internal */
 export type ParallelPluginHooks = Exclude<
@@ -934,6 +1014,17 @@ export type PluginHooks = {
              */
             sequential?: boolean;
           }
+        : {}) &
+      (K extends CacheablePluginHooks
+        ? {
+            /**
+             * `true` lets Rolldown skip this hook and reuse its saved result. It has an effect
+             * only when {@linkcode InputOptions.experimental | experimental.cache} is set.
+             *
+             * @experimental
+             */
+            cache?: boolean;
+          }
         : {})
   >;
 };
@@ -962,6 +1053,7 @@ interface OutputPlugin
    * surfaced by tooling that inspects a build. See {@linkcode PluginMeta}.
    *
    * @experimental
+   * @since 1.1.5
    */
   meta?: PluginMeta;
 }

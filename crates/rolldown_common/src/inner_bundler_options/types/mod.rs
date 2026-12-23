@@ -1,4 +1,5 @@
 pub mod attach_debug_info;
+pub mod cache_options;
 pub mod chunk_import_map;
 pub mod chunk_modules_order;
 pub mod code_splitting_mode;
@@ -43,4 +44,5 @@ pub mod transform_options;
 pub mod treeshake;
 pub mod tsconfig;
 pub mod tsconfig_merge;
+pub mod wasm_source_phase;
 pub mod watch_option;

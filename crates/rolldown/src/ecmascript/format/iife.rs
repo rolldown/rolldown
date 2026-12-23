@@ -45,7 +45,7 @@ use super::utils::{
 pub async fn render_iife<'code>(
   ctx: &GenerateContext<'_>,
   addon_render_context: AddonRenderContext<'code>,
-  module_sources: &'code RenderedModuleSources,
+  module_sources: &mut RenderedModuleSources,
   warnings: &mut Vec<BuildDiagnostic>,
 ) -> BuildResult<SourceJoiner<'code>> {
   let mut source_joiner = SourceJoiner::default();
@@ -72,7 +72,8 @@ pub async fn render_iife<'code>(
   let export_mode = ctx.chunk.output_exports;
 
   let export_names = get_chunk_export_names_with_ctx(ctx);
-  let has_exports = !export_names.is_empty();
+  let has_exports =
+    !export_names.is_empty() || !ctx.chunk.entry_level_external_module_idx.is_empty();
   let has_default_export = export_names.iter().any(|name| name.as_str() == "default");
 
   let entry_module = ctx

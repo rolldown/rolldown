@@ -3,8 +3,9 @@ use oxc::{
   allocator::TakeIn as _,
   ast::{
     ast::{
-      ArrayExpressionElement, AssignmentTarget, AssignmentTargetMaybeDefault, AssignmentTargetRest,
-      BindingPattern, Expression, ObjectPropertyKind, PropertyKind,
+      ArrayAssignmentTargetElement, ArrayExpressionElement, ArrayPatternElement, AssignmentTarget,
+      AssignmentTargetMaybeDefault, AssignmentTargetRest, BindingPattern, Expression,
+      ObjectPropertyKind,
     },
     builder::GetAstBuilder,
   },
@@ -71,8 +72,13 @@ impl<'ast> BindingPatternExt<'ast> for BindingPattern<'ast> {
           )
         });
         let mut elements = oxc::allocator::Vec::with_capacity_in(arr_pat.elements.len(), builder);
-        arr_pat.elements.take_in(&builder.allocator()).into_iter().for_each(|binding_pat| {
-          elements.push(binding_pat.map(|pat| pat.into_assignment_target_maybe_default(builder)));
+        arr_pat.elements.take_in(&builder.allocator()).into_iter().for_each(|elem| {
+          elements.push(match elem {
+            ArrayPatternElement::Elision(elision) => ArrayAssignmentTargetElement::Elision(elision),
+            elem => ArrayAssignmentTargetElement::from(
+              elem.into_binding_pattern().into_assignment_target_maybe_default(builder),
+            ),
+          });
         });
         AssignmentTarget::new_array_assignment_target(arr_pat.span, elements, rest, builder)
       }
@@ -118,10 +124,8 @@ impl<'ast> BindingPatternExt<'ast> for BindingPattern<'ast> {
         obj_pat.properties.take_in(&builder.allocator()).into_iter().for_each(|binding_prop| {
           properties.push(ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             binding_prop.key,
             binding_prop.value.into_expression(builder),
-            false,
             binding_prop.shorthand,
             builder,
           ));
@@ -138,12 +142,13 @@ impl<'ast> BindingPatternExt<'ast> for BindingPattern<'ast> {
       BindingPattern::ArrayPattern(mut arg_pat) => {
         let capacity = arg_pat.elements.len() + usize::from(arg_pat.rest.is_some());
         let mut elements = oxc::allocator::Vec::with_capacity_in(capacity, builder);
-        arg_pat.elements.take_in(&builder.allocator()).into_iter().for_each(|binding_pat| {
-          elements.push(
-            binding_pat.map_or(ArrayExpressionElement::new_elision(SPAN, builder), |binding_pat| {
-              ArrayExpressionElement::from(binding_pat.into_expression(builder))
-            }),
-          );
+        arg_pat.elements.take_in(&builder.allocator()).into_iter().for_each(|elem| {
+          elements.push(match elem {
+            ArrayPatternElement::Elision(elision) => ArrayExpressionElement::Elision(elision),
+            elem => {
+              ArrayExpressionElement::from(elem.into_binding_pattern().into_expression(builder))
+            }
+          });
         });
         if let Some(rest) = arg_pat.rest.take() {
           elements.push(ArrayExpressionElement::new_spread_element(
@@ -169,7 +174,7 @@ mod tests {
       ast::{
         ArrayExpressionElement, AssignmentOperator, Expression, ObjectPropertyKind, Statement,
       },
-      builder::AstBuilder,
+      builder::DummyAstBuilder,
     },
     codegen::Codegen,
     parser::Parser,
@@ -186,7 +191,7 @@ mod tests {
       unreachable!("expected a variable declaration")
     };
     let pattern = decl.declarations[0].id.clone_in(allocator);
-    pattern.into_expression(&AstBuilder::new(allocator))
+    pattern.into_expression(&DummyAstBuilder::new(allocator))
   }
 
   #[test]
@@ -233,7 +238,7 @@ mod tests {
   /// as the finalizer does for a wrapped module, and prints the result.
   fn declaration_into_assignment(source: &str) -> String {
     let allocator = Allocator::default();
-    let builder = AstBuilder::new(&allocator);
+    let builder = DummyAstBuilder::new(&allocator);
     let mut program = Parser::new(&allocator, source, SourceType::default()).parse().program;
     let Some(Statement::VariableDeclaration(decl)) = program.body.first() else {
       unreachable!("expected a variable declaration")

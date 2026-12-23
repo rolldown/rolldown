@@ -3,7 +3,7 @@ use std::{fmt, path::Path};
 use arcstr::ArcStr;
 use cow_utils::CowUtils;
 use oxc::{
-  ast::ast::{Expression, ObjectPropertyKind, Program},
+  ast::ast::{Expression, ImportPhase, ObjectPropertyKind, Program},
   ast_visit::{VisitJs, walk_js},
   span::{GetSpan, Span},
 };
@@ -23,27 +23,37 @@ struct DynamicImportRequest<'a> {
   pub query: Option<&'a str>,
   pub import: bool,
   pub attributes: Option<&'a str>,
+  pub defer: bool,
 }
 
 fn format_glob_options<'a, 'b: 'a>(
   request: &'b DynamicImportRequest<'a>,
 ) -> impl fmt::Display + 'a {
   fmt::from_fn(move |formatter| {
-    if request.query.is_none() && request.attributes.is_none() {
+    if request.query.is_none() && request.attributes.is_none() && !request.defer {
       return Ok(());
     }
     formatter.write_str(", { ")?;
+    let mut need_comma = false;
     if let Some(query) = request.query {
       write!(formatter, "query: {}", to_string_literal(query))?;
       if request.import {
         formatter.write_str(", import: \"*\"")?;
       }
+      need_comma = true;
     }
     if let Some(attributes) = request.attributes {
-      if request.query.is_some() {
+      if need_comma {
         formatter.write_str(", ")?;
       }
       write!(formatter, "with: {attributes}")?;
+      need_comma = true;
+    }
+    if request.defer {
+      if need_comma {
+        formatter.write_str(", ")?;
+      }
+      formatter.write_str("phase: \"defer\"")?;
     }
     formatter.write_str(" }")
   })
@@ -70,24 +80,31 @@ fn import_options(options: Option<&Expression<'_>>, validate: bool) -> ImportOpt
     return result;
   };
   let find_property = |name: &str| {
-    object
-      .properties
-      .iter()
-      .rev()
-      .filter_map(ObjectPropertyKind::as_property)
-      .find(|property| property.key.is_specific_static_name(name))
+    object.properties.iter().rev().find_map(|property| {
+      let key = property.key()?;
+      key.is_specific_static_name(name).then_some((key, property))
+    })
   };
   let with = find_property("with");
   let assertion = if with.is_none() { find_property("assert") } else { None };
-  result.assert_span = assertion.map(|property| property.key.span());
-  let Some(attributes) = with.or(assertion) else {
+  result.assert_span = assertion.map(|(key, _)| key.span());
+  let Some((_, attributes)) = with.or(assertion) else {
     return result;
   };
-  let Expression::ObjectExpression(object) = attributes.value.get_inner_expression() else {
+  let (object, span) = match attributes {
+    ObjectPropertyKind::ObjectProperty(property) => {
+      let object = match property.value.get_inner_expression() {
+        Expression::ObjectExpression(object) => Some(object),
+        _ => None,
+      };
+      (object, property.value.span())
+    }
+    ObjectPropertyKind::MethodProperty(method) => (None, method.value.span()),
+    ObjectPropertyKind::SpreadProperty(_) => unreachable!(),
+  };
+  let Some(object) = object else {
     if validate {
-      result
-        .invalid_attributes
-        .push((attributes.value.span(), InvalidImportAttributeKind::DynamicImportOptions));
+      result.invalid_attributes.push((span, InvalidImportAttributeKind::DynamicImportOptions));
     }
     return result;
   };
@@ -123,6 +140,7 @@ pub struct AsyncImport {
   pub source_span: Span,
   pub options: ImportOptions,
   pub first_quasi_len: usize,
+  pub defer: bool,
 }
 
 pub struct DynamicImportVarsVisit<'a> {
@@ -160,6 +178,10 @@ impl DynamicImportVarsVisit<'_> {
     if let Expression::ImportExpression(import_expr) = expr
       && let Expression::TemplateLiteral(source) = &import_expr.source
     {
+      if matches!(import_expr.phase, Some(ImportPhase::Source)) {
+        return true;
+      }
+
       // Respects @vite-ignore comment (e.g., import(/* @vite-ignore */ `..`))
       if self.vite_ignored_starts.contains(&source.span.start) {
         return false;
@@ -188,6 +210,7 @@ impl DynamicImportVarsVisit<'_> {
         && bundler_options.experimental.is_import_attributes_enabled()
         && bundler_options.checks.contains(EventKindSwitcher::InvalidImportAttribute);
       let options = import_options(import_expr.options.as_ref(), validate);
+      let defer = matches!(import_expr.phase, Some(ImportPhase::Defer));
       if glob.as_bytes()[0] != b'.' && glob.as_bytes()[0] != b'/' {
         self.async_imports.push(AsyncImport {
           glob: glob.into_owned(),
@@ -195,20 +218,22 @@ impl DynamicImportVarsVisit<'_> {
           source_span: source.span,
           options,
           first_quasi_len,
+          defer,
         });
         return false;
       }
 
       let prefix = to_usv_str(source.quasis[0].value.cooked.expect("untagged template literal"));
-      self.rewrite(import_expr.span, source.span, &options, first_quasi_len, &prefix, &glob);
+      self.rewrite(import_expr.span, source.span, &options, first_quasi_len, &prefix, &glob, defer);
       return false;
     }
     true
   }
 
-  /// Rewrites the `import(...)` at `span` into a glob import. `source_span` is the span of its
-  /// template literal, `first_quasi_len` is the source byte length of its first quasi, and
-  /// `prefix` is the cooked or resolved static runtime path prefix.
+  /// Rewrites the `import(...)` / `import.defer(...)` at `span` into a glob import.
+  /// `source_span` is the span of its template literal, `first_quasi_len` is the source byte
+  /// length of its first quasi, and `prefix` is the cooked or resolved static runtime path prefix.
+  #[expect(clippy::too_many_arguments)]
   pub fn rewrite(
     &mut self,
     span: Span,
@@ -217,6 +242,7 @@ impl DynamicImportVarsVisit<'_> {
     first_quasi_len: usize,
     prefix: &str,
     glob: &str,
+    defer: bool,
   ) {
     let raw = source_span.shrink(1).source_text(self.source_text);
     let base = Path::new(self.id).parent().unwrap_or(self.root);
@@ -261,6 +287,7 @@ impl DynamicImportVarsVisit<'_> {
           query,
           import: query.is_some_and(has_special_query_param),
           attributes: options.attributes_span.map(|span| span.source_text(self.source_text)),
+          defer,
         },
       )
     };

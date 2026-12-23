@@ -1,0 +1,81 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+// HIDDEN [\0rolldown/runtime.js]
+// config.cjs
+var require_config = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.apiUrl = "http://localhost:3000";
+	exports.debug = false;
+}));
+// forwarded.cjs
+var require_forwarded = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.apiUrl = "http://localhost:4000";
+}));
+// barrel.cjs
+var require_barrel = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_forwarded();
+}));
+// arrow_target.cjs
+var require_arrow_target = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.apiUrl = "http://localhost:5000";
+}));
+// flags.cjs
+var require_flags = /* @__PURE__ */ __commonJSMin(((exports) => {
+	globalThis.__flagsInitCount = (globalThis.__flagsInitCount || 0) + 1;
+	exports.debug = false;
+}));
+// setup.cjs
+var require_setup = /* @__PURE__ */ __commonJSMin((() => {
+	const config = require_config();
+	config.apiUrl = "https://api.example.com";
+	config.debug = true;
+	const forwarded = require_barrel();
+	forwarded.apiUrl = "https://forwarded.example.com";
+	const getArrowTarget = () => globalThis.preload !== false && require_arrow_target();
+	getArrowTarget().apiUrl = "https://arrow.example.com";
+	require_flags();
+	globalThis.preload !== false && require_flags();
+	globalThis.preload === false ? globalThis.noop?.() : require_flags();
+	const discardedVoid = () => void require_flags();
+	const discardedComma = () => (require_flags(), 1);
+	discardedVoid();
+	discardedComma();
+	for (require_flags(); false;);
+}));
+// unchanged.cjs
+var require_unchanged = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.apiUrl = "http://static.example.com";
+}));
+// pure_barrel.cjs
+var require_pure_barrel = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_unchanged();
+}));
+require_setup();
+var import_config = /* @__PURE__ */ __toESM(require_config(), 1);
+var import_forwarded = /* @__PURE__ */ __toESM(require_forwarded(), 1);
+var import_barrel = /* @__PURE__ */ __toESM(require_barrel(), 1);
+var import_arrow_target = /* @__PURE__ */ __toESM(require_arrow_target(), 1);
+require_flags();
+require_unchanged();
+require_pure_barrel();
+assert.equal(import_config.apiUrl, "https://api.example.com");
+assert.equal(import_config.debug, true);
+assert.equal(import_config.apiUrl, "https://api.example.com");
+assert.equal(import_config.debug, true);
+assert.equal(import_config.apiUrl, "https://api.example.com");
+assert.equal(import_config.default.apiUrl, "https://api.example.com");
+assert.equal(import_forwarded.apiUrl, "https://forwarded.example.com");
+assert.equal(import_barrel.apiUrl, "https://forwarded.example.com");
+assert.equal(import_arrow_target.apiUrl, "https://arrow.example.com");
+assert.equal(globalThis.__flagsInitCount, 1);
+assert.equal("off", "off");
+assert.equal("http://static.example.com", "http://static.example.com");
+assert.equal("http://static.example.com", "http://static.example.com");
+
+```

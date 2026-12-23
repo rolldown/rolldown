@@ -5,8 +5,8 @@ use oxc::ast_visit::VisitJsMut;
 use oxc::span::SourceType;
 use oxc_index::IndexVec;
 use rolldown_common::{
-  EcmaView, ExportsKind, FlatOptions, ImportAttributes, ModuleDefFormat, ModuleIdx, ModuleType,
-  NormalModule, StableModuleId, StmtEvalFlags, side_effects::DeterminedSideEffects,
+  EcmaView, ExportsKind, FlatOptions, ImportAttributes, ModuleDefFormat, ModuleIdList, ModuleIdx,
+  ModuleType, NormalModule, StableModuleId, StmtEvalFlags, side_effects::DeterminedSideEffects,
   side_effects::HookSideEffects,
 };
 use rolldown_common::{
@@ -27,7 +27,7 @@ use crate::{
 
 use rolldown_fs::FileSystem;
 
-use super::resolve_utils::resolve_dependencies;
+use super::resolve_utils::{DependencyCache, resolve_dependencies};
 use super::task_context::{TaskContext, TaskMessageGuard};
 
 const RUNTIME_BASE_JS: &str = include_str!("../runtime/runtime-base.js");
@@ -69,10 +69,10 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
     let guard = TaskMessageGuard::new(&self.ctx, RUNTIME_MODULE_ID);
     if let Err(errs) = self.run_inner().await {
       // If the main thread is dead, nothing we can do to handle these send failures.
-      let _ = self
-        .ctx
-        .tx
-        .unbounded_send(ModuleLoaderMsg::BuildErrors(errs.into_vec().into_boxed_slice()));
+      let _ = self.ctx.tx.unbounded_send(ModuleLoaderMsg::BuildErrors {
+        errors: errs.into_vec().into_boxed_slice(),
+        warnings: vec![],
+      });
     }
     guard.mark_sent();
   }
@@ -107,6 +107,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         &mut module_type,
         None,
         &mut code_changed_by_plugins,
+        None,
       )
       .await?
       .into();
@@ -154,7 +155,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
     resolved_id.id = RUNTIME_MODULE_ID;
     let module_type = ModuleType::Js;
 
-    let resolved_deps = resolve_dependencies(
+    let (resolved_deps, _) = resolve_dependencies(
       &resolved_id,
       &self.ctx.options,
       &self.ctx.resolver,
@@ -162,6 +163,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
       &raw_import_records,
       source.clone(),
       &mut vec![],
+      DependencyCache::Off,
     )
     .await?;
 
@@ -176,19 +178,19 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
       module_type,
 
       ecma_view: EcmaView {
-        pre_render_size: source.len(),
         source,
+        declared_module_size: None,
         cjs_literal_export_names: FxIndexSet::default(),
 
         import_records: IndexVec::default(),
         sourcemap_chain: Arc::new(sourcemap_chain),
         // The internal runtime module `importers/imported` should be skip.
-        importers: FxIndexSet::default(),
+        importers: ModuleIdList::default(),
         importers_idx: FxIndexSet::default(),
-        dynamic_importers: FxIndexSet::default(),
+        dynamic_importers: ModuleIdList::default(),
         dynamic_importers_idx: FxIndexSet::default(),
-        imported_ids: FxIndexSet::default(),
-        dynamically_imported_ids: FxIndexSet::default(),
+        imported_ids: ModuleIdList::default(),
+        dynamically_imported_ids: ModuleIdList::default(),
         side_effects: determined_side_effects,
         named_imports,
         named_exports,
@@ -216,7 +218,9 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         json_module_none_self_reference_included_symbol: None,
         cjs_reexport_import_record_ids: Vec::new(),
         dynamic_import_called_names: FxHashMap::default(),
+        dynamic_import_rec_exports_usage: FxHashMap::default(),
         import_defer_scan: None,
+        deferred_computed_member_writes: None,
       },
       // TODO(hyf0/hmr): We might need to find a better way to handle this.
       originative_resolved_id: resolved_id,
@@ -246,8 +250,9 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
 
     let mut ast = EcmaCompiler::parse(filename, source.clone(), source_type)?;
 
-    ast.program.with_mut(|fields| {
-      let mut pre_processor = PreProcessor::new(fields.allocator, false, None, false);
+    // SAFETY: PreProcessor allocates new nodes with the program allocator.
+    unsafe { ast.program_cell_mut() }.with_mut(|fields| {
+      let mut pre_processor = PreProcessor::new(fields.allocator, fields.program, None, false);
       pre_processor.visit_program(fields.program);
     });
 
@@ -256,8 +261,8 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
     // Always respect annotations in the runtime module, regardless of user config.
     // The runtime is trusted internal code.
     let runtime_flat_options = self.flat_options - FlatOptions::IgnoreAnnotations;
-    let scan_result = ast.program.with_mut(|fields| {
-      let program = &*fields.program;
+    let scan_result = ast.program_cell().with_dependent(|owner, dep| {
+      let program = &dep.program;
       let scanner = AstScanner::new(
         self.module_idx,
         scoping,
@@ -268,7 +273,7 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         &facade_path,
         &program.comments,
         &self.ctx.options,
-        fields.allocator,
+        &owner.allocator,
         runtime_flat_options,
       );
       scanner.scan(program)

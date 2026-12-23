@@ -18,6 +18,8 @@ function watch(input: WatchOptions | WatchOptions[]): RolldownWatcher;
 - Accepts a single config or an array of configs.
 - Each config may have multiple `output` entries. Internally, **each output creates a separate bundler** (a `WatchTask`).
 - Returns a `RolldownWatcher` immediately. The first build is deferred to `process.nextTick` so the caller can attach event listeners first. This matches Rollup's pattern: the constructor calls `process.nextTick(() => this.run())` where `run()` is private.
+- A `close()` before the `options` hooks resolve emits `close` right away, and the watcher is never created. Rollup does the same.
+- Errors thrown while preparing watcher options (e.g. `options`/`outputOptions` hooks or option validation) are isolated per task: valid sibling tasks still start and emit outputs, while failed tasks emit `ERROR` (with a no-op `result.close()`) at their original positions in the initial `START` → … → `END` cycle (or on `process.nextTick` when all tasks fail), unless `close()` has already been called.
 
 ```typescript
 interface RolldownWatcher {
@@ -76,6 +78,7 @@ Follows the same `new → run → close` pattern as `DevEngine`. `new()` creates
 | `buildStart` calls   | Once per config            | Once per output        | Consequence of one-bundler-per-output                               |
 | Module graph sharing | Shared across outputs      | Separate per output    | May change in the future                                            |
 | `restart` event      | Per config change          | Per rebuild cycle      | Rolldown emits `restart` once per rebuild cycle                     |
+| Module from `load`   | Not watched                | Watched if a file      | See "Which module files are watched" and [design.md](./design.md)   |
 
 ## Architecture
 
@@ -211,6 +214,17 @@ The `WatcherState::Debouncing` state does the same thing with a deadline reset. 
 
 One OS notification can reach the coordinator as several `FileChanges` messages, one per change kind of the file. A message already in the channel wins over a deadline that is already due, so all parts of the notification that have arrived join the current build instead of being drained after `END` into a follow-up build.
 
+#### One Save, Two Events
+
+`fs.writeFile` and most editors save a file in place: they empty it, then write it. The OS can report the two steps as two events, and with no build delay the second one can arrive after the build has started. Two rules in `process_file_changes` keep one save to one build:
+
+- **An empty file waits.** A change that finds the file empty waits 10 ms (`EMPTY_FILE_DEBOUNCE`), or the build delay if that is longer, so a build does not read half a save. The next change, normally the write, sets the normal deadline again, so a normal save is not slower. A change of another file does that too; the build can then read the empty file, and the write starts one more build.
+- **A change that is already built is dropped.** `run_build_sequence` keeps a `FileStat` (size, `mtime`, `ctime`, inode) of each changed file, taken before the `watchChange` hooks and the build read it. A later `Update` that finds the same `FileStat` starts no build. Each task keeps the stats of its own last rebuild, because another task may not have built the change yet. `Create` is never dropped: Windows gives no inode, so a file put in place of another can look the same. A change with a whole-second `mtime` is never dropped either: HFS+ and FAT32 store times in steps of 1 and 2 seconds, so a second save of the same size can look the same. One save can still start two builds there, but no save is missed.
+
+Rollup does the same in its bundled chokidar (rollup/rollup#6637), with a 50 ms window for the second rule.
+
+Limit: on other file systems, two writes of the same size within one tick of the file system clock (usually milliseconds) have the same `FileStat`. If a build starts between them, the second write is missed until the next save.
+
 #### Kind Consolidation
 
 Like Rollup's `eventsRewrites` table, rolldown consolidates change kinds when multiple events arrive for the same path during a debounce window (`merge_change_kind` in `watcher_state.rs`):
@@ -294,6 +308,14 @@ runs the normal close hooks, closes every bundler, and emits `close`; only after
 original `watcher.close()` promise resolve. This breaks the self-wait cycle without weakening the
 meaning of a resolved close promise.
 
+### Result close during a rebuild
+
+`result.close()` runs the `closeBundle` hooks, then clears the plugin driver. The driver shares the
+file emitter and the module infos with the next build. Vite calls `result.close()` in `BUNDLE_END`
+and does not await it, so a close can end during the next build. As in Rollup, the rebuild does not
+wait for it. The watch task clears the previous driver when the next build starts
+(`BundleHandle::clear_for_next_build`), and a close that ends after that does not clear it again.
+
 ### Error Recovery
 
 Build errors do **not** stop the watcher. On error, `event('ERROR')` is emitted with the error details and a `result` handle. The watcher continues watching — when the user fixes the error and saves, a rebuild triggers.
@@ -320,6 +342,36 @@ Configured via `WatcherOptions`, fires **immediately** on file change (before de
 
 ## File Watching
 
+### Which module files are watched
+
+`ModuleTask::watch_module_files` (`crates/rolldown/src/module_loader/module_task.rs`) adds the file of a module to `PluginDriver::watch_files` in every build, also a build that nothing watches, so `bundle.watchFiles` is the same in every mode. The `watch()` coordinator and bundled dev read the same set.
+
+| How the module got its code | Watched                                                                 |
+| --------------------------- | ----------------------------------------------------------------------- |
+| Rolldown read the file      | Always, also when the read failed, so that a rebuild can recover        |
+| A `load` hook threw         | Always, the same as a failed read                                       |
+| A `load` hook returned code | Only if the id is an absolute path, has no `?`, and is an existing file |
+
+- The watched path is `raw_id`: the id without Rolldown's import-attributes suffix.
+- Example: a plugin loads `/src/logo.png` and returns `export default "/assets/logo.png"`. The file exists, so it is watched, and an edit runs the `load` hook again. `\0virtual:x`, `/src/logo.png?raw` and `/@react-refresh` (no such file) are not watched.
+- The file check is one `metadata` call, made when the watch files are read: `ModuleTask` adds the path with `WatchFiles::insert_if_file`, and `WatchFiles::files` (`crates/rolldown_plugin/src/types/watch_files.rs`) checks it. Every reader goes through `files`: `bundle.watchFiles`, the `watch()` task and coordinator, and the dev engine. So a build whose watch files nothing reads makes no file system call for this: `generate()` of 3,000 files that a `load` hook returns took about 9% less time. `files` checks the paths in parallel, so a `watch()` rebuild takes as long as when each module task checked its path. The check is skipped when the persistent cache made a module key (the key is made only for a file) or when a plugin already watches the path, as the builtin asset-module plugin does.
+- An id with a `?` is left out without a stat. A query names another module than the file, and whether `/a.svg?raw` should follow `/a.svg` is open in [#10962](https://github.com/rolldown/rolldown/issues/10962).
+- The check runs when the watch files are read, which `watch()` and the dev engine do right after a build. A file that is created later at that id is not seen until the next build.
+- The persistent cache gives the same answer: a reused result runs the same check with the saved `is_read_from_disk`. A changed file changes the module key, because the key hashes the file before any hook runs.
+- In bundled dev, the HMR stage and a rebuild find the changed module by its id (`module_idx_by_abs_path`) and fetch it again, which runs the `load` hook again.
+
+### Files of emitted assets
+
+`NativePluginContext::emit_file` and `emit_file_async` watch the `originalFileName` of an emitted asset, as Rollup does. The name is resolved against `cwd`, like a path passed to `addWatchFile`. An empty name is skipped; it would resolve to `cwd` itself.
+
+- Example: Vite's `vite:asset` loads `/src/logo.png?url` and emits the asset with `originalFileName: 'src/logo.png'`, relative to Vite's root. The module id has a `?`, so it is not watched, but `<cwd>/src/logo.png` is. This is the right file only when Vite's root is `cwd`, the same limit as in Rollup, where chokidar resolves the name against `process.cwd()`.
+- In `watch()`, a change starts a rebuild, and the hook emits the asset again. With `experimental.cache`, a module whose key did not change reuses its saved result instead, and the replay emits the old asset.
+- In bundled dev, a changed path that is not a module and not a transform dependency reaches `watchChange` and `hotUpdate`, but no module is fetched again unless a `hotUpdate` hook names one.
+- So a plugin that reads the file in `load` or `transform` should still call `this.addWatchFile` there. That makes the file a transform dependency of the module: it is part of the saved result's key, and bundled dev fetches the module again when the file changes.
+- A cache replay of a saved result emits the asset again, so the file is watched again without a separate recorded action.
+
+### Registering paths
+
 - After each build, `bundler.watch_files()` returns the current set.
 - `WatchTask::update_watch_files()` hands the set to the per-task `FsWatcher`, which registers the paths it does not watch yet. `FsWatcher::is_watched` answers whether a changed path is one of them, or lies below one.
 - `exclude` becomes `FsWatcherConfig::ignored`, compiled once per watcher into an `IgnoreFilter` (`rolldown_fs_watcher/src/filter.rs`, globs via `globstar`). `FsWatcher::watch_paths` skips ignored paths, and notify gets the same filter through `Config::with_ignored`, so an ignored path is never scanned or reported. `map_notify_event` applies it too when it expands a created directory into its files.
@@ -328,6 +380,69 @@ Configured via `WatcherOptions`, fires **immediately** on file change (before de
 - `include`/`exclude` still decide which discovered files are registered (via `pattern_filter`), so an excluded path is filtered twice: by the caller at registration and by the watcher.
 - Paths are watched **recursively** (`RecursiveMode::Recursive`), so watched directories include their descendants.
 - `FsWatcher::watch_paths` filters and deduplicates new paths before opening a notify batch. If none remain, it leaves the backend untouched: on macOS, opening a batch stops the FSEvents stream, and committing even an empty batch restarts it from "now", potentially losing edits in between. A path is recorded only after registration and commit succeed, so a skipped path is tried again with the next build.
+
+### Edits between the read and the watch
+
+A build reads a file before the file is watched: the watch is added only after the build (or the
+HMR task, or the lazy compile) ends. The watcher does not report an edit made in between. In
+bundled dev this is where an edit was lost with no later recovery: during the first build, after
+the scan; or to a file that an HMR task just started to import.
+
+```mermaid
+sequenceDiagram
+  participant B as Build
+  participant F as File x.js
+  participant W as Watcher
+  B->>F: stamp (size, mtime)
+  B->>F: read
+  F-->>F: edit (no watch yet)
+  B->>W: add watch for x.js
+  W->>F: stat: stamp moved?
+  W-->>B: yes: report as a change
+```
+
+The dev engine closes the gap with stamps:
+
+- `Bundler::stamp_watch_files` makes each build's `WatchFiles` keep a stamp per path: a size and
+  modification time. `DevEngine::new` calls it only when the watcher is on; without a watcher
+  nothing compares the stamps.
+- A module task stamps its file first (`ModuleTask::stamp_module_file`), before the persistent
+  cache reads the file for the module key and before `load`. It adds the path with that stamp
+  after `load` (`WatchFiles::insert_with_stamp`). So a save while a `load` hook runs shows as a
+  moved stamp: the module has the code from before the save.
+- Every other path is stamped when it is added (`WatchFiles::insert`). With stamps,
+  `insert_if_file` checks the path at once, not when the files are read.
+- `FsWatcher::watch_paths` returns the paths it newly watches.
+- After the watch is added, `BundleCoordinator::register_watch_files` stats each new path once (in
+  parallel) and compares it with its stamp (`WatchFiles::change_since_added`). A moved stamp is an
+  `Update`; a file that is gone is a `Delete`; a path that was missing and is now a file is a
+  `Create`. The coordinator handles these like watcher events.
+- An edit after the watch was added is reported by the watcher and may also show as a moved stamp.
+  The engine then gets the same change twice, which costs at most one more update.
+
+Limits:
+
+- A path that is not a module file is stamped when it is added, which can be after its read. An
+  edit in between is missed:
+  - `addWatchFile`, and the original file of an emitted asset: the plugin read the file at a time
+    the build does not know.
+  - The tsconfig of a module: the resolver and the transform read it once and keep it, maybe
+    before the first module it governs starts.
+  - The watch files that a persistent-cache hit replays: the cache checked them when it looked up
+    the module, a moment before the replay. No plugin hook runs in between; only
+    `TaskContext::create_js_module_options` may.
+  - A `new URL()` asset is added before it is read, so it has no gap.
+- A module id with a query is stamped when it is added, as above.
+- Two writes of the same size within one tick of the file system clock leave the stamp unchanged.
+- `watch()` (`rolldown_watcher`) does not use stamps yet.
+- On macOS, adding a path restarts the FSEvents stream. In `rolldown-notify` 11.0.1 the restart
+  drops events that were still on their way for paths that were already watched. Stamps do not
+  cover this: those paths are not new. rolldown/notify#173 keeps them: the old stream runs for
+  500 ms after the new one starts.
+
+Tests in `rolldown_dev/src/dev_engine.rs`: `an_edit_during_the_first_build_after_the_scan_is_seen`,
+`an_edit_to_a_file_that_an_hmr_task_starts_to_import_is_seen`, `an_edit_inside_a_load_hook_is_seen`
+and `watch_files_keep_stamps_only_with_the_watcher_on`.
 
 ### Backend selection
 
@@ -525,7 +640,7 @@ Tracks progress from old watcher → new `rolldown_watcher`. Items link to [#648
 
 ### NAPI + TypeScript Bridge
 
-- [ ] Surface setup errors (e.g. `options` hook) as `ERROR` events, not unhandled rejections ([#6482](https://github.com/rolldown/rolldown/issues/6482))
+- [x] Surface setup errors (e.g. `options` hook) as `ERROR` events, not unhandled rejections ([#6482](https://github.com/rolldown/rolldown/issues/6482)) — `createWatcher` isolates per-task setup failures via `Promise.allSettled` and interleaves their `ERROR` events into the initial `START` → … → `END` cycle so valid siblings still build
 
 ### Cleanup
 

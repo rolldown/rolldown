@@ -1,20 +1,24 @@
 use rolldown_common::{
   AstScopes, Chunk, ChunkIdx, ConstExportMeta, ImportRecordIdx, IndexModules, ModuleIdx,
-  NormalModule, PathsOutputOption, RetainedExportSymbols, RuntimeModuleBrief, SharedFileEmitter,
-  StmtInfos, SymbolRef, SymbolRefDb, UsedSymbolRefs, WrapKind,
+  NormalModule, PathsOutputOption, RenderedConcatenatedModuleParts, RetainedExportSymbols,
+  RuntimeModuleBrief, SharedFileEmitter, StmtInfos, SymbolRef, SymbolRefDb, UsedSymbolRefs,
+  WrapKind,
 };
 
 pub type FinalizerMutableFields = (
   Vec<(ImportRecordIdx, EcmaAst)>, // transferred_import_record
+  RenderedConcatenatedModuleParts, // rendered_concatenated_wrapped_module_parts
   Vec<BuildDiagnostic>,            // diagnostics
   Vec<(oxc_str::CompactStr, oxc_str::CompactStr)>, // hoisted_keep_names
+  Vec<ModuleIdx>,                  // rendered_external_imports
 );
 
 use oxc::ast::builder::AstBuilder;
 use oxc::ast_visit::VisitJsMut as _;
+use oxc::diagnostics::LabeledSpan;
 use oxc::semantic::NodeId;
 use rolldown_ecmascript::EcmaAst;
-use rolldown_error::{BuildDiagnostic, CausedPlugin};
+use rolldown_error::{BuildDiagnostic, CausedPlugin, EventKind};
 use rolldown_plugin::HookResolveFileUrlOutput;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -75,7 +79,7 @@ pub struct ScopeHoistingFinalizerContext<'me> {
   /// True if any module in the bundle has enum member values to inline.
   /// Allows skipping enum inlining checks in the hot visitor path for enum-free bundles.
   pub has_enum_inlining: bool,
-  /// `experimentalInlineCommonChunks`: records and the bridges this chunk reads them through.
+  /// `inlineChunks`: records and the bridges this chunk reads them through.
   pub inline_state: &'me InlineCommonChunksState,
 }
 
@@ -89,10 +93,7 @@ pub(super) enum ModuleWrapperMode {
 
 impl<'me> ScopeHoistingFinalizerContext<'me> {
   pub(super) fn wrapper_mode(&self) -> ModuleWrapperMode {
-    let legacy_wrapper_is_included = self
-      .linking_info
-      .wrapper_stmt_info
-      .is_some_and(|stmt_idx| self.linking_info.stmt_info_included.has_bit(stmt_idx));
+    let legacy_wrapper_is_included = self.linking_info.has_included_wrapper();
 
     if matches!(self.linking_info.wrap_kind(), WrapKind::Cjs) && legacy_wrapper_is_included {
       return ModuleWrapperMode::InteropCjs(
@@ -125,19 +126,30 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
     ast: &'me mut EcmaAst,
     ast_scope: &'me AstScopes,
   ) -> FinalizerMutableFields {
-    ast.program.with_mut(move |fields| {
+    // SAFETY: The finalizer creates replacement nodes with the program allocator.
+    unsafe { ast.program_cell_mut() }.with_mut(move |fields| {
       let (oxc_program, alloc) = (fields.program, fields.allocator);
 
-      let module_namespace_included = self.linking_info.namespace_included;
+      let module_namespace_included =
+        self.linking_info.namespace_included && !self.linking_info.native_chunk_namespace;
 
       let need_inline_json_prop = self.linking_info.inlines_json_keys(self.module);
+      let async_dep_inits = (self.linking_info.uses_esm_async
+        && matches!(
+          self.wrapper_mode(),
+          ModuleWrapperMode::InteropEsm(_) | ModuleWrapperMode::ExecutionOrder(_)
+        ))
+      .then(|| oxc::allocator::Vec::new_in(&alloc));
 
       let mut finalizer = ScopeHoistingFinalizer {
         ctx: self,
         scope: ast_scope,
-        ast_builder: AstBuilder::new(alloc),
+        ast_builder: AstBuilder::from_program(alloc, oxc_program),
+        comment_moves: (!oxc_program.comments.is_empty()).then(FxHashMap::default),
+        prepared_through: None,
         generated_init_esm_importee_ids: FxHashSet::default(),
         generated_order_cjs_carriers: FxHashSet::default(),
+        async_dep_inits,
         scope_stack: vec![],
         top_level_var_bindings: FxIndexSet::default(),
         state: TraverseState::empty(),
@@ -147,14 +159,37 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         needs_hosted_top_level_binding: false,
         module_namespace_included,
         transferred_import_record: Vec::new(),
+        rendered_concatenated_wrapped_module_parts: RenderedConcatenatedModuleParts::default(),
+        group_init_stmts: vec![],
+        pending_group_init: None,
+        rendered_external_imports: Vec::new(),
         json_module_inlined_prop: need_inline_json_prop.then(|| Box::new(FxHashMap::default())),
         missing_file_reference_ids: FxIndexMap::default(),
         resolve_file_url_errors: Vec::new(),
         surviving_import_meta_spans: FxIndexMap::default(),
         unsupported_jsx_element_names: Vec::new(),
         dropped_import_attributes: Vec::new(),
+        lowered_external_dynamic_defer_imports: Vec::new(),
+        skip_deferred_write_target: None,
       };
-      finalizer.visit_program(oxc_program);
+      // Hashbangs and directives belong to the chunk.
+      oxc_program.hashbang.take();
+      for directive in &oxc_program.directives {
+        finalizer.move_comments(directive.node_id(), NodeId::ROOT);
+      }
+      oxc_program.directives.clear();
+      let lookup = finalizer.ctx.linking_info.shared_deferred_deps;
+      if finalizer.ctx.linking_info.is_synthetic_deferred_only() {
+        oxc_program.body.clear();
+      } else {
+        finalizer.visit_program(oxc_program);
+      }
+      if let Some(lookup) = lookup {
+        oxc_program.body.push(finalizer.shared_deferred_deps_stmt(lookup.symbol));
+      }
+      if let Some(eager_init) = &finalizer.ctx.linking_info.shared_deferred_eager_init {
+        oxc_program.body.push(finalizer.shared_deferred_eager_init_stmt(eager_init));
+      }
 
       let mut diagnostics = {
         let module = finalizer.ctx.module;
@@ -185,6 +220,26 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         )
         .with_severity_warning()
       }));
+
+      diagnostics.extend(finalizer.lowered_external_dynamic_defer_imports.iter().map(
+        |&(span, has_options)| {
+          let module = finalizer.ctx.module;
+          let message = if has_options {
+            "`import.defer()` of an external module with a second argument is lowered to `import()` in CommonJS output, because `require()` cannot carry import attributes. The module evaluates when it loads, not at the first access to its namespace."
+          } else {
+            "`import.defer()` of an external module is lowered to `import()` in CommonJS output, because `output.dynamicImportInCjs` is `true`. The module evaluates when it loads, not at the first access to its namespace. With `output.dynamicImportInCjs: false`, the output loads the module with `require()` at the first access. `require()` fails for an ES module with top-level `await`."
+          };
+          BuildDiagnostic::oxc_error(
+            module.ecma_view.source.clone(),
+            module.id.to_string(),
+            String::new(),
+            message.to_string(),
+            vec![LabeledSpan::at(span.start..span.end, "The deferred phase is removed here.")],
+            EventKind::UnsupportedFeatureError,
+          )
+          .with_severity_warning()
+        },
+      ));
 
       let missing_file_reference_ids = finalizer.missing_file_reference_ids;
       if !missing_file_reference_ids.is_empty() {
@@ -221,7 +276,13 @@ impl<'me> ScopeHoistingFinalizerContext<'me> {
         )
       }));
 
-      (finalizer.transferred_import_record, diagnostics, finalizer.hoisted_keep_names)
+      (
+        finalizer.transferred_import_record,
+        finalizer.rendered_concatenated_wrapped_module_parts,
+        diagnostics,
+        finalizer.hoisted_keep_names,
+        finalizer.rendered_external_imports,
+      )
     })
   }
 }

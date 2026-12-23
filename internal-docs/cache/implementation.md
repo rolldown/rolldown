@@ -19,7 +19,7 @@ and will drift; treat them as starting points.
 
 ## Cache inventory
 
-Counting types literally named `*Cache`, there are 13. Grouped by purpose:
+Counting types literally named `*Cache`, there are 14. Grouped by purpose:
 
 ### 1. Incremental-build cache
 
@@ -100,6 +100,9 @@ Rust keeps it (see below).
   compilation reset only here.
 - JS keeps a shallow copy of the start `meta`, as Rollup copies `meta`. A hook that changes a
   nested object of `meta` in place also changes the start options, so a reset keeps that change.
+- Each reset also drops the JS `this.load` promises, so a scan never reuses the result of an
+  earlier scan. See
+  [`../dev-engine/implementation.md`](../dev-engine/implementation.md#thisload-in-a-partial-scan).
 
 As in Rollup, only the resolution that creates a module sets its start options. Later
 resolutions of the same id, `this.resolve`, and `this.load` options for a module that exists do
@@ -115,6 +118,9 @@ not change the module.
   external modules. JS starts the module from those options, with a copy of `meta`, and keeps
   them in `resolvedModuleOptionMap` for the reset above. In a full scan, a module without a
   receipt skips the call, because the full-scan reset already left it with no options.
+  With the persistent cache, a reused resolution has no receipt. It carries its saved `meta`
+  (`ResolvedId::js_meta`) instead, and the call passes that. See
+  [`../persistent-cache/implementation.md`](../persistent-cache/implementation.md#module-meta-and-modulesideeffects-of-javascript-plugins).
 - `this.resolve` returns the `meta` under its own receipt and removes it, and the
   `moduleSideEffects` of its own Rust result: the hook value, else the value from
   `reported_module_side_effects`, which is the same default value as a `getModuleInfo` read. It
@@ -286,6 +292,10 @@ The `notify` crate's `RecommendedCache` is held inside the debouncer in
 `crates/rolldown_fs_watcher/src/` and tracks filesystem metadata for event
 debouncing.
 
+### 7. Persistent scan cache (on disk)
+
+With `experimental.cache`, `PersistentScanCache` (`crates/rolldown/src/persistent_cache/mod.rs`) saves the result of the scan hooks of each module to disk and reuses it after a restart. It is separate from `ScanStageCache`. See [`../persistent-cache/implementation.md`](../persistent-cache/implementation.md).
+
 ---
 
 ## `ScanStageCache` — the incremental-build cache
@@ -314,6 +324,8 @@ pub struct ScanStageCache {
   pub importers: IndexVec<ModuleIdx, Vec<ImporterRecord>>,
   pub modules_with_changed_importers: FxHashSet<ModuleIdx>,
   pub pending_rescans: Vec<ResolvedId>,
+  pub fetch_when_reached: FxHashSet<ModuleIdx>,
+  pub deleted_paths: FxHashSet<String>,
   pub user_defined_entry: FxHashSet<ModuleId>,
   pub user_defined_entry_common_dir: Option<Arc<Path>>,
   pub module_idx_by_abs_path: FxHashMap<ArcStr, ModuleIdx>,
@@ -321,18 +333,20 @@ pub struct ScanStageCache {
 }
 ```
 
-| Field                            | Purpose                                                                                                                                                                                                                                                                                                                                                              |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `snapshot`                       | The full module graph. `None` is a legal transient state; it is `private` and accessed only through the methods below.                                                                                                                                                                                                                                               |
-| `barrel_state`                   | Barrel re-export resolution state (`BarrelState`).                                                                                                                                                                                                                                                                                                                   |
-| `module_id_to_idx`               | The `ModuleId` → `ModuleIdx` registry/allocator (see "Module identity model").                                                                                                                                                                                                                                                                                       |
-| `importers`                      | Reverse dependency graph: per module, who imports it.                                                                                                                                                                                                                                                                                                                |
-| `modules_with_changed_importers` | Modules whose `importers` records were mutated by a partial scan; `merge` drains it to re-derive their materialized importer sets (see below).                                                                                                                                                                                                                       |
-| `pending_rescans`                | Work queue: files of an aborted partial scan, whose mutations were reverted (`ModuleLoader::revert_partial_scan`); the next partial scan retries them so their errors keep surfacing. A lazy compile's scan retries only its own proxy (`ModuleLoader::set_retry_pending_rescans`; see [lazy-compilation/design.md](../lazy-compilation/design.md#6-repeat-visits)). |
-| `user_defined_entry`             | The set of configured root entry `ModuleId`s.                                                                                                                                                                                                                                                                                                                        |
-| `user_defined_entry_common_dir`  | Common directory of the entries of the last full scan, configured and emitted. The path externals a partial scan adds render relative to it.                                                                                                                                                                                                                         |
-| `module_idx_by_abs_path`         | Absolute-path → `ModuleIdx`, used by the watcher. Paths are slash-normalized.                                                                                                                                                                                                                                                                                        |
-| `module_idx_by_stable_id`        | `StableModuleId` → `ModuleIdx`, used by HMR.                                                                                                                                                                                                                                                                                                                         |
+| Field                            | Purpose                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `snapshot`                       | The full module graph. `None` is a legal transient state; it is `private` and accessed only through the methods below.                                                                                                                                                                                                                                                   |
+| `barrel_state`                   | Barrel re-export resolution state (`BarrelState`).                                                                                                                                                                                                                                                                                                                       |
+| `module_id_to_idx`               | The `ModuleId` → `ModuleIdx` registry/allocator (see "Module identity model").                                                                                                                                                                                                                                                                                           |
+| `importers`                      | Reverse dependency graph: per module, who imports it.                                                                                                                                                                                                                                                                                                                    |
+| `modules_with_changed_importers` | Modules whose `importers` records were mutated by a partial scan; `merge` drains it to re-derive their materialized importer sets (see below).                                                                                                                                                                                                                           |
+| `pending_rescans`                | Work queue: files of an aborted partial scan, whose mutations were reverted (`ModuleLoader::revert_partial_scan`); the next partial scan retries them so their errors keep surfacing. A lazy compile's scan retries only its own proxy (`ModuleLoader::set_retry_pending_rescans`; see [lazy-compilation/design.md](../lazy-compilation/design.md#6-repeat-visits)).     |
+| `fetch_when_reached`             | Modules that a scan fetches again when an import reaches them (`VisitState::Invalidate`): files that a failed build did not queue because no entry reaches them, and the modules above them. `merge` removes the ones a scan fetched (see [bundler-data-lifecycle/implementation.md](../bundler-data-lifecycle/implementation.md), "Cache integrity on a failed build"). |
+| `deleted_paths`                  | Files that a delete removed, until an event brings them back. Updates and rebuilds do not fetch their modules again, except configured entries (see [dev-engine/implementation.md](../dev-engine/implementation.md), "Delete handling").                                                                                                                                 |
+| `user_defined_entry`             | The set of configured root entry `ModuleId`s.                                                                                                                                                                                                                                                                                                                            |
+| `user_defined_entry_common_dir`  | Common directory of the entries of the last full scan, configured and emitted. The path externals a partial scan adds render relative to it.                                                                                                                                                                                                                             |
+| `module_idx_by_abs_path`         | Absolute-path → `ModuleIdx`, used by the watcher. Paths are slash-normalized.                                                                                                                                                                                                                                                                                            |
+| `module_idx_by_stable_id`        | `StableModuleId` → `ModuleIdx`, used by HMR.                                                                                                                                                                                                                                                                                                                             |
 
 `module_idx_by_abs_path` and `module_idx_by_stable_id` are **derived** —
 `ScanStageCache::build_module_index_maps` clears and rebuilds both
@@ -366,8 +380,12 @@ is created, kept, or reused:
 
 `crates/rolldown/src/stages/scan_stage.rs:41`. Fields include `module_table`,
 `index_ecma_ast` (parsed AST per module), `stmt_infos`, `entry_points`,
-`symbol_ref_db`, `runtime`, `dynamic_import_exports_usage_map`,
-`user_defined_entry_modules`, `tla_module_count`, `tla_keyword_span_map`.
+`symbol_ref_db`, `runtime`, `user_defined_entry_modules`, `tla_module_count`,
+`tla_keyword_span_map`.
+
+A module that loses its last importer stays in `module_table`. The link stage
+therefore counts the `import()` usage only of modules reachable from the
+non-dynamic entries (`create_exports_for_ecma_modules`).
 
 `make_copy` (`scan_stage.rs:65`) clones the snapshot but clones
 `symbol_ref_db` via `clone_without_scoping` (a performance optimization —
@@ -534,7 +552,7 @@ Consequence: every module present in a scan output was registered in
 - `Bundle::normalize_scan_stage_output_and_update_cache` — the non-full-scan
   branch.
 - `HmrStage::compute_hmr_update_for_file_changes` and
-  `HmrStage::compile_lazy_entry` — the HMR update and lazy-compile paths.
+  `HmrStage::render_patch` (its lazy scan) — the HMR update and lazy-compile paths.
 
 The full-scan build path does not call `merge`; it uses `set_snapshot` instead
 (`bundle.rs:250`). All current callers pass a partial-scan output, whose
@@ -576,6 +594,8 @@ arm is `unreachable!()`.
    the new rows. The cleanup is global because deleting or retargeting an import
    produces no row for the old target. Drop stale entries left without call
    sites; the merge can re-add an unspanned import with empty `related_stmt_infos`.
+   Other entries match on every field, as in a full scan, and bring along the
+   reference ids and `preserveSignature` of emitted chunks.
 6. **Patch barrel modules** — drain
    `barrel_state.resolved_barrel_modules` and write the resolved import records
    back into the cached modules.

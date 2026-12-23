@@ -377,13 +377,13 @@ let ns;
 	_ns.v1 = function() {};
 	_ns.l0 = function() {};
 	_ns.l1 = function() {};
-	_ns.c0 = /* @__NO_SIDE_EFFECTS__ */ function() {};
+	_ns.c0 = /* #__NO_SIDE_EFFECTS__ */ function() {};
 	_ns.c1 = function() {};
 	_ns.v2 = () => {};
 	_ns.v3 = () => {};
 	_ns.l2 = () => {};
 	_ns.l3 = () => {};
-	_ns.c2 = /* @__NO_SIDE_EFFECTS__ */ () => {};
+	_ns.c2 = /* #__NO_SIDE_EFFECTS__ */ () => {};
 	_ns.c3 = () => {};
 })(ns || (ns = {}));
 
@@ -569,18 +569,12 @@ export { a, b, c, d };
 
 ```js
 // stmt-export-local.js
-/* #__NO_SIDE_EFFECTS__ */ var v0 = function() {};
-var v1 = function() {};
-/* #__NO_SIDE_EFFECTS__ */ let l0 = function() {};
-let l1 = function() {};
-const c0 = /* @__NO_SIDE_EFFECTS__ */ function() {};
-const c1 = function() {};
-/* #__NO_SIDE_EFFECTS__ */ var v2 = () => {};
-var v3 = () => {};
-/* #__NO_SIDE_EFFECTS__ */ let l2 = () => {};
-let l3 = () => {};
-const c2 = /* @__NO_SIDE_EFFECTS__ */ () => {};
-const c3 = () => {};
+var v0 = function() {}, v1 = function() {};
+let l0 = function() {}, l1 = function() {};
+const c0 = /* #__NO_SIDE_EFFECTS__ */ function() {}, c1 = function() {};
+var v2 = () => {}, v3 = () => {};
+let l2 = () => {}, l3 = () => {};
+const c2 = /* #__NO_SIDE_EFFECTS__ */ () => {}, c3 = () => {};
 export { c0, c1, c2, c3, l0, l1, l2, l3, v0, v1, v2, v3 };
 
 ```

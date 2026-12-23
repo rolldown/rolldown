@@ -353,6 +353,7 @@ Deferring the resolve step inside Rolldown would change when `moduleParsed` fire
 ## Limitations
 
 - Barrel modules with side effects cannot be optimized
+- CommonJS modules and modules that use direct `eval` are not optimized: all their imports are loaded
 - Unmatched named imports require loading all star re-exports to resolve
 - Entry files, `import * as ns`, `import('..')`, `require('..')`, etc. will cause the barrel module to load all its exports
 - When a barrel has its own exports (not just re-exports), using any own export causes all its import records to be loaded

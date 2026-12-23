@@ -46,7 +46,7 @@ function gateway() {
 }
 // entry.js
 function main() {
-	return (0, import_cjs_dep.helper)() + gateway();
+	return import_cjs_dep.helper() + gateway();
 }
 export { main };
 

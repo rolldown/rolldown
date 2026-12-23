@@ -1,23 +1,27 @@
+use std::{
+  path::Path,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
+  time::{Instant, UNIX_EPOCH},
+};
+
 use arcstr::ArcStr;
 use async_lock::Mutex as TokioMutex;
 use rolldown::{Bundler, BundlerBuilder, BundlerConfig};
-use rolldown_common::{
-  BundleMode, Log, LogLevel, NormalizedBundlerOptions, ScanMode, WatcherChangeKind,
-};
-use rolldown_error::{
-  BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, Diagnostic, DiagnosticOptions,
-  filter_out_disabled_diagnostics,
-};
+use rolldown_common::{BundleMode, NormalizedBundlerOptions, ScanMode, WatcherChangeKind};
+use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult};
+use rolldown_fs::FileStat;
 use rolldown_fs_watcher::{FsWatcher, FsWatcherConfig};
-use rolldown_utils::pattern_filter;
-use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use rolldown_utils::{indexmap::FxIndexMap, pattern_filter};
 use sugar_path::SugarPath;
 
-use crate::event::{BundleEndEventData, BundleStartEventData, WatchErrorEventData};
-use crate::task_fs_event_handler::TaskFsEventHandler;
+use crate::{
+  event::{BundleEndEventData, BundleStartEventData, WatchErrorEventData},
+  file_change_event::FileChangeEvent,
+  task_fs_event_handler::TaskFsEventHandler,
+};
 
 oxc_index::define_index_type! {
   pub struct WatchTaskIdx = u32;
@@ -29,6 +33,8 @@ pub struct WatchTask {
   options: Arc<NormalizedBundlerOptions>,
   fs_watcher: std::sync::Mutex<FsWatcher>,
   pub(crate) needs_rebuild: bool,
+  /// The changed files of the last rebuild, from before it read them.
+  pub(crate) built_changes: Arc<FxIndexMap<String, FileStat>>,
   closed: Arc<AtomicBool>,
 }
 
@@ -80,6 +86,7 @@ impl WatchTask {
       options,
       fs_watcher: std::sync::Mutex::new(fs_watcher),
       needs_rebuild: true,
+      built_changes: Arc::default(),
       closed: Arc::clone(closed),
     })
   }
@@ -106,7 +113,7 @@ impl WatchTask {
 
       // Clear stale plugin driver state from previous build.
       if let Some(last_bundle_handle) = &bundler.last_bundle_handle {
-        last_bundle_handle.plugin_driver().clear();
+        last_bundle_handle.clear_for_next_build();
       }
 
       // Always clear the resolver and tsconfig caches before each rebuild in
@@ -124,8 +131,7 @@ impl WatchTask {
 
           // Register watch files discovered during scan BEFORE checking scan errors
           // (so files are watched even on error — enables recovery when user fixes the issue)
-          let watch_files: Vec<ArcStr> =
-            bundle.get_watch_files().iter().map(|f| f.clone()).collect();
+          let watch_files: Vec<ArcStr> = bundle.get_watch_files().files();
           Self::update_watch_files_from(fs_watcher_ref, options_ref, &watch_files)?;
 
           let scan_output = scan_result?;
@@ -149,8 +155,7 @@ impl WatchTask {
         bundler.last_bundle_handle.clone().expect("bundle handle should exist after build");
 
       // Collect watch files while we have the lock (may include render-phase files)
-      let new_watch_files: Vec<ArcStr> =
-        bundle_handle.watch_files().iter().map(|f| f.clone()).collect();
+      let new_watch_files: Vec<ArcStr> = bundle_handle.watch_files().files();
 
       (result, new_watch_files, bundle_handle)
     };
@@ -168,7 +173,7 @@ impl WatchTask {
       Ok(Some(output)) => {
         // Emit build warnings (e.g. CIRCULAR_DEPENDENCY) via the on_log callback,
         // matching the behavior of the non-watch build path.
-        if let Err(err) = Self::emit_warnings(&self.options, output.warnings).await {
+        if let Err(err) = rolldown::emit_warnings(&output.warnings, &self.options).await {
           return Ok(BuildOutcome::Error(WatchErrorEventData {
             task_index,
             diagnostics: Arc::from(BatchedBuildDiagnostic::from(err).into_vec()),
@@ -196,43 +201,6 @@ impl WatchTask {
         bundle_handle,
       })),
     }
-  }
-
-  /// Emit build warnings via the `on_log` callback.
-  /// This mirrors the warning-handling logic in the non-watch build path so that
-  /// diagnostics such as CIRCULAR_DEPENDENCY are surfaced during watch rebuilds.
-  async fn emit_warnings(
-    options: &NormalizedBundlerOptions,
-    warnings: Vec<BuildDiagnostic>,
-  ) -> anyhow::Result<()> {
-    if warnings.is_empty() || options.log_level == Some(LogLevel::Silent) {
-      return Ok(());
-    }
-    let Some(on_log) = options.on_log.as_ref() else {
-      return Ok(());
-    };
-
-    let warnings: Vec<BuildDiagnostic> =
-      filter_out_disabled_diagnostics(warnings, &options.checks).collect();
-    if warnings.is_empty() {
-      return Ok(());
-    }
-
-    // Render all warnings through the batch API so the per-source line index /
-    // ariadne `Source` is built once and shared, rather than rebuilt for every
-    // warning (O(N^2) for many warnings in one large file, see #9748).
-    let diagnostic_options = DiagnosticOptions { cwd: options.cwd.clone() };
-    let diagnostics: Vec<Diagnostic> =
-      warnings.iter().map(|warning| warning.to_diagnostic_with(&diagnostic_options)).collect();
-    let rendered = Diagnostic::render_batch(&diagnostics, rolldown_error::stderr_supports_color());
-
-    // Dispatch sequentially, awaiting each callback before the next, so a handler
-    // that throws to abort the build stops at the first failure without invoking
-    // later handlers. Mirrors `handle_warnings` in the binding. See #9748.
-    for (warning, rendered) in warnings.into_iter().zip(rendered) {
-      on_log.call(LogLevel::Warn, Log::from_rendered(&warning, rendered)).await?;
-    }
-    Ok(())
   }
 
   /// Start event data for this task
@@ -265,17 +233,31 @@ impl WatchTask {
           )
           .inner()
       },
-    )
+    )?;
+    Ok(())
   }
 
-  /// Mark this task as needing rebuild if the changed file is in our watch list.
-  /// Returns `true` if the file is relevant to this task.
-  pub(crate) fn mark_needs_rebuild(&mut self, path: &str) -> bool {
-    if self.is_watched_file(path) {
-      self.needs_rebuild = true;
-      return true;
+  /// Mark this task as needing rebuild if the changed file is in our watch list and the last
+  /// build did not start with this change. `stat` is the file now.
+  /// Returns `true` if the change is relevant to this task.
+  pub(crate) fn mark_needs_rebuild(
+    &mut self,
+    change: &FileChangeEvent,
+    stat: Option<FileStat>,
+  ) -> bool {
+    // HFS+ and FAT32 store whole seconds, so two saves can look the same there.
+    let is_fine_grained = stat.and_then(|stat| stat.modified).is_some_and(|time| {
+      time.duration_since(UNIX_EPOCH).is_ok_and(|time| time.subsec_nanos() != 0)
+    });
+    // Only `Update`: without an inode (Windows), a file put in place of another can look the same.
+    let is_built = change.kind == WatcherChangeKind::Update
+      && is_fine_grained
+      && self.built_changes.get(&change.path).copied() == stat;
+    if is_built || !self.is_watched_file(&change.path) {
+      return false;
     }
-    false
+    self.needs_rebuild = true;
+    true
   }
 
   /// Call on_invalidate callback if the path is in watch list

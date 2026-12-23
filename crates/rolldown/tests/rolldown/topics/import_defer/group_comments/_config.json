@@ -1,0 +1,8 @@
+{
+  "_comment": "The file header and comments on the removed import and hoisted function stay with the declarations. The legal comment on made follows its assignment into the deferred body even though another hoisted function follows it in source order.",
+  "config": {
+    "experimental": {
+      "importDefer": true
+    }
+  }
+}

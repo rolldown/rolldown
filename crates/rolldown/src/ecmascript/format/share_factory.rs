@@ -1,4 +1,4 @@
-//! Rendering for `experimentalInlineCommonChunks`: the registrations and bridges a file prints
+//! Rendering for `inlineChunks`: the registrations and bridges a file prints
 //! right after its imports. See internal-docs/inline-common-chunks/implementation.md.
 
 use rolldown_common::ChunkIdx;
@@ -9,8 +9,8 @@ use rolldown_utils::{
 };
 
 use crate::{
-  ecmascript::ecma_generator::RenderedModuleSources, types::generator::GenerateContext,
-  utils::chunk::render_chunk_exports::get_export_items,
+  ecmascript::ecma_generator::RenderedModuleSources, hmr::module_graph_delta::RowsSession,
+  types::generator::GenerateContext, utils::chunk::render_chunk_exports::get_export_items,
 };
 
 fn runtime_helper_name<'a>(ctx: &'a GenerateContext<'_>, name: &str) -> &'a str {
@@ -36,7 +36,7 @@ fn object_key(name: &str, ascii_only: bool) -> String {
 pub fn render_inline_records<'code>(
   ctx: &GenerateContext<'code>,
   source_joiner: &mut SourceJoiner<'code>,
-  carried: &'code [(ChunkIdx, RenderedModuleSources)],
+  carried: &mut [(ChunkIdx, RenderedModuleSources)],
 ) {
   let read = ctx.inline_state.readers_of(ctx.chunk_idx);
   if carried.is_empty() && read.is_empty() {
@@ -90,23 +90,19 @@ pub fn render_inline_records<'code>(
     }
     // Dev mode: the record's graph rows ship from inside its factory, which runs once per page;
     // a carrier's own prelude lists only its chunk's modules.
-    if ctx.options.is_dev_mode_enabled()
+    if let Some(dev_rows) = ctx.dev_rows
       && let Some(rows) = crate::hmr::module_graph_delta::render_register_graph_source(
         &ctx.link_output.module_table,
         ctx.chunk_graph.chunk_table[*record_idx].modules.iter().copied(),
         &ctx.link_output.user_defined_entry_modules,
-        None,
+        RowsSession::Build(dev_rows),
       )
     {
       head.push_str(&concat_string!("\n\t", rows));
     }
     source_joiner.append_source(head);
     for module_source in module_sources {
-      if let Some(sources) = &module_source.sources {
-        for source in sources.as_ref() {
-          source_joiner.append_source(source);
-        }
-      }
+      module_source.append_all_to(source_joiner);
     }
     // The getter table publishing the record's exports, then the factory's closing brace.
     let mut tail = String::new();

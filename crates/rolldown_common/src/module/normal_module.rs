@@ -18,7 +18,7 @@ pub struct NormalModule {
   pub id: ModuleId,
   /// `stable_id` is calculated based on `id` to be stable across machine and os.
   pub stable_id: StableModuleId,
-  // Pretty resource id for debug. It can go in a `//` comment; see `ResolvedId::debug_id`.
+  // Pretty resource id for debug. It can go in a `//` comment; see `ResolvedId::output_debug_id`.
   pub debug_id: String,
   pub repr_name: String,
   pub module_type: ModuleType,
@@ -45,6 +45,15 @@ impl NormalModule {
     self.ecma_view.meta.has_star_export()
   }
 
+  /// Whether this module is a spec JSON module (`with { type: 'json' }`), which exposes only a
+  /// `default` export and no named exports for top-level keys.
+  /// See internal-docs/json-modules/implementation.md.
+  #[inline]
+  pub fn is_default_only_json_module(&self) -> bool {
+    matches!(self.module_type, ModuleType::Json)
+      && self.originative_resolved_id.attributes.get("type") == Some("json")
+  }
+
   pub fn to_module_info(
     &self,
     raw_import_records: Option<&IndexVec<ImportRecordIdx, RawImportRecord>>,
@@ -55,16 +64,8 @@ impl NormalModule {
       code: Some(self.ecma_view.source.clone()),
       id: self.id.clone(),
       is_entry,
-      importers: {
-        let mut value = self.ecma_view.importers.clone();
-        value.sort_unstable();
-        value
-      },
-      dynamic_importers: {
-        let mut value = self.ecma_view.dynamic_importers.clone();
-        value.sort_unstable();
-        value
-      },
+      importers: self.ecma_view.importers.clone(),
+      dynamic_importers: self.ecma_view.dynamic_importers.clone(),
       imported_ids: self.ecma_view.imported_ids.clone(),
       dynamically_imported_ids: self.ecma_view.dynamically_imported_ids.clone(),
       // https://github.com/rollup/rollup/blob/7a8ac460c62b0406a749e367dbd0b74973282449/src/Module.ts#L331
@@ -151,15 +152,7 @@ impl NormalModule {
 
   #[expect(clippy::cast_precision_loss)]
   pub fn size(&self) -> f64 {
-    self.ecma_view.pre_render_size as f64
-  }
-
-  pub fn is_hmr_self_accepting_module(&self) -> bool {
-    self.ast_usage.contains(EcmaModuleAstUsage::HmrSelfAccept)
-  }
-
-  pub fn can_accept_hmr_dependency_for(&self, module_id: &ModuleId) -> bool {
-    self.hmr_info.deps.contains(module_id)
+    self.ecma_view.declared_module_size.unwrap_or(self.ecma_view.source.len()) as f64
   }
 
   pub fn is_hmr_partially_accepting_module(&self) -> bool {

@@ -250,7 +250,13 @@ NativeBindingMagicString.prototype.replaceAll = function (
   return this;
 };
 
+/**
+ * @experimental
+ */
 export interface RolldownMagicString extends NativeBindingMagicString {
+  /**
+   * A property that indicates whether this is a RolldownMagicString instance.
+   */
   readonly isRolldownMagicString: true;
   /**
    * Accepts a string or RegExp pattern with a string replacement (`$&`, `$$`,

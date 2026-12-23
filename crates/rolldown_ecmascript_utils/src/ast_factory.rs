@@ -16,7 +16,7 @@
 //! See `internal-docs/ast-construction/implementation.md`.
 
 use oxc::{
-  allocator::{self, GetAllocator, IntoIn},
+  allocator::{self, CloneIn, GetAllocator, IntoIn},
   ast::{
     ast::{
       Argument, ArrowFunctionBody, ArrowFunctionExpression, AssignmentOperator, AssignmentTarget,
@@ -25,7 +25,7 @@ use oxc::{
       FormalParameter, FormalParameterKind, FormalParameters, FunctionBody, FunctionType,
       IdentifierName, ImportDeclarationSpecifier, ImportOrExportKind, MemberExpression,
       ModuleExportName, ObjectExpression, ObjectPropertyKind, PropertyDefinitionType, PropertyKey,
-      PropertyKind, Statement, StringLiteral, VariableDeclarationKind, VariableDeclarator,
+      Statement, StringLiteral, VariableDeclarationKind, VariableDeclarator,
     },
     builder::GetAstBuilder,
   },
@@ -43,6 +43,8 @@ pub struct EsmWrapperStmtOptions<'ast, 'data> {
   pub call_kind: EsmWrapperCallKind,
   pub body_kind: EsmWrapperBodyKind,
   pub decl_kind: EsmWrapperDeclKind,
+  /// Calls emitted in the wrapper's optional dependency callback.
+  pub async_deps: allocator::Vec<'ast, Expression<'ast>>,
   /// `Some` for the `__esmState` wrapper of a module that a deferred access observes
   /// (`import defer`).
   pub state: Option<EsmWrapperState<'ast>>,
@@ -57,6 +59,8 @@ pub struct EsmWrapperState<'ast> {
   pub deps: Expression<'ast>,
   /// The module has its own top-level await: flag 2 of the third argument.
   pub own_tla: bool,
+  /// Leading initializer statements evaluated before the module body starts.
+  pub dependency_count: usize,
   /// `(__esmEnd, __esmFail)` for an async body (flag 1 of the third argument). The body becomes
   /// `try { ... } catch (e) { throw __esmFail(init_x, e) } __esmEnd(init_x);`, because a promise
   /// cannot tell synchronously that the body finished.
@@ -277,12 +281,15 @@ pub trait ExpressionFactoryExt<'ast> {
     }
   }
 
-  /// `<callee>(<original_name as target>, "<original_name>")`, optionally `@__PURE__`.
+  /// `<callee>(<original_name as target>, "<original_name>")`, optionally `@__PURE__`. With
+  /// `only_default`, `<callee>(<target>, "<original_name>", 1)`: the `__name` helper then keeps a
+  /// static `name` member of the class.
   fn new_keep_name_call<B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     original_name: &str,
     target: Expression<'ast>,
     callee: Expression<'ast>,
     pure: bool,
+    only_default: bool,
     builder: &B,
   ) -> Expression<'ast> {
     Expression::new_call_expression_with_pure(
@@ -290,7 +297,7 @@ pub trait ExpressionFactoryExt<'ast> {
       callee,
       None,
       {
-        let mut items = oxc::allocator::Vec::with_capacity_in(2, builder);
+        let mut items = oxc::allocator::Vec::with_capacity_in(3, builder);
         items.push(target.into());
         items.push(
           Expression::new_string_literal(
@@ -301,6 +308,9 @@ pub trait ExpressionFactoryExt<'ast> {
           )
           .into(),
         );
+        if only_default {
+          items.push(Argument::new_numeric_literal(SPAN, 1.0, None, builder));
+        }
         items
       },
       false,
@@ -410,7 +420,8 @@ impl<'ast> MemberExpressionFactoryExt<'ast> for MemberExpression<'ast> {}
 
 /// rolldown's recurring `ObjectPropertyKind` constructions.
 pub trait ObjectPropertyKindFactoryExt<'ast> {
-  /// `<key>: () => <expr>` — a lazy-export object property.
+  /// `<key>: () => <expr>` — a lazy-export object property. The key `__proto__` is always
+  /// computed: a plain `__proto__:` sets the object's prototype instead of adding a property.
   fn new_lazy_export_property<B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     key: &str,
     expr: Expression<'ast>,
@@ -419,8 +430,7 @@ pub trait ObjectPropertyKindFactoryExt<'ast> {
   ) -> ObjectPropertyKind<'ast> {
     ObjectPropertyKind::new_object_property(
       SPAN,
-      PropertyKind::Init,
-      if computed {
+      if computed || key == "__proto__" {
         PropertyKey::new_string_literal(
           SPAN,
           oxc::ast::ast::Str::from_str_in(key, builder),
@@ -435,7 +445,6 @@ pub trait ObjectPropertyKindFactoryExt<'ast> {
         )
       },
       Expression::new_arrow_returning(expr, builder),
-      true,
       false,
       builder,
     )
@@ -446,35 +455,24 @@ impl<'ast> ObjectPropertyKindFactoryExt<'ast> for ObjectPropertyKind<'ast> {}
 
 /// rolldown's recurring `ClassElement` constructions.
 pub trait ClassElementFactoryExt<'ast> {
-  /// `static { <callee>(this, "<name>"); }`
+  /// `static { <callee>(this, "<name>"); }`. See [`ExpressionFactoryExt::new_keep_name_call`] for
+  /// `only_default`.
   fn new_static_block_keep_name<B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     name: &str,
     callee: Expression<'ast>,
+    only_default: bool,
     builder: &B,
   ) -> ClassElement<'ast> {
     ClassElement::new_static_block(
       SPAN,
       [Statement::new_expression_statement(
         SPAN,
-        Expression::new_call_expression(
-          SPAN,
+        Expression::new_keep_name_call(
+          name,
+          Expression::new_this_expression(SPAN, builder),
           callee,
-          None,
-          {
-            let mut items = oxc::allocator::Vec::with_capacity_in(2, builder);
-            items.push(Expression::new_this_expression(SPAN, builder).into());
-            items.push(
-              Expression::new_string_literal(
-                SPAN,
-                oxc::ast::ast::Str::from_str_in(name, builder),
-                None,
-                builder,
-              )
-              .into(),
-            );
-            items
-          },
           false,
+          only_default,
           builder,
         ),
         builder,
@@ -483,11 +481,13 @@ pub trait ClassElementFactoryExt<'ast> {
     )
   }
 
-  /// `static #<key> = <callee>(this, "<name>");`
+  /// `static #<key> = <callee>(this, "<name>");`. See
+  /// [`ExpressionFactoryExt::new_keep_name_call`] for `only_default`.
   fn new_private_static_field_keep_name<B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     key: &str,
     name: &str,
     callee: Expression<'ast>,
+    only_default: bool,
     builder: &B,
   ) -> ClassElement<'ast> {
     ClassElement::new_property_definition(
@@ -505,6 +505,7 @@ pub trait ClassElementFactoryExt<'ast> {
         Expression::new_this_expression(SPAN, builder),
         callee,
         false,
+        only_default,
         builder,
       )),
       true, // static
@@ -802,6 +803,7 @@ pub trait StatementFactoryExt<'ast> {
     commonjs_expr: Expression<'ast>,
     statements: allocator::Vec<'ast, Statement<'ast>>,
     params: &[&str],
+    shared_cjs_key: Option<u32>,
     profiler_names: bool,
     stable_id: &str,
     is_async: bool,
@@ -852,7 +854,6 @@ pub trait StatementFactoryExt<'ast> {
         SPAN,
         [ObjectPropertyKind::new_object_property(
           SPAN,
-          PropertyKind::Init,
           PropertyKey::new_static_string_literal(
             SPAN,
             oxc::ast::ast::Str::from_str_in(stable_id, builder),
@@ -860,7 +861,6 @@ pub trait StatementFactoryExt<'ast> {
             builder,
           ),
           Expression::ArrowFunctionExpression(arrow_expr),
-          true,
           false,
           builder,
         )],
@@ -869,6 +869,14 @@ pub trait StatementFactoryExt<'ast> {
       commonjs_call_expr.arguments.push(Argument::ObjectExpression(obj_expr));
     } else {
       commonjs_call_expr.arguments.push(Argument::ArrowFunctionExpression(arrow_expr));
+    }
+    if let Some(key) = shared_cjs_key {
+      commonjs_call_expr.arguments.push(Argument::new_numeric_literal(
+        SPAN,
+        key.into(),
+        None,
+        builder,
+      ));
     }
     Statement::new_var_decl(
       binding_name,
@@ -893,20 +901,26 @@ pub trait StatementFactoryExt<'ast> {
       body_kind,
       decl_kind,
       state,
+      async_deps,
     } = options;
     let has_state = state.is_some();
-    let (state_deps, state_flags, end_and_fail) = match state {
-      Some(EsmWrapperState { deps, own_tla, end_and_fail }) => {
+    let (state_deps, state_flags, end_and_fail, dependency_count) = match state {
+      Some(EsmWrapperState { deps, own_tla, end_and_fail, dependency_count }) => {
         debug_assert_eq!(end_and_fail.is_some(), matches!(body_kind, EsmWrapperBodyKind::Async));
         let flags = u8::from(end_and_fail.is_some()) | (u8::from(own_tla) << 1);
-        (Some(deps), flags, end_and_fail)
+        (Some(deps), flags, end_and_fail, if own_tla { dependency_count } else { 0 })
       }
-      None => (None, 0, None),
+      None => (None, 0, None, 0),
     };
     let statements = match end_and_fail {
-      Some((end_expr, fail_expr)) => {
-        esm_state_async_body(binding_name, statements, end_expr, fail_expr, builder)
-      }
+      Some((end_expr, fail_expr)) => esm_state_async_body(
+        binding_name,
+        statements,
+        dependency_count,
+        end_expr,
+        fail_expr,
+        builder,
+      ),
       None => statements,
     };
     let params = FormalParameters::boxed(SPAN, FormalParameterKind::Signature, [], None, builder);
@@ -927,7 +941,6 @@ pub trait StatementFactoryExt<'ast> {
         SPAN,
         [ObjectPropertyKind::new_object_property(
           SPAN,
-          PropertyKind::Init,
           PropertyKey::new_static_string_literal(
             SPAN,
             oxc::ast::ast::Str::from_str_in(stable_id, builder),
@@ -936,12 +949,30 @@ pub trait StatementFactoryExt<'ast> {
           ),
           Expression::ArrowFunctionExpression(arrow_expr),
           false,
-          false,
           builder,
         )],
         builder,
       );
-      esm_call_expr.arguments.push(Argument::ObjectExpression(obj_expr));
+      // Ordinary profiled wrappers accept the object. A state wrapper takes a callable,
+      // so extract the arrow after the property initializer gives it the module's name.
+      let arg = if has_state {
+        Expression::new_computed_member_expression(
+          SPAN,
+          Expression::ObjectExpression(obj_expr),
+          Expression::new_string_literal(
+            SPAN,
+            oxc::ast::ast::Str::from_str_in(stable_id, builder),
+            None,
+            builder,
+          ),
+          false,
+          builder,
+        )
+        .into()
+      } else {
+        Argument::ObjectExpression(obj_expr)
+      };
+      esm_call_expr.arguments.push(arg);
     } else {
       esm_call_expr.arguments.push(Argument::ArrowFunctionExpression(arrow_expr));
     }
@@ -952,6 +983,18 @@ pub trait StatementFactoryExt<'ast> {
           Expression::new_numeric_literal(SPAN, f64::from(state_flags), None, builder).into(),
         );
       }
+    } else if !async_deps.is_empty() {
+      // `() => init_a()`, or `() => (init_a(), init_b())`
+      let deps = if async_deps.len() == 1 {
+        async_deps.into_iter().next().expect("one dependency call")
+      } else {
+        Expression::new_parenthesized_expression(
+          SPAN,
+          Expression::new_sequence_expression(SPAN, async_deps, builder),
+          builder,
+        )
+      };
+      esm_call_expr.arguments.push(Argument::from(Expression::new_arrow_returning(deps, builder)));
     }
     debug_assert!(
       !has_state || matches!(decl_kind, EsmWrapperDeclKind::HoistedFunction),
@@ -1018,17 +1061,17 @@ pub trait StatementFactoryExt<'ast> {
 
 impl<'ast> StatementFactoryExt<'ast> for Statement<'ast> {}
 
-/// `try { <statements> } catch (e) { throw __esmFail(init_x, e) } __esmEnd(init_x);`
-fn esm_state_async_body<'ast, B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
+/// Preserve the origin of a throw from the static requests of a TLA module.
+fn esm_state_try_stmt<'ast, B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
   binding_name: &str,
   statements: allocator::Vec<'ast, Statement<'ast>>,
-  end_expr: Expression<'ast>,
-  fail_expr: Expression<'ast>,
+  fail: Expression<'ast>,
+  dependency: bool,
   builder: &B,
-) -> allocator::Vec<'ast, Statement<'ast>> {
-  let fail_call = Expression::new_call_expression(
+) -> Statement<'ast> {
+  let mut fail_call = CallExpression::new(
     SPAN,
-    fail_expr,
+    fail,
     None,
     [
       Expression::new_id_ref_expr(SPAN, binding_name, builder).into(),
@@ -1037,6 +1080,10 @@ fn esm_state_async_body<'ast, B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     false,
     builder,
   );
+  if dependency {
+    fail_call.arguments.push(Expression::new_boolean_literal(SPAN, true, builder).into());
+  }
+  let fail_call = Expression::CallExpression(fail_call.into_in(builder.allocator()));
   let handler = CatchClause::boxed(
     SPAN,
     Some(CatchParameter::new(
@@ -1056,13 +1103,37 @@ fn esm_state_async_body<'ast, B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     ),
     builder,
   );
-  let try_stmt = Statement::new_try_statement(
+  Statement::new_try_statement(
     SPAN,
     BlockStatement::boxed(SPAN, statements, builder),
     Some(handler),
     None,
     builder,
-  );
+  )
+}
+
+/// `try { <statements> } catch (e) { throw __esmFail(init_x, e) } __esmEnd(init_x);`
+fn esm_state_async_body<'ast, B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
+  binding_name: &str,
+  mut statements: allocator::Vec<'ast, Statement<'ast>>,
+  dependency_count: usize,
+  end_expr: Expression<'ast>,
+  fail_expr: Expression<'ast>,
+  builder: &B,
+) -> allocator::Vec<'ast, Statement<'ast>> {
+  let mut body = allocator::Vec::new_in(builder);
+
+  if dependency_count != 0 {
+    let dependencies = allocator::Vec::from_iter_in(statements.drain(..dependency_count), builder);
+    body.push(esm_state_try_stmt(
+      binding_name,
+      dependencies,
+      fail_expr.clone_in(builder.allocator()),
+      true,
+      builder,
+    ));
+  }
+  body.push(esm_state_try_stmt(binding_name, statements, fail_expr, false, builder));
   let end_call = Expression::new_call_expression(
     SPAN,
     end_expr,
@@ -1071,10 +1142,8 @@ fn esm_state_async_body<'ast, B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     false,
     builder,
   );
-  allocator::Vec::from_array_in(
-    [try_stmt, Statement::new_expression_statement(SPAN, end_call, builder)],
-    builder,
-  )
+  body.push(Statement::new_expression_statement(SPAN, end_call, builder));
+  body
 }
 
 /// `<expr>.then(n => (<expressions>))`, or `<expr>.then(n => (n = <module>, <expressions>))`

@@ -170,6 +170,7 @@ const ignoreTests = [
   "rollup@function@exports-are-not-defined: Throw descriptive error message for used export is not defined", // the input code triggers a different error in rolldown
   "rollup@function@dynamic-import-call-method-with-this-await: includes the correct \"this\" context when calling a method on a dynamically imported module via \"await\"", // Rolldown does not necessarily keep the `this` value for exported functions
   "rollup@sourcemaps@names-transformed-render-chunk: names are recovered if transforms are used@generates es", // the assertion expects spaces not to be injected, but the default `minify: 'dce-only'` injects it
+  "rollup@function@warning-in-unmapped-sourcemap-code: reports warnings at generated locations for explicitly unmapped lines", // returns decodedMap in `transform` hook
 ]
 
 module.exports = {

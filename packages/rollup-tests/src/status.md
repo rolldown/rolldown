@@ -1,9 +1,9 @@
 |  | number |
 |----| ---- |
 | failed | 0 |
-| skipFailed | 160 |
-| ignored | 130 |
-| ignored(unsupported features) | 434 |
+| skipFailed | 158 |
+| ignored | 131 |
+| ignored(unsupported features) | 451 |
 | ignored(treeshaking) | 331 |
-| ignored(behavior passed, snapshot different) | 172 |
-| passed | 1319 |
+| ignored(behavior passed, snapshot different) | 171 |
+| passed | 1335 |

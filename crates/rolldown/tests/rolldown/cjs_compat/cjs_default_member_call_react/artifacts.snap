@@ -1,0 +1,32 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+// HIDDEN [\0rolldown/runtime.js]
+// node_modules/react/cjs/react.production.js
+var require_react_production = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.useState = function(value) {
+		return value;
+	};
+	exports.createElement = function(type) {
+		return type;
+	};
+	exports.Component = function(props) {
+		this.props = props;
+	};
+}));
+// main.js
+var import_react = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_react_production();
+})))());
+assert.equal(import_react.useState(1), 1);
+assert.equal(import_react.createElement("div"), "div");
+import_react.default.Component("props");
+assert.equal(import_react.default.props, "props");
+
+```

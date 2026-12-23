@@ -24,12 +24,12 @@ init_a2();
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 function init_a() {
-	return (init_a = __esmMin((() => {
+	return (init_a = __esmSync((() => {
 		globalThis.__initLog.push("a");
 	})))();
 }
 function init_a2() {
-	return (init_a2 = __esmMin((() => {
+	return (init_a2 = __esmSync((() => {
 		globalThis.__initLog.push("a2");
 	})))();
 }
@@ -44,7 +44,7 @@ import "./a2.js";
 import "./a.init.js";
 import { t as wLog } from "./w.js";
 import "./a2.init.js";
-import { yLog } from "./y.js";
+import { t as yLog } from "./y.js";
 // b.js
 const value = [wLog, yLog];
 export { value };
@@ -71,7 +71,7 @@ export { access };
 import "./w.js";
 import { n as init_a, t as init_a2 } from "./a2.js";
 // r.js
-const read = () => (init_a(), "a") + (init_a2(), "a2");
+const read = () => (init_a(true), "a") + (init_a2(true), "a2");
 export { read };
 
 ```
@@ -92,7 +92,7 @@ export { wLog as t };
 // y.js
 globalThis.__initLog.push("y");
 const yLog = globalThis.__initLog.join(",");
-export { yLog };
+export { yLog as t };
 
 ```
 
@@ -105,12 +105,12 @@ export { yLog };
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 function init_a() {
-	return (init_a = __esmMin((() => {
+	return (init_a = __esmSync((() => {
 		globalThis.__initLog.push("a");
 	})))();
 }
 function init_a2() {
-	return (init_a2 = __esmMin((() => {
+	return (init_a2 = __esmSync((() => {
 		globalThis.__initLog.push("a2");
 	})))();
 }
@@ -132,6 +132,7 @@ Object.defineProperty(exports, "init_a2", {
 ### b.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_a2 = require("./a2.js");
 require_a2.init_a();
 const require_w = require("./w.js");
@@ -161,10 +162,11 @@ exports.access = access;
 ### r.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./w.js");
 const require_a2 = require("./a2.js");
 // r.js
-const read = () => (require_a2.init_a(), "a") + (require_a2.init_a2(), "a2");
+const read = () => (require_a2.init_a(true), "a") + (require_a2.init_a2(true), "a2");
 exports.read = read;
 
 ```
@@ -187,6 +189,7 @@ Object.defineProperty(exports, "wLog", {
 ### y.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // y.js
 globalThis.__initLog.push("y");
 const yLog = globalThis.__initLog.join(",");

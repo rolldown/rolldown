@@ -1,8 +1,8 @@
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkIdx, InstantiatedChunk, ModuleIdx, ModuleRenderOutput, NormalizedBundlerOptions,
-  OutputExports, PathsOutputOption, SymbolRef, UsedSymbolRefs,
+  Chunk, ChunkIdx, InstantiatedChunk, ModuleIdx, NormalizedBundlerOptions, OutputExports,
+  PathsOutputOption, SymbolRef, UsedSymbolRefs,
 };
 use rolldown_error::BuildDiagnostic;
 use rolldown_plugin::SharedPluginDriver;
@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
 
 use crate::{
   chunk_graph::ChunkGraph,
+  hmr::module_graph_delta::DevRowsView,
   stages::{
     generate_stage::{
       CarriedRender, InlineCommonChunksState, InlineReader,
@@ -30,7 +31,6 @@ pub struct GenerateContext<'a> {
   pub order_wrap_state: &'a OrderWrapState,
   pub chunk_graph: &'a ChunkGraph,
   pub plugin_driver: &'a SharedPluginDriver,
-  pub module_id_to_codegen_ret: Vec<Option<ModuleRenderOutput>>,
   /// The key of the map is exported item symbol,
   /// the value of the map is optional alias. e.g.
   /// - chunkB.js
@@ -42,12 +42,14 @@ pub struct GenerateContext<'a> {
   /// Pre-resolved paths for external modules (always a `FxHashMap` variant).
   /// Used instead of `options.paths` in sync rendering code to avoid deadlocks.
   pub resolved_paths: Option<&'a PathsOutputOption>,
-  /// `experimentalInlineCommonChunks` decisions: which chunks are records, who carries and reads
+  /// `inlineChunks` decisions: which chunks are records, who carries and reads
   /// them, and the bridge names.
   pub inline_state: &'a InlineCommonChunksState,
   /// The records this file carries, each finalized and printed for this file, dependencies first.
   pub carried_renders: Vec<CarriedRender>,
   pub hoisted_keep_names: &'a FxHashMap<ModuleIdx, Vec<(CompactStr, CompactStr)>>,
+  /// `Some` in dev mode.
+  pub dev_rows: Option<&'a DevRowsView>,
 }
 
 impl GenerateContext<'_> {
@@ -70,25 +72,14 @@ impl GenerateContext<'_> {
 
     let canonical_ref = symbol_db.canonical_ref_for(symbol_ref);
     let canonical_symbol = symbol_db.get(canonical_ref);
-    let namespace_alias = &canonical_symbol.namespace_alias;
-    if let Some(ns_alias) = namespace_alias {
-      // Resolve the namespace binding before appending the property.
-      // A module namespace in another CommonJS chunk uses the owning chunk's require binding.
-      // A namespace in an inline record uses the consumer's bridge.
-      let namespace_ref = ns_alias.namespace_ref;
-      let canonical_ns_name = if self.order_wrap_state.is_order_cjs_carrier_namespace(namespace_ref)
-        || self.inline_bridge_pattern(namespace_ref, cur_chunk_idx).is_some()
-        || (matches!(self.options.format, rolldown_common::OutputFormat::Cjs)
-          && self.link_output.module_table[namespace_ref.owner].namespace_object_ref()
-            == Some(namespace_ref)
-          && symbol_db.get(namespace_ref).chunk_idx.is_some_and(|owner| owner != cur_chunk_idx))
-      {
-        self.finalized_string_pattern_for_symbol_ref(namespace_ref, cur_chunk_idx, canonical_names)
-      } else {
-        symbol_db.canonical_name_for_or_original(namespace_ref, canonical_names).to_string()
-      };
-      let property_name = &ns_alias.property_name;
-      return property_access_str(&canonical_ns_name, property_name);
+    if let Some(ns_alias) = &canonical_symbol.namespace_alias {
+      // The namespace binding can be in another chunk, like any other symbol.
+      let namespace = self.finalized_string_pattern_for_symbol_ref(
+        ns_alias.namespace_ref,
+        cur_chunk_idx,
+        canonical_names,
+      );
+      return property_access_str(&namespace, &ns_alias.property_name);
     }
 
     if self.link_output.module_table[canonical_ref.owner].is_external() {
@@ -122,6 +113,15 @@ impl GenerateContext<'_> {
             .require_binding_names_for_other_chunks[&chunk_idx_of_canonical_symbol];
 
           let exporter_chunk = &self.chunk_graph.chunk_table[chunk_idx_of_canonical_symbol];
+          if self.link_output.metas[canonical_ref.owner]
+            .is_native_namespace(&self.link_output.module_table[canonical_ref.owner], canonical_ref)
+          {
+            if matches!(exporter_chunk.output_exports, OutputExports::Default) {
+              return self.canonical_name_for(canonical_names, canonical_ref).to_string();
+            }
+            return require_binding.clone();
+          }
+
           let exported_name = &exporter_chunk.exports_to_other_chunks[&canonical_ref][0];
           if exported_name == "default" {
             // Use the exporter chunk's actual `output_exports`, not the user-level

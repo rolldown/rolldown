@@ -49,6 +49,7 @@ export { __esmMin as n, __toESM as r, __commonJSMin as t };
 ### dep.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 // dep.js
 var value;

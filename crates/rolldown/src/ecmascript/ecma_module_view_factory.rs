@@ -4,7 +4,7 @@ use oxc::span::Span;
 use oxc_index::IndexVec;
 use rolldown_common::{
   EcmaModuleAstUsage, EcmaRelated, EcmaView, EcmaViewMeta, FlatOptions, ImportRecordIdx, ModuleId,
-  ModuleSideEffectsOverrides, ModuleType, RawImportRecord, ResolvedId,
+  ModuleIdList, ModuleSideEffectsOverrides, ModuleType, RawImportRecord, ResolvedId,
   SharedNormalizedBundlerOptions, SideEffectsWithoutHook, StmtEvalFlags,
   side_effects::{DeterminedSideEffects, HookSideEffects},
 };
@@ -16,6 +16,10 @@ use crate::{
   types::module_factory::{CreateModuleContext, CreateModuleViewArgs},
   utils::parse_to_ecma_ast::{ParseToEcmaAstResult, parse_to_ecma_ast},
 };
+
+/// A larger module keeps its parse arena. During the copy both arenas are alive, and for one large
+/// file that costs more memory than the copy saves.
+const MAX_COPIED_SOURCE: usize = 256 * 1024;
 
 pub struct CreateEcmaViewReturn {
   pub ecma_view: EcmaView,
@@ -52,19 +56,19 @@ pub async fn create_ecma_view(
   let repr_name = module_id.representative_name();
   let repr_name = legitimize_identifier_name(&repr_name);
 
-  let scan_result = ast.program.with_mut(|fields| {
-    let program = &*fields.program;
+  let scan_result = ast.program_cell().with_dependent(|owner, dep| {
+    let program = &dep.program;
     let scanner = AstScanner::new(
       ctx.module_idx,
       scoping,
       facade_symbol_reserve,
       &repr_name,
       ctx.resolved_id.module_def_format,
-      fields.source,
+      &owner.source,
       &module_id,
       &program.comments,
       ctx.options,
-      fields.allocator,
+      &owner.allocator,
       ctx.flat_options,
     );
     scanner.scan(program)
@@ -105,6 +109,7 @@ pub async fn create_ecma_view(
     cjs_reexport_require_node_ids: _,
     cjs_reexport_import_record_ids,
     import_defer_scan,
+    deferred_computed_member_writes,
   } = scan_result;
   // If a export symbol in commonjs defined in multiple time, we just bailout treeshake it.
   for (k, v) in commonjs_exports {
@@ -113,11 +118,11 @@ pub async fn create_ecma_view(
     }
   }
 
+  ctx.warnings.extend(scan_warnings);
+
   if !errors.is_empty() {
     return Err(errors.into());
   }
-
-  ctx.warnings.extend(scan_warnings);
 
   let side_effects = normalize_side_effects(
     ctx.options,
@@ -131,7 +136,7 @@ pub async fn create_ecma_view(
   // TODO: Should we check if there are `check_side_effects_for` returns false but there are side effects in the module?
   let ecma_view = EcmaView {
     source: ast.source().clone(),
-    pre_render_size: declared_module_size.or(json_source_len).unwrap_or(ast.source().len()),
+    declared_module_size: declared_module_size.or(json_source_len),
     named_imports,
     named_exports,
     cjs_literal_export_names,
@@ -142,15 +147,19 @@ pub async fn create_ecma_view(
     def_format: ctx.resolved_id.module_def_format,
     sourcemap_chain: Arc::new(sourcemap_chain),
     import_records: IndexVec::default(),
-    importers: FxIndexSet::default(),
+    importers: ModuleIdList::default(),
     importers_idx: FxIndexSet::default(),
-    dynamic_importers: FxIndexSet::default(),
+    dynamic_importers: ModuleIdList::default(),
     dynamic_importers_idx: FxIndexSet::default(),
-    imported_ids: FxIndexSet::default(),
-    dynamically_imported_ids: FxIndexSet::default(),
+    imported_ids: ModuleIdList::default(),
+    dynamically_imported_ids: ModuleIdList::default(),
     side_effects,
     meta: {
       let mut meta = ecma_view_meta;
+      meta.set(
+        EcmaViewMeta::PluginSetModuleSideEffectsFalse,
+        matches!(hook_side_effects, Some(HookSideEffects::False)),
+      );
       meta.set(EcmaViewMeta::HasLazyExport, has_lazy_export);
       meta.set(
         EcmaViewMeta::SafelyTreeshakeCommonjs,
@@ -177,11 +186,17 @@ pub async fn create_ecma_view(
     json_module_none_self_reference_included_symbol: None,
     cjs_reexport_import_record_ids,
     dynamic_import_called_names,
+    dynamic_import_rec_exports_usage,
     import_defer_scan,
+    deferred_computed_member_writes,
   };
 
-  let ecma_related =
-    EcmaRelated { ast, symbols, dynamic_import_rec_exports_usage, preserve_jsx, stmt_infos };
+  // Keep only the AST until rendering, not the free space and dead nodes of the parse arena.
+  // The AST of a JSON module has no source text.
+  let source_len = json_source_len.unwrap_or_else(|| ast.source().len());
+  let ast = if source_len <= MAX_COPIED_SOURCE { ast.clone_with_another_arena() } else { ast };
+
+  let ecma_related = EcmaRelated { ast, symbols, preserve_jsx, stmt_infos };
   Ok(CreateEcmaViewReturn { ecma_view, ecma_related, raw_import_records, tla_keyword_span })
 }
 

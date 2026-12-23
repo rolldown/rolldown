@@ -108,6 +108,36 @@ export interface MinimalPluginContext {
   meta: PluginContextMeta;
 }
 
+/**
+ * The log functions and `meta` of a plugin context. Hook calls of a plugin share one set, as
+ * Rollup shares one `meta` per plugin. The log functions do not use `this`, so a destructured
+ * `this.warn` works.
+ */
+export interface PluginContextSharedParts {
+  debug: LoggingFunction;
+  info: LoggingFunction;
+  warn: LoggingFunction;
+  meta: PluginContextMeta;
+}
+
+export function createPluginContextSharedParts(
+  onLog: LogHandler,
+  logLevel: LogLevelOption,
+  pluginName: string,
+  watchMode: boolean,
+): PluginContextSharedParts {
+  return {
+    debug: getLogHandler(LOG_LEVEL_DEBUG, 'PLUGIN_LOG', onLog, pluginName, logLevel),
+    info: getLogHandler(LOG_LEVEL_INFO, 'PLUGIN_LOG', onLog, pluginName, logLevel),
+    warn: getLogHandler(LOG_LEVEL_WARN, 'PLUGIN_WARNING', onLog, pluginName, logLevel),
+    meta: {
+      rollupVersion: '4.23.0',
+      rolldownVersion: VERSION,
+      watchMode,
+    },
+  };
+}
+
 export class MinimalPluginContextImpl {
   info: LoggingFunction;
   warn: LoggingFunction;
@@ -115,21 +145,14 @@ export class MinimalPluginContextImpl {
   meta: PluginContextMeta;
 
   constructor(
-    onLog: LogHandler,
-    logLevel: LogLevelOption,
     readonly pluginName: string,
-    watchMode: boolean,
+    shared: PluginContextSharedParts,
     private readonly hookName?: string,
   ) {
-    this.debug = getLogHandler(LOG_LEVEL_DEBUG, 'PLUGIN_LOG', onLog, pluginName, logLevel);
-    this.info = getLogHandler(LOG_LEVEL_INFO, 'PLUGIN_LOG', onLog, pluginName, logLevel);
-    this.warn = getLogHandler(LOG_LEVEL_WARN, 'PLUGIN_WARNING', onLog, pluginName, logLevel);
-
-    this.meta = {
-      rollupVersion: '4.23.0',
-      rolldownVersion: VERSION,
-      watchMode,
-    };
+    this.debug = shared.debug;
+    this.info = shared.info;
+    this.warn = shared.warn;
+    this.meta = shared.meta;
   }
 
   public error(e: RolldownError | string): never {

@@ -17,12 +17,12 @@ These three pull in opposite directions, and the design described here is essent
 Hash computation lives in `crates/rolldown/src/utils/chunk/finalize_chunks.rs::finalize_assets`. By the time it runs, every chunk has already been rendered into a string, and every chunk has been assigned a **preliminary filename** like `entries/main-!~{001}~.js` — the `!~{001}~` is a hash placeholder, see below.
 
 ```
-[render chunks]
+[renderChunk hooks → renderBundle hooks → minification]
   ↓ chunk.content (string) + chunk.preliminary_filename (with placeholder)
 [finalize_assets]
   ├─ prepare sourcemaps with preliminary chunk names
   ├─ Phase 1 (parallel):  per-chunk standalone content hash
-  ├─ Phase 2 (parallel):  per-chunk final hash = own standalone + transitive deps' standalone
+  ├─ Phase 2 (parallel):  per-chunk final hash from standalone hashes and repeated references
   ├─ Phase 3 (sequential): deconflict file names by rehashing on collision
   ├─ replace placeholders in content + filename with final hashes
   └─ resolve sourcemap chunk names, hash their final content, then emit them
@@ -72,22 +72,27 @@ For an external map filename containing `[hash]`, the comment's hash input uses 
 ```rust
 let mut hasher = Xxh3::default();
 standalone_content_hashes[chunk_idx].hash(&mut hasher);
-for dep_idx in transitive_dependencies[chunk_idx] {
+let repeated_references = visit_transitive_dependencies(chunk_idx, &direct_dependencies, |dep_idx| {
   standalone_content_hashes[dep_idx].hash(&mut hasher);
+});
+if let Some(digest) = repeated_references {
+  hasher.update(&digest.to_le_bytes());
 }
-let final_hash = encode_hash_with_base(hasher.digest128().to_le_bytes(), hash_base);
+let final_hash = encode_hash_with_base(&hasher.digest128().to_le_bytes(), hash_base);
 ```
 
-`transitive_dependencies` is computed by extracting the placeholders from each chunk's content (placeholders point to other chunks), then taking the transitive closure. Hashing every transitive dep's _standalone_ hash means:
+Each chunk's direct dependencies follow the order of known placeholders in its rendered code, including repeated occurrences. Sourcemap placeholders are excluded from this list. The depth-first walk starts with the root numbered 0 and assigns successive numbers in first-visit order, hashing each dependency's standalone hash on its first visit. These numbers depend only on the walk from the current root. Hashing every transitive dep's _standalone_ hash means:
 
 - If chunk `B` changes, every chunk transitively depending on `B` gets a new final hash — invariant #2.
 - If only an unrelated chunk's index shifts, no transitively reached chunk sees a different input — invariant #1 still holds.
+
+On a repeat visit, the walk records the referrer's number, the zero-based position of that occurrence among its direct references, and the target's number. The record distinguishes references that otherwise have identical normalized placeholders. Each field is a little-endian `u32` so native and WASI builds hash the same bytes. A separate hasher consumes the records in fixed-sized batches, limiting the bytes retained between walks on each thread. The final hash includes that digest only when the walk records a repeat.
 
 The chunk's `preliminary_filename` is **deliberately not mixed into this hash**. An earlier design did (`#1141`) to guarantee uniqueness within a build, but the placeholder index inside the preliminary filename is exactly the unstable input we want to keep out. Uniqueness is enforced separately in Phase 3.
 
 ## Phase 3: Deconflict File Names
 
-After Phase 2, two chunks with byte-identical content and identical transitive deps produce the same final hash. If their preliminary filename templates also resolve to the same string (e.g. both `entry-!~{XXX}~.js` with no `[name]` token), they would collide on disk.
+After Phase 2, two chunks with byte-identical content, identical transitive deps, and identical repeated references produce the same final hash. If their preliminary filename templates also resolve to the same string (e.g. both `entry-!~{XXX}~.js` with no `[name]` token), they would collide on disk.
 
 `deconflict_filenames` walks chunks in deterministic order, resolves each candidate file name, and on collision **rehashes the colliding chunk** (`Xxh3(prev_hash_string)`) and tries again. Comparison is case-insensitive (HFS+/NTFS).
 
@@ -107,7 +112,11 @@ A regression test for this exact case lives in Rollup as `test/chunking-form/sam
 
 In practice the collision case is rare because `experimental.attachDebugInfo` (defaulting to `Simple`) injects a `// <module.debug_id>` marker into rendered chunks, which differentiates content based on module path. Users who disable debug info via `experimental.attachDebugInfo: 'none'` are the ones who can trigger the collision and rely on this loop.
 
+The marker of a file in a `node_modules` outside the cwd starts from the last `node_modules` (`ResolvedId::output_debug_id`). A package manager can install packages in a store outside the project, like the global virtual store of pnpm, and the path from the cwd to that store differs between machines and checkouts, so the full path would give the same code a different hash on each of them. A `node_modules` in a parent directory of the cwd, like the root of a monorepo, keeps the full path: that path is the same on every machine, and it still tells two installed versions apart. Diagnostics keep the full path (`ResolvedId::debug_id`).
+
 ## Sourcemap File Hashes
+
+`render_chunks` composes render hook maps in hook order before minification. When the renderer has no map for a chunk, the first hook map supplies its original sources. Hook maps are collected when output sourcemaps are enabled.
 
 `output.sourcemapFileNames` has its own `[hash]` placeholder. It is resolved after chunk hashes because the final sourcemap contains the final chunk file name in its `file` field.
 
@@ -118,17 +127,35 @@ The sourcemap sequence is:
 3. If the sourcemap file-name pattern contains `[hash]`, hash the prepared map's serialized JSON.
 4. Resolve the sourcemap file name, then add debug IDs and emit the inline comment or separate asset.
 
+Static path and ignore-list options let each chunk prepare its map on Rayon. When a path transform or ignore list uses a callback, the caller passes the futures to `try_join_all` in chunk order. After hashes are resolved, each worker serializes its chunk's map and updates that chunk's comment. The collector appends the resulting map assets in the original chunk order.
+
 Preparation and emission are separate so user callbacks run only once while every content-changing map option contributes to `[hash]`. Debug IDs are deliberately added after the sourcemap hash, matching Rollup. The path passed to sourcemap callbacks is the default `<preliminary-chunk-file>.map` path (possibly containing hash placeholders), which avoids circular dependencies through either a chunk hash or a custom sourcemap hash. A callback that incorporates this path into a source path has its chunk placeholders resolved before emission.
 
 Null source slots retain their indices through preparation and placeholder substitution. Path transforms and ignore-list callbacks receive only named sources; their results are mapped back to the original source indices.
 
 ## Chunk Import Map
 
-`experimental.chunkImportMap` gives a chunk a **stable name**. It is the preliminary file name with the hash placeholder filled by a hash of the chunk's identity (facade module id or chunk name), not its content. `builtin:chunk-import-map` (`crates/rolldown_plugin_chunk_import_map`) computes the stable names in its `renderChunk` hook, which is pinned last, and writes them over the placeholders of mapped chunks in every chunk's code. After that a reference to a mapped chunk is plain bytes, so it is not a hash dependency and a content change in the mapped chunk does not rename its importers. The emitted import map points each stable name at the final file name.
+`experimental.chunkImportMap` gives a chunk a **stable name**. It is the preliminary file name with the hash placeholder filled by a hash of the chunk's identity (facade module id or chunk name), not its content. `builtin:chunk-import-map` (`crates/rolldown_plugin_chunk_import_map`) computes the stable names in its `renderBundle` hook, which is pinned last, and writes them over the placeholders of mapped chunks in every chunk's code. After that a reference to a mapped chunk is plain bytes, so it is not a hash dependency and a content change in the mapped chunk does not rename its importers. The emitted import map points each stable name at the final file name.
+
+The identity leaves out the place where a package is installed (`StableModuleId::without_install_path`). pnpm puts the versions of a package and of its peers there, so a stable name with that path would change on every upgrade. Several installed versions of a package then have the same identity, so all but the first one fall back to the full id.
+
+The import map iterates the actual chunks, including chunks that share an explicit file name. It replaces placeholders in place with aliases of the same length, which preserves sourcemap positions without cloning the chunk code. The JavaScript binding uses the same chunk as the `renderChunk` graph for each filename key.
+
+The plugin instance can outlive the build. `renderBundle` stores the stable names in the output's plugin context so `generateBundle` reads the map for the current output.
 
 `chunkImportMap.include` limits the mapped chunks by chunk name. A chunk outside the map keeps its placeholder, so it stays a normal hash dependency.
 
-Hashing needs nothing else, as long as every file name is in the code before hashing. A tool that lists chunk file names in another chunk, like Vite does for the files a dynamic import loads, has to write them in `renderChunk` by their preliminary file names. Their placeholders are then handled like the ones in import statements. A file name written in `generateBundle` is not covered by the hash. `include` makes this visible, because a mapped chunk on the import path cuts the chain of hash dependencies.
+Vite lists the files a dynamic import loads by writing their preliminary file names into the importer during `renderBundle`. This hook runs after every chunk finishes `renderChunk`, so the plugin can inspect every chunk's code. The import map and hash calculation then process those placeholders like the ones in import statements. A file name written in `generateBundle` is not covered by the hash. `include` makes this visible, because a mapped chunk on the import path cuts the chain of hash dependencies.
+
+### Stable Export Names
+
+An importer also holds the names of the exports it imports. `minifyInternalExports` normally hands out `t`, `n`, `r`, ... in order, so one export more or less can rename the others, which changes their importers. With `chunkImportMap` (`ExperimentalOptions::uses_stable_export_names`), `assign_stable_export_names` (`compute_cross_chunk_links.rs`) hashes the export itself:
+
+- The key is the module id without the install path, plus the public name of the export. The local name behind `export { local as api }` is not part of it. An export with several public names uses the first one in string order. Wrappers (`init_x`, `require_x`) and namespace objects have no public name and use their symbol name.
+- The hash picks one of about 221,000 names of up to three characters. When the name is taken, only that export hashes again, into a larger set of names. The length does not depend on the number of exports, because a chunk that crosses a limit would rename all of them.
+- The exports are named in the order of their keys. With the execution order, a reordered import could swap the names of two exports that hash to the same one.
+
+Chunks outside `include` get these names too. They gain nothing from them, but `include` matches the final chunk name, which does not exist yet when the exports are named.
 
 ## Why Not Hash the Preliminary Filename Directly
 

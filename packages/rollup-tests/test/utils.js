@@ -93,6 +93,10 @@ function normalizeError(error, locExpected) {
 		// but Rollup's `logFileNotFound` is thrown from the plugin driver and carries no id.
 		delete clone.id;
 	}
+	if (clone.code === 'NON_EXTERNAL_SOURCE_PHASE_IMPORT' || clone.code === 'SOURCE_PHASE_FORMAT_UNSUPPORTED') {
+		// Rolldown attaches the id of the importer to these errors, but Rollup's carry no id.
+		delete clone.id;
+	}
 	for (const key in clone) {
 		if (clone[key] === undefined) {
 			delete clone[key];
@@ -123,6 +127,7 @@ function normalizeExpectedError(error) {
 	if (clone.message) {
 		clone.message = '[message]';
 	}
+	delete clone.originalMessage
 
 	// Normalize position values since SWC and Oxc may report different locations
 	if (clone.pos === undefined) {
@@ -592,6 +597,20 @@ exports.replaceDirectoryInStringifiedObject = function replaceDirectoryInStringi
 // 			? new RegExp(JSON.parse(value.slice(7)).source, JSON.parse(value.slice(7)).flags)
 // 			: value
 // 		: value;
+
+/**
+ * Whether Rolldown emits this log but Rollup does not, so Rollup's tests do not expect it.
+ * @param {RollupLog} log
+ * @returns {boolean}
+ */
+exports.isRolldownOnlyLog = function isRolldownOnlyLog(log) {
+	return (
+		log.code === 'INEFFECTIVE_DYNAMIC_IMPORT' ||
+		// Rollup has not deprecated `inlineDynamicImports`.
+		(log.code === 'DEPRECATED_FEATURE' &&
+			log.message.startsWith('`inlineDynamicImports` option is deprecated'))
+	);
+};
 
 /**
  * Adapts plugins to exclude \0rolldown/runtime.js and unwrap render errors for Rollup assertions.

@@ -4,6 +4,9 @@ import { bindingifyInject } from '../utils/bindingify-inject';
 import { normalizedStringOrRegex } from '../utils/normalize-string-or-regex';
 import { BuiltinPlugin, makeBuiltinPluginCallable } from './utils';
 
+/**
+ * @since 1.3.4
+ */
 export interface InjectPluginOptions {
   /**
    * Only inject into modules whose id matches these patterns.
@@ -31,6 +34,7 @@ export interface InjectPluginOptions {
  *
  * @see https://rolldown.rs/builtin-plugins/inject
  * @category Builtin Plugins
+ * @since 1.3.4
  */
 export function injectPlugin(
   values: Record<string, string | [string, string]>,

@@ -49,9 +49,7 @@ function options(inline: boolean, extra: OutputOptions = {}): OutputOptions {
     strictExecutionOrder: true,
     entryFileNames: '[name].js',
     chunkFileNames: 'shared-[hash].js',
-    codeSplitting: inline
-      ? { experimentalInlineCommonChunks: { maxSize: Infinity, exclude: /\/[abc]\// } }
-      : {},
+    codeSplitting: inline ? { inlineChunks: { maxSize: Infinity, exclude: /\/[abc]\// } } : {},
     ...extra,
   };
 }
@@ -136,7 +134,50 @@ function execute(output: RolldownOutput, entryName: string): string[] {
   return JSON.parse(result);
 }
 
+function chunk(output: RolldownOutput, name: string): OutputChunk {
+  return getOutputChunk(output).find((chunk) => chunk.name === name)!;
+}
+
+function renamed(a: RolldownOutput, b: RolldownOutput): string[] {
+  return getOutputChunk(a)
+    .map((chunk) => chunk.name)
+    .filter((name) => chunk(a, name).fileName !== chunk(b, name).fileName)
+    .sort();
+}
+
 describe('chunkImportMap', () => {
+  test('rewrites imports in every chunk with the same explicit file name', async () => {
+    const build = await rolldown({
+      experimental: { chunkImportMap: true },
+      plugins: [
+        virtualPlugin({
+          './first.js': 'export const load = () => import("./dep.js");',
+          './second.js': 'export const load = () => import("./dep.js");',
+          './dep.js': 'export const value = "dependency";',
+        }),
+        {
+          name: 'duplicate-names',
+          buildStart() {
+            this.emitFile({ type: 'chunk', id: './first.js', fileName: 'same.js' });
+            this.emitFile({ type: 'chunk', id: './second.js', fileName: 'same.js' });
+          },
+        },
+      ],
+    });
+    onTestFinished(() => build.close());
+
+    const output = await build.generate();
+    const chunks = getOutputChunk(output);
+    const dependency = chunks.find((chunk) => chunk.isDynamicEntry)!;
+    const dependencyAlias = alias(output, dependency);
+    expect(dependencyAlias).not.toBe(`/${dependency.fileName}`);
+    const entries = chunks.filter((chunk) => chunk.fileName === 'same.js');
+    expect(entries).toHaveLength(2);
+    for (const entry of entries) {
+      expect(entry.code).toContain(`import(".${dependencyAlias}")`);
+    }
+  });
+
   test.each([false, true].flatMap((inline) => [false, true].map((minify) => ({ inline, minify }))))(
     'same-named common chunks resolve to their own code: %j',
     async ({ inline, minify }) => {
@@ -286,17 +327,8 @@ describe('chunkImportMap.include', () => {
     });
   }
 
-  const chunk = (output: RolldownOutput, name: string) =>
-    getOutputChunk(output).find((chunk) => chunk.name === name)!;
-
   const stableName = (output: RolldownOutput, name: string) =>
     alias(output, chunk(output, name)).slice(1);
-
-  const renamed = (a: RolldownOutput, b: RolldownOutput) =>
-    getOutputChunk(a)
-      .map((chunk) => chunk.name)
-      .filter((name) => chunk(a, name).fileName !== chunk(b, name).fileName)
-      .sort();
 
   test.each<[string, Include]>([
     ['a string', 'common'],
@@ -321,23 +353,138 @@ describe('chunkImportMap.include', () => {
   });
 
   // Vite lists the files that a dynamic import loads in the importer this way.
-  test('a file name written in `renderChunk` is covered by the hash', async () => {
-    const listChunks: Plugin = {
-      name: 'list-chunks',
-      renderChunk(code, chunk, _options, { chunks }) {
-        if (chunk.name !== 'main') return null;
-        const files = Object.keys(chunks).filter((file) => file !== chunk.fileName);
+  test.each(['renderChunk', 'renderBundle'] as const)(
+    'a file name written in `%s` is covered by the hash',
+    async (hook) => {
+      const listChunks: Plugin = { name: 'list-chunks' };
+      const listFiles = (code: string, fileName: string, chunks: object) => {
+        const files = Object.keys(chunks).filter((file) => file !== fileName);
         return { code: `${code}\nglobalThis.files = ${JSON.stringify(files)};`, map: null };
-      },
-    };
-    const base = await build(modules(), 'common', [listChunks]);
-    const main = chunk(base, 'main').code;
-    expect(main).toContain(`"${stableName(base, 'common')}"`);
-    expect(main).toContain(`"${chunk(base, 'vendor').fileName}"`);
+      };
+      if (hook === 'renderChunk') {
+        listChunks.renderChunk = (code, chunk, _options, { chunks }) => {
+          if (chunk.name === 'main') return listFiles(code, chunk.fileName, chunks);
+        };
+      } else {
+        listChunks.renderBundle = (_options, bundle) => {
+          const main = Object.values(bundle).find((chunk) => chunk.name === 'main')!;
+          return new Map([[main.fileName, listFiles(main.code, main.fileName, bundle)]]);
+        };
+      }
+      const base = await build(modules(), 'common', [listChunks]);
+      const main = chunk(base, 'main').code;
+      expect(main).toContain(`"${stableName(base, 'common')}"`);
+      expect(main).toContain(`"${chunk(base, 'vendor').fileName}"`);
 
-    const edit = async (edit: Parameters<typeof modules>[0]) =>
-      renamed(base, await build(modules(edit), 'common', [listChunks]));
-    expect(await edit({ common: 'C2' })).toEqual(['common']);
-    expect(await edit({ vendor: 'V2' })).toEqual(['common', 'main', 'vendor']);
+      const edit = async (edit: Parameters<typeof modules>[0]) =>
+        renamed(base, await build(modules(edit), 'common', [listChunks]));
+      expect(await edit({ common: 'C2' })).toEqual(['common']);
+      expect(await edit({ vendor: 'V2' })).toEqual(['common', 'main', 'vendor']);
+    },
+  );
+});
+
+describe('chunkImportMap importers', () => {
+  const cwd = resolve('/project');
+  const specifier = (id: string) => JSON.stringify(join(cwd, id));
+  const importing = (names: string[], id: string) =>
+    `import { ${names.join(', ')} } from ${specifier(id)}; globalThis.log([${names.join(', ')}].map((value) => value()).join(' '));`;
+  const exporting = (names: string[]) =>
+    names.map((name) => `export function ${name}() { return '${name}'; }`).join('\n');
+
+  const installed = (version: string, file: string) =>
+    `node_modules/.pnpm/lib@${version}/node_modules/lib/${file}`;
+  const lib = (version: string) => ({
+    [installed(version, 'index.js')]: `export function lib() { return '${version}'; }`,
+    [installed(version, 'lazy.js')]: `globalThis.log('${version}');`,
+  });
+  const importingLib = (version: string) =>
+    `${importing(['lib'], installed(version, 'index.js'))} globalThis.load = () => import(${specifier(installed(version, 'lazy.js'))});`;
+
+  async function build(files: Record<string, string>, group?: RegExp) {
+    const modules = Object.entries(files).map(([id, code]) => [join(cwd, id), code]);
+    const bundle = await rolldown({
+      cwd,
+      input: { main: join(cwd, 'main.js'), other: join(cwd, 'other.js') },
+      experimental: { chunkImportMap: true },
+      plugins: [virtualPlugin(Object.fromEntries(modules))],
+    });
+    onTestFinished(() => bundle.close());
+    return bundle.generate({
+      minify: true,
+      entryFileNames: '[name]-[hash].js',
+      chunkFileNames: '[name]-[hash].js',
+      codeSplitting: group ? { groups: [{ name: 'group', test: group }] } : true,
+    });
+  }
+
+  test('keep their name when the chunk gets another export', async () => {
+    const run = async (names: string[]) => {
+      const output = await build({
+        'shared.js': exporting(['added', 'first', 'second']),
+        'main.js': importing(names, 'shared.js'),
+        'other.js': importing(['second'], 'shared.js'),
+      });
+      expect(execute(output, 'main')).toEqual([names.join(' ')]);
+      expect(execute(output, 'other')).toEqual(['second']);
+      for (const name of chunk(output, 'shared').exports) expect(name).toMatch(/^[\w$]{1,3}$/);
+      return output;
+    };
+    const before = await run(['first', 'second']);
+    const after = await run(['added', 'first', 'second']);
+    expect(renamed(before, after)).toEqual(['main', 'shared']);
+  });
+
+  test('keep their name when the modules of the chunk run in another order', async () => {
+    // With this many exports, some of them hash to the same name.
+    const names = (file: string) => Array.from({ length: 1700 }, (_, i) => `${file}${i}`);
+    const importingAll = (files: string[]) =>
+      files.map((file) => importing(names(file), `${file}.js`)).join('\n');
+    const run = (files: string[]) =>
+      build(
+        {
+          'a.js': exporting(names('a')),
+          'b.js': exporting(names('b')),
+          'main.js': importingAll(files),
+          'other.js': importingAll(['a', 'b']),
+        },
+        /[ab]\.js$/,
+      );
+    expect(renamed(await run(['a', 'b']), await run(['b', 'a']))).toEqual(['group', 'main']);
+  });
+
+  test('keep their name when only the local name of an export changes', async () => {
+    const run = (local: string) =>
+      build({
+        'shared.js': `function ${local}() { return 'api'; } export { ${local} as api };`,
+        'main.js': importing(['api'], 'shared.js'),
+        'other.js': importing(['api'], 'shared.js'),
+      });
+    expect(renamed(await run('local'), await run('renamed'))).toEqual([]);
+  });
+
+  test('keep their name when a package gets a new version', async () => {
+    const run = (version: string) =>
+      build({
+        ...lib(version),
+        'main.js': importingLib(version),
+        'other.js': importingLib(version),
+      });
+    expect(renamed(await run('1.0.0'), await run('1.0.1'))).toEqual(['lazy', 'lib']);
+  });
+
+  test('load their own version when two versions of a package are installed', async () => {
+    const output = await build(
+      {
+        ...lib('1.0.0'),
+        ...lib('2.0.0'),
+        'main.js': importingLib('1.0.0'),
+        'other.js': importingLib('2.0.0'),
+      },
+      /index\.js$/,
+    );
+    expect(execute(output, 'main')).toEqual(['1.0.0']);
+    expect(execute(output, 'other')).toEqual(['2.0.0']);
+    expect(Object.keys(importMap(output))).toHaveLength(getOutputChunk(output).length);
   });
 });

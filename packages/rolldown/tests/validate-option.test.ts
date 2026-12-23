@@ -1,5 +1,23 @@
-import { rolldown } from 'rolldown';
-import { expect, test, vi } from 'vitest';
+import { type OutputOptions, rolldown } from 'rolldown';
+import { afterEach, expect, test, vi } from 'vitest';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+test('warns about a misplaced top-level define', async () => {
+  const warn = vi.spyOn(console, 'warn');
+  const bundle = await rolldown({
+    input: './build-api/main.js',
+    cwd: import.meta.dirname,
+    // @ts-expect-error define belongs under transform
+    define: { FLAG: 'true' },
+  });
+  await bundle.close();
+  expect(warn).toHaveBeenCalledWith(
+    expect.stringContaining('Invalid key: Expected never but received "define"'),
+  );
+});
 
 test('validate input option', async () => {
   const consoleSpy = vi.spyOn(console, 'warn');
@@ -21,9 +39,14 @@ test('validate input option', async () => {
       devMode: {},
     },
   });
-  expect(consoleSpy).toHaveBeenCalledWith(
-    `\x1b[33mWarning: Invalid input options (4 issues found)\n- For the "input". Invalid type: Expected (string | Array | Object) but received 1. \n- For the "resolve.foo". Invalid key: Expected never but received "foo". \n- For the "watch.chokidar". The "watch.chokidar" option is deprecated, please use "watch.watcher" instead of it. \n- For the "foo". Invalid key: Expected never but received "foo". \x1b[0m`,
-  );
+  expect(consoleSpy.mock.calls).toStrictEqual([
+    [
+      `Unknown input options (3 issues found)\n- For the "resolve.foo". Invalid key: Expected never but received "foo". \n- For the "watch.chokidar". The "watch.chokidar" option is deprecated, please use "watch.watcher" instead of it. \n- For the "foo". Invalid key: Expected never but received "foo". `,
+    ],
+    [
+      `Invalid input options (1 issue found)\n- For the "input". Invalid type: Expected (string | Array | Object) but received 1. `,
+    ],
+  ]);
 });
 
 test('validate output option', async () => {
@@ -38,7 +61,7 @@ test('validate output option', async () => {
     hoistTransitiveImports: false,
   });
   expect(consoleSpy).toHaveBeenCalledWith(
-    `\x1b[33mWarning: Invalid output options (1 issue found)\n- For the "foo". Invalid key: Expected never but received "foo". \x1b[0m`,
+    `Unknown output options (1 issue found)\n- For the "foo". Invalid key: Expected never but received "foo". `,
   );
 });
 
@@ -74,7 +97,7 @@ test('give a warning for hoistTransitiveImports: true', async () => {
     hoistTransitiveImports: true,
   });
   expect(consoleSpy).toHaveBeenCalledWith(
-    `\x1b[33mWarning: Invalid output options (1 issue found)\n- For the "hoistTransitiveImports". Invalid type: Expected false but received true. \x1b[0m`,
+    `Invalid output options (1 issue found)\n- For the "hoistTransitiveImports". Invalid type: Expected false but received true. `,
   );
 });
 
@@ -211,6 +234,93 @@ test('rejects an unknown output.esModule string', async () => {
       // @ts-expect-error `esModule` only accepts a boolean or 'if-default-prop'
       bundle.generate({ esModule: 'always' }),
     ).rejects.toThrow('Unknown es module flag: always');
+  } finally {
+    await bundle.close();
+  }
+});
+
+test('rejects object-form output.manualChunks without duplicate validation warning', async () => {
+  const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const bundle = await rolldown({
+    input: './build-api/main.js',
+    cwd: import.meta.dirname,
+  });
+  try {
+    const cases: Record<string, string[]>[] = [
+      { vendor: ['x'] },
+      Object.assign(Object.create(null), { vendor: ['x'] }),
+    ];
+    for (const manualChunks of cases) {
+      consoleSpy.mockClear();
+      await expect(
+        bundle.generate({
+          // @ts-expect-error object form is not supported
+          manualChunks,
+        }),
+      ).rejects.toThrow(
+        'Invalid value for "output.manualChunks": the object form is not supported. Use "output.codeSplitting.groups" instead. See https://rolldown.rs/in-depth/manual-code-splitting',
+      );
+      expect(consoleSpy).not.toHaveBeenCalled();
+    }
+  } finally {
+    consoleSpy.mockRestore();
+    await bundle.close();
+  }
+});
+
+test('rejects non-function output.manualChunks values', async () => {
+  const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const bundle = await rolldown({
+    input: './build-api/main.js',
+    cwd: import.meta.dirname,
+  });
+  try {
+    const cases: [unknown, string][] = [
+      ['vendor', 'string'],
+      [123, 'number'],
+      [true, 'boolean'],
+      [['x'], 'array'],
+      [/vendor/, 'object'],
+    ];
+    for (const [manualChunks, expectedType] of cases) {
+      consoleSpy.mockClear();
+      await expect(
+        bundle.generate({
+          // @ts-expect-error invalid value on purpose
+          manualChunks,
+        }),
+      ).rejects.toThrow(
+        `Invalid value for "output.manualChunks": expected a function, received ${expectedType}.`,
+      );
+      expect(consoleSpy).not.toHaveBeenCalled();
+    }
+  } finally {
+    consoleSpy.mockRestore();
+    await bundle.close();
+  }
+});
+
+test('rejects object-form output.manualChunks returned from outputOptions hook', async () => {
+  const bundle = await rolldown({
+    input: './build-api/main.js',
+    cwd: import.meta.dirname,
+    plugins: [
+      {
+        name: 'inject-object-manual-chunks',
+        outputOptions(options): OutputOptions {
+          return {
+            ...options,
+            // @ts-expect-error object form is not supported
+            manualChunks: { vendor: ['x'] },
+          };
+        },
+      },
+    ],
+  });
+  try {
+    await expect(bundle.generate()).rejects.toThrow(
+      'Invalid value for "output.manualChunks": the object form is not supported. Use "output.codeSplitting.groups" instead. See https://rolldown.rs/in-depth/manual-code-splitting',
+    );
   } finally {
     await bundle.close();
   }

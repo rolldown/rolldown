@@ -5,8 +5,8 @@ use rolldown_common::{
   ImportAttributes, ImportKind, LAZY_PROXY_QUERY, is_lazy_proxy, lazy_proxy_target,
 };
 use rolldown_plugin::{
-  CustomField, HookResolveIdOutput, HookResolveIdReturn, HookUsage, Plugin, PluginContext,
-  PluginContextResolveOptions,
+  CustomField, HookFilterArgs, HookResolveIdOutput, HookResolveIdReturn, HookUsage, Plugin,
+  PluginContext, PluginContextResolveOptions, PluginHookMeta,
 };
 use rolldown_utils::dashmap::{FxDashMap, FxDashSet};
 
@@ -18,8 +18,15 @@ pub struct LazyCompilationContext {
 }
 
 impl LazyCompilationContext {
-  pub fn mark_as_fetched(&self, proxy_module_id: &str) {
-    self.fetched_entries.insert(proxy_module_id.into());
+  /// Returns whether the id was not marked before.
+  pub fn mark_as_fetched(&self, proxy_module_id: &str) -> bool {
+    self.fetched_entries.insert(proxy_module_id.into())
+  }
+
+  /// Undoes `mark_as_fetched` after a failed scan. Otherwise a later full build would load the
+  /// fetched template and pull in a broken route that no page loaded.
+  pub fn unmark_fetched(&self, proxy_module_id: &str) {
+    self.fetched_entries.remove(proxy_module_id);
   }
 }
 
@@ -64,13 +71,35 @@ impl Plugin for LazyCompilationPlugin {
     HookUsage::ResolveId | HookUsage::Load
   }
 
+  // Not cacheable: `load` needs the ids that `resolve_id` stores in `lazy_entries`.
+  fn resolve_id_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(false) })
+  }
+
+  // Keeps the imports that `resolve_id` does not handle from counting as calls.
+  fn hook_filter_matches(&self, _ctx: &PluginContext, args: HookFilterArgs<'_>) -> bool {
+    match args {
+      HookFilterArgs::ResolveId(args) => {
+        is_lazy_proxy(args.specifier)
+          || (matches!(args.kind, ImportKind::DynamicImport) && args.attributes.is_empty())
+      }
+      _ => true,
+    }
+  }
+
+  // Only lazy proxy modules use the result, and their ids are never files, so they never get a
+  // saved result.
+  fn load_meta(&self) -> Option<PluginHookMeta> {
+    Some(PluginHookMeta { order: None, cache: Some(true) })
+  }
+
   async fn resolve_id(
     &self,
     ctx: &rolldown_plugin::PluginContext,
     args: &rolldown_plugin::HookResolveIdArgs<'_>,
   ) -> rolldown_plugin::HookResolveIdReturn {
     // Unknown proxy ids must fall through and stay unresolvable — that is what stops an
-    // arbitrary id from being bundled (cf. `HmrStage::compile_lazy_entry`).
+    // arbitrary id from being bundled (cf. `HmrStage::render_patch`).
     if is_lazy_proxy(args.specifier) && self.lazy_entries.contains(args.specifier) {
       return Ok(Some(HookResolveIdOutput {
         id: args.specifier.into(),
@@ -80,6 +109,7 @@ impl Plugin for LazyCompilationPlugin {
         package_json_path: None,
         attributes: None,
         module_options_receipt: None,
+        js_meta: None,
       }));
     }
 
@@ -148,6 +178,7 @@ impl Plugin for LazyCompilationPlugin {
         // The proxy is not the module that `original_id` points to, so it does not start with
         // the module options of that resolution.
         module_options_receipt: None,
+        js_meta: None,
       }));
     }
 

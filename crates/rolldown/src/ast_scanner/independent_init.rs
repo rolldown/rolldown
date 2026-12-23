@@ -137,10 +137,17 @@ impl IndependentInit<'_> {
         .get()
         .and_then(|reference_id| self.scopes.symbol_id_for(reference_id))
         .is_some_and(|symbol_id| self.initialized.contains(&symbol_id)),
-      Expression::ObjectExpression(object) => object.properties.iter().all(|property| {
-        matches!(property, ObjectPropertyKind::ObjectProperty(property)
-          if !property.key.is_computed() && self.expression(&property.value))
-      }),
+      Expression::ObjectExpression(object) => {
+        object.properties.iter().all(|property| match property {
+          ObjectPropertyKind::ObjectProperty(property) => {
+            !property.key.is_computed() && self.expression(&property.value)
+          }
+          ObjectPropertyKind::MethodProperty(property) => {
+            !property.key.is_computed() && !self.keep_names
+          }
+          ObjectPropertyKind::SpreadProperty(_) => false,
+        })
+      }
       Expression::ArrayExpression(array) => array.elements.iter().all(|element| match element {
         ArrayExpressionElement::SpreadElement(_) => false,
         ArrayExpressionElement::Elision(_) => true,

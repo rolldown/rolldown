@@ -33,7 +33,7 @@ pub struct BindingManualCodeSplittingOptions {
   pub internal_invalidate_module_info_cache: Option<UntrackedJsCallback>,
 }
 
-/// `output.codeSplitting.experimentalInlineCommonChunks`. `exclude` entries use the same shape
+/// `output.codeSplitting.inlineChunks`. `exclude` entries use the same shape
 /// as `BindingMatchGroup.test`, including the batched function shim.
 #[napi_derive::napi(object, object_to_js = false)]
 #[derive(Debug)]

@@ -4806,7 +4806,7 @@ function printWorkerLeads(report, cov, prof, graph, top, handlers = null) {
   }
 
   if (!graph) {
-    const cause = reportSupportNote(ctx.appDir, CLI);
+    const cause = reportSupportNote(report.worker.app, CLI);
     console.log(
       cause
         ? `\n(no module-graph.json for this worker)\n${cause}`

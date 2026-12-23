@@ -1,18 +1,27 @@
+use std::{
+  path::Path,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
+  time::{Instant, UNIX_EPOCH},
+};
+
 use arcstr::ArcStr;
 use async_lock::Mutex as TokioMutex;
 use rolldown::{Bundler, BundlerBuilder, BundlerConfig};
 use rolldown_common::{BundleMode, NormalizedBundlerOptions, ScanMode, WatcherChangeKind};
 use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult};
+use rolldown_fs::FileStat;
 use rolldown_fs_watcher::{FsWatcher, FsWatcherConfig};
-use rolldown_utils::pattern_filter;
-use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use rolldown_utils::{indexmap::FxIndexMap, pattern_filter};
 use sugar_path::SugarPath;
 
-use crate::event::{BundleEndEventData, BundleStartEventData, WatchErrorEventData};
-use crate::task_fs_event_handler::TaskFsEventHandler;
+use crate::{
+  event::{BundleEndEventData, BundleStartEventData, WatchErrorEventData},
+  file_change_event::FileChangeEvent,
+  task_fs_event_handler::TaskFsEventHandler,
+};
 
 oxc_index::define_index_type! {
   pub struct WatchTaskIdx = u32;
@@ -24,6 +33,8 @@ pub struct WatchTask {
   options: Arc<NormalizedBundlerOptions>,
   fs_watcher: std::sync::Mutex<FsWatcher>,
   pub(crate) needs_rebuild: bool,
+  /// The changed files of the last rebuild, from before it read them.
+  pub(crate) built_changes: Arc<FxIndexMap<String, FileStat>>,
   closed: Arc<AtomicBool>,
 }
 
@@ -75,6 +86,7 @@ impl WatchTask {
       options,
       fs_watcher: std::sync::Mutex::new(fs_watcher),
       needs_rebuild: true,
+      built_changes: Arc::default(),
       closed: Arc::clone(closed),
     })
   }
@@ -225,14 +237,27 @@ impl WatchTask {
     Ok(())
   }
 
-  /// Mark this task as needing rebuild if the changed file is in our watch list.
-  /// Returns `true` if the file is relevant to this task.
-  pub(crate) fn mark_needs_rebuild(&mut self, path: &str) -> bool {
-    if self.is_watched_file(path) {
-      self.needs_rebuild = true;
-      return true;
+  /// Mark this task as needing rebuild if the changed file is in our watch list and the last
+  /// build did not start with this change. `stat` is the file now.
+  /// Returns `true` if the change is relevant to this task.
+  pub(crate) fn mark_needs_rebuild(
+    &mut self,
+    change: &FileChangeEvent,
+    stat: Option<FileStat>,
+  ) -> bool {
+    // HFS+ and FAT32 store whole seconds, so two saves can look the same there.
+    let is_fine_grained = stat.and_then(|stat| stat.modified).is_some_and(|time| {
+      time.duration_since(UNIX_EPOCH).is_ok_and(|time| time.subsec_nanos() != 0)
+    });
+    // Only `Update`: without an inode (Windows), a file put in place of another can look the same.
+    let is_built = change.kind == WatcherChangeKind::Update
+      && is_fine_grained
+      && self.built_changes.get(&change.path).copied() == stat;
+    if is_built || !self.is_watched_file(&change.path) {
+      return false;
     }
-    false
+    self.needs_rebuild = true;
+    true
   }
 
   /// Call on_invalidate callback if the path is in watch list

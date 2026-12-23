@@ -2214,6 +2214,16 @@
             "null"
           ]
         },
+        "generatedCode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeneratedCodeOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "minify": {
           "type": [
             "boolean",

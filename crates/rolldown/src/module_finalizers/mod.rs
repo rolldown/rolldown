@@ -3312,7 +3312,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     )
   }
 
-  /// `Object.freeze({ __proto__: null, default: <expr> })`
+  /// `/* @__PURE__ */ Object.freeze(Object.defineProperty({ __proto__: null, default: <expr> }, Symbol.toStringTag, { value: "Module" }))`
+  /// (or `/* @__PURE__ */ Object.freeze({ __proto__: null, default: <expr> })` when
+  /// `generatedCode.symbols` is `false`).
   ///
   /// The namespace a CJS `import()` resolves to when the importee chunk is rendered in
   /// `OutputExports::Default` mode, so `require()` hands back the default export itself.
@@ -3326,16 +3328,44 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         self,
       )
     };
+    let mut namespace_expr = ast::Expression::new_object_expression(
+      SPAN,
+      [
+        new_property("__proto__", ast::Expression::new_null_literal(SPAN, self)),
+        new_property("default", default_expr),
+      ],
+      self,
+    );
+    if self.ctx.options.generated_code.symbols {
+      let descriptor = ast::Expression::new_object_expression(
+        SPAN,
+        [new_property(
+          "value",
+          ast::Expression::new_string_literal(
+            SPAN,
+            oxc::ast::ast::Str::from_str_in("Module", self),
+            None,
+            self,
+          ),
+        )],
+        self,
+      );
+      namespace_expr = ast::Expression::new_call_expression(
+        SPAN,
+        Expression::new_member_access_expr("Object", "defineProperty", self),
+        None,
+        [
+          ast::Argument::from(namespace_expr),
+          ast::Argument::from(Expression::new_member_access_expr("Symbol", "toStringTag", self)),
+          ast::Argument::from(descriptor),
+        ],
+        false,
+        self,
+      );
+    }
     Expression::new_call_with_arg(
       Expression::new_member_access_expr("Object", "freeze", self),
-      ast::Expression::new_object_expression(
-        SPAN,
-        [
-          new_property("__proto__", ast::Expression::new_null_literal(SPAN, self)),
-          new_property("default", default_expr),
-        ],
-        self,
-      ),
+      namespace_expr,
       true,
       self,
     )

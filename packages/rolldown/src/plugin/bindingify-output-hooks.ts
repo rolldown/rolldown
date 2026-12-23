@@ -5,10 +5,12 @@ import type {
   BindingPluginContext,
   BindingPluginOptions,
   BindingResult,
+  BindingRenderBundleEdit,
 } from '../binding.cjs';
 import { createMagicString, RolldownMagicString } from '../binding-magic-string';
 import type { NormalizedOutputOptions } from '../options/normalized-output-options';
 import { bindingifySourcemap } from '../types/sourcemap';
+import type { NullValue } from '../types/utils';
 import { aggregateBindingErrorsIntoJsError, unwrapBindingResult } from '../utils/error';
 import { discardResult, isPromiseLike } from '../utils/misc';
 import { transformRenderedChunk } from '../utils/transform-rendered-chunk';
@@ -20,7 +22,7 @@ import {
 import { bindingifyRenderChunkFilter } from './bindingify-hook-filter';
 import type { BindingifyPluginArgs } from './bindingify-plugin';
 import { bindingifyHook, type PluginHookWithBindingExt } from './bindingify-plugin-hook-meta';
-import type { FunctionPluginHooks, RenderedChunkMeta } from './index';
+import type { FunctionPluginHooks, RenderedBundle, RenderedChunkMeta } from './index';
 import { createPluginContext } from './plugin-context';
 
 export function bindingifyRenderStart(
@@ -117,10 +119,13 @@ function bindingifyRenderChunkResult(
   ret: Awaited<ReturnType<FunctionPluginHooks['renderChunk']>>,
   outputOptions: NormalizedOutputOptions,
 ): BindingHookRenderChunkOutput | undefined {
-  if (ret == null) {
-    return;
-  }
+  return ret == null ? undefined : bindingifyRenderedCode(ret, outputOptions);
+}
 
+function bindingifyRenderedCode(
+  ret: Exclude<ReturnType<FunctionPluginHooks['renderChunk']>, NullValue>,
+  outputOptions: NormalizedOutputOptions,
+): BindingHookRenderChunkOutput {
   // Handle MagicString return value directly
   if (ret instanceof RolldownMagicString) {
     return { code: ret.toString(), map: generateSourcemap(ret, outputOptions) };
@@ -156,6 +161,50 @@ function bindingifyRenderChunkResult(
     code: ret.code,
     map: bindingifySourcemap(ret.map),
   };
+}
+
+export function bindingifyRenderBundle(
+  args: BindingifyPluginArgs,
+): PluginHookWithBindingExt<BindingPluginOptions['renderBundle']> {
+  return bindingifyHook(args.plugin.renderBundle, ({ handler }) => ({
+    plugin: (ctx, opts, chunks) => {
+      const outputOptions = args.pluginContextData.getOutputOptions(opts);
+      const bundle: RenderedBundle = Object.fromEntries(
+        chunks.map((bindingChunk) => {
+          const chunk = transformRenderedChunk(bindingChunk.chunk);
+          let code: string;
+          let hasCode = false;
+          Object.defineProperty(chunk, 'code', {
+            enumerable: true,
+            configurable: true,
+            get() {
+              if (!hasCode) {
+                code = bindingChunk.takeCode();
+                hasCode = true;
+              }
+              return code;
+            },
+            set(value: string) {
+              code = value;
+              hasCode = true;
+            },
+          });
+          return [chunk.fileName, chunk as RenderedBundle[string]] as const;
+        }),
+      );
+      const ret = handler.call(createPluginContext(args, ctx), outputOptions, bundle);
+      const bindingifyEdits = (
+        edits: Awaited<ReturnType<FunctionPluginHooks['renderBundle']>>,
+      ): BindingRenderBundleEdit[] | undefined =>
+        edits == null
+          ? undefined
+          : Array.from(edits, ([fileName, output]) => ({
+              fileName,
+              output: bindingifyRenderedCode(output, outputOptions),
+            }));
+      return isPromiseLike(ret) ? Promise.resolve(ret).then(bindingifyEdits) : bindingifyEdits(ret);
+    },
+  }));
 }
 
 export function bindingifyAugmentChunkHash(

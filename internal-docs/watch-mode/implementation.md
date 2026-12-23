@@ -214,6 +214,17 @@ The `WatcherState::Debouncing` state does the same thing with a deadline reset. 
 
 One OS notification can reach the coordinator as several `FileChanges` messages, one per change kind of the file. A message already in the channel wins over a deadline that is already due, so all parts of the notification that have arrived join the current build instead of being drained after `END` into a follow-up build.
 
+#### One Save, Two Events
+
+`fs.writeFile` and most editors save a file in place: they empty it, then write it. The OS can report the two steps as two events, and with no build delay the second one can arrive after the build has started. Two rules in `process_file_changes` keep one save to one build:
+
+- **An empty file waits.** A change that finds the file empty waits 10 ms (`EMPTY_FILE_DEBOUNCE`), or the build delay if that is longer, so a build does not read half a save. The next change, normally the write, sets the normal deadline again, so a normal save is not slower. A change of another file does that too; the build can then read the empty file, and the write starts one more build.
+- **A change that is already built is dropped.** `run_build_sequence` keeps a `FileStat` (size, `mtime`, `ctime`, inode) of each changed file, taken before the `watchChange` hooks and the build read it. A later `Update` that finds the same `FileStat` starts no build. Each task keeps the stats of its own last rebuild, because another task may not have built the change yet. `Create` is never dropped: Windows gives no inode, so a file put in place of another can look the same. A change with a whole-second `mtime` is never dropped either: HFS+ and FAT32 store times in steps of 1 and 2 seconds, so a second save of the same size can look the same. One save can still start two builds there, but no save is missed.
+
+Rollup does the same in its bundled chokidar (rollup/rollup#6637), with a 50 ms window for the second rule.
+
+Limit: on other file systems, two writes of the same size within one tick of the file system clock (usually milliseconds) have the same `FileStat`. If a build starts between them, the second write is missed until the next save.
+
 #### Kind Consolidation
 
 Like Rollup's `eventsRewrites` table, rolldown consolidates change kinds when multiple events arrive for the same path during a debounce window (`merge_change_kind` in `watcher_state.rs`):

@@ -325,6 +325,7 @@ impl<'a> GenerateStage<'a> {
             self.link_output,
             &order_state,
             self.options.format,
+            self.options.generated_code.symbols,
             self.options.experimental.chunk_modules_order.unwrap_or_default(),
             node_require_ref,
             &index_chunk_id_to_name,
@@ -356,6 +357,8 @@ impl<'a> GenerateStage<'a> {
     let resolved_file_urls = self.resolve_file_urls(&chunk_graph).await?;
     let placements = self.plan_declarations(&mut chunk_graph, &order_state);
     self.group_deferred_modules(&mut chunk_graph, &final_esm_init_metadata);
+    let ast_bytes =
+      ast_table.iter().flatten().map(rolldown_ecmascript::EcmaAst::arena_used_bytes).sum();
     let printed_modules = self.finalize_modules(
       &mut chunk_graph,
       ast_table,
@@ -364,6 +367,8 @@ impl<'a> GenerateStage<'a> {
       &order_state,
       &final_esm_init_metadata,
     )?;
+    // `finalize_modules` took `ast_table`, so the build's module ASTs are dropped by now.
+    crate::utils::build_activity::notify_asts_dropped(ast_bytes);
     if node_require_ref.is_some() {
       for chunk in chunk_graph.chunk_table.iter_mut() {
         if let Some((module, _)) = chunk.node_require_import() {

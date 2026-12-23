@@ -11,7 +11,8 @@ use crate::{
 };
 use itertools::Either;
 use rolldown_common::{
-  AddonRenderContext, EsModuleFlag, ExportsKind, OutputExports, StaticImport, SymbolRef,
+  AddonRenderContext, EsModuleFlag, ExportsKind, NormalModule, OutputExports, StaticImport,
+  SymbolRef,
 };
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
@@ -75,10 +76,11 @@ pub fn render_cjs<'code>(
   } else if matches!(export_mode, OutputExports::Named)
     && ctx.options.generated_code.symbols
     && let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table)
-    && ctx.link_output.metas[entry_module.idx].is_native_namespace(
-      &ctx.link_output.module_table[entry_module.idx],
-      entry_module.namespace_object_ref,
-    )
+    && (is_dynamic_import_namespace(ctx, entry_module)
+      || ctx.link_output.metas[entry_module.idx].is_native_namespace(
+        &ctx.link_output.module_table[entry_module.idx],
+        entry_module.namespace_object_ref,
+      ))
     && let Some(marker) =
       render_namespace_markers(EsModuleFlag::Never, false, &ctx.options.generated_code)
   {
@@ -111,6 +113,28 @@ pub fn render_cjs<'code>(
   }
 
   source_joiner
+}
+
+/// Whether `import()` of the entry module gives the `exports` object of this chunk, and not a
+/// namespace object that the chunk exports. Like Rollup, a chunk without exports does not count.
+fn is_dynamic_import_namespace(ctx: &GenerateContext<'_>, entry_module: &NormalModule) -> bool {
+  let entry_idx = entry_module.idx;
+  let has_exports = !ctx.render_export_items_index_vec[ctx.chunk_idx].is_empty()
+    || !ctx.chunk.entry_level_external_module_idx.is_empty();
+  let exports_namespace_object = ctx
+    .chunk_graph
+    .common_chunk_exported_facade_chunk_namespace
+    .get(&ctx.chunk_idx)
+    .is_some_and(|modules| modules.contains(&entry_idx))
+    || ctx.chunk_graph.dynamic_import_reads_defer_bindings(
+      entry_idx,
+      &ctx.link_output.metas[entry_idx],
+      false,
+    );
+  ctx.chunk.is_async_entry()
+    && entry_module.exports_kind.is_esm()
+    && has_exports
+    && !exports_namespace_object
 }
 
 /// Declares the namespace object of a chunk that only has a default export. Such a chunk is written

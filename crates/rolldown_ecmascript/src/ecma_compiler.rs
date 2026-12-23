@@ -27,7 +27,7 @@ use crate::ecma_ast::{
 // chunk for small inputs and leave room for Oxc's footer in a 16 KiB allocation.
 // The arena grows normally if the AST needs more space.
 fn allocator_for_source(source: &str) -> Allocator {
-  Allocator::with_capacity(source.len().saturating_mul(8).clamp(128, 16 * 1024 - 128))
+  crate::ast_arena::ast_allocator(source.len().saturating_mul(8).clamp(128, 16 * 1024 - 128))
 }
 
 #[derive(Clone, Copy)]
@@ -179,10 +179,6 @@ impl EcmaCompiler {
         Minifier::new(minify_options).minify(allocator, &mut program)
       }
     };
-    if codegen_options.comments.jsdoc && codegen_options.comments.legal == LegalComment::None {
-      // Oxc can retain legal JSDoc via the JSDoc printer even when legal comments are disabled.
-      program.comments.retain(|comment| !comment.is_legal());
-    }
     let property_mangle_cache = ret.property_mangle_cache;
     let ret = Codegen::new()
       .with_options(CodegenOptions {

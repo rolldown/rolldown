@@ -10,7 +10,10 @@ use crate::{
   utils::external_import_interop::{ChunkAssignments, chunk_external_interop_modes},
 };
 use itertools::Either;
-use rolldown_common::{AddonRenderContext, EsModuleFlag, ExportsKind, OutputExports, StaticImport};
+use rolldown_common::{
+  AddonRenderContext, EsModuleFlag, ExportsKind, NormalModule, OutputExports, StaticImport,
+  SymbolRef,
+};
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
   concat_string,
@@ -70,12 +73,14 @@ pub fn render_cjs<'code>(
         source_joiner.append_source(marker);
       }
     }
-  } else if ctx.options.generated_code.symbols
+  } else if matches!(export_mode, OutputExports::Named)
+    && ctx.options.generated_code.symbols
     && let Some(entry_module) = ctx.chunk.entry_module(&ctx.link_output.module_table)
-    && ctx.link_output.metas[entry_module.idx].is_native_namespace(
-      &ctx.link_output.module_table[entry_module.idx],
-      entry_module.namespace_object_ref,
-    )
+    && (is_dynamic_import_namespace(ctx, entry_module)
+      || ctx.link_output.metas[entry_module.idx].is_native_namespace(
+        &ctx.link_output.module_table[entry_module.idx],
+        entry_module.namespace_object_ref,
+      ))
     && let Some(marker) =
       render_namespace_markers(EsModuleFlag::Never, false, &ctx.options.generated_code)
   {
@@ -108,6 +113,58 @@ pub fn render_cjs<'code>(
   }
 
   source_joiner
+}
+
+/// Whether `import()` of the entry module gives the `exports` object of this chunk, and not a
+/// namespace object that the chunk exports. Like Rollup, a chunk without exports does not count.
+fn is_dynamic_import_namespace(ctx: &GenerateContext<'_>, entry_module: &NormalModule) -> bool {
+  let entry_idx = entry_module.idx;
+  let has_exports = !ctx.render_export_items_index_vec[ctx.chunk_idx].is_empty()
+    || !ctx.chunk.entry_level_external_module_idx.is_empty();
+  let exports_namespace_object = ctx
+    .chunk_graph
+    .common_chunk_exported_facade_chunk_namespace
+    .get(&ctx.chunk_idx)
+    .is_some_and(|modules| modules.contains(&entry_idx))
+    || ctx.chunk_graph.dynamic_import_reads_defer_bindings(
+      entry_idx,
+      &ctx.link_output.metas[entry_idx],
+      false,
+    );
+  ctx.chunk.is_async_entry()
+    && entry_module.exports_kind.is_esm()
+    && has_exports
+    && !exports_namespace_object
+}
+
+/// Declares the namespace object of a chunk that only has a default export. Such a chunk is written
+/// as `module.exports = value`, so its `require()` result is the default export, not a namespace.
+fn render_default_only_namespace(
+  ctx: &GenerateContext<'_>,
+  namespace_ref: SymbolRef,
+  default_binding: &str,
+) -> String {
+  let namespace = ctx
+    .link_output
+    .symbol_db
+    .canonical_name_for_or_original(namespace_ref, &ctx.chunk.canonical_names);
+  let namespace = escape_non_ascii(namespace, ctx.options.charset.is_ascii());
+  let (before, after) = if ctx.options.generated_code.symbols {
+    ("Object.defineProperty(", ", Symbol.toStringTag, { value: 'Module' })")
+  } else {
+    ("", "")
+  };
+  concat_string!(
+    "const ",
+    namespace,
+    " = Object.freeze(",
+    before,
+    "{ __proto__: null, default: ",
+    default_binding,
+    " }",
+    after,
+    ");\n"
+  )
 }
 
 // Make sure the imports generate stmts keep live bindings.
@@ -181,6 +238,11 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
           s.push_str(binding);
           s.push_str(" = ");
           s.push_str(&require_path_str);
+          if matches!(importee_chunk.output_exports, OutputExports::Default)
+            && let Some(item) = items.iter().find(|item| item.import_chunk_namespace)
+          {
+            s.push_str(&render_default_only_namespace(ctx, item.import_ref, binding));
+          }
         }
         // The chunk initializes deferred modules right after this `require()`, before the later
         // imports run (`plan_lazy_host_inits`). The host is this chunk or an earlier import, so

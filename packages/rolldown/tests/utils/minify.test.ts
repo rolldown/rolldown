@@ -42,6 +42,13 @@ test('minifySync', () => {
   expect(result.map).toBeUndefined();
 });
 
+test('minifySync preserves annotations only when requested', () => {
+  const source = 'export const value = /* @__PURE__ */ createValue();';
+  expect(minifySync('foo.js', source).code).not.toContain('@__PURE__');
+  const result = minifySync('foo.js', source, { codegen: { comments: { annotation: true } } });
+  expect(result.code).toContain('@__PURE__');
+});
+
 test('minifySync with sourcemap', () => {
   const result = minifySync('foo.js', 'const a = 1;', { sourcemap: true });
   expect(result.code).toBe('const a=1;');

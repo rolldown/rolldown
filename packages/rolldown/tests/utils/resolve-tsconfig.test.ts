@@ -81,5 +81,9 @@ describe('resolveTsconfig', () => {
     expect(result!.tsconfig.compilerOptions.experimentalDecorators).toBe(true);
     // Inherited option from parent tsconfig.json
     expect(result!.tsconfig.compilerOptions.useDefineForClassFields).toBe(false);
+    expect(result!.tsconfigFilePaths).toStrictEqual([
+      path.join(fixtures, 'extends', 'tsconfig.json'),
+      path.join(fixtures, 'tsconfig.json'),
+    ]);
   });
 });

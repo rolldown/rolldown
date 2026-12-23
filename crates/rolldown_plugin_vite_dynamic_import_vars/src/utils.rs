@@ -16,7 +16,8 @@ impl ViteDynamicImportVarsPlugin {
   }
 }
 
-/// Check if code contains dynamic import pattern: /\bimport\s*[(/]/
+/// Check if code contains a dynamic import pattern (`import(` or `import.defer(`),
+/// allowing whitespace or comments between tokens.
 /// This is a fast check to avoid parsing files that don't contain dynamic imports.
 pub fn has_dynamic_import(code: &str) -> bool {
   let bytes = code.as_bytes();
@@ -30,7 +31,7 @@ pub fn has_dynamic_import(code: &str) -> bool {
       // Check word boundary before "import"
       if abs_pos > 0 {
         let prev = bytes[abs_pos - 1];
-        if prev.is_ascii_alphanumeric() || prev == b'_' {
+        if prev.is_ascii_alphanumeric() || prev == b'_' || prev == b'$' {
           i = abs_pos + 6;
           continue;
         }
@@ -42,9 +43,31 @@ pub fn has_dynamic_import(code: &str) -> bool {
         j += 1;
       }
 
-      // Check for '(' or '/' (slash covers comments between import and '(')
-      if j < bytes.len() && (bytes[j] == b'(' || bytes[j] == b'/') {
-        return true;
+      if j < bytes.len() {
+        // Check for '(' or '/' (slash covers comments between import and '(' / '.')
+        if bytes[j] == b'(' || bytes[j] == b'/' {
+          return true;
+        }
+        // Check for `import.defer(` (with optional whitespace/comment after '.')
+        if bytes[j] == b'.' {
+          let mut k = j + 1;
+          while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+            k += 1;
+          }
+          if k < bytes.len() && bytes[k] == b'/' {
+            return true;
+          }
+          if bytes[k..].starts_with(b"defer") {
+            let after_defer = k + 5;
+            if after_defer < bytes.len()
+              && (bytes[after_defer] == b'('
+                || bytes[after_defer] == b'/'
+                || bytes[after_defer].is_ascii_whitespace())
+            {
+              return true;
+            }
+          }
+        }
       }
 
       i = j;
@@ -53,4 +76,29 @@ pub fn has_dynamic_import(code: &str) -> bool {
     }
   }
   false
+}
+
+#[cfg(test)]
+mod tests {
+  use super::has_dynamic_import;
+
+  #[test]
+  fn detects_dynamic_and_deferred_imports() {
+    assert!(has_dynamic_import("import(`./pages/${name}.js`)"));
+    assert!(has_dynamic_import("import /* comment */ (`./pages/${name}.js`)"));
+    assert!(has_dynamic_import("import.defer(`./pages/${name}.js`)"));
+    assert!(has_dynamic_import("import . defer (`./pages/${name}.js`)"));
+    assert!(has_dynamic_import("import/* comment */.defer(`./pages/${name}.js`)"));
+    assert!(has_dynamic_import("import./* comment */defer(`./pages/${name}.js`)"));
+    assert!(has_dynamic_import("import.defer/* comment */(`./pages/${name}.js`)"));
+    assert!(has_dynamic_import("import.\n  defer(`./pages/${name}.js`)"));
+
+    assert!(!has_dynamic_import("import foo from './foo.js'"));
+    assert!(!has_dynamic_import("import.meta.url"));
+    assert!(!has_dynamic_import("import.meta.glob('./pages/*.js')"));
+    assert!(!has_dynamic_import("import.deferred(`./pages/${name}.js`)"));
+    assert!(!has_dynamic_import("const x = import.defer"));
+    assert!(!has_dynamic_import("myimport.defer(`./pages/${name}.js`)"));
+    assert!(!has_dynamic_import("$import.defer(`./pages/${name}.js`)"));
+  }
 }

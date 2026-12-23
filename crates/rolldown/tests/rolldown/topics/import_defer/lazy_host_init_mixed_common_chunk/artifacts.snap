@@ -44,7 +44,7 @@ import "./a2.js";
 import "./a.init.js";
 import { t as wLog } from "./w.js";
 import "./a2.init.js";
-import { yLog } from "./y.js";
+import { t as yLog } from "./y.js";
 // b.js
 const value = [wLog, yLog];
 export { value };
@@ -92,7 +92,7 @@ export { wLog as t };
 // y.js
 globalThis.__initLog.push("y");
 const yLog = globalThis.__initLog.join(",");
-export { yLog };
+export { yLog as t };
 
 ```
 
@@ -132,6 +132,7 @@ Object.defineProperty(exports, "init_a2", {
 ### b.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_a2 = require("./a2.js");
 require_a2.init_a();
 const require_w = require("./w.js");
@@ -161,6 +162,7 @@ exports.access = access;
 ### r.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./w.js");
 const require_a2 = require("./a2.js");
 // r.js
@@ -187,6 +189,7 @@ Object.defineProperty(exports, "wLog", {
 ### y.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // y.js
 globalThis.__initLog.push("y");
 const yLog = globalThis.__initLog.join(",");

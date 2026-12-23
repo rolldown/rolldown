@@ -106,6 +106,10 @@ const errorCases: [code: string, expected: string][] = [
     'import.meta.glob("./a.js", { query: { foo: null } })',
     'Expected glob option "query.foo" to be of type string, number, or boolean, but got object',
   ],
+  [
+    'import.meta.glob("./a.js", { phase: "source" })',
+    'Expected glob option "phase" to be "defer" or "evaluation", but got "source"',
+  ],
   // base
   [
     'import.meta.glob("./a.js", { base: "foo" })',

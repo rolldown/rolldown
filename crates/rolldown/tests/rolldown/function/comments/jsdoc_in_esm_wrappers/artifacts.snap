@@ -1,0 +1,119 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// esm.js
+a, b, c, d, K, esm_default;
+function init_esm() {
+	return (init_esm = __esmMin((() => {
+		/** jsdoc of a const */
+		a = () => "a";
+		/** jsdoc of a let */
+		b = () => "b";
+		/** jsdoc of a destructuring declaration */
+		({c, d} = {
+			c: "c",
+			d: "d"
+		});
+		/** jsdoc of a class */
+		K = class {};
+		(globalThis.effects ??= []).push("unused");
+		/** jsdoc of a default export */
+		esm_default = { f: "f" };
+	})))();
+}
+// required.js
+var required_exports = /* @__PURE__ */ __exportAll({ e: () => e$1 });
+var e$1;
+var init_required = __esmMin((() => {
+	/** jsdoc of a const in a required ES module */
+	e$1 = () => "e";
+}));
+// main.js
+var e;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_esm();
+		({e} = (init_required(), __requireESM(required_exports)));
+		assert.deepStrictEqual([
+			a(),
+			b(),
+			c,
+			d,
+			K.name,
+			esm_default.f,
+			e()
+		], [
+			"a",
+			"b",
+			"c",
+			"d",
+			"K",
+			"f",
+			"e"
+		]);
+		assert.deepStrictEqual(globalThis.effects, ["unused"]);
+	})))();
+}
+init_main();
+
+```
+
+# Variant: strict-off: [strict_execution_order: false]
+
+## Assets
+
+### main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// esm.js
+/** jsdoc of a const */
+const a = () => "a";
+/** jsdoc of a let */
+let b = () => "b";
+/** jsdoc of a destructuring declaration */
+const { c, d } = {
+	c: "c",
+	d: "d"
+};
+/** jsdoc of a class */
+var K = class {};
+(globalThis.effects ??= []).push("unused");
+/** jsdoc of a default export */
+var esm_default = { f: "f" };
+// required.js
+var required_exports = /* @__PURE__ */ __exportAll({ e: () => e$1 });
+var e$1;
+// main.js
+const { e } = (__esmMin((() => {
+	/** jsdoc of a const in a required ES module */
+	e$1 = () => "e";
+}))(), __requireESM(required_exports));
+assert.deepStrictEqual([
+	a(),
+	b(),
+	c,
+	d,
+	K.name,
+	esm_default.f,
+	e()
+], [
+	"a",
+	"b",
+	"c",
+	"d",
+	"K",
+	"f",
+	"e"
+]);
+assert.deepStrictEqual(globalThis.effects, ["unused"]);
+
+```

@@ -8,7 +8,10 @@ use std::{
 use rolldown::{
   Bundler, BundlerOptions, InputItem, IsExternal, OutputFormat, RawMinifyOptions, TreeshakeOptions,
 };
-use rolldown_common::{ModuleSideEffects, Output};
+use rolldown_common::{
+  CodeSplittingMode, ExperimentalOptions, InlineCommonChunksOptions, ManualCodeSplittingOptions,
+  ModuleSideEffects, ModuleSideEffectsRule, Output, PreserveEntrySignatures,
+};
 use serde_json::{Value, json};
 
 static NEXT_DIR_ID: AtomicUsize = AtomicUsize::new(0);
@@ -1140,6 +1143,144 @@ async fn lazy_host_init_declined_ancestor_stmt_order() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn lazy_host_init_declined_many_candidates_and_disjoint_roots() {
+  // Issue #12230 shape: one non-leaf root (`shared.js`) fans out to candidate importers around a
+  // stayed import (`before.js`). `use1` hoists ahead of `setup`, while `use2..` stay blocked.
+  const K: usize = 16;
+  let mut files: Vec<(String, String)> = (0..K)
+    .flat_map(|i| {
+      [
+        (
+          format!("feature{i}.js"),
+          format!("globalThis.__initLog.push('f{i}'); export const value = {i};"),
+        ),
+        (
+          format!("use{i}.js"),
+          format!(
+            "import {{ value }} from './feature{i}.js'; globalThis.__initLog.push('u{i}'); export const v = value;"
+          ),
+        ),
+      ]
+    })
+    .collect();
+  let mut shared = vec![
+    "import './use0.js';".to_string(),
+    "import './use1.js';".to_string(),
+    "import './before.js';".to_string(),
+  ];
+  shared.extend((2..K).map(|i| format!("import './use{i}.js';")));
+  shared.push("globalThis.__initLog.push('shared');".to_string());
+  files.extend([
+    ("setup.js".into(), "globalThis.__initLog.push('setup'); export const ready = true;".into()),
+    ("setup_entry.js".into(), "export { ready } from './setup.js';".into()),
+    (
+      "before.js".into(),
+      format!(
+        "import {{ ready }} from './setup.js'; import {{ value }} from './feature{}.js'; globalThis.__initLog.push('before'); export const b = [ready, value];",
+        K - 1,
+      ),
+    ),
+    ("shared.js".into(), shared.join("\n")),
+    ("a.js".into(), "import './shared.js'; export const result = 'a';".into()),
+    ("b.js".into(), "import './shared.js'; export const result = 'b';".into()),
+    (
+      "defer.js".into(),
+      format!(
+        "{}\nexport const read = () => [{}];",
+        (0..K)
+          .map(|i| format!("import defer * as f{i} from './feature{i}.js';"))
+          .collect::<Vec<_>>()
+          .join("\n"),
+        (0..K).map(|i| format!("f{i}.value")).collect::<Vec<_>>().join(", "),
+      ),
+    ),
+  ]);
+  let file_refs: Vec<(&str, &str)> = files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+
+  let bundle = TempBundle::build(
+    "declined-many-candidates",
+    &file_refs,
+    &["defer", "setup_entry", "a", "b"],
+    BundlerOptions { format: Some(OutputFormat::Esm), ..Default::default() },
+  )
+  .await;
+  assert_eq!(bundle.init_files(), vec!["feature1.init.js"]);
+  let expected_log: Vec<String> = ["f0", "f1", "setup", "u0", "u1"]
+    .into_iter()
+    .map(str::to_string)
+    .chain([format!("f{}", K - 1), "before".into()])
+    .chain((2..(K - 1)).flat_map(|i| [format!("f{i}"), format!("u{i}")]))
+    .chain([format!("u{}", K - 1), "shared".into()])
+    .collect();
+  assert_eq!(bundle.run_eager("a.js"), json!({ "result": "a", "log": expected_log }));
+  assert_eq!(
+    bundle.run_defer("defer.js"),
+    json!({
+      "atLoad": [],
+      "value": (0..K).collect::<Vec<_>>(),
+      "log": (0..K).map(|i| format!("f{i}")).collect::<Vec<_>>(),
+    }),
+  );
+
+  // Two disjoint non-leaf roots (`r1 -> m1`, `r2 -> m2`) in one common chunk: `r1` misses `m2`
+  // and walks to completion, so `m1`'s stayed `f1` must still block `m2`'s declined init of `f2`.
+  let disjoint_roots_files = [
+    ("f0.js", "globalThis.__initLog.push('f0'); export const f0 = 'f0';"),
+    ("f1.js", "globalThis.__initLog.push('f1'); export const f1 = 'f1';"),
+    ("f2.js", "globalThis.__initLog.push('f2'); export const f2 = 'f2';"),
+    ("setup.js", "globalThis.__initLog.push('setup'); export const setup = 'setup';"),
+    (
+      "r0.js",
+      "import { f0 } from './f0.js'; globalThis.__initLog.push('r0'); export const r0 = f0;",
+    ),
+    (
+      "m1.js",
+      "import { setup } from './setup.js'; import { f1 } from './f1.js'; globalThis.__initLog.push('m1'); export const m1 = [setup, f1];",
+    ),
+    (
+      "r1.js",
+      "import { m1 } from './m1.js'; globalThis.__initLog.push('r1'); export const r1 = m1;",
+    ),
+    (
+      "m2.js",
+      "import { f2 } from './f2.js'; globalThis.__initLog.push('m2'); export const m2 = f2;",
+    ),
+    (
+      "r2.js",
+      "import { m2 } from './m2.js'; globalThis.__initLog.push('r2'); export const r2 = m2;",
+    ),
+    (
+      "entry_a.js",
+      "import { r0 } from './r0.js'; import { r1 } from './r1.js'; import { r2 } from './r2.js'; globalThis.__initLog.push('entry_a'); export const result = [r0, r1, r2];",
+    ),
+    (
+      "entry_b.js",
+      "import { r0 } from './r0.js'; import { r1 } from './r1.js'; import { r2 } from './r2.js'; export const result = [r0, r1, r2];",
+    ),
+    ("entry_setup.js", "export { setup } from './setup.js';"),
+    (
+      "entry_defer.js",
+      "import defer * as f0 from './f0.js'; import defer * as f1 from './f1.js'; import defer * as f2 from './f2.js'; export const read = () => [f0.f0, f1.f1, f2.f2];",
+    ),
+  ];
+  let disjoint_bundle = TempBundle::build(
+    "declined-disjoint-non-leaf-roots",
+    &disjoint_roots_files,
+    &["entry_defer", "entry_setup", "entry_a", "entry_b"],
+    BundlerOptions { format: Some(OutputFormat::Esm), ..Default::default() },
+  )
+  .await;
+  assert_eq!(disjoint_bundle.init_files(), vec!["f0.init.js"]);
+  assert_eq!(
+    disjoint_bundle.run_eager("entry_a.js"),
+    json!({
+      "result": ["f0", ["setup", "f1"], "f2"],
+      "log": ["f0", "setup", "r0", "f1", "m1", "r1", "f2", "m2", "r2", "entry_a"],
+    }),
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn lazy_host_init_external_tla() {
   let files = [
     (
@@ -1240,4 +1381,411 @@ async fn lazy_host_init_external_tla() {
   )
   .await;
   assert_eq!(defer_ext_bundle.init_files(), vec!["_virtual/a.init.js"]);
+}
+
+#[tokio::test]
+async fn unused_external_import_defer_esm() {
+  // Default (`dce-only`) and `minify: true`: unused `import defer` of a side-effectful external
+  // stays in `esm` output so its top-level `await` still runs, with no bare `import "ext"`.
+  for minify in [RawMinifyOptions::DeadCodeEliminationOnly, RawMinifyOptions::Bool(true)] {
+    let bundle = TempBundle::build(
+      "unused-ext-defer",
+      &[("main.js", "import defer * as ns from 'ext';\nexport const ok = 1;\n")],
+      &["main"],
+      BundlerOptions {
+        external: Some(IsExternal::from(vec!["ext".to_string()])),
+        minify: Some(minify),
+        ..Default::default()
+      },
+    )
+    .await;
+    let code = &bundle.assets["main.js"];
+    assert!(code.contains("import defer"), "expected import defer to stay: {code}");
+    assert!(code.contains("\"ext\""), "expected external specifier to stay: {code}");
+    assert!(!code.contains("import\"ext\"") && !code.contains("import \"ext\""), "{code}");
+  }
+
+  // Name deconfliction + `inlineConst: true`: unused `import defer` in a dependency keeps the
+  // dependency alive and deconflicts its namespace binding against same-chunk declarations.
+  let conflict_bundle = TempBundle::build(
+    "unused-ext-defer-conflict",
+    &[
+      ("dep.js", "import defer * as ns from 'ext';\nexport const value = 1;\n"),
+      ("main.js", "import { value } from './dep.js';\nconst ns = value;\nexport { ns };\n"),
+    ],
+    &["main"],
+    BundlerOptions {
+      external: Some(IsExternal::from(vec!["ext".to_string()])),
+      optimization: Some(rolldown::OptimizationOption {
+        inline_const: Some(rolldown::InlineConstOption::Bool(true)),
+        ..Default::default()
+      }),
+      ..Default::default()
+    },
+  )
+  .await;
+  let conflict_code = &conflict_bundle.assets["main.js"];
+  assert!(
+    conflict_code.contains("import defer * as ns$1 from \"ext\";"),
+    "expected deconflicted unused import defer: {conflict_code}"
+  );
+  assert!(conflict_code.contains("const ns = 1;"), "{conflict_code}");
+
+  // `treeshake: false` keeps an unused external `import defer` even for a side-effect-free builtin
+  // and through default `dce-only`.
+  let no_treeshake_bundle = TempBundle::build(
+    "unused-ext-defer-no-treeshake",
+    &[("main.js", "import defer * as fs from 'node:fs';\nexport const ok = 1;\n")],
+    &["main"],
+    BundlerOptions {
+      external: Some(IsExternal::from(vec!["node:fs".to_string()])),
+      treeshake: TreeshakeOptions::Boolean(false),
+      ..Default::default()
+    },
+  )
+  .await;
+  assert!(
+    no_treeshake_bundle.assets["main.js"].contains("import defer * as fs from \"node:fs\";"),
+    "{}",
+    no_treeshake_bundle.assets["main.js"]
+  );
+
+  // Control 1: a side-effect-free external leaves the output under tree shaking.
+  let pure_bundle = TempBundle::build(
+    "unused-ext-defer-pure",
+    &[("main.js", "import defer * as ns from 'ext';\nexport const ok = 1;\n")],
+    &["main"],
+    BundlerOptions {
+      external: Some(IsExternal::from(vec!["ext".to_string()])),
+      treeshake: TreeshakeOptions::Option(rolldown::InnerOptions {
+        module_side_effects: ModuleSideEffects::Boolean(false),
+        ..Default::default()
+      }),
+      ..Default::default()
+    },
+  )
+  .await;
+  let pure_code = &pure_bundle.assets["main.js"];
+  assert!(!pure_code.contains("\"ext\"") && !pure_code.contains("import defer"), "{pure_code}");
+
+  // Control 2: `cjs` output does not pull in deferred namespace helpers or `require("ext")`.
+  let cjs_bundle = TempBundle::build(
+    "unused-ext-defer-cjs",
+    &[("main.js", "import defer * as ns from 'ext';\nexport const ok = 1;\n")],
+    &["main"],
+    BundlerOptions {
+      format: Some(OutputFormat::Cjs),
+      external: Some(IsExternal::from(vec!["ext".to_string()])),
+      ..Default::default()
+    },
+  )
+  .await;
+  let cjs_code = &cjs_bundle.assets["main.js"];
+  assert!(!cjs_code.contains("\"ext\"") && !cjs_code.contains("require("), "{cjs_code}");
+  assert!(!cjs_code.contains("__deferNsCached"), "{cjs_code}");
+
+  // Control 3: bundled modules with `treeshake: false` do not materialize `__deferNs`.
+  let bundled_bundle = TempBundle::build(
+    "unused-bundled-defer-no-treeshake",
+    &[
+      ("dep.js", "export const x = 1;\n"),
+      ("main.js", "import defer * as ns from './dep.js';\nexport const ok = 1;\n"),
+    ],
+    &["main"],
+    BundlerOptions { treeshake: TreeshakeOptions::Boolean(false), ..Default::default() },
+  )
+  .await;
+  assert!(
+    !bundled_bundle.assets["main.js"].contains("__deferNs"),
+    "{}",
+    bundled_bundle.assets["main.js"]
+  );
+}
+
+const STRICT_DEFER_MODES: &[(&str, bool, bool)] =
+  &[("inline", true, false), ("strict", false, false), ("strict-on-demand", false, true)];
+
+fn strict_defer_options(
+  inline: bool,
+  on_demand_wrapping: bool,
+  preserve_entry_signatures: Option<PreserveEntrySignatures>,
+  side_effects_false_pattern: Option<&str>,
+) -> BundlerOptions {
+  BundlerOptions {
+    preserve_entry_signatures,
+    strict_execution_order: Some(true),
+    treeshake: side_effects_false_pattern.map_or_else(TreeshakeOptions::default, |pattern| {
+      TreeshakeOptions::Option(rolldown_common::InnerOptions {
+        module_side_effects: ModuleSideEffects::Rules(vec![ModuleSideEffectsRule {
+          test: Some(rolldown_utils::js_regex::HybridRegex::new(pattern).unwrap()),
+          external: None,
+          side_effects: false,
+        }]),
+        ..Default::default()
+      })
+    }),
+    experimental: Some(ExperimentalOptions {
+      on_demand_wrapping: Some(on_demand_wrapping),
+      ..Default::default()
+    }),
+    code_splitting: inline.then(|| {
+      CodeSplittingMode::Advanced(ManualCodeSplittingOptions {
+        experimental_inline_common_chunks: Some(InlineCommonChunksOptions {
+          max_size: Some(24.0 * 1024.0),
+          max_duplicated_size: None,
+          exclude: None,
+        }),
+        ..Default::default()
+      })
+    }),
+    ..Default::default()
+  }
+}
+
+#[tokio::test]
+async fn strict_execution_order_reexport_barrel_defer() {
+  // Exact `@nkzw/core/random.js` reproduction with `preserveEntrySignatures: false` (#12388):
+  // `random-impl.js` is side-effect-free (`IndependentInitialization`), so without
+  // `deferred_initializer_required_modules`, `random.js` becomes a consumer-local route and
+  // panics when `inlineChunks` references `init_random` across chunks.
+  let files = [
+    (
+      "random-impl.js",
+      "const marker = { tag: 'random' };\nfunction random(min, max) { return (this === undefined ? 'unbound:' : 'bound:') + (min + max); }\nexport { random as t, marker as m };\n",
+    ),
+    (
+      "random.js",
+      "import { t as random, m as marker } from './random-impl.js';\nexport { random as default, marker };\n",
+    ),
+    (
+      "eager.js",
+      "import random, { marker } from './random.js';\nglobalThis.__eager = { value: random(1, 6), marker };\n",
+    ),
+    (
+      "deferred.js",
+      "import defer * as random from './random.js';\nglobalThis.__roll = () => ({ value: random.default(1, 6), marker: random.marker });\n",
+    ),
+  ];
+  let expected = json!({
+    "v1": "unbound:7", "v2": "unbound:7",
+    "eager": "unbound:7", "sameRead": true, "sameEager": true,
+  });
+  let summary = "console.log(JSON.stringify({ v1: r1.value, v2: r2.value, eager: globalThis.__eager.value, sameRead: r1.marker === r2.marker, sameEager: r1.marker === globalThis.__eager.marker }));";
+
+  for &(name, inline, on_demand) in STRICT_DEFER_MODES {
+    let bundle = TempBundle::build(
+      &format!("reexport-barrel-defer-{name}"),
+      &files,
+      &["eager", "deferred"],
+      strict_defer_options(inline, on_demand, Some(PreserveEntrySignatures::False), None),
+    )
+    .await;
+    if inline {
+      assert!(!bundle.assets.contains_key("random.js"), "expected inlined record ({name})");
+    }
+    let defer_first = bundle.run_node(
+      "deferred.js",
+      "",
+      &format!("const r1 = globalThis.__roll(), r2 = globalThis.__roll(); await import('./eager.js'); {summary}"),
+    );
+    assert_eq!(defer_first, expected, "deferred-first ({name})");
+
+    let eager_first = bundle.run_node(
+      "eager.js",
+      "",
+      &format!("await import('./deferred.js'); const r1 = globalThis.__roll(), r2 = globalThis.__roll(); {summary}"),
+    );
+    assert_eq!(eager_first, expected, "eager-first ({name})");
+  }
+}
+
+#[tokio::test]
+async fn strict_execution_order_reexport_barrel_defer_nested_and_demand() {
+  // 1. Nested and star re-exports across side-effect-free ESM and `sideEffects: false` CJS
+  // barrels under a deferred target, skipping an unrelated side-effectful sibling.
+  let nested_files = [
+    ("leaf-esm.js", "export const esmObj = { k: 'esm' };"),
+    (
+      "leaf-cjs.cjs",
+      "globalThis.__initLog.push('leaf-cjs'); module.exports = { cjsObj: { k: 'cjs' } };",
+    ),
+    (
+      "leaf-named-cjs.cjs",
+      "globalThis.__initLog.push('leaf-named-cjs'); module.exports = { namedObj: { k: 'named-cjs' } };",
+    ),
+    ("unused-cjs.cjs", "globalThis.__initLog.push('unused-cjs'); module.exports = { unused: 99 };"),
+    ("inner-esm.js", "export * from './leaf-esm.js';"),
+    ("inner-cjs.js", "export { cjsObj } from './leaf-cjs.cjs';"),
+    (
+      "inner-named-cjs.js",
+      "export { namedObj } from './leaf-named-cjs.cjs'; export { unused } from './unused-cjs.cjs';",
+    ),
+    (
+      "outer-barrel.js",
+      "export * from './inner-esm.js'; export * from './inner-cjs.js'; export { namedObj } from './inner-named-cjs.js';",
+    ),
+    (
+      "main.js",
+      "import defer * as ns from './outer-barrel.js'; globalThis.__initLog.push('main'); export const read = () => ({ esm: ns.esmObj, cjs: ns.cjsObj, named: ns.namedObj });",
+    ),
+  ];
+  for (name, on_demand) in [("strict", false), ("on-demand", true)] {
+    let bundle = TempBundle::build(
+      &format!("nested-star-reexport-barrel-defer-{name}"),
+      &nested_files,
+      &["main"],
+      strict_defer_options(false, on_demand, None, Some("inner-(?:cjs|named-cjs)\\.js$")),
+    )
+    .await;
+    let result = bundle.run_node(
+      "main.js",
+      "",
+      "const before = [...globalThis.__initLog], r1 = mod.read(), r2 = mod.read(); \
+       console.log(JSON.stringify({ before, after: globalThis.__initLog, esm: r1.esm.k, cjs: r1.cjs.k, named: r1.named.k, same: r1.esm === r2.esm && r1.cjs === r2.cjs && r1.named === r2.named }));",
+    );
+    assert_eq!(
+      result,
+      json!({ "before": ["main"], "after": ["main", "leaf-cjs", "leaf-named-cjs"], "esm": "esm", "cjs": "cjs", "named": "named-cjs", "same": true }),
+      "nested star ({name})"
+    );
+  }
+
+  // 2. Escaping deferred namespace, `import.defer()`, and readiness-tracked shared barrel
+  // (`ReadyForSyncExecution` re-entry throws `TypeError`).
+  let demand_files = [
+    (
+      "shared-cjs.cjs",
+      "globalThis.__initLog.push('shared-cjs'); globalThis.__onSharedEval?.(); module.exports = { value: 42 };",
+    ),
+    ("shared-barrel.js", "export { value } from './shared-cjs.cjs';"),
+    ("target.js", "export { value } from './shared-barrel.js';"),
+    ("dyn-target.js", "export { value } from './shared-barrel.js';"),
+    ("eager.js", "import { value } from './shared-barrel.js'; export const eagerValue = value;"),
+    (
+      "deferred.js",
+      "import defer * as ns from './target.js'; export const exportedNs = ns; export const loadDynamic = () => import.defer('./dyn-target.js');",
+    ),
+  ];
+  for &(name, inline, on_demand) in STRICT_DEFER_MODES {
+    let bundle = TempBundle::build(
+      &format!("deferred-demand-shapes-{name}"),
+      &demand_files,
+      &["eager", "deferred"],
+      strict_defer_options(inline, on_demand, Some(PreserveEntrySignatures::ExportsOnly), None),
+    )
+    .await;
+    let defer_first = bundle.run_node(
+      "deferred.js",
+      "",
+      "const atLoad = [...globalThis.__initLog]; \
+       const escaped = mod.exportedNs.value; \
+       const dynNs = await mod.loadDynamic(); \
+       const eager = await import('./eager.js'); \
+       console.log(JSON.stringify({ atLoad, escaped, dyn: dynNs.value, eager: eager.eagerValue, log: globalThis.__initLog }));",
+    );
+    assert_eq!(
+      defer_first,
+      json!({ "atLoad": [], "escaped": 42, "dyn": 42, "eager": 42, "log": ["shared-cjs"] }),
+      "deferred demand shapes defer-first ({name})"
+    );
+
+    let reentry = bundle.run_node(
+      "deferred.js",
+      "",
+      "const atLoad = [...globalThis.__initLog]; let err = null; \
+       globalThis.__onSharedEval = () => { try { void mod.exportedNs.value; } catch (e) { err = e.name; } }; \
+       const eager = await import('./eager.js'), dynNs = await mod.loadDynamic(); \
+       console.log(JSON.stringify({ atLoad, err, eager: eager.eagerValue, escaped: mod.exportedNs.value, dyn: dynNs.value, log: globalThis.__initLog }));",
+    );
+    assert_eq!(
+      reentry,
+      json!({ "atLoad": [], "err": "TypeError", "eager": 42, "escaped": 42, "dyn": 42, "log": ["shared-cjs"] }),
+      "deferred demand shapes reentry ({name})"
+    );
+  }
+}
+
+#[tokio::test]
+async fn strict_execution_order_treeshaken_defer_preserves_lazy_barrels() {
+  // Tree-shaken `import defer` inside a barrel or targeting a shared barrel must preserve
+  // consumer-local routing for both CJS and independent ESM re-exports.
+  let lazy_cjs = [
+    ("lazy-a.cjs", "globalThis.__initLog.push('lazy-a'); module.exports = { a: 1 };"),
+    ("lazy-b.cjs", "globalThis.__initLog.push('lazy-b'); module.exports = { b: 2 };"),
+  ];
+  let dead_in_barrel: Vec<(&str, &str)> = [
+    lazy_cjs.as_slice(),
+    &[
+      ("dead-defer.js", "export const unused = 1;"),
+      ("barrel.js", "import defer * as dead from './dead-defer.js'; export { a } from './lazy-a.cjs'; export { b } from './lazy-b.cjs';"),
+      ("entry-a.js", "import { a } from './barrel.js'; export const result = a;"),
+      ("entry-b.js", "import { b } from './barrel.js'; export const result = b;"),
+    ],
+  ]
+  .concat();
+  let dead_target: Vec<(&str, &str)> = [
+    lazy_cjs.as_slice(),
+    &[
+      ("esm-a.js", "export const esmA = { tag: 'esm-a-marker' };"),
+      ("esm-b.js", "export const esmB = { tag: 'esm-b-marker' };"),
+      ("cjs-barrel.js", "export { a } from './lazy-a.cjs'; export { b } from './lazy-b.cjs';"),
+      ("esm-barrel.js", "export { esmA } from './esm-a.js'; export { esmB } from './esm-b.js';"),
+      ("dead-target.js", "import { a } from './cjs-barrel.js'; import { esmA } from './esm-barrel.js'; export const combined = [a, esmA];"),
+      ("entry-a.js", "import defer * as dead from './dead-target.js'; import { a } from './cjs-barrel.js'; import { esmA } from './esm-barrel.js'; export const result = [a, esmA.tag];"),
+      ("entry-b.js", "import { b } from './cjs-barrel.js'; import { esmB } from './esm-barrel.js'; export const result = [b, esmB.tag];"),
+    ],
+  ]
+  .concat();
+
+  let cases = [
+    (
+      "treeshaken-defer-in-barrel",
+      dead_in_barrel.as_slice(),
+      "barrel\\.js$",
+      json!(1),
+      json!(2),
+      &["lazy-b"][..],
+    ),
+    (
+      "treeshaken-defer-target-shared-barrel",
+      dead_target.as_slice(),
+      "(?:cjs-barrel|dead-target)\\.js$",
+      json!([1, "esm-a-marker"]),
+      json!([2, "esm-b-marker"]),
+      &["lazy-b", "esm-b-marker"][..],
+    ),
+  ];
+
+  for (case_name, files, pattern, expected_a, expected_b, forbidden) in cases {
+    for &(mode, inline, on_demand) in STRICT_DEFER_MODES {
+      let bundle = TempBundle::build(
+        &format!("{case_name}-{mode}"),
+        files,
+        &["entry-a", "entry-b"],
+        strict_defer_options(
+          inline,
+          on_demand,
+          Some(PreserveEntrySignatures::ExportsOnly),
+          Some(pattern),
+        ),
+      )
+      .await;
+      assert_eq!(
+        bundle.run_eager("entry-a.js"),
+        json!({ "result": expected_a, "log": ["lazy-a"] }),
+        "{case_name} entry-a ({mode})"
+      );
+      assert_eq!(
+        bundle.run_eager("entry-b.js"),
+        json!({ "result": expected_b, "log": ["lazy-b"] }),
+        "{case_name} entry-b ({mode})"
+      );
+      for marker in forbidden {
+        assert!(
+          !bundle.assets["entry-a.js"].contains(marker),
+          "{case_name} entry-a pulled {marker} ({mode})"
+        );
+      }
+    }
+  }
 }

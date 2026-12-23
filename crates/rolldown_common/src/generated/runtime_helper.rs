@@ -22,41 +22,42 @@ bitflags! {
     const ReExport = 1 << 14;
     const ToEsm = 1 << 15;
     const ToCommonJs = 1 << 16;
-    const ShareFactories = 1 << 17;
-    const ShareRecords = 1 << 18;
-    const Share = 1 << 19;
-    const ShareRequire = 1 << 20;
-    const ShareExport = 1 << 21;
-    const ToBinaryNode = 1 << 22;
-    const ToBinary = 1 << 23;
-    const RequireEsm = 1 << 24;
-    const Require = 1 << 25;
-    const EsmStack = 1 << 26;
-    const EsmState = 1 << 27;
-    const EsmEnd = 1 << 28;
-    const EsmFail = 1 << 29;
-    const EsmError = 1 << 30;
-    const EsmComplete = 1 << 31;
-    const EsmOnStack = 1 << 32;
-    const EsmDepDone = 1 << 33;
-    const EsmSettled = 1 << 34;
-    const EsmPrepare = 1 << 35;
-    const EsmEvaluateDependency = 1 << 36;
-    const EsmGather = 1 << 37;
-    const EsmEvaluateRoot = 1 << 38;
-    const EsmGatherDynamic = 1 << 39;
-    const EsmDefer = 1 << 40;
-    const DeferNs = 1 << 41;
-    const ToEsmCache = 1 << 42;
-    const ToEsmCached = 1 << 43;
-    const DeferNsCache = 1 << 44;
-    const DeferNsCached = 1 << 45;
-    const EsmSync = 1 << 46;
-    const CjsRecords = 1 << 47;
-    const CjsRecord = 1 << 48;
-    const CommonJsShared = 1 << 49;
-    const CjsNamespace = 1 << 50;
-    const DeferCjs = 1 << 51;
+    const CjsExport = 1 << 17;
+    const ShareFactories = 1 << 18;
+    const ShareRecords = 1 << 19;
+    const Share = 1 << 20;
+    const ShareRequire = 1 << 21;
+    const ShareExport = 1 << 22;
+    const ToBinaryNode = 1 << 23;
+    const ToBinary = 1 << 24;
+    const RequireEsm = 1 << 25;
+    const Require = 1 << 26;
+    const EsmStack = 1 << 27;
+    const EsmState = 1 << 28;
+    const EsmEnd = 1 << 29;
+    const EsmFail = 1 << 30;
+    const EsmError = 1 << 31;
+    const EsmComplete = 1 << 32;
+    const EsmOnStack = 1 << 33;
+    const EsmDepDone = 1 << 34;
+    const EsmSettled = 1 << 35;
+    const EsmPrepare = 1 << 36;
+    const EsmEvaluateDependency = 1 << 37;
+    const EsmGather = 1 << 38;
+    const EsmEvaluateRoot = 1 << 39;
+    const EsmGatherDynamic = 1 << 40;
+    const EsmDefer = 1 << 41;
+    const DeferNs = 1 << 42;
+    const ToEsmCache = 1 << 43;
+    const ToEsmCached = 1 << 44;
+    const DeferNsCache = 1 << 45;
+    const DeferNsCached = 1 << 46;
+    const EsmSync = 1 << 47;
+    const CjsRecords = 1 << 48;
+    const CjsRecord = 1 << 49;
+    const CommonJsShared = 1 << 50;
+    const CjsNamespace = 1 << 51;
+    const DeferCjs = 1 << 52;
   }
 }
 
@@ -87,7 +88,7 @@ impl DependedRuntimeHelperMap {
   }
 }
 
-pub const RUNTIME_HELPER_NAMES: [&str; 52] = [
+pub const RUNTIME_HELPER_NAMES: [&str; 53] = [
   "__create",
   "__defProp",
   "__name",
@@ -105,6 +106,7 @@ pub const RUNTIME_HELPER_NAMES: [&str; 52] = [
   "__reExport",
   "__toESM",
   "__toCommonJS",
+  "__cjsExport",
   "__share_factories",
   "__share_records",
   "__share",

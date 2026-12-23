@@ -22,6 +22,7 @@ use rolldown_utils::{
   indexmap::FxIndexMap,
   rayon::{IntoParallelRefMutIterator, ParallelIterator},
 };
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use smallvec::smallvec;
 
 use super::LinkStage;
@@ -75,11 +76,22 @@ impl LinkStage<'_> {
       }
       // ExportsKind == Esm && ModuleType == Json
       if is_json {
-        unwrap_json_module(self, module_idx);
-        if json_object_expr_to_esm(self, module_idx) {
-          continue;
+        // When `codeSplitting` is disabled, a default-only JSON module reached via `import()`
+        // keeps its `WrapKind::Esm` wrapper so its payload allocates lazily on the first `import()`
+        // call rather than eagerly at bundle startup.
+        let keep_lazy_json_wrapper = self.options.code_splitting.is_disabled()
+          && matches!(self.metas[module_idx].wrap_kind(), WrapKind::Esm)
+          && self.module_table[module_idx].as_normal().is_some_and(|m| {
+            m.is_default_only_json_module() && !m.dynamic_importers_idx.is_empty()
+          });
+        if !keep_lazy_json_wrapper {
+          unwrap_json_module(self, module_idx);
+          if json_object_expr_to_esm(self, module_idx) {
+            continue;
+          }
         }
-        // if json is not a ObjectExpression, we will fallback to normal esm lazy export transform
+        // if json is not a ObjectExpression (or keeps its lazy ESM wrapper), we will fallback to
+        // normal esm lazy export transform
         let stmt_infos = &mut self.stmt_infos[module_idx];
         let module = &mut self.module_table[module_idx];
         let module = module.as_normal_mut().unwrap();
@@ -111,7 +123,7 @@ enum LazyExportWrap {
 fn replace_first_expr_stmt(ecma_ast: &mut EcmaAst, kind: LazyExportWrap) {
   // SAFETY: The wrapper reuses the original expression and allocates in its arena.
   unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
-    let ast_builder = AstBuilder::new(fields.allocator);
+    let ast_builder = AstBuilder::from_program(fields.allocator, fields.program);
     let Some(stmt) = fields.program.body.first_mut() else { unreachable!() };
     stmt.replace_with(|old| {
       let ast::Statement::ExpressionStatement(expr_stmt) = old else { unreachable!() };
@@ -151,6 +163,7 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
   let Module::Normal(module) = module else {
     return false;
   };
+  let is_default_only_json = module.is_default_only_json_module();
 
   let ecma_ast = link_staged.ast_table[module_idx].as_mut().unwrap();
   // (local, (exported, legal_ident))
@@ -159,7 +172,7 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
   // SAFETY: The export declarations use the program allocator and its existing properties.
   let transformed = unsafe { ecma_ast.program_cell_mut() }.with_mut(|fields| {
     let mut index_map = FxIndexMap::default();
-    let ast_builder = AstBuilder::new(fields.allocator);
+    let ast_builder = AstBuilder::from_program(fields.allocator, fields.program);
     let program = fields.program;
     let Some(ast::Statement::ExpressionStatement(stmt)) = program.body.first() else {
       unreachable!()
@@ -240,20 +253,21 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
       }
     }
     // recreate Json Module
-    let stmts = index_map
-      .into_iter()
-      // declaration
-      .map(|(local, v)| Statement::new_var_decl(local.as_str(), v, &ast_builder))
-      // export default json module
-      .chain(std::iter::once(Statement::new_export_default_stmt(
-        Expression::ObjectExpression(obj_expr),
-        &ast_builder,
-      )))
-      // export all declaration
-      .chain(std::iter::once(Statement::new_export_named_stmt(
-        declaration_binding_names.iter(),
-        &ast_builder,
-      )));
+    let stmts =
+      index_map
+        .into_iter()
+        // declaration
+        .map(|(local, v)| Statement::new_var_decl(local.as_str(), v, &ast_builder))
+        // export default json module
+        .chain(std::iter::once(Statement::new_export_default_stmt(
+          Expression::ObjectExpression(obj_expr),
+          &ast_builder,
+        )))
+        // Legacy bare `.json` imports expose top-level keys as named exports; spec JSON modules
+        // (`with { type: 'json' }`) expose only `default`.
+        .chain((!is_default_only_json).then(|| {
+          Statement::new_export_named_stmt(declaration_binding_names.iter(), &ast_builder)
+        }));
     program.body.extend(stmts);
     true
   });
@@ -271,7 +285,7 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
       nodes: declaration_binding_names.len().next_power_of_two() as u32,
       scopes: 1,
       symbols: declaration_binding_names.len() as u32 + facade_symbol_reserve,
-      references: declaration_binding_names.len() as u32 * 2u32,
+      references: declaration_binding_names.len() as u32 * if is_default_only_json { 1 } else { 2 },
     }),
   );
 
@@ -290,16 +304,16 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
   if let Some(hot_ref) = module.hmr_hot_ref {
     module.hmr_hot_ref = Some(recreate_facade(hot_ref));
   }
-  let namespace_object_ref = module.namespace_object_ref;
   let default_export_ref = module.default_export_ref;
 
   // update module stmts info
   // clear stmt info, since we need to split `ObjectExpression` into multiple decl, the original stmt info is invalid.
   // preserve the first one, which is `NamespaceRef`
   let stmt_infos = &mut link_staged.stmt_infos[module_idx];
-  let stmt_info = stmt_infos.drain(FIRST_TOP_LEVEL_STMT_IDX..);
-  let mut all_declared_symbols =
-    stmt_info.flat_map(|info| info.referenced_symbols).collect::<Vec<_>>();
+  stmt_infos.truncate(FIRST_TOP_LEVEL_STMT_IDX.index());
+  let mut all_declared_symbols = Vec::with_capacity(declaration_binding_names.len());
+  let mut json_property_symbols = is_default_only_json
+    .then(|| FxHashMap::with_capacity_and_hasher(declaration_binding_names.len(), FxBuildHasher));
   for (local, (exported, _)) in &declaration_binding_names {
     let symbol_id =
       symbol_ref_db.scoping().get_root_binding(local.as_str().into()).expect("should have binding");
@@ -308,15 +322,22 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
     let stmt_info =
       StmtInfo::default().with_declared_symbols(smallvec![TaggedSymbolRef::normal(symbol_ref)]);
     stmt_infos.add_stmt_info(stmt_info);
-    module.named_exports.insert(
-      exported.clone(),
-      LocalExport { span: SPAN, referenced: symbol_ref, came_from_commonjs: false },
-    );
+    if let Some(json_props) = &mut json_property_symbols {
+      json_props.insert(exported.clone(), symbol_ref);
+    } else {
+      module.named_exports.insert(
+        exported.clone(),
+        LocalExport { span: SPAN, referenced: symbol_ref, came_from_commonjs: false },
+      );
+    }
+  }
+  if let Some(json_props) = json_property_symbols {
+    link_staged.metas[module_idx].json_property_symbols = Some(Box::new(json_props));
   }
   // declare default export statement
   let stmt_info = StmtInfo::default()
     .with_declared_symbols(smallvec![TaggedSymbolRef::normal(default_export_ref)])
-    .with_referenced_symbols(all_declared_symbols.clone());
+    .with_referenced_symbols(all_declared_symbols);
 
   stmt_infos.add_stmt_info(stmt_info);
   module.named_exports.insert(
@@ -324,13 +345,7 @@ fn json_object_expr_to_esm(link_staged: &mut LinkStage, module_idx: ModuleIdx) -
     LocalExport { span: SPAN, referenced: default_export_ref, came_from_commonjs: false },
   );
 
-  // declare namespace object statement
   module.exports_kind = ExportsKind::Esm;
-  stmt_infos.replace_namespace_stmt_info(
-    StmtInfo::default()
-      .with_declared_symbols(smallvec![TaggedSymbolRef::normal(namespace_object_ref)])
-      .with_referenced_symbols(all_declared_symbols),
-  );
 
   link_staged.symbols.store_local_db(module_idx, symbol_ref_db);
   true

@@ -18,4 +18,16 @@ const caseInsensitiveNegatedModules = import.meta.glob(
   },
 );
 
-export { caseSensitiveModules, caseInsensitiveModules, caseInsensitiveNegatedModules };
+// A name the glob writes in another case is found, and keeps the case it has on disk.
+const caseInsensitiveNamedModules = import.meta.glob('./dir/{DATA-test,data-other}.js', {
+  eager: true,
+  import: 'default',
+  caseSensitive: false,
+});
+
+export {
+  caseSensitiveModules,
+  caseInsensitiveModules,
+  caseInsensitiveNegatedModules,
+  caseInsensitiveNamedModules,
+};

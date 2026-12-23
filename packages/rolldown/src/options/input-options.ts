@@ -246,7 +246,7 @@ export type OptimizationOptions = {
    * - `false`: Disable constant inlining
    * - `{ mode: 'smart' | 'all', pass?: number }`:
    *   - `mode: 'smart'`: Only inline constants in specific scenarios where it is likely to reduce bundle size and improve performance.
-   *     Smart mode inlines constants in these specific scenarios:
+   *     Smart mode inlines short constants (such as `true`, `null`, small integers, and strings of up to 3 bytes) wherever they are used, and other constants in these specific scenarios:
    *     1. `if (test) {} else {}` - condition expressions in if statements
    *     2. `test ? a : b` - condition expressions in ternary operators
    *     3. `test1 || test2` - logical OR expressions
@@ -357,12 +357,14 @@ export interface InputOptions {
      *
      * One use case for this feature is replacing a node-only package with a browser-friendly package in third-party code that you don't control.
      *
+     * A replacement can also be an array of paths, where the first one that resolves is used, or `false`, which ignores the module: the values imported from it are `undefined`.
+     *
      * @example
      * ```js
      * resolve: {
      *   alias: {
-     *     '@': '/src',
-     *     'utils': './src/utils',
+     *     '@': path.resolve('src'),
+     *     'utils': path.resolve('src/utils'),
      *   }
      * }
      * ```
@@ -613,7 +615,7 @@ export interface InputOptions {
      *
      * Available modes:
      * - `none`: No debug information is attached.
-     * - `simple`: Attach a `// <module id>` comment where the code of each module starts, like esbuild and Bun. These comments could be removed by the minifier.
+     * - `simple`: Attach a `// <module id>` comment where the code of each module starts, like esbuild and Bun. The id is relative to `cwd`. A file in a `node_modules` outside `cwd`, except one in a parent directory of `cwd`, shows its path from the last `node_modules`, so the comment stays the same across machines. These comments could be removed by the minifier.
      * - `full`: Same as `simple`, and also attach comments that tell why each chunk exists. These chunk comments use legal comment syntax, so they won't be removed by the minifier.
      *
      * @since 1.0.0-beta.10
@@ -761,10 +763,12 @@ export interface InputOptions {
      * first accessed, not when its importer evaluates. When this option is off, Rolldown lowers
      * each deferred import to a normal import and emits a warning. Dev mode also lowers them.
      *
-     * Some builds cannot keep the deferred evaluation yet, for example a build with
-     * `output.codeSplitting.inlineChunks`. Then Rolldown lowers every deferred
-     * import in the build to a normal import and emits a warning with the reason. The RFC lists
-     * these builds.
+     * With `output.codeSplitting.inlineChunks`, an eager import and a deferred read of an
+     * inlined module share one evaluation. Chunks that export a deferred namespace for
+     * `import.defer()` stay separate.
+     *
+     * Some builds cannot keep deferred evaluation yet. In those builds Rolldown lowers every
+     * deferred import to a normal import and emits a warning with the reason.
      *
      * In `esm` output, a deferred import of an external module stays `import defer` or
      * `import.defer()`, so the target runtime must support them.
@@ -868,17 +872,24 @@ export interface InputOptions {
      * `import.source('./mod.wasm')`).
      *
      * Rolldown emits the `.wasm` file as an asset. Available options:
-     * - `preserve`: Keeps the source phase import: `import source mod from './assets/mod-[hash].wasm'`.
-     *   The runtime must support source phase imports of WebAssembly, as recent Node.js versions and
-     *   Cloudflare Workers do. Needs the `esm` format.
+     * - `preserve`: Keeps the source phase import: `import source mod from './assets/mod-[hash].wasm'`
+     *   (and `import.source('./assets/mod-[hash].wasm')` for the dynamic form). The runtime must
+     *   support source phase imports of WebAssembly, as recent Node.js versions and Cloudflare
+     *   Workers do (on Cloudflare Workers, `import.source()` requires a compatibility date of
+     *   `2026-11-17` or later). Needs the `esm` format.
      * - `default-import`: Imports the asset with a default import: `import mod from './assets/mod-[hash].wasm'`.
      *   For runtimes and tools that support only a default import of a `.wasm` file, which gives its
      *   `WebAssembly.Module`. Needs the `esm` format.
-     * - `fetch`: `await WebAssembly.compileStreaming(fetch(url))`. The server must send the file
-     *   with the `application/wasm` MIME type. Uses top-level await, so it needs the `esm` format.
-     * - `fs`: `new WebAssembly.Module(readFileSync(url))` with `node:fs`. Works in every format. The
-     *   default file URL needs `import.meta.url`, so outside the `esm` format and the `cjs` format
-     *   with the `node` platform, a `resolveFileUrl` hook must give the URL.
+     * - `fetch`: Fetches the asset and compiles it with `WebAssembly.compileStreaming` when
+     *   supported and the response has the `application/wasm` MIME type, falling back to
+     *   `response.arrayBuffer()` and `WebAssembly.compile` otherwise. Uses top-level await, so it
+     *   needs the `esm` format.
+     * - `fs`: `new WebAssembly.Module(readFileSync(url), compileOptions)` with `node:fs`. Works in
+     *   every format. The default file URL needs `import.meta.url`, so outside the `esm` format and
+     *   the `cjs` format with the `node` platform, a `resolveFileUrl` hook must give the URL.
+     *
+     * Both `fetch` and `fs` pass `{ builtins: ['js-string'], importedStringConstants: 'wasm:js/string-constants' }`
+     * as compile options to match native `import source`.
      *
      * Source phase imports of external modules always stay as they are.
      *

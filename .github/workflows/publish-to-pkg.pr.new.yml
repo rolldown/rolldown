@@ -73,9 +73,9 @@ jobs:
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
-          version: '1.10.0'
+          version: '1.11.1'
           cache: true
 
       - name: Git Reset Hard
@@ -144,6 +144,11 @@ jobs:
         run: |
           find ./packages/ -type d -maxdepth 1 -exec cp LICENSE {} \;
           find ./packages/ -type d -maxdepth 1 -exec cp THIRD-PARTY-LICENSE {} \;
+          # The WASI bindings get theirs from `stage-wasi-packages.mjs`.
+          for dir in $(dirname ./packages/rolldown/npm/*/*.node); do
+            cp LICENSE THIRD-PARTY-LICENSE "$dir"
+            (cd "$dir" && npm pkg set 'files[]=THIRD-PARTY-LICENSE')
+          done
 
       - name: Release
         run: vpx pkg-pr-new publish --compact --pnpm './packages/rolldown/npm/*' './packages/rolldown' './packages/browser' './packages/debug' --packageManager=pnpm,npm,yarn --commentWithDev

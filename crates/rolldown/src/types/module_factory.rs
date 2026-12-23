@@ -1,4 +1,3 @@
-use oxc::transformer_plugins::ReplaceGlobalDefinesConfig;
 use rolldown_common::{
   FlatOptions, ModuleIdx, ModuleType, ResolvedId, SourcemapChainElement, StrOrBytes,
   side_effects::HookSideEffects,
@@ -6,7 +5,7 @@ use rolldown_common::{
 use rolldown_error::BuildDiagnostic;
 use rolldown_plugin::SharedPluginDriver;
 
-use crate::SharedOptions;
+use crate::{SharedOptions, utils::pre_process_ecma_ast::GlobalDefineConfig};
 
 pub struct CreateModuleContext<'a> {
   pub stable_id: &'a str,
@@ -16,7 +15,7 @@ pub struct CreateModuleContext<'a> {
   pub options: &'a SharedOptions,
   pub module_type: ModuleType,
   pub warnings: &'a mut Vec<BuildDiagnostic>,
-  pub replace_global_define_config: Option<ReplaceGlobalDefinesConfig>,
+  pub replace_global_define_config: Option<&'a GlobalDefineConfig>,
   pub flat_options: FlatOptions,
 }
 

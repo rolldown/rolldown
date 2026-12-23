@@ -1,0 +1,12 @@
+{
+  "configName": "strict",
+  "config": {
+    "strictExecutionOrder": true
+  },
+  "configVariants": [
+    {
+      "_configName": "strict-off",
+      "strictExecutionOrder": false
+    }
+  ]
+}

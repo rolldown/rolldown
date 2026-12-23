@@ -1,10 +1,8 @@
 import path from 'node:path';
 import { defineTest } from 'rolldown-tests';
 import { viteManifestPlugin } from 'rolldown/experimental';
-import { expect } from 'vitest';
 
 export default defineTest({
-  sequential: true,
   config: {
     output: {
       chunkFileNames: '[name].js',
@@ -25,11 +23,15 @@ export default defineTest({
             source: 'hello world',
             originalFileName: 'asset.txt',
           });
+          // The same content is emitted as one asset with two original file names.
+          for (const name of ['same-a.txt', 'same-b.txt']) {
+            this.emitFile({ type: 'asset', name, source: 'same content', originalFileName: name });
+          }
         },
       },
     ],
   },
-  async afterTest() {
+  async afterTest(_output, { expect }) {
     // @ts-ignore
     const manifest = await import('./dist/manifest.json');
     await expect(manifest.default).toMatchFileSnapshot(

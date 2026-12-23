@@ -45,6 +45,7 @@ impl Bundler {
     scan_warnings_outcome: &mut crate::HmrScanWarningsOutcome,
   ) -> BuildResult<HmrUpdate> {
     let _activity = crate::utils::build_activity::BuildActivity::enter();
+    self.file_emitter.reset_filename_conflicts();
     self.hmr_merged_modules.clear();
     let Some(mut hmr_stage) = self.hmr_stage() else {
       return Err(anyhow::format_err!(
@@ -135,6 +136,7 @@ impl Bundler {
     merged: &mut bool,
   ) -> BuildResult<HmrPullResponse<HmrPatch>> {
     let _activity = crate::utils::build_activity::BuildActivity::enter();
+    self.file_emitter.reset_filename_conflicts();
     let lazy_ctx = self.lazy_compilation_context.clone();
     let Some(mut hmr_stage) = self.hmr_stage() else {
       return Ok(HmrPullResponse::Reload { reason: "no build has run yet".to_owned() });
@@ -151,6 +153,18 @@ impl Bundler {
 
   pub fn hmr_session(&self) -> &SharedHmrSession {
     &self.bundle_factory.hmr_session
+  }
+
+  /// Releases the caches and the plugins once the dev coordinator and close hooks have finished.
+  #[doc(hidden)]
+  pub fn release_after_close(&mut self) {
+    self.cache = crate::types::scan_stage_cache::ScanStageCache::default();
+    self.hmr_render_cache = crate::hmr::render_cache::HmrRenderCache::default();
+    // A JS plugin that reaches the JS dev engine would otherwise keep it alive.
+    self.bundle_factory.plugin_driver_factory.clear_plugins();
+    if self.bundle_factory.last_bundle_handle.take().is_some() {
+      crate::notify_memory_released();
+    }
   }
 
   /// See `HmrSession::begin_full_reload`.

@@ -58,7 +58,7 @@ use super::events::{
   ambiguous_external_namespace::{AmbiguousExternalNamespace, AmbiguousExternalNamespaceModule},
   circular_dependency::CircularDependency,
   circular_reexport::CircularReexport,
-  commonjs_variable_in_esm::{CjsExportSpan, CommonJsVariableInEsm},
+  commonjs_variable_in_esm::{CjsExportSpan, CommonJsVariableInEsm, EsmSyntaxSpan},
   eval::Eval,
   external_entry::ExternalEntry,
   file_not_found::FileNotFound,
@@ -309,13 +309,13 @@ impl BuildDiagnostic {
   pub fn commonjs_variable_in_esm(
     filename: String,
     source: ArcStr,
-    esm_export_span: Span,
+    esm_syntax_span: EsmSyntaxSpan,
     cjs_export_ident_span: CjsExportSpan,
   ) -> Self {
     Self::new_inner(CommonJsVariableInEsm {
       filename,
       source,
-      esm_export_span,
+      esm_syntax_span,
       cjs_export_ident_span,
     })
   }

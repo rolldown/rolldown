@@ -5,7 +5,7 @@ use oxc::{
   ast_visit::{VisitJsMut, walk_js_mut},
   span::{SPAN, SourceType, Span},
 };
-use rolldown_ecmascript::{EcmaAst, EcmaCompiler};
+use rolldown_ecmascript::{EcmaAst, EcmaCompiler, ast_allocator};
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 
@@ -118,12 +118,12 @@ impl<'a> VisitJsMut<'a> for JsonNormalizer<'a> {
 /// ```
 pub fn json_value_to_ecma_ast(value: &Value) -> EcmaAst {
   let source = ArcStr::from("");
-  let allocator = Allocator::default();
+  let allocator = ast_allocator(0);
 
   // SAFETY: Every JSON node is constructed with the supplied allocator.
   unsafe {
     EcmaAst::from_allocator_and_source(source, allocator, |allocator| {
-      let builder = AstBuilder::new(allocator);
+      let builder = AstBuilder::new_fresh(allocator);
       let expr = json_value_to_expression(value, &builder);
       let stmt = oxc::ast::ast::Statement::new_expression_statement(SPAN, expr, &builder);
 

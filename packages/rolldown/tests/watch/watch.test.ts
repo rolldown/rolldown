@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ModuleInfo, OutputOptions, RolldownWatcher, WatchOptions } from 'rolldown';
 import { rolldown, watch as _watch } from 'rolldown';
+import { viteTransformPlugin } from 'rolldown/experimental';
 import { esmExternalRequirePlugin } from 'rolldown/plugins';
 import { sleep } from 'rolldown-tests/utils';
 import { test, vi } from 'vitest';
@@ -116,6 +117,50 @@ test.concurrent(
         expect(closeWatcherFn).toBeCalledTimes(1);
       }
     }
+  },
+);
+
+test.concurrent(
+  'watch refreshes the chunk import map when the chunk graph changes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, output, dir, outputDir } = createTestInputAndOutput(
+      'watch-chunk-import-map',
+      retryCount,
+      'import("./first.js").then(console.log);',
+    );
+    fs.writeFileSync(path.join(dir, 'first.js'), 'export default 1;');
+    fs.writeFileSync(path.join(dir, 'second.js'), 'export default 2;');
+    const watcher = watch({
+      input,
+      experimental: { chunkImportMap: true },
+      output: { dir: outputDir, chunkFileNames: '[name]-[hash].js' },
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    function expectChunkImport(name: string) {
+      const { imports } = JSON.parse(
+        fs.readFileSync(path.join(outputDir, 'importmap.json'), 'utf-8'),
+      );
+      expect(Object.keys(imports)).toEqual([expect.stringMatching(new RegExp(`^/${name}-`))]);
+      const [alias] = Object.keys(imports);
+      expect(fs.readFileSync(output, 'utf-8')).toContain(`.${alias}`);
+      expect(fs.existsSync(path.join(outputDir, imports[alias]))).toBe(true);
+    }
+
+    await waitBuildFinished(watcher);
+    expectChunkImport('first');
+
+    const rebuilt = waitBuildFinished(watcher);
+    await editFile(input, 'import("./second.js").then(console.log);');
+    await rebuilt;
+    expectChunkImport('second');
   },
 );
 
@@ -552,6 +597,135 @@ test.concurrent(
       ['first', false],
       ['second', false],
     ]);
+  },
+);
+
+// Vite closes each result in `BUNDLE_END` and does not await it. The end of a close must not clear
+// the state that the driver shares with the next build, such as its emitted files.
+test.concurrent(
+  'watch keeps the emitted files of a rebuild when the previous result close ends during it',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-late-result-close',
+      retryCount,
+    );
+    let build = 0;
+    const order: string[] = [];
+    let resolveRebuildStarted!: () => void;
+    const rebuildStarted = new Promise<void>((resolve) => (resolveRebuildStarted = resolve));
+    let resolveFirstClosed!: () => void;
+    const firstClosed = new Promise<void>((resolve) => (resolveFirstClosed = resolve));
+    const watcher = watch({
+      input,
+      output: { dir: outputDir },
+      plugins: [
+        {
+          name: 'slow-close',
+          buildStart() {
+            build++;
+            order.push(`buildStart ${build}`);
+            this.emitFile({ type: 'asset', fileName: `start-${build}.txt`, source: '' });
+          },
+          async load() {
+            // The first close ends during this build.
+            if (build === 2) {
+              await firstClosed;
+              await sleep(50);
+            }
+            return null;
+          },
+          async closeBundle() {
+            const closing = build;
+            if (closing === 1) {
+              await rebuildStarted;
+              await sleep(100);
+            }
+            order.push(`closeBundle ${closing}`);
+            if (closing === 1) resolveFirstClosed();
+          },
+        },
+      ],
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    let bundleStarts = 0;
+    const closes: Promise<void>[] = [];
+    watcher.on('event', (event) => {
+      if (event.code === 'BUNDLE_START' && ++bundleStarts === 2) resolveRebuildStarted();
+      if (event.code === 'BUNDLE_END') closes.push(event.result.close());
+    });
+    await waitBuildFinished(watcher);
+    const rebuilt = waitBuildFinished(watcher);
+    await editFile(input, 'console.log(2)');
+    await rebuilt;
+    await Promise.all(closes);
+    expect(order).toEqual(['buildStart 1', 'buildStart 2', 'closeBundle 1', 'closeBundle 2']);
+    expect(fs.existsSync(path.join(outputDir, 'start-2.txt'))).toBe(true);
+  },
+);
+
+// A rebuild does not wait for the close of the previous result, as in Rollup.
+test.concurrent(
+  'watch rebuilds while a closeBundle of the previous result waits for the rebuild',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput(
+      'watch-close-bundle-waits-for-rebuild',
+      retryCount,
+    );
+    let build = 0;
+    const order: string[] = [];
+    let resolveRebuilt!: () => void;
+    const rebuiltSignal = new Promise<void>((resolve) => (resolveRebuilt = resolve));
+    const watcher = watch({
+      input,
+      output: { dir: outputDir },
+      plugins: [
+        {
+          name: 'wait-for-rebuild',
+          buildStart() {
+            build++;
+          },
+          async closeBundle() {
+            const closing = build;
+            if (closing === 1) await rebuiltSignal;
+            order.push(`closeBundle ${closing}`);
+          },
+        },
+      ],
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    let bundleEnds = 0;
+    const closes: Promise<void>[] = [];
+    watcher.on('event', (event) => {
+      if (event.code === 'BUNDLE_END') {
+        if (++bundleEnds === 2) {
+          order.push('rebuilt');
+          resolveRebuilt();
+        }
+        closes.push(event.result.close());
+      }
+    });
+    await waitBuildFinished(watcher);
+    const rebuilt = waitBuildFinished(watcher);
+    await editFile(input, 'console.log(2)');
+    await rebuilt;
+    await Promise.all(closes);
+    expect(order).toEqual(['rebuilt', 'closeBundle 1', 'closeBundle 2']);
   },
 );
 
@@ -1748,6 +1922,49 @@ test.concurrent(
   },
 );
 
+// https://github.com/rolldown/rolldown/issues/12472
+test.concurrent(
+  'watch should emit the warnings of each failed and successful build once',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir } = createTestWithMultiFiles('watch-failed-build-warning', retryCount, {
+      'main.js': `'use client'\nimport { foo } from './dep.js'\nconsole.log(foo)`,
+      'dep.js': `export const bar = 1`,
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    let codes: (string | undefined)[] = [];
+    const watcher = watch({
+      input: path.join(dir, 'main.js'),
+      output: { dir: path.join(dir, 'dist') },
+      plugins: [{ name: 'node-resolve' }],
+      onLog(_level, log) {
+        codes.push(log.code);
+      },
+    });
+    onTestFinished(async () => await watcher.close());
+    watcher.on('event', (event) => {
+      if (event.code === 'START') codes = [];
+    });
+
+    await expect(waitBuildFinished(watcher)).rejects.toThrow('MISSING_EXPORT');
+    expect(codes).toStrictEqual(['MODULE_LEVEL_DIRECTIVE', 'PREFER_BUILTIN_FEATURE']);
+
+    await editFile(path.join(dir, 'dep.js'), `export const foo = 1`);
+    await waitBuildFinished(watcher);
+    expect(codes).toStrictEqual(['MODULE_LEVEL_DIRECTIVE']);
+
+    await editFile(path.join(dir, 'dep.js'), `export const bar = 2`);
+    await expect(waitBuildFinished(watcher)).rejects.toThrow('MISSING_EXPORT');
+    expect(codes).toStrictEqual(['MODULE_LEVEL_DIRECTIVE']);
+  },
+);
+
 test.concurrent(
   'watch should preserve plugin attribution in sourcemap warnings',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
@@ -1898,7 +2115,7 @@ test.concurrent(
           buildStart() {
             this.emitFile({
               type: 'asset',
-              source: 'hello',
+              source: fs.readFileSync(path.join(dir, 'main.js'), 'utf8'),
               fileName: 'extra.txt',
             });
           },
@@ -1911,11 +2128,14 @@ test.concurrent(
     await waitBuildFinished(watcher);
     expect(filenameConflictFn).not.toBeCalled();
 
-    // Rebuild should also NOT emit FILE_NAME_CONFLICT
+    // Rebuild with changed asset content should also NOT emit FILE_NAME_CONFLICT
     filenameConflictFn.mockClear();
     await editFile(path.join(dir, 'main.js'), `console.log('updated')`);
     await waitBuildFinished(watcher);
     expect(filenameConflictFn).not.toBeCalled();
+    expect(fs.readFileSync(path.join(dir, 'dist', 'extra.txt'), 'utf8')).toBe(
+      `console.log('updated')`,
+    );
   },
 );
 
@@ -1950,7 +2170,7 @@ test.concurrent(
 
 test('warns about the deprecated inline chunks option once per output', async ({ expect }) => {
   const { input, outputDir, dir } = createTestInputAndOutput('watch-inline-chunks-deprecation', 0);
-  const warn = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const warnings = () =>
     warn.mock.calls.filter(
       ([message]) =>
@@ -2120,6 +2340,97 @@ test.concurrent(
   },
 );
 
+// https://github.com/rolldown/rolldown/issues/9598
+test.concurrent(
+  'rebuild when an extended tsconfig changes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir } = createTestWithMultiFiles('watch-tsconfig-extends', retryCount, {
+      'main.ts': 'export class Foo { bar = 1 }',
+      'tsconfig.json': JSON.stringify({ extends: './tsconfig.base.json' }),
+      'tsconfig.base.json': JSON.stringify({ extends: './tsconfig.root.json' }),
+      'tsconfig.root.json': JSON.stringify({
+        compilerOptions: { target: 'ESNext', useDefineForClassFields: false },
+      }),
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+    const output = path.join(dir, 'dist', 'main.js');
+
+    const watcher = watch({
+      input: path.join(dir, 'main.ts'),
+      cwd: dir,
+      tsconfig: true,
+      output: { file: output },
+    });
+
+    try {
+      await waitBuildFinished(watcher);
+      expect(fs.readFileSync(output, 'utf-8')).toContain('this.bar = 1');
+
+      await editFile(
+        path.join(dir, 'tsconfig.root.json'),
+        JSON.stringify({
+          compilerOptions: { target: 'ESNext', useDefineForClassFields: true },
+        }),
+      );
+      await expect.poll(() => fs.readFileSync(output, 'utf-8')).not.toContain('this.bar = 1');
+      expect(fs.readFileSync(output, 'utf-8')).toContain('bar = 1');
+    } finally {
+      await watcher.close();
+    }
+  },
+);
+
+test.concurrent(
+  'rebuild when tsconfig changes (viteTransformPlugin)',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { dir } = createTestWithMultiFiles('watch-tsconfig-vite-transform', retryCount, {
+      'main.ts': 'export class Foo { bar = 1 }',
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ESNext', useDefineForClassFields: false },
+      }),
+    });
+    onTestFinished(() => {
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+    const output = path.join(dir, 'dist', 'main.js');
+
+    // The plugin finds the tsconfig with its own resolver, not with the `tsconfig` option.
+    const watcher = watch({
+      input: path.join(dir, 'main.ts'),
+      cwd: dir,
+      tsconfig: false,
+      plugins: [viteTransformPlugin({ root: dir })],
+      output: { file: output },
+    });
+
+    try {
+      await waitBuildFinished(watcher);
+      expect(fs.readFileSync(output, 'utf-8')).toContain('this.bar = 1');
+
+      await editFile(
+        path.join(dir, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: { target: 'ESNext', useDefineForClassFields: true },
+        }),
+      );
+      await expect.poll(() => fs.readFileSync(output, 'utf-8')).not.toContain('this.bar = 1');
+      expect(fs.readFileSync(output, 'utf-8')).toContain('bar = 1');
+    } finally {
+      await watcher.close();
+    }
+  },
+);
+
 // https://github.com/rolldown/rolldown/issues/8937
 test.concurrent(
   'watcher.close() should cancel an in-progress build',
@@ -2272,6 +2583,60 @@ test.concurrent(
     releaseHook();
     await closed;
     expect(resolved).toBe(true);
+  },
+);
+
+// The event result keeps the plugin driver after the watcher closes, so a kept plugin context still
+// reaches an option function, which the close released.
+test.concurrent(
+  'a kept plugin context gets a clear error when an option function runs after the watcher closes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput('watch-kept-context', retryCount);
+    let context: { resolve(id: string): Promise<unknown> } | undefined;
+    const keepContext = (value: typeof context) => {
+      context = value;
+    };
+    const watcher = watch({
+      input,
+      output: { dir: outputDir },
+      external: (id) => id === 'ext',
+      plugins: [
+        {
+          name: 'keep-context',
+          buildStart() {
+            keepContext(this);
+          },
+        },
+      ],
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const result = await new Promise<{ close(): Promise<void> }>((resolve) => {
+      watcher.on('event', async (event) => {
+        if (event.code === 'BUNDLE_END' || event.code === 'ERROR') {
+          await event.result.close();
+          resolve(event.result);
+        }
+      });
+    });
+    await expect(context!.resolve('ext')).resolves.toMatchObject({ id: 'ext', external: true });
+    await watcher.close();
+
+    const error = await context!.resolve('ext').catch((error: unknown) => error);
+    // This use keeps the event result alive during the `resolve` above.
+    await result.close();
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe('Errored while resolving "ext" in `this.resolve`.');
+    expect(((error as Error).cause as Error).message).toContain(
+      'external option: A JS function of the bundler options was called after the bundle closed.',
+    );
   },
 );
 

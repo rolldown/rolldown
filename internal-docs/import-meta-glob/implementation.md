@@ -32,8 +32,8 @@ The `transform` hook runs in three steps. It copies each `import.meta.glob` call
 vite's order: 1-2 arguments, literal glob strings, a literal options object with known options of
 the right types, `base` starting with `/`, `./` or `../`, and the `as` / `query` / `import`
 combinations. A failed check is a transform error carrying vite's message, not a silent skip.
-`as` is deprecated but still converted to `query` (with a warning, like vite); `with` stays a
-rolldown extension vite's JS plugin does not know.
+`as` is deprecated but still converted to `query` (with a warning, like vite); `with` and `phase`
+stay rolldown extensions vite's JS plugin does not know.
 
 One check deliberately diverges from vite: a glob that does not resolve to an absolute path is a
 warning and the call is left untransformed, although vite's `toAbsoluteGlob` throws there. #6106

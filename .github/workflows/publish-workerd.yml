@@ -120,12 +120,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG_NAME: workerd@${{ needs.check.outputs.version }} # tags the current commit
           TARGET: ${{ github.sha }}
-        # Rolldown keeps GitHub's "Latest" release.
+        # Rolldown keeps GitHub's "Latest" release. The title has the full package name, because
+        # `workerd` alone reads as the Cloudflare Workers runtime.
         run: |
           previous=$(git ls-remote --tags --refs --sort=-version:refname "https://github.com/${GH_REPO}.git" 'refs/tags/workerd@*' | head -n 1 | sed 's|.*refs/tags/||')
           url=$(gh release create "$TAG_NAME" \
             --target "$TARGET" \
-            --title "$TAG_NAME" \
+            --title "@rolldown/$TAG_NAME" \
             --notes "**Full Changelog**: https://github.com/${GH_REPO}/compare/${previous}...${TAG_NAME}" \
             --latest=false)
           echo "url=$url" >> "$GITHUB_OUTPUT"

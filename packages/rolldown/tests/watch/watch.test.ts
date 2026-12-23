@@ -2586,6 +2586,58 @@ test.concurrent(
   },
 );
 
+// The watcher keeps the plugin driver after its close, so a kept plugin context still reaches an
+// option function, which the close released.
+test.concurrent(
+  'a kept plugin context gets a clear error when an option function runs after the watcher closes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput('watch-kept-context', retryCount);
+    let context: { resolve(id: string): Promise<unknown> } | undefined;
+    const keepContext = (value: typeof context) => {
+      context = value;
+    };
+    const watcher = watch({
+      input,
+      output: { dir: outputDir },
+      external: (id) => id === 'ext',
+      plugins: [
+        {
+          name: 'keep-context',
+          buildStart() {
+            keepContext(this);
+          },
+        },
+      ],
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    await new Promise<void>((resolve) => {
+      watcher.on('event', async (event) => {
+        if (event.code === 'BUNDLE_END' || event.code === 'ERROR') {
+          await event.result.close();
+          resolve();
+        }
+      });
+    });
+    await expect(context!.resolve('ext')).resolves.toMatchObject({ id: 'ext', external: true });
+    await watcher.close();
+
+    const error = await context!.resolve('ext').catch((error: unknown) => error);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe('Errored while resolving "ext" in `this.resolve`.');
+    expect(((error as Error).cause as Error).message).toContain(
+      'external option: A JS function of the bundler options was called after the bundle closed.',
+    );
+  },
+);
+
 // https://github.com/rolldown/rolldown/issues/11223
 test.concurrent(
   'a later build does not keep the `moduleSideEffects: false` of an earlier build',

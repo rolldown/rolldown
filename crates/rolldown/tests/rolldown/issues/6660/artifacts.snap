@@ -43,7 +43,7 @@ __esmMin((() => {
 // a.js
 (/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.defaultProvider = async function test() {
-		const { fromIni } = await import("./c.js").then((m) => /* @__PURE__ */ __toESM(m.default));
+		const { fromIni } = await import("./c.js").then((m) => /* @__PURE__ */ __toESM(m.default, 2));
 		console.log(fromIni);
 	};
 })))();

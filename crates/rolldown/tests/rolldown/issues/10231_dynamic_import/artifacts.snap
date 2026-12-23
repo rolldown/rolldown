@@ -51,7 +51,7 @@ const ready = Promise.all([Promise.resolve().then(() => /* @__PURE__ */ Object.f
 }, Symbol.toStringTag, { value: "Module" }))).then((m) => {
 	node_assert.default.strictEqual(m.default, 42);
 	node_assert.default.deepStrictEqual(Object.keys(m), ["default"]);
-}), Promise.resolve().then(() => /* @__PURE__ */ require_runtime.__toESM(require("./lazy-cjs.js").default)).then((m) => {
+}), Promise.resolve().then(() => /* @__PURE__ */ require_runtime.__toESM(require("./lazy-cjs.js").default, 2)).then((m) => {
 	node_assert.default.deepStrictEqual(m.default, { a: 1 });
 	node_assert.default.strictEqual(m.a, 1);
 })]);

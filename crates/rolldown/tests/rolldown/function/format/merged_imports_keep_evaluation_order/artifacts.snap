@@ -38,7 +38,7 @@ export { read };
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // HIDDEN [\0rolldown/runtime.js]
 let node_assert = require("node:assert");
-node_assert = __toESM(node_assert);
+node_assert = __toESM(node_assert, 2);
 // dep.js
 globalThis.__events.push("dep");
 var dep_default = "default";

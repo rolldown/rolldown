@@ -7,12 +7,14 @@ use crate::{
   ecmascript::ecma_generator::RenderedModuleSources,
   types::generator::GenerateContext,
   utils::chunk::render_chunk_exports::render_chunk_exports,
-  utils::external_import_interop::{ChunkAssignments, chunk_external_interop_modes},
+  utils::external_import_interop::{
+    ChunkAssignments, chunk_external_interop_modes, to_esm_flags_arg,
+  },
 };
 use itertools::Either;
 use rolldown_common::{
-  AddonRenderContext, EsModuleFlag, ExportsKind, NormalModule, OutputExports, StaticImport,
-  SymbolRef,
+  AddonRenderContext, EsModuleFlag, ExportsKind, ExternalInteropUse, ExternalModule, NormalModule,
+  OutputExports, StaticImport, SymbolRef,
 };
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::{
@@ -297,73 +299,17 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
             named_imports.map(Vec::as_slice),
           );
           if let Some(interop_modes) = interop_modes {
-            // A module of a deferred closure loads the external lazily with `__toESMCached`, in
-            // this chunk or in another chunk (`has_lazy_namespace_load`). The binding of each chunk
-            // uses the same helper and key, so all loads give one namespace object. The key is the
-            // file name of the external, which is the same in all chunks.
-            let cache_key = ctx.link_output.metas[importee_idx]
-              .has_lazy_namespace_load
-              .then(|| to_ecma_string_literal(&file_name, ascii_only));
-            let to_esm_fn = ctx.finalized_string_pattern_for_symbol_ref(
-              ctx.link_output.runtime.resolve_symbol(if cache_key.is_some() {
-                "__toESMCached"
-              } else {
-                "__toESM"
-              }),
-              ctx.chunk_idx,
-              &ctx.chunk.canonical_names,
+            render_cjs_external_interop(
+              ctx,
+              importee,
+              &file_name,
+              &require_path_str,
+              external_module_symbol_name.as_ref(),
+              interop_modes,
+              ascii_only,
+              &mut s,
+              &mut conversions,
             );
-            // `__toESMCached("ext", ` or `__toESM(`.
-            let to_esm_call_start = match &cache_key {
-              Some(cache_key) => concat_string!(to_esm_fn, "(", cache_key, ", "),
-              None => concat_string!(to_esm_fn, "("),
-            };
-            let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(importee.namespace_ref);
-            if let Some(node_mode_name) = ctx.chunk.node_mode_external_ns_names.get(&canonical_ref)
-            {
-              // Mixed-mode: emit two __toESM bindings (node-mode and non-node-mode)
-              s.push_str(&concat_string!(
-                "let ",
-                external_module_symbol_name.as_ref(),
-                " = ",
-                require_path_str,
-                ";\n"
-              ));
-              conversions.push_str(&concat_string!(
-                "let ",
-                escape_non_ascii(node_mode_name, ascii_only),
-                " = ",
-                to_esm_call_start,
-                external_module_symbol_name.as_ref(),
-                ", 1);\n",
-                external_module_symbol_name.as_ref(),
-                " = ",
-                to_esm_call_start,
-                external_module_symbol_name.as_ref(),
-                ");\n"
-              ));
-            } else {
-              // Single-mode. Both flags can still be set: deconflicting suppresses the node binding
-              // when no ESM-format module in the chunk would read it (`chunk_has_node_esm_reader`).
-              // Those readers take this plain binding, so non-Node is the mode that matches them.
-              let node_mode_arg =
-                if interop_modes.node_esm && !interop_modes.non_node_esm { ", 1" } else { "" };
-              s.push_str(&concat_string!(
-                "let ",
-                external_module_symbol_name.as_ref(),
-                " = ",
-                require_path_str,
-                ";\n"
-              ));
-              conversions.push_str(&concat_string!(
-                external_module_symbol_name.as_ref(),
-                " = ",
-                to_esm_call_start,
-                external_module_symbol_name.as_ref(),
-                node_mode_arg,
-                ");\n"
-              ));
-            }
           } else {
             // generate code like:
             // let external_module_symbol_name = require("external-module");
@@ -387,6 +333,91 @@ fn render_cjs_chunk_imports(ctx: &GenerateContext<'_>) -> String {
 
   s.push_str(&conversions);
   s
+}
+
+#[expect(clippy::too_many_arguments)]
+fn render_cjs_external_interop(
+  ctx: &GenerateContext<'_>,
+  importee: &ExternalModule,
+  file_name: &str,
+  require_path_str: &str,
+  external_module_symbol_name: &str,
+  interop_modes: ExternalInteropUse,
+  ascii_only: bool,
+  s: &mut String,
+  conversions: &mut String,
+) {
+  // A module of a deferred closure loads the external lazily with `__toESMCached`, in
+  // this chunk or in another chunk (`has_lazy_namespace_load`). The binding of each chunk
+  // uses the same helper and key, so all loads give one namespace object. The key is the
+  // file name of the external, which is the same in all chunks.
+  let cache_key = ctx.link_output.metas[importee.idx]
+    .has_lazy_namespace_load
+    .then(|| to_ecma_string_literal(file_name, ascii_only));
+  let to_esm_fn = ctx.finalized_string_pattern_for_symbol_ref(
+    ctx.link_output.runtime.resolve_symbol(if cache_key.is_some() {
+      "__toESMCached"
+    } else {
+      "__toESM"
+    }),
+    ctx.chunk_idx,
+    &ctx.chunk.canonical_names,
+  );
+  // `__toESMCached("ext", ` or `__toESM(`.
+  let to_esm_call_start = match &cache_key {
+    Some(cache_key) => concat_string!(to_esm_fn, "(", cache_key, ", "),
+    None => concat_string!(to_esm_fn, "("),
+  };
+  let canonical_ref = ctx.link_output.symbol_db.canonical_ref_for(importee.namespace_ref);
+  s.push_str(&concat_string!("let ", external_module_symbol_name, " = ", require_path_str, ";\n"));
+  if let Some(node_mode_name) = ctx.chunk.node_mode_external_ns_names.get(&canonical_ref) {
+    let node_flags_arg = to_esm_flags_arg(
+      true,
+      ctx.options.generated_code.symbols
+        && interop_modes.contains(ExternalInteropUse::NODE_ESM_NAMESPACE),
+    );
+    let plain_flags_arg = to_esm_flags_arg(
+      false,
+      ctx.options.generated_code.symbols
+        && interop_modes.contains(ExternalInteropUse::NON_NODE_ESM_NAMESPACE),
+    );
+    // Mixed-mode: emit two __toESM bindings (node-mode and non-node-mode)
+    conversions.push_str(&concat_string!(
+      "let ",
+      escape_non_ascii(node_mode_name, ascii_only),
+      " = ",
+      to_esm_call_start,
+      external_module_symbol_name,
+      node_flags_arg,
+      ");\n",
+      external_module_symbol_name,
+      " = ",
+      to_esm_call_start,
+      external_module_symbol_name,
+      plain_flags_arg,
+      ");\n"
+    ));
+  } else {
+    // Single-mode. Both flags can still be set: deconflicting suppresses the node binding
+    // when no ESM-format module in the chunk would read it (`chunk_has_node_esm_reader`).
+    // Those readers take this plain binding, so non-Node is the mode that matches them,
+    // while either mode's namespace observation requires `Symbol.toStringTag` on it.
+    let is_node_esm = interop_modes.contains(ExternalInteropUse::NODE_ESM)
+      && !interop_modes.contains(ExternalInteropUse::NON_NODE_ESM);
+    let needs_to_string_tag = ctx.options.generated_code.symbols
+      && interop_modes.intersects(
+        ExternalInteropUse::NODE_ESM_NAMESPACE | ExternalInteropUse::NON_NODE_ESM_NAMESPACE,
+      );
+    let flags_arg = to_esm_flags_arg(is_node_esm, needs_to_string_tag);
+    conversions.push_str(&concat_string!(
+      external_module_symbol_name,
+      " = ",
+      to_esm_call_start,
+      external_module_symbol_name,
+      flags_arg,
+      ");\n"
+    ));
+  }
 }
 
 fn render_cjs_entry_star_require(

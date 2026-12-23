@@ -9,7 +9,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // HIDDEN [\0rolldown/runtime.js]
 let foo = require("./foo");
-foo = __toESM(foo);
+foo = __toESM(foo, 2);
 Object.defineProperty(exports, "all the stuff", {
 	enumerable: true,
 	get: function() {

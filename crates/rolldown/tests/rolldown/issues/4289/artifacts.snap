@@ -26,7 +26,7 @@ import nodeAssert$1 from "node:assert";
 // HIDDEN [\0rolldown/runtime.js]
 // non-node-mode.js
 async function main$1() {
-	const exports = await import("./lib.js").then((m) => /* @__PURE__ */ __toESM(m.default));
+	const exports = await import("./lib.js").then((m) => /* @__PURE__ */ __toESM(m.default, 2));
 	nodeAssert.deepEqual(Object.keys(exports).sort(), ["default", "parse"]);
 	nodeAssert.strictEqual(exports.parse, "parse", "Expected export exists and is correct");
 	nodeAssert.strictEqual(exports.default.parse, "parse", "Target has __esModule but no own default export, so default falls back to module.exports (#10360)");
@@ -34,7 +34,7 @@ async function main$1() {
 main$1();
 // node-mode-by-mjs-extension.mjs
 async function main() {
-	const exports = await import("./lib.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1));
+	const exports = await import("./lib.js").then((m) => /* @__PURE__ */ __toESM(m.default, 3));
 	nodeAssert$1.deepEqual(Object.keys(exports).sort(), ["default", "parse"]);
 	nodeAssert$1.strictEqual(exports.parse, "parse", "Expected export exists and is correct");
 	nodeAssert$1.strictEqual(exports.default.parse, "parse", "Target has __esModule, but this file triggered node compat mode");
@@ -43,7 +43,7 @@ main();
 (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const nodeAssert = __require("node:assert");
 	async function main() {
-		const exports = await import("./lib.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1));
+		const exports = await import("./lib.js").then((m) => /* @__PURE__ */ __toESM(m.default, 3));
 		nodeAssert.deepEqual(Object.keys(exports).sort(), ["default", "parse"]);
 		nodeAssert.strictEqual(exports.parse, "parse", "Expected export exists and is correct");
 		nodeAssert.strictEqual(exports.default.parse, "parse", "Target has __esModule, but this file triggered node compat mode");
@@ -87,7 +87,7 @@ node_assert_strict = __toESM(node_assert_strict);
 node_assert = __toESM(node_assert, 1);
 // non-node-mode.js
 async function main$1() {
-	const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./lib.js").default));
+	const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./lib.js").default, 2));
 	node_assert_strict.default.deepEqual(Object.keys(exports).sort(), ["default", "parse"]);
 	node_assert_strict.default.strictEqual(exports.parse, "parse", "Expected export exists and is correct");
 	node_assert_strict.default.strictEqual(exports.default.parse, "parse", "Target has __esModule but no own default export, so default falls back to module.exports (#10360)");
@@ -95,7 +95,7 @@ async function main$1() {
 main$1();
 // node-mode-by-mjs-extension.mjs
 async function main() {
-	const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./lib.js").default, 1));
+	const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./lib.js").default, 3));
 	node_assert.default.deepEqual(Object.keys(exports).sort(), ["default", "parse"]);
 	node_assert.default.strictEqual(exports.parse, "parse", "Expected export exists and is correct");
 	node_assert.default.strictEqual(exports.default.parse, "parse", "Target has __esModule, but this file triggered node compat mode");
@@ -104,7 +104,7 @@ main();
 (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const nodeAssert = require("node:assert");
 	async function main() {
-		const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./lib.js").default, 1));
+		const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./lib.js").default, 3));
 		nodeAssert.deepEqual(Object.keys(exports).sort(), ["default", "parse"]);
 		nodeAssert.strictEqual(exports.parse, "parse", "Expected export exists and is correct");
 		nodeAssert.strictEqual(exports.default.parse, "parse", "Target has __esModule, but this file triggered node compat mode");
@@ -134,7 +134,7 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 }));
 // non-node-mode.js
 async function main$1() {
-	const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_lib()));
+	const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_lib(), 2));
 	nodeAssert.deepEqual(Object.keys(exports).sort(), ["default", "parse"]);
 	nodeAssert.strictEqual(exports.parse, "parse", "Expected export exists and is correct");
 	nodeAssert.strictEqual(exports.default.parse, "parse", "Target has __esModule but no own default export, so default falls back to module.exports (#10360)");
@@ -142,7 +142,7 @@ async function main$1() {
 main$1();
 // node-mode-by-mjs-extension.mjs
 async function main() {
-	const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_lib(), 1));
+	const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_lib(), 3));
 	nodeAssert$1.deepEqual(Object.keys(exports).sort(), ["default", "parse"]);
 	nodeAssert$1.strictEqual(exports.parse, "parse", "Expected export exists and is correct");
 	nodeAssert$1.strictEqual(exports.default.parse, "parse", "Target has __esModule, but this file triggered node compat mode");
@@ -151,7 +151,7 @@ main();
 (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const nodeAssert = __require("node:assert");
 	async function main() {
-		const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_lib(), 1));
+		const exports = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_lib(), 3));
 		nodeAssert.deepEqual(Object.keys(exports).sort(), ["default", "parse"]);
 		nodeAssert.strictEqual(exports.parse, "parse", "Expected export exists and is correct");
 		nodeAssert.strictEqual(exports.default.parse, "parse", "Target has __esModule, but this file triggered node compat mode");

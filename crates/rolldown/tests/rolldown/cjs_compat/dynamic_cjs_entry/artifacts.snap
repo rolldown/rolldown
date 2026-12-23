@@ -20,7 +20,7 @@ export default require_cjs();
 ```js
 import { n as __toESM } from "./rolldown-runtime.js";
 // main.js
-var main_default = import("./cjs.js").then((m) => /* @__PURE__ */ __toESM(m.default));
+var main_default = import("./cjs.js").then((m) => /* @__PURE__ */ __toESM(m.default, 2));
 export { main_default as default };
 
 ```

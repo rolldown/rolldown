@@ -32,7 +32,7 @@ var import_cjs = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((export
 	__rolldown_runtime__.createModuleHotContext("cjs.js");
 	__rolldown_runtime__.registerModule("cjs.js", module, 1);
 	module.exports.value = "cjs";
-})))());
+})))(), 2);
 var esm_exports = /* @__PURE__ */ __exportAll({ value: () => value });
 __rolldown_runtime__.createModuleHotContext("esm.js");
 __rolldown_runtime__.registerModule("esm.js", { exports: esm_exports });

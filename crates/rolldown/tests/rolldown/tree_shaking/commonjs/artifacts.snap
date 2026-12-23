@@ -197,7 +197,7 @@ var require_cjs$2 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = "export-star-from-cjs-a";
 }));
 // src/export_star_from_cjs/index.js
-var import_basic_ns = /* @__PURE__ */ __toESM(require_basic_ns());
+var import_basic_ns = /* @__PURE__ */ __toESM(require_basic_ns(), 2);
 var import_basic_ref_with_named_default = /* @__PURE__ */ __toESM(require_basic_ref_with_named_default());
 var import_service = /* @__PURE__ */ __toESM(require_service());
 var import_settings = /* @__PURE__ */ __toESM(require_settings());
@@ -207,7 +207,7 @@ var import_escape = /* @__PURE__ */ __toESM(require_escape());
 var import_replace = /* @__PURE__ */ __toESM(require_replace());
 var import_install = /* @__PURE__ */ __toESM(require_install());
 var import_computed_call = /* @__PURE__ */ __toESM(require_computed_call());
-var import_agent = /* @__PURE__ */ __toESM(require_agent());
+var import_agent = /* @__PURE__ */ __toESM(require_agent(), 2);
 var import_heritage = require_heritage();
 var import_computed = require_computed();
 var import_reassigned = /* @__PURE__ */ __toESM(require_reassigned());

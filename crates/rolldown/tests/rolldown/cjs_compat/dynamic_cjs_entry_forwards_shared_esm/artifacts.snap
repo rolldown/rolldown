@@ -29,7 +29,7 @@ exports.v = require_lib.v;
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 // entry.js
-const load = () => Promise.resolve().then(() => /* @__PURE__ */ require_rolldown_runtime.__toESM(require("./cjs.js").default));
+const load = () => Promise.resolve().then(() => /* @__PURE__ */ require_rolldown_runtime.__toESM(require("./cjs.js").default, 2));
 exports.load = load;
 
 ```

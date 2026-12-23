@@ -8,7 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 let node_https = require("node:https");
-node_https = __toESM(node_https, 1);
+node_https = __toESM(node_https, 3);
 // main.js
 console.log(node_https.default);
 

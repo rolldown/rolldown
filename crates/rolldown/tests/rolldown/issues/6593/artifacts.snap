@@ -30,7 +30,7 @@ export default require_lib();
 import { n as __toESM } from "./rolldown-runtime.js";
 import assert from "node:assert";
 // entry.js
-const mod = await import("./lib.js").then((m) => /* @__PURE__ */ __toESM(m.default));
+const mod = await import("./lib.js").then((m) => /* @__PURE__ */ __toESM(m.default, 2));
 assert.strictEqual(mod.default().name, "plugin");
 
 ```

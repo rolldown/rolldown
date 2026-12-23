@@ -61,7 +61,7 @@ var node_exports = /* @__PURE__ */ __exportAll({
 });
 const loadFlag = () => Promise.resolve().then(() => flag_exports);
 const loadLazy = () => import("./lazy.js");
-const loadCjs = () => import("./vendor.js").then((n) => /* @__PURE__ */ __toESM(n.t()));
+const loadCjs = () => import("./vendor.js").then((n) => /* @__PURE__ */ __toESM(n.t(), 2));
 export { flag_default as a, node_exports as i, loadFlag as n, loadLazy as r, loadCjs as t };
 
 ```

@@ -91,7 +91,7 @@ var import_dep_cjs_namespace = /* @__PURE__ */ __toESM((/* @__PURE__ */ __common
 	__rolldown_runtime__.createModuleHotContext("modules/dep-cjs-namespace.js");
 	__rolldown_runtime__.registerModule("modules/dep-cjs-namespace.js", module, 1);
 	module.exports = { value: "cjs-namespace" };
-})))());
+})))(), 2);
 var dep_esm_namespace_exports = /* @__PURE__ */ __exportAll({ value: () => value });
 __rolldown_runtime__.createModuleHotContext("modules/dep-esm-namespace.js");
 __rolldown_runtime__.registerModule("modules/dep-esm-namespace.js", { exports: dep_esm_namespace_exports });
@@ -104,10 +104,10 @@ assert.strictEqual(import_dep_cjs_default.default, "cjs-default");
 assert.strictEqual(dep_esm_default_default, "esm-default");
 assert.strictEqual(import_dep_cjs_named.named, "cjs-named");
 assert.strictEqual(named, "esm-named");
-assert.deepStrictEqual(import_dep_cjs_namespace, {
+assert.deepStrictEqual(import_dep_cjs_namespace, Object.defineProperty({
 	value: "cjs-namespace",
 	default: { value: "cjs-namespace" }
-});
+}, Symbol.toStringTag, { value: "Module" }));
 assert.deepEqual(dep_esm_namespace_exports, Object.defineProperty({
 	__proto__: null,
 	value: "esm-namespace"
@@ -170,7 +170,7 @@ __rolldown_payload__.registerFactory("hmr.js", (function(__rolldown_module_id__)
 		__rolldown_runtime__.initModule("modules/dep-esm-named.js");
 		var import_dep_esm_named_6 = __rolldown_runtime__.loadExports("modules/dep-esm-named.js");
 		__rolldown_runtime__.initModule("modules/dep-cjs-namespace.js");
-		var import_dep_cjs_namespace_7 = __rolldown_runtime__.__toESM(__rolldown_runtime__.loadExports("modules/dep-cjs-namespace.js"));
+		var import_dep_cjs_namespace_7 = __rolldown_runtime__.__toESM(__rolldown_runtime__.loadExports("modules/dep-cjs-namespace.js"), 2);
 		__rolldown_runtime__.initModule("modules/dep-esm-namespace.js");
 		var import_dep_esm_namespace_8 = __rolldown_runtime__.loadExports("modules/dep-esm-namespace.js");
 		__rolldown_runtime__.initModule("modules/new-dep-cjs.js");
@@ -182,10 +182,10 @@ __rolldown_payload__.registerFactory("hmr.js", (function(__rolldown_module_id__)
 		import$hmr$2ejs_0_node_assert_strict.default.strictEqual(import_dep_esm_default_4.default, "esm-default");
 		import$hmr$2ejs_0_node_assert_strict.default.strictEqual(import_dep_cjs_named_5.named, "cjs-named");
 		import$hmr$2ejs_0_node_assert_strict.default.strictEqual(import_dep_esm_named_6.named, "esm-named");
-		import$hmr$2ejs_0_node_assert_strict.default.deepStrictEqual(import_dep_cjs_namespace_7, {
+		import$hmr$2ejs_0_node_assert_strict.default.deepStrictEqual(import_dep_cjs_namespace_7, Object.defineProperty({
 			value: "cjs-namespace",
 			default: { value: "cjs-namespace" }
-		});
+		}, Symbol.toStringTag, { value: "Module" }));
 		import$hmr$2ejs_0_node_assert_strict.default.deepEqual(import_dep_esm_namespace_8, Object.defineProperty({
 			__proto__: null,
 			value: "esm-namespace"

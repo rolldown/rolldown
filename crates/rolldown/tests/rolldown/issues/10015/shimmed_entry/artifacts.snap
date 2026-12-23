@@ -58,7 +58,7 @@ var require_shared = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 var import_shared = /* @__PURE__ */ __toESM(require_shared());
 const value = import_shared.default.value;
 async function load() {
-	return import_shared.default === (await import("./dynamic.js").then((m) => /* @__PURE__ */ __toESM(m.default))).default;
+	return import_shared.default === (await import("./dynamic.js").then((m) => /* @__PURE__ */ __toESM(m.default, 2))).default;
 }
 var a_b = void 0;
 var _default = void 0;

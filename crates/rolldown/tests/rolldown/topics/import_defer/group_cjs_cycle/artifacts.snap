@@ -22,7 +22,7 @@ function init_d() {
 	return (init_d = __esmSync((() => {
 		import_c = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
 			module.exports = { value: 42 };
-		})))());
+		})))(), 2);
 		// m.js
 		observed = import_c.default.value;
 		seen = import_c;

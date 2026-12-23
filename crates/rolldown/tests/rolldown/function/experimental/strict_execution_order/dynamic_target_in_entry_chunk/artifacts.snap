@@ -35,7 +35,7 @@ export { require_a as n, require_b as t };
 import { n as __toESM, t as __commonJSMin } from "./rolldown-runtime.js";
 // c.js
 var require_c = /* @__PURE__ */ __commonJSMin(((exports, module) => {
-	module.exports.load = () => import("./b.js").then((n) => /* @__PURE__ */ __toESM(n.t()));
+	module.exports.load = () => import("./b.js").then((n) => /* @__PURE__ */ __toESM(n.t(), 2));
 }));
 export default require_c();
 
@@ -85,7 +85,7 @@ export { require_a as n, require_b as t };
 import { n as __toESM, t as __commonJSMin } from "./rolldown-runtime.js";
 // c.js
 var require_c = /* @__PURE__ */ __commonJSMin(((exports, module) => {
-	module.exports.load = () => import("./b.js").then((n) => /* @__PURE__ */ __toESM(n.t()));
+	module.exports.load = () => import("./b.js").then((n) => /* @__PURE__ */ __toESM(n.t(), 2));
 }));
 export default require_c();
 

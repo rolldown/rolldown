@@ -26,7 +26,7 @@ Object.defineProperty(exports, "default", {
 const require_shared$1 = require("./shared.js");
 // main.cjs
 const shared = require_shared$1.require_shared();
-exports.POST = async () => (await Promise.resolve().then(() => /* @__PURE__ */ require_shared$1.__toESM(require("./dynamic.js").default, 1))).default === shared;
+exports.POST = async () => (await Promise.resolve().then(() => /* @__PURE__ */ require_shared$1.__toESM(require("./dynamic.js").default, 3))).default === shared;
 
 ```
 

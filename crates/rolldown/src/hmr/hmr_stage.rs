@@ -1086,6 +1086,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       with_sourcemap && self.options.sourcemap.is_some() && !module.is_virtual();
     let use_pife_for_module_wrappers =
       self.options.optimization.is_pife_for_module_wrappers_enabled();
+    let generated_code_symbols = self.options.generated_code.symbols;
     let modules = &self.module_table().modules;
 
     // SAFETY: The finalizer builds replacement nodes with the program allocator.
@@ -1102,6 +1103,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         module,
         exports: oxc::allocator::Vec::new_in(&fields.allocator),
         use_pife_for_module_wrappers,
+        generated_code_symbols,
         dependencies: FxIndexSet::default(),
         generated_load_exports_stmts: FxHashMap::default(),
         generated_static_import_infos: FxHashMap::default(),

@@ -12,28 +12,28 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 var import_ext_prim$1;
 function init_p1() {
 	return (init_p1 = __esmSync((() => {
-		import_ext_prim$1 = /* @__PURE__ */ __toESMCached("ext-prim", require("ext-prim"));
+		import_ext_prim$1 = /* @__PURE__ */ __toESMCached("ext-prim", require("ext-prim"), 2);
 	})))();
 }
 // p2.js
 var import_ext_prim;
 function init_p2() {
 	return (init_p2 = __esmSync((() => {
-		import_ext_prim = /* @__PURE__ */ __toESMCached("ext-prim", require("ext-prim"));
+		import_ext_prim = /* @__PURE__ */ __toESMCached("ext-prim", require("ext-prim"), 2);
 	})))();
 }
 // a.js
 var import_ext_a;
 function init_a() {
 	return (init_a = __esmSync((() => {
-		import_ext_a = /* @__PURE__ */ __toESMCached("ext-a", require("ext-a"));
+		import_ext_a = /* @__PURE__ */ __toESMCached("ext-a", require("ext-a"), 2);
 	})))();
 }
 // b.js
 var import_ext_b;
 function init_b() {
 	return (init_b = __esmSync((() => {
-		import_ext_b = /* @__PURE__ */ __toESMCached("ext-b", require("ext-b"));
+		import_ext_b = /* @__PURE__ */ __toESMCached("ext-b", require("ext-b"), 2);
 	})))();
 }
 // main.js

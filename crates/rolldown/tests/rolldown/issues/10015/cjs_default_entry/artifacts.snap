@@ -39,7 +39,7 @@ var require_shared = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 }));
 // main.js
 var import_shared = /* @__PURE__ */ __toESM(require_shared());
-var main_default = async () => (await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./dynamic.js").default))).default === import_shared.default;
+var main_default = async () => (await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./dynamic.js").default, 2))).default === import_shared.default;
 Object.defineProperty(exports, "__commonJSMin", {
 	enumerable: true,
 	get: function() {

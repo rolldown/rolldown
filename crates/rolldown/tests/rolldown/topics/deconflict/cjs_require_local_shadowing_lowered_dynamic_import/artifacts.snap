@@ -13,7 +13,7 @@ var require_promise_lib = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	var Promise$1 = require("node:os");
 	module.exports = {
 		os: [typeof Promise$1.platform, typeof Promise$1.arch],
-		path: Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("node:path"), 1))
+		path: Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("node:path"), 3))
 	};
 }));
 // object-lib.cjs

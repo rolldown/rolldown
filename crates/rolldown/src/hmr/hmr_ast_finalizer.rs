@@ -13,7 +13,7 @@ use oxc::{
 use oxc::ast::builder::{AstBuilder, GetAstBuilder};
 use rolldown_common::{
   ExternalModule, ImportRecordIdx, ImportRecordMeta, IndexModules, Module, ModuleIdx, NormalModule,
-  is_lazy_proxy,
+  Specifier, is_lazy_proxy,
 };
 use rolldown_ecmascript::CJS_REQUIRE_REF_STR;
 use rolldown_ecmascript_utils::{
@@ -35,6 +35,7 @@ pub struct HmrAstFinalizer<'me, 'ast> {
   pub modules: &'me IndexModules,
   pub module: &'me NormalModule,
   pub use_pife_for_module_wrappers: bool,
+  pub generated_code_symbols: bool,
 
   // --- Internal state
   /// For
@@ -393,6 +394,11 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
     // Use stable module ID for consistent runtime lookup
     let id = importee.stable_id.as_ref();
     let interop = self.module.interop(importee);
+    let to_string_tag = self.generated_code_symbols
+      && self.module.named_imports.values().any(|import| {
+        matches!(import.imported, Specifier::Star)
+          && self.module.import_records[import.record_idx].resolved_module == Some(importee.idx)
+      });
     let call_expr = Expression::new_call_with_arg(
       Expression::new_member_access_expr("__rolldown_runtime__", "loadExports", self),
       ast::Expression::new_string_literal(SPAN, Str::from_str_in(id, self), None, self),
@@ -416,6 +422,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
           "__rolldown_runtime__.__toESM",
           call_expr,
           interop,
+          to_string_tag,
           self,
         )),
         false,
@@ -464,6 +471,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
           "__rolldown_runtime__.__toESM",
           load_exports_call,
           self.module.interop(importee),
+          false,
           self,
         )
       }
@@ -613,6 +621,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
       Expression::new_identifier(SPAN, "__rolldown_runtime__.__toESM", self),
       load_exports_call_expr,
       is_node_mode,
+      self.generated_code_symbols,
       self,
     );
     *it = ast::Expression::new_call_expression(

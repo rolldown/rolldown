@@ -1,0 +1,16 @@
+{
+  "_comment": "CommonJS output with importDefer: when a default-only chunk populates __toESMCached first and a namespace chunk loads second, both share the same object and the cache hit adds Symbol.toStringTag.",
+  "snapshot": false,
+  "config": {
+    "input": [
+      { "name": "default-first", "import": "./default-first.js" },
+      { "name": "ns-second", "import": "./ns-second.js" }
+    ],
+    "format": "cjs",
+    "external": ["ext-cached"],
+    "experimental": {
+      "importDefer": true
+    }
+  },
+  "configVariants": [{ "_configName": "no-symbols", "generatedCode": { "symbols": false } }]
+}

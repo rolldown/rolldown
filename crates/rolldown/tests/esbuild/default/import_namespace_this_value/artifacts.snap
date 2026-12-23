@@ -49,7 +49,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 let external = require("external");
-external = require_rolldown_runtime.__toESM(external);
+external = require_rolldown_runtime.__toESM(external, 2);
 // a.js
 console.log(external[foo](), new external[foo]());
 
@@ -60,7 +60,7 @@ console.log(external[foo](), new external[foo]());
 ```js
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 let external = require("external");
-external = require_rolldown_runtime.__toESM(external);
+external = require_rolldown_runtime.__toESM(external, 2);
 // b.js
 console.log(external.foo(), new external.foo());
 

@@ -72,7 +72,7 @@ var hmr_exports = /* @__PURE__ */ __exportAll({ foo: () => foo });
 const hmr_hot = __rolldown_runtime__.createModuleHotContext("hmr.js");
 __rolldown_runtime__.registerModule("hmr.js", { exports: hmr_exports });
 async function foo() {
-	await import("./exist-dep-cjs.js").then((m) => /* @__PURE__ */ __toESM(m.default)).then(console.log);
+	await import("./exist-dep-cjs.js").then((m) => /* @__PURE__ */ __toESM(m.default, 2)).then(console.log);
 	await import("./exist-dep-esm.js").then(console.log);
 }
 hmr_hot.accept((mod) => {
@@ -126,10 +126,10 @@ __rolldown_payload__.registerFactory("hmr.js", (function(__rolldown_module_id__)
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		const hot_hmr = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		async function foo() {
-			return [await __rolldown_runtime__.loadDynamic("exist-dep-cjs.js").then(() => /* @__PURE__ */ __rolldown_runtime__.__toESM(__rolldown_runtime__.loadExports("exist-dep-cjs.js"))), await __rolldown_runtime__.loadDynamic("exist-dep-esm.js")];
+			return [await __rolldown_runtime__.loadDynamic("exist-dep-cjs.js").then(() => /* @__PURE__ */ __rolldown_runtime__.__toESM(__rolldown_runtime__.loadExports("exist-dep-cjs.js"), 2)), await __rolldown_runtime__.loadDynamic("exist-dep-esm.js")];
 		}
 		async function bar() {
-			return [await __rolldown_runtime__.loadDynamic("new-dep-cjs.js").then(() => /* @__PURE__ */ __rolldown_runtime__.__toESM(__rolldown_runtime__.loadExports("new-dep-cjs.js"))), await __rolldown_runtime__.loadDynamic("new-dep-esm.js")];
+			return [await __rolldown_runtime__.loadDynamic("new-dep-cjs.js").then(() => /* @__PURE__ */ __rolldown_runtime__.__toESM(__rolldown_runtime__.loadExports("new-dep-cjs.js"), 2)), await __rolldown_runtime__.loadDynamic("new-dep-esm.js")];
 		}
 		(async () => [await foo(), await bar()])().then(([[existCjs, existEsm], [newCjs, newEsm]]) => {
 			import$hmr$2ejs_0_node_assert_strict.default.strictEqual(existCjs.default.value, "exist-cjs");

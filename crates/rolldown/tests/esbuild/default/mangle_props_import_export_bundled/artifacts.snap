@@ -38,7 +38,7 @@ export default require_entry_cjs();
 import { o as __toESM, r as init_esm, t as require_cjs } from "./cjs.js";
 // entry-esm.js
 init_esm();
-var import_cjs = /* @__PURE__ */ __toESM(require_cjs());
+var import_cjs = /* @__PURE__ */ __toESM(require_cjs(), 2);
 let bar_ = [
 	"foo",
 	import_cjs.cjs_foo_,

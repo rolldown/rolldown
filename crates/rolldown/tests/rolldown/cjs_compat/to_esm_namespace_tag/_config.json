@@ -1,0 +1,47 @@
+{
+  "_comment": "Namespaces returned through __toESM carry Symbol.toStringTag: 'Module' when generatedCode.symbols is true, while default-only imports and export * omit bit 2.",
+  "snapshot": false,
+  "config": {
+    "external": ["ext-ns", "ext-shim", "ext-mixed", "ext-dyn", "ext-default-only"],
+    "treeshake": {
+      "moduleSideEffects": false
+    },
+    "globals": {
+      "ext-ns": "extNs",
+      "ext-shim": "extShim",
+      "ext-mixed": "extMixed",
+      "ext-dyn": "extDyn",
+      "ext-default-only": "extDefaultOnly"
+    }
+  },
+  "configVariants": [
+    { "_configName": "esm-no-symbols", "generatedCode": { "symbols": false } },
+    { "_configName": "esm-no-splitting", "codeSplitting": false },
+    { "_configName": "esm-preserve-modules", "preserveModules": true },
+    { "_configName": "esm-minify", "minify": true },
+    { "_configName": "esm-strict-order", "strictExecutionOrder": true },
+    {
+      "_configName": "cjs",
+      "format": "cjs",
+      "dynamicImportInCjs": false
+    },
+    {
+      "_configName": "cjs-no-symbols",
+      "format": "cjs",
+      "dynamicImportInCjs": false,
+      "generatedCode": { "symbols": false }
+    },
+    {
+      "_configName": "cjs-no-splitting",
+      "format": "cjs",
+      "dynamicImportInCjs": false,
+      "codeSplitting": false
+    },
+    {
+      "_configName": "iife",
+      "format": "iife",
+      "name": "bundle",
+      "codeSplitting": false
+    }
+  ]
+}

@@ -717,7 +717,7 @@ export class DevRuntime {
     }
 
     return pending.then((exports) =>
-      this.moduleCache.get(id)?.isCommonJs ? this.__toESM(exports, isNodeMode) : exports,
+      this.moduleCache.get(id)?.isCommonJs ? this.__toESM(exports, isNodeMode ? 3 : 2) : exports,
     );
   }
 

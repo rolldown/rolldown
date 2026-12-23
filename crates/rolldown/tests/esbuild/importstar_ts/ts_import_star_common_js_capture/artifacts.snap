@@ -10,7 +10,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 // entry.ts
 var import_foo = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.foo = 123;
-})))());
+})))(), 2);
 console.log(import_foo, 123, 234);
 
 ```

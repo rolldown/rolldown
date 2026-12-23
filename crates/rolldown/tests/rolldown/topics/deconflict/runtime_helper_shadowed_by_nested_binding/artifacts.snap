@@ -21,7 +21,7 @@ export default require_dep();
 import { n as __toESM$1 } from "./rolldown-runtime.js";
 // main.js
 async function read(__toESM) {
-	return [(await import("./dep.js").then((m) => /* @__PURE__ */ __toESM$1(m.default))).default.v, __toESM];
+	return [(await import("./dep.js").then((m) => /* @__PURE__ */ __toESM$1(m.default, 2))).default.v, __toESM];
 }
 export { read };
 

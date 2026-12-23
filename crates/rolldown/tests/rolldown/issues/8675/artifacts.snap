@@ -19,7 +19,7 @@ var require_createStyled = /* @__PURE__ */ __commonJSMin(((exports) => {
 }));
 
 // bar.mjs
-var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
+var import_react = /* @__PURE__ */ __toESM(require_react(), 3);
 var import_createStyled = /* @__PURE__ */ __toESM(require_createStyled(), 1);
 const Root = (0, import_createStyled.default)();
 var bar_default = 1;

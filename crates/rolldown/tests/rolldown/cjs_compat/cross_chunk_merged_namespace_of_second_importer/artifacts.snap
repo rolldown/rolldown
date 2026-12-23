@@ -30,7 +30,7 @@ exports.ns = ns;
 // first.js
 var import_x$1 = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.v = 1;
-})))());
+})))(), 2);
 globalThis.first = import_x$1;
 // middle.js
 function import_x() {}

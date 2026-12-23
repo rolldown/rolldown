@@ -37,7 +37,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 var lib = (function(exports, ext) {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 	// HIDDEN [\0rolldown/runtime.js]
-	ext = __toESM(ext);
+	ext = __toESM(ext, 2);
 	// main.js
 	const read = () => ext.value;
 	const load = () => import("ext2");
@@ -88,7 +88,7 @@ var lib = (function(exports, ext) {
 })(this, function(exports, ext) {
 	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 	// HIDDEN [\0rolldown/runtime.js]
-	ext = __toESM(ext);
+	ext = __toESM(ext, 2);
 	// main.js
 	const read = () => ext.value;
 	const load = () => import("ext2");

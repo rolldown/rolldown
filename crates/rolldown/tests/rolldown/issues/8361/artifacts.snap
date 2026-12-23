@@ -29,7 +29,7 @@ var require_cjs = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 }));
 require_cjs();
 var b_exports = /* @__PURE__ */ __exportAll({});
-Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_cjs()));
+Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_cjs(), 2));
 Promise.resolve().then(() => b_exports);
 
 ```

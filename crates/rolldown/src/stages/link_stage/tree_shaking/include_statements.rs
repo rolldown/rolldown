@@ -933,7 +933,7 @@ fn handle_include_symbol(
   ctx.used_symbol_refs_builder.insert(canonical_ref);
   if ctx.modules[canonical_ref.owner].is_external() {
     ctx.used_external_symbols.insert(canonical_ref);
-    note_external_interop_use(ctx, symbol_ref, alias_holder_ref, canonical_ref);
+    note_external_interop_use(ctx, symbol_ref, alias_holder_ref, canonical_ref, include_reason);
   }
   if let Module::Normal(module) = &ctx.modules[canonical_ref.owner] {
     demand_esm_initialization(ctx, symbol_ref, canonical_ref);
@@ -1150,6 +1150,7 @@ fn note_external_interop_use(
   symbol_ref: SymbolRef,
   alias_holder_ref: SymbolRef,
   external_ref: SymbolRef,
+  include_reason: SymbolIncludeReason,
 ) {
   if ctx.options.format.keep_esm_import_export_syntax() {
     return;
@@ -1179,14 +1180,25 @@ fn note_external_interop_use(
     // actually imported this external instead of trying to recover it from the symbol graph.
     let modes = external_importer_modes(ctx, external_ref.owner);
     // Writers disagreeing is genuinely mixed mode; the chunk renders whichever it needs.
-    if modes.node_esm {
+    if modes.contains(ExternalInteropUse::NODE_ESM) {
       ctx.used_external_symbols.note_interop_use(namespace_ref, true, observer);
     }
     // No recoverable importer only costs the node-mode flag — the use itself must still be
     // recorded, because that is what keeps `__toESM` alive at all (issue #10069).
-    if modes.non_node_esm || !modes.node_esm {
+    if modes.contains(ExternalInteropUse::NON_NODE_ESM)
+      || !modes.contains(ExternalInteropUse::NODE_ESM)
+    {
       ctx.used_external_symbols.note_interop_use(namespace_ref, false, observer);
     }
+    // Record which binding this whole-namespace reference reads at runtime so only exposed
+    // namespace bindings get `Symbol.toStringTag`. Entry exports always read the plain binding
+    // (`render_chunk_exports`), while module references pick the Node binding iff the observer is
+    // Node ESM (`module_finalizers`). Single-mode chunks OR both flags together.
+    let reads_node_binding = !include_reason.contains(SymbolIncludeReason::EntryExport)
+      && ctx.modules[observer]
+        .as_normal()
+        .is_some_and(NormalModule::should_consider_node_esm_spec_for_static_import);
+    ctx.used_external_symbols.note_namespace_tag(namespace_ref, reads_node_binding, observer);
     return;
   }
 
@@ -1229,11 +1241,11 @@ fn external_importer_modes(
       continue;
     }
     if module.should_consider_node_esm_spec_for_static_import() {
-      modes.node_esm = true;
+      modes.insert(ExternalInteropUse::NODE_ESM);
     } else {
-      modes.non_node_esm = true;
+      modes.insert(ExternalInteropUse::NON_NODE_ESM);
     }
-    if modes.node_esm && modes.non_node_esm {
+    if modes.contains(ExternalInteropUse::NODE_ESM | ExternalInteropUse::NON_NODE_ESM) {
       break;
     }
   }

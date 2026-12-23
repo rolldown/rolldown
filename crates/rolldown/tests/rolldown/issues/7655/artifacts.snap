@@ -27,7 +27,7 @@ Object.defineProperty(exports, "default", {
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 // main.js
-Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./a.js").default)).then((m) => console.log(m.default));
+Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./a.js").default, 2)).then((m) => console.log(m.default));
 exports.__commonJSMin = __commonJSMin;
 
 ```

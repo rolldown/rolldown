@@ -11,10 +11,10 @@ import assert from "node:assert/strict";
 // main.js
 var import_commonjs = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.a = 1;
-})))());
-assert.deepEqual(import_commonjs, {
+})))(), 2);
+assert.deepEqual(import_commonjs, Object.defineProperty({
 	default: { a: 1 },
 	a: 1
-});
+}, Symbol.toStringTag, { value: "Module" }));
 
 ```

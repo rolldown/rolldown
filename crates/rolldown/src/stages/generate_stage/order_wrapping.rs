@@ -9,7 +9,9 @@ use crate::{
     linking_metadata::{DeferredAccess, LinkingMetadata, LinkingMetadataVec},
     member_read_star_reexport_path::{MemberReadStarReexportPath, StarReexportPath},
   },
-  utils::external_import_interop::import_record_needs_interop,
+  utils::external_import_interop::{
+    import_record_has_namespace_import, import_record_needs_interop,
+  },
 };
 use itertools::Itertools;
 use oxc::semantic::NodeId;
@@ -31,7 +33,7 @@ use super::{
   dynamic_entry_namespace::is_pure_dynamic_entry_chunk,
   order_analysis::{OrderAnalysis, OrderWrapPlan},
   order_wrap_state::{
-    ConsumedReexportPath, OrderCjsCarrierKey, OrderCjsCarrierSpec, OrderImportKey,
+    ConsumedReexportPath, OrderCjsCarrierKey, OrderCjsCarrierSpec, OrderCjsInterop, OrderImportKey,
     OrderImportOverlay, OrderWrapState, SimulatedFacadeNamespaceExport,
   },
 };
@@ -90,8 +92,7 @@ struct OrderCjsCarrierPlan {
   namespace_ref: SymbolRef,
   importee_wrapper_ref: SymbolRef,
   mapped_symbols: Vec<SymbolRef>,
-  needs_to_esm: bool,
-  is_node_mode: bool,
+  interop: OrderCjsInterop,
   eager: bool,
 }
 
@@ -270,8 +271,14 @@ pub(super) fn consumer_local_reexport_plan(
                 namespace_ref: rec.namespace_ref,
                 importee_wrapper_ref,
                 mapped_symbols,
-                needs_to_esm: import_record_needs_interop(module, rec_idx),
-                is_node_mode: module.should_consider_node_esm_spec_for_static_import(),
+                interop: if import_record_needs_interop(module, rec_idx) {
+                  OrderCjsInterop::ToEsm {
+                    is_node_mode: module.should_consider_node_esm_spec_for_static_import(),
+                    needs_to_string_tag: import_record_has_namespace_import(module, rec_idx),
+                  }
+                } else {
+                  OrderCjsInterop::None
+                },
                 // A side-effectful CJS importee is eager for every barrel consumer only when the
                 // barrel itself retains this re-export record unconditionally. In particular, a
                 // user-declared `moduleSideEffects: false` barrel may retain the record globally
@@ -552,7 +559,7 @@ fn apply_consumer_local_reexport_plan(
       &format!("init_{}_cjs_{carrier_index}", module.repr_name),
     );
     let mut runtime_helpers = runtime_helper;
-    if carrier.needs_to_esm {
+    if matches!(carrier.interop, OrderCjsInterop::ToEsm { .. }) {
       runtime_helpers.insert(RuntimeHelper::ToEsm);
     }
     output.state.insert_order_cjs_carrier(
@@ -562,8 +569,7 @@ fn apply_consumer_local_reexport_plan(
         wrapper_ref,
         namespace_ref: carrier.namespace_ref,
         eager: carrier.eager,
-        needs_to_esm: carrier.needs_to_esm,
-        is_node_mode: carrier.is_node_mode,
+        interop: carrier.interop,
       },
       vec![carrier.importee_wrapper_ref],
       runtime_helpers,
@@ -592,8 +598,7 @@ pub(super) fn apply_consumer_local_reexport_plan_probe(
         wrapper_ref: carrier.namespace_ref,
         namespace_ref: carrier.namespace_ref,
         eager: carrier.eager,
-        needs_to_esm: carrier.needs_to_esm,
-        is_node_mode: carrier.is_node_mode,
+        interop: carrier.interop,
       },
     );
     for &symbol_ref in &carrier.mapped_symbols {

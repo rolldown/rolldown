@@ -20,7 +20,7 @@ var require_augment = /* @__PURE__ */ __commonJSMin((() => {
 	};
 }));
 // main.js
-var import_target = /* @__PURE__ */ __toESM(require_target());
+var import_target = /* @__PURE__ */ __toESM(require_target(), 2);
 require_augment();
 assert.equal(import_target.existing, "existing");
 assert.equal(typeof import_target.added, "undefined");

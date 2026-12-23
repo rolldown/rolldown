@@ -57,7 +57,7 @@ var require_pure_barrel = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_unchanged();
 }));
 require_setup();
-var import_config = /* @__PURE__ */ __toESM(require_config(), 1);
+var import_config = /* @__PURE__ */ __toESM(require_config(), 3);
 var import_forwarded = /* @__PURE__ */ __toESM(require_forwarded(), 1);
 var import_barrel = /* @__PURE__ */ __toESM(require_barrel(), 1);
 var import_arrow_target = /* @__PURE__ */ __toESM(require_arrow_target(), 1);

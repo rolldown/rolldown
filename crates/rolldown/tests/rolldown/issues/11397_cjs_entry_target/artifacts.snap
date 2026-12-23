@@ -9,7 +9,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 // main.js
-const load = () => Promise.resolve().then(() => /* @__PURE__ */ require_rolldown_runtime.__toESM(require("./target.js").default));
+const load = () => Promise.resolve().then(() => /* @__PURE__ */ require_rolldown_runtime.__toESM(require("./target.js").default, 2));
 const page = () => Promise.resolve().then(() => require("./page.js"));
 exports.load = load;
 exports.page = page;

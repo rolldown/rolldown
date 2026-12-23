@@ -294,8 +294,7 @@ impl OrderWrapState {
             wrapper_statement,
             chunk: None,
             eager: spec.eager,
-            needs_to_esm: spec.needs_to_esm,
-            is_node_mode: spec.is_node_mode,
+            interop: spec.interop,
           },
         )
         .is_none(),
@@ -777,13 +776,18 @@ pub struct OrderCjsCarrierKey {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub enum OrderCjsInterop {
+  None,
+  ToEsm { is_node_mode: bool, needs_to_string_tag: bool },
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct OrderCjsCarrierSpec {
   pub(crate) importee: ModuleIdx,
   pub(crate) wrapper_ref: SymbolRef,
   pub(crate) namespace_ref: SymbolRef,
   pub(crate) eager: bool,
-  pub(crate) needs_to_esm: bool,
-  pub(crate) is_node_mode: bool,
+  pub(crate) interop: OrderCjsInterop,
 }
 
 #[derive(Debug)]
@@ -794,8 +798,7 @@ pub struct OrderCjsCarrier {
   wrapper_statement: Option<OrderSyntheticStmtIdx>,
   pub(crate) chunk: Option<ChunkIdx>,
   pub(crate) eager: bool,
-  pub(crate) needs_to_esm: bool,
-  pub(crate) is_node_mode: bool,
+  pub(crate) interop: OrderCjsInterop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

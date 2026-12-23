@@ -12,7 +12,7 @@ const require_rolldown_runtime = require("./rolldown-runtime.js");
 var import_ext_ns;
 function init_d() {
 	return (init_d = require_rolldown_runtime.__esmSync((() => {
-		import_ext_ns = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-ns", require("ext-ns"));
+		import_ext_ns = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-ns", require("ext-ns"), 2);
 	})))();
 }
 // main.js
@@ -27,7 +27,7 @@ exports.lazyNamespace = lazyNamespace;
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 let ext_ns = require("ext-ns");
-ext_ns = require_rolldown_runtime.__toESMCached("ext-ns", ext_ns);
+ext_ns = require_rolldown_runtime.__toESMCached("ext-ns", ext_ns, 2);
 Object.defineProperty(exports, "c", {
 	enumerable: true,
 	get: function() {

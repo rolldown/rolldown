@@ -29,7 +29,7 @@ export { require_foo as t };
 ```js
 import { n as __toESM } from "./rolldown-runtime.js";
 // import.js
-console.log(import("./foo.js").then((n) => /* @__PURE__ */ __toESM(n.t())));
+console.log(import("./foo.js").then((n) => /* @__PURE__ */ __toESM(n.t(), 2)));
 
 ```
 
@@ -67,7 +67,7 @@ export { __toESM as n, __commonJSMin as t };
 import { n as __toESM } from "./rolldown-runtime.js";
 import { t as require_foo } from "./foo.js";
 // star-capture.js
-var import_foo = /* @__PURE__ */ __toESM(require_foo());
+var import_foo = /* @__PURE__ */ __toESM(require_foo(), 2);
 console.log(import_foo);
 
 ```
@@ -78,7 +78,7 @@ console.log(import_foo);
 import { n as __toESM } from "./rolldown-runtime.js";
 import { t as require_foo } from "./foo.js";
 // star.js
-var import_foo = /* @__PURE__ */ __toESM(require_foo());
+var import_foo = /* @__PURE__ */ __toESM(require_foo(), 2);
 console.log(import_foo.default(import_foo.x, import_foo.y));
 
 ```

@@ -8,7 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 let external = require("external");
-external = __toESM(external);
+external = __toESM(external, 2);
 // main.js
 console.log(external.something);
 

@@ -13,7 +13,7 @@ var require_cjs = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 }));
 // main.js
 Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null }));
-Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_cjs()));
+Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_cjs(), 2));
 Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null }));
 
 ```
@@ -32,7 +32,7 @@ var require_cjs = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 }));
 // main.js
 Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null }));
-Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_cjs()));
+Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_cjs(), 2));
 Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null }));
 
 ```
@@ -52,7 +52,7 @@ Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null }))
 	}));
 	// main.js
 	Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null }));
-	Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_cjs()));
+	Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_cjs(), 2));
 	Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({ __proto__: null }));
 })();
 

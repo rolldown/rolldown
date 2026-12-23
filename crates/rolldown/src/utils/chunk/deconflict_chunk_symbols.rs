@@ -22,8 +22,8 @@ use crate::{
 use arcstr::ArcStr;
 use oxc_index::IndexVec;
 use rolldown_common::{
-  Chunk, ChunkIdx, ChunkKind, ChunkModulesOrderBy, GetLocalDb, ImportKind, ModuleIdx, NormalModule,
-  OutputFormat, StmtInfo, StmtInfos, SymbolRef, WrapKind,
+  Chunk, ChunkIdx, ChunkKind, ChunkModulesOrderBy, ExternalInteropUse, GetLocalDb, ImportKind,
+  ModuleIdx, NormalModule, OutputFormat, StmtInfo, StmtInfos, SymbolRef, WrapKind,
 };
 use rolldown_utils::{concat_string, ecmascript::legitimize_identifier_name};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -334,8 +334,7 @@ pub fn deconflict_chunk_symbols(
       let canonical_ref = link_output.symbol_db.canonical_ref_for(ext.namespace_ref);
       // Both modes are needed *and* some module here will actually read the node one. Without the
       // second test the binding is dead on arrival and only its `__toESM(mod, 1)` call survives DCE.
-      if modes.node_esm
-        && modes.non_node_esm
+      if modes.contains(ExternalInteropUse::NODE_ESM | ExternalInteropUse::NON_NODE_ESM)
         && chunk_has_node_esm_reader(
           link_output,
           chunk_assignments,

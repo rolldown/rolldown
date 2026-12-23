@@ -13,7 +13,7 @@ var import_cjs = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((export
 	Object.defineProperty(module.exports, "__esModule", { value: true });
 	exports.default = { foo: "default.foo" };
 	exports.foo = "named.foo";
-})))());
+})))(), 2);
 assert.strictEqual(import_cjs.default.foo, "default.foo");
 
 ```

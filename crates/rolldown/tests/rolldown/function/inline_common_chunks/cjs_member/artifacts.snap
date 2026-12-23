@@ -64,7 +64,7 @@ var share_cjs = __share_require("cjs-1tongeCO");
 var import_cjs;
 function init_b() {
 	return (init_b = __esmMin((() => {
-		import_cjs = /* @__PURE__ */ __toESM(share_cjs.t());
+		import_cjs = /* @__PURE__ */ __toESM(share_cjs.t(), 2);
 		globalThis.events.push("B " + import_cjs.default.bump() + " " + import_cjs.bump());
 		globalThis.markers.push(import_cjs.default);
 	})))();
@@ -112,7 +112,7 @@ import { t as require_cjs } from "./cjs.js";
 var import_cjs;
 function init_b() {
 	return (init_b = __esmMin((() => {
-		import_cjs = /* @__PURE__ */ __toESM(require_cjs());
+		import_cjs = /* @__PURE__ */ __toESM(require_cjs(), 2);
 		globalThis.events.push("B " + import_cjs.default.bump() + " " + import_cjs.bump());
 		globalThis.markers.push(import_cjs.default);
 	})))();

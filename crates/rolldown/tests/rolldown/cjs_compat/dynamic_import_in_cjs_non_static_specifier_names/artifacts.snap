@@ -15,12 +15,12 @@ var import_cjs_root = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((e
 	var Object$2 = process.env.TEST_IMPORT_PATH || "node:path";
 	module.exports = {
 		specifier: Object$2,
-		load: () => Promise.resolve().then(() => /* @__PURE__ */ __toESM(require(Object$2), 1))
+		load: () => Promise.resolve().then(() => /* @__PURE__ */ __toESM(require(Object$2), 3))
 	};
 })))());
-const viaImport = () => Promise.resolve().then(() => /* @__PURE__ */ __toESM(require(target)));
+const viaImport = () => Promise.resolve().then(() => /* @__PURE__ */ __toESM(require(target), 2));
 function viaParam(Object$1) {
-	return Promise.resolve().then(() => /* @__PURE__ */ __toESM(require(Object$1)));
+	return Promise.resolve().then(() => /* @__PURE__ */ __toESM(require(Object$1), 2));
 }
 Object.defineProperty(exports, "cjsRoot", {
 	enumerable: true,

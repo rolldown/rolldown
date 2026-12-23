@@ -1,13 +1,15 @@
 use itertools::Itertools;
 use oxc_str::CompactStr;
-use rolldown_common::{ExternalModule, ModuleIdx, OutputFormat, SymbolRef};
+use rolldown_common::{ExternalInteropUse, ExternalModule, ModuleIdx, OutputFormat, SymbolRef};
 use rolldown_sourcemap::SourceJoiner;
 use rolldown_utils::ecmascript::{escape_non_ascii, to_ecma_string_literal};
 
 use crate::{
   ecmascript::ecma_generator::{RenderedModuleSource, RenderedModuleSources},
   types::generator::GenerateContext,
-  utils::external_import_interop::{ChunkAssignments, chunk_external_interop_modes},
+  utils::external_import_interop::{
+    ChunkAssignments, chunk_external_interop_modes, to_esm_flags_arg,
+  },
 };
 
 pub mod namespace;
@@ -126,6 +128,16 @@ pub fn render_chunk_external_imports<'a>(
           let decl_prefix = if raw_name.is_some() { "let " } else { "" };
 
           if let Some(node_mode_name) = ctx.chunk.node_mode_external_ns_names.get(&canonical_ref) {
+            let node_flags_arg = to_esm_flags_arg(
+              true,
+              ctx.options.generated_code.symbols
+                && interop_modes.contains(ExternalInteropUse::NODE_ESM_NAMESPACE),
+            );
+            let plain_flags_arg = to_esm_flags_arg(
+              false,
+              ctx.options.generated_code.symbols
+                && interop_modes.contains(ExternalInteropUse::NON_NODE_ESM_NAMESPACE),
+            );
             // Mixed-mode: emit two __toESM bindings
             import_code.push_str("let ");
             import_code.push_str(&escape_non_ascii(node_mode_name, ctx.options.charset.is_ascii()));
@@ -133,7 +145,8 @@ pub fn render_chunk_external_imports<'a>(
             import_code.push_str(to_esm_fn_name);
             import_code.push('(');
             import_code.push_str(raw_source);
-            import_code.push_str(", 1);\n");
+            import_code.push_str(node_flags_arg);
+            import_code.push_str(");\n");
 
             import_code.push_str(decl_prefix);
             import_code.push_str(&external_module_symbol_name);
@@ -141,21 +154,27 @@ pub fn render_chunk_external_imports<'a>(
             import_code.push_str(to_esm_fn_name);
             import_code.push('(');
             import_code.push_str(raw_source);
+            import_code.push_str(plain_flags_arg);
             import_code.push_str(");\n");
           } else {
             // Single-mode. Both flags can still be set: deconflicting suppresses the node binding
             // when no ESM-format module in the chunk would read it (`chunk_has_node_esm_reader`).
-            // Those readers take this plain binding, so non-Node is the mode that matches them.
-            let is_node_esm = interop_modes.node_esm && !interop_modes.non_node_esm;
+            // Those readers take this plain binding, so non-Node is the mode that matches them,
+            // while either mode's namespace observation requires `Symbol.toStringTag` on it.
+            let is_node_esm = interop_modes.contains(ExternalInteropUse::NODE_ESM)
+              && !interop_modes.contains(ExternalInteropUse::NON_NODE_ESM);
+            let needs_to_string_tag = ctx.options.generated_code.symbols
+              && interop_modes.intersects(
+                ExternalInteropUse::NODE_ESM_NAMESPACE | ExternalInteropUse::NON_NODE_ESM_NAMESPACE,
+              );
+            let flags_arg = to_esm_flags_arg(is_node_esm, needs_to_string_tag);
             import_code.push_str(decl_prefix);
             import_code.push_str(&external_module_symbol_name);
             import_code.push_str(" = ");
             import_code.push_str(to_esm_fn_name);
             import_code.push('(');
             import_code.push_str(raw_source);
-            if is_node_esm {
-              import_code.push_str(", 1");
-            }
+            import_code.push_str(flags_arg);
             import_code.push_str(");\n");
           }
         }

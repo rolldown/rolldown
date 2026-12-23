@@ -20,7 +20,7 @@ var require_cjs_ns = /* @__PURE__ */ __commonJSMin(((exports) => {
 }));
 // main.js
 var import_cjs = /* @__PURE__ */ __toESM(require_cjs(), 1);
-var import_cjs_ns = /* @__PURE__ */ __toESM(require_cjs_ns(), 1);
+var import_cjs_ns = /* @__PURE__ */ __toESM(require_cjs_ns(), 3);
 assert.strictEqual(import_cjs.a, "original");
 assert.strictEqual(import_cjs.b, "original");
 assert.strictEqual(import_cjs.c, "ab");

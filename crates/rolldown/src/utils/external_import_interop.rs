@@ -32,6 +32,27 @@ pub fn import_record_needs_interop(module: &NormalModule, rec_idx: ImportRecordI
     .any(|import| import.record_idx == rec_idx && specifier_needs_interop(&import.imported))
 }
 
+/// Check if an import record from a module exposes the module namespace object directly
+/// (`import * as ns` or `export * as ns`).
+pub fn import_record_has_namespace_import(module: &NormalModule, rec_idx: ImportRecordIdx) -> bool {
+  module
+    .named_imports
+    .values()
+    .any(|import| import.record_idx == rec_idx && matches!(import.imported, Specifier::Star))
+}
+
+/// Optional trailing flags argument for `__toESM(mod[, flags])` / `__toESMCached(key, mod[, flags])`.
+/// Bit 0 is Node ESM interop mode; bit 1 defines `Symbol.toStringTag: 'Module'`.
+#[inline]
+pub fn to_esm_flags_arg(node_mode: bool, to_string_tag: bool) -> &'static str {
+  match (node_mode, to_string_tag) {
+    (false, false) => "",
+    (true, false) => ", 1",
+    (false, true) => ", 2",
+    (true, true) => ", 3",
+  }
+}
+
 /// Interop the inclusion pass recorded for an external module, attributed to one chunk.
 ///
 /// See internal-docs/runtime-helpers/implementation.md.
@@ -112,15 +133,22 @@ pub fn chunk_external_interop_modes(
       continue;
     }
     any = true;
+    let is_namespace = matches!(import.imported, Specifier::Star);
     if link_output.module_table[*importer_idx]
       .as_normal()
       .is_some_and(NormalModule::should_consider_node_esm_spec_for_static_import)
     {
-      modes.node_esm = true;
+      modes.insert(ExternalInteropUse::NODE_ESM);
+      if is_namespace {
+        modes.insert(ExternalInteropUse::NODE_ESM_NAMESPACE);
+      }
     } else {
-      modes.non_node_esm = true;
+      modes.insert(ExternalInteropUse::NON_NODE_ESM);
+      if is_namespace {
+        modes.insert(ExternalInteropUse::NON_NODE_ESM_NAMESPACE);
+      }
     }
-    if modes.node_esm && modes.non_node_esm {
+    if modes.is_all() {
       break;
     }
   }

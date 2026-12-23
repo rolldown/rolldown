@@ -39,9 +39,9 @@ exports.value = value;
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 // main.js
-Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("external"))).then(console.log);
+Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("external"), 2)).then(console.log);
 Promise.resolve().then(() => require("./internal.js")).then(console.log);
-Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./internal-cjs.js").default)).then(console.log);
+Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./internal-cjs.js").default, 2)).then(console.log);
 exports.__commonJSMin = __commonJSMin;
 
 ```

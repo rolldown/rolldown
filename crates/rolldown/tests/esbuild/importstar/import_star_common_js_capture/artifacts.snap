@@ -11,12 +11,12 @@ import assert from "node:assert/strict";
 // entry.js
 var import_foo = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.foo = 123;
-})))());
+})))(), 2);
 let foo = 234;
-assert.deepEqual(import_foo, {
+assert.deepEqual(import_foo, Object.defineProperty({
 	default: { foo: 123 },
 	foo: 123
-});
+}, Symbol.toStringTag, { value: "Module" }));
 assert.equal(123, 123);
 assert.equal(foo, 234);
 

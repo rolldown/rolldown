@@ -54,11 +54,18 @@ pub use tree_shaking::{
 };
 mod wrapping;
 
+#[derive(Debug, Clone, Copy)]
+pub struct SafelyMergeCjsNsRef {
+  pub symbol_ref: SymbolRef,
+  /// Whether this import record exposes the namespace object (`import * as` / `export * as`).
+  pub is_namespace_import: bool,
+}
+
 /// Information about safely merged CJS namespaces for a module
 #[derive(Debug, Default, Clone)]
 pub struct SafelyMergeCjsNsInfo {
   /// Namespace symbol refs that can be merged into a single binding
-  pub namespace_refs: Vec<SymbolRef>,
+  pub namespace_refs: Vec<SafelyMergeCjsNsRef>,
   /// Whether this CJS module needs `__toESM` interop (has namespace or default imports)
   pub needs_interop: bool,
 }

@@ -15,7 +15,7 @@ var require_dep = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
 	})(this$1);
 }));
 // main.js
-const { default: dep } = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_dep()));
+const { default: dep } = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_dep(), 2));
 assert.strictEqual(dep.Thing, "thing");
 assert.strictEqual(globalThis.Thing, void 0);
 

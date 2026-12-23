@@ -175,22 +175,29 @@ pub trait ExpressionFactoryExt<'ast> {
     )
   }
 
-  /// `None` → `<call_expr>`; `Babel` → `__toESM(<call_expr>)`; `Node` → `__toESM(<call_expr>, 1)`.
+  /// `None` → `<call_expr>`; otherwise `__toESM(<call_expr>[, flags])` where bit 0 is Node
+  /// interop mode and bit 1 defines `Symbol.toStringTag: 'Module'`.
   fn new_to_esm_call_with_interop<B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     to_esm_fn_name: &str,
     call_expr: Expression<'ast>,
     interop: Option<Interop>,
+    to_string_tag: bool,
     builder: &B,
   ) -> Expression<'ast> {
-    let arguments = match interop {
-      None => return call_expr,
-      Some(Interop::Babel) => {
-        oxc::allocator::Vec::from_value_in(Argument::from(call_expr), builder)
-      }
-      Some(Interop::Node) => oxc::allocator::Vec::from_iter_in(
-        [Argument::from(call_expr), Argument::new_numeric_literal(SPAN, 1.0, None, builder)],
+    let Some(interop) = interop else {
+      return call_expr;
+    };
+    let flags = (u8::from(to_string_tag) << 1) | u8::from(matches!(interop, Interop::Node));
+    let arguments = if flags != 0 {
+      oxc::allocator::Vec::from_iter_in(
+        [
+          Argument::from(call_expr),
+          Argument::new_numeric_literal(SPAN, f64::from(flags), None, builder),
+        ],
         builder,
-      ),
+      )
+    } else {
+      oxc::allocator::Vec::from_value_in(Argument::from(call_expr), builder)
     };
     Expression::new_call_expression(
       SPAN,
@@ -319,16 +326,22 @@ pub trait ExpressionFactoryExt<'ast> {
     )
   }
 
-  /// `node_mode` ? `__toESM(<expr>, 1)` : `__toESM(<expr>)` (callee `to_esm_fn_expr`, `@__PURE__`).
+  /// `__toESM(<expr>[, flags])` where bit 0 is `node_mode` and bit 1 is `to_string_tag`
+  /// (callee `to_esm_fn_expr`, `@__PURE__`).
   fn new_to_esm_wrapper<B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     to_esm_fn_expr: Expression<'ast>,
     expr: Expression<'ast>,
     node_mode: bool,
+    to_string_tag: bool,
     builder: &B,
   ) -> Expression<'ast> {
-    let args = if node_mode {
+    let flags = (u8::from(to_string_tag) << 1) | u8::from(node_mode);
+    let args = if flags != 0 {
       oxc::allocator::Vec::from_iter_in(
-        [Argument::from(expr), Argument::new_numeric_literal(SPAN, 1.0, None, builder)],
+        [
+          Argument::from(expr),
+          Argument::new_numeric_literal(SPAN, f64::from(flags), None, builder),
+        ],
         builder,
       )
     } else {
@@ -595,14 +608,15 @@ pub trait CallExpressionFactoryExt<'ast> {
     then_with_arrow_callback(expr, module, expressions, builder)
   }
 
-  /// `<expr>.then(n => __toESM(n.<property_name>()))`, or with `module`
-  /// `<expr>.then(n => (n = <module>, __toESM(n.<property_name>())))`
+  /// `<expr>.then(n => __toESM(n.<property_name>()[, flags]))`, or with `module`
+  /// `<expr>.then(n => (n = <module>, __toESM(n.<property_name>()[, flags])))`
   fn new_then_call_cjs_wrapper_with_to_esm<B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
     expr: Expression<'ast>,
     module: Option<Expression<'ast>>,
     property_name: &str,
     to_esm_fn_expr: Expression<'ast>,
     node_mode: bool,
+    to_string_tag: bool,
     builder: &B,
   ) -> allocator::Box<'ast, CallExpression<'ast>> {
     let member_expr = Expression::new_static_member_expression(
@@ -613,8 +627,13 @@ pub trait CallExpressionFactoryExt<'ast> {
       builder,
     );
     let wrapper_call = Expression::new_call_expression(SPAN, member_expr, None, [], false, builder);
-    let to_esm_call =
-      Expression::new_to_esm_wrapper(to_esm_fn_expr, wrapper_call, node_mode, builder);
+    let to_esm_call = Expression::new_to_esm_wrapper(
+      to_esm_fn_expr,
+      wrapper_call,
+      node_mode,
+      to_string_tag,
+      builder,
+    );
     then_with_arrow_callback(
       expr,
       module,

@@ -280,9 +280,11 @@ export var __deferNs = (init, ns, cjs) => {
 // Share an external CommonJS namespace across chunks by filename and interop mode.
 // See internal-docs/runtime-helpers/implementation.md.
 var __toESMCache = [];
-export var __toESMCached = (key, mod, isNodeMode, cache, ns) => {
-  cache = __toESMCache[isNodeMode ? 1 : 0] || (__toESMCache[isNodeMode ? 1 : 0] = new Map());
-  if (!(ns = cache.get(key))) cache.set(key, (ns = __toESM(mod, isNodeMode)));
+export var __toESMCached = (key, mod, flags, cache, ns) => {
+  cache = __toESMCache[flags & 1] || (__toESMCache[flags & 1] = new Map());
+  if (!(ns = cache.get(key))) cache.set(key, (ns = __toESM(mod, flags)));
+  else if (flags & 2 && !__hasOwnProp.call(ns, Symbol.toStringTag))
+    __defProp(ns, Symbol.toStringTag, { value: 'Module' });
   return ns;
 };
 // Share the deferred object before the first evaluation, with the same key as `__toESMCached`.
@@ -329,12 +331,12 @@ export var __commonJSShared = (cb, key) => __commonJSMin((exports, mod) => {
   (typeof cb === 'function' ? cb : cb[__getOwnPropNames(cb)[0]])(exports, mod, exports);
   __cjsRecord(key).ready = true;
 });
-export var __cjsNamespace = (key, load, isNodeMode) => {
-  var record = __cjsRecord(key), mode = isNodeMode ? 1 : 0, ns;
+export var __cjsNamespace = (key, load, flags) => {
+  var record = __cjsRecord(key), mode = flags & 1, ns;
   if (record[mode]) return record[mode];
   var read = () => {
     if (ns) return ns;
-    var value = __toESM(load(), isNodeMode);
+    var value = __toESM(load(), flags);
     if (!record.ready) return value;
     load = void 0;
     return ns || (ns = value);

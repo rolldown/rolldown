@@ -21,7 +21,7 @@ var init_process_importer = __esmMin((() => {
 	globalThis.__importedProcessPid = process$1.default.pid;
 }));
 // main.js
-const done = Promise.all([Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_global_user())), Promise.resolve().then(() => (init_process_importer(), process_importer_exports))]);
+const done = Promise.all([Promise.resolve().then(() => /* @__PURE__ */ __toESM(require_global_user(), 2)), Promise.resolve().then(() => (init_process_importer(), process_importer_exports))]);
 exports.done = done;
 
 ```

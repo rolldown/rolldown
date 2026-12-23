@@ -243,11 +243,15 @@ export var __copyProps = (to, from, except, desc) => {
 export var __reExport = (target, mod, secondTarget) => (
   __copyProps(target, mod, 'default'), secondTarget && __copyProps(secondTarget, mod, 'default')
 );
-export var __toESM = (mod, isNodeMode, target) => (
+// `flags & 1` enables Node ESM interop mode. `flags & 2` defines `Symbol.toStringTag: 'Module'`
+// when the returned namespace object is exposed and `generatedCode.symbols` is enabled.
+// See internal-docs/runtime-helpers/implementation.md.
+export var __toESM = (mod, flags, target) => (
   (target = mod != null ? __create(__getProtoOf(mod)) : {}),
+  flags & 2 && __defProp(target, Symbol.toStringTag, { value: 'Module' }),
   __copyProps(
     // `__esModule` alone is not enough: the module must own a `default` (#10360).
-    isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, 'default')
+    flags & 1 || !mod || !mod.__esModule || !__hasOwnProp.call(mod, 'default')
       ? __defProp(target, 'default', { value: mod, enumerable: true })
       : target,
     mod,

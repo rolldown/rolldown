@@ -54,7 +54,9 @@ use crate::stages::generate_stage::{
 };
 use crate::types::linking_metadata::LinkingMetadata;
 use crate::utils;
-use crate::utils::external_import_interop::import_record_needs_interop;
+use crate::utils::external_import_interop::{
+  import_record_has_namespace_import, import_record_needs_interop,
+};
 
 mod hmr;
 mod rename;
@@ -1256,7 +1258,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         // The importer keeps `var import_foo = __toESM(require_foo())`. The recipient gets
         // `require_foo()`.
         Some(importee) if matches!(self.ctx.linking_infos[importee].wrap_kind(), WrapKind::Cjs) => {
-          let init_call = self.cjs_import_init_expr(importee, false);
+          let init_call = self.cjs_import_init_expr(importee, false, false);
           transferred_import_ast(&Statement::new_expression_statement(SPAN, init_call, self))
         }
         _ => transferred_import_ast(stmt),
@@ -1442,12 +1444,13 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     stmts
   }
 
-  /// `__toESM(require_foo())`, or `require_foo()` when `needs_toesm` is false. The importee is a
-  /// `WrapKind::Cjs` module.
+  /// `__toESM(require_foo()[, flags])`, or `require_foo()` when `needs_toesm` is false. The
+  /// importee is a `WrapKind::Cjs` module.
   pub(crate) fn cjs_import_init_expr(
     &self,
     importee_idx: ModuleIdx,
     needs_toesm: bool,
+    needs_to_string_tag: bool,
   ) -> Expression<'ast> {
     // `require_foo`
     let (importee_wrapper_ref_name, hint) = self.finalized_expr_for_symbol_ref(
@@ -1467,6 +1470,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         to_esm_fn_name,
         require_call,
         self.ctx.module.should_consider_node_esm_spec_for_static_import(),
+        needs_to_string_tag,
         self,
       )
     } else {
@@ -1489,17 +1493,19 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let namespace_name = self.canonical_name_for(rec.namespace_ref);
     // The record is an `import defer * as ns`, and a namespace import always needs interop. The
     // linker keeps `__toESM` by the same rule. `cjs_import_init_expr` keeps the interop mode of
-    // the importer. See internal-docs/import-defer/implementation.md.
+    // the importer. The inner object sits behind `__deferNs` (whose own tag is 'Deferred Module'),
+    // so it does not request `Symbol.toStringTag: 'Module'`.
+    // See internal-docs/import-defer/implementation.md.
     let shared = self.ctx.linking_infos[target].shared_deferred_cjs_target;
     let init_expr = match &self.ctx.modules[target] {
       Module::Normal(module) if shared => self.cjs_namespace_helper_call(
         "__cjsNamespace",
         self.bundled_cjs_cache_key(module.exec_order),
-        Expression::new_arrow_returning(self.cjs_import_init_expr(target, false), self),
-        self.ctx.module.should_consider_node_esm_spec_for_static_import(),
+        Expression::new_arrow_returning(self.cjs_import_init_expr(target, false, false), self),
+        u8::from(self.ctx.module.should_consider_node_esm_spec_for_static_import()),
       ),
-      Module::Normal(_) => self.cjs_import_init_expr(target, true),
-      Module::External(external) => self.external_require_expr(external, true),
+      Module::Normal(_) => self.cjs_import_init_expr(target, true, false),
+      Module::External(external) => self.external_require_expr(external, true, false),
     };
     let assignment = Expression::new_assignment_expression(
       SPAN,
@@ -1524,13 +1530,15 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     ))
   }
 
-  /// `require("ext")`, or `__toESMCached("ext", require("ext"))` when `needs_interop`: the lazy
-  /// load of an external module in CommonJS output, for `import defer` and for a module of a
-  /// deferred closure. `__toESMCached` gives one namespace object for all loads of the external.
+  /// `require("ext")`, or `__toESMCached("ext", require("ext")[, flags])` when `needs_interop`:
+  /// the lazy load of an external module in CommonJS output, for `import defer` and for a module
+  /// of a deferred closure. `__toESMCached` gives one namespace object for all loads of the
+  /// external.
   fn external_require_expr(
     &self,
     external: &rolldown_common::ExternalModule,
     needs_interop: bool,
+    needs_to_string_tag: bool,
   ) -> Expression<'ast> {
     let file_name = external.get_file_name(self.ctx.resolved_paths);
     let import_path = external.import_path_from_file_name(self.ctx.chunk, file_name.clone());
@@ -1548,11 +1556,13 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     if !needs_interop {
       return require_call;
     }
+    let flags = (u8::from(needs_to_string_tag) << 1)
+      | u8::from(self.ctx.module.should_consider_node_esm_spec_for_static_import());
     self.cjs_namespace_helper_call(
       "__toESMCached",
       self.external_cjs_cache_key(&file_name),
       require_call,
-      self.ctx.module.should_consider_node_esm_spec_for_static_import(),
+      flags,
     )
   }
 
@@ -1576,13 +1586,13 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     helper: &str,
     key: ast::Argument<'ast>,
     exports_expr: Expression<'ast>,
-    node_mode: bool,
+    flags: u8,
   ) -> Expression<'ast> {
     let mut args = oxc::allocator::Vec::with_capacity_in(3, self);
     args.push(key);
     args.push(ast::Argument::from(exports_expr));
-    if node_mode {
-      args.push(ast::Argument::new_numeric_literal(SPAN, 1.0, None, self));
+    if flags != 0 {
+      args.push(ast::Argument::new_numeric_literal(SPAN, f64::from(flags), None, self));
     }
     ast::Expression::new_call_expression_with_pure(
       SPAN,
@@ -1605,7 +1615,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       "__deferNsCached",
       key,
       Expression::new_arrow_returning(namespace, self),
-      node_mode,
+      u8::from(node_mode),
     )
   }
 
@@ -1614,8 +1624,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   /// the chunk loads:
   /// - `import 'ext'`: `require("ext");`.
   /// - Other imports and re-exports: `var import_ext = require("ext");`, or
-  ///   `var import_ext = __toESMCached("ext", require("ext"));` for a default or namespace import.
-  ///   The imports of the module read `import_ext` (`bind_imports_and_exports`).
+  ///   `var import_ext = __toESMCached("ext", require("ext")[, flags]);` for a default or namespace
+  ///   import. The imports of the module read `import_ext` (`bind_imports_and_exports`).
   fn lazy_external_import_stmt(
     &self,
     stmt: &Statement<'ast>,
@@ -1628,14 +1638,17 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     if is_bare_import {
       return ast::Statement::new_expression_statement(
         SPAN,
-        self.external_require_expr(external, false),
+        self.external_require_expr(external, false, false),
         self,
       );
     }
     let rec = &self.ctx.module.import_records[rec_idx];
+    let needs_interop = import_record_needs_interop(self.ctx.module, rec_idx);
+    let needs_to_string_tag = self.ctx.options.generated_code.symbols
+      && import_record_has_namespace_import(self.ctx.module, rec_idx);
     Statement::new_var_decl(
       self.canonical_name_for(rec.namespace_ref),
-      self.external_require_expr(external, import_record_needs_interop(self.ctx.module, rec_idx)),
+      self.external_require_expr(external, needs_interop, needs_to_string_tag),
       self,
     )
   }
@@ -1662,7 +1675,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     &self,
     importee: &rolldown_common::ExternalModule,
   ) -> Statement<'ast> {
-    self.external_re_export_stmt(self.external_require_expr(importee, false))
+    self.external_re_export_stmt(self.external_require_expr(importee, false, false))
   }
 
   /// Whether this module loads its external modules lazily: CommonJS output, and the module is in
@@ -1826,6 +1839,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         // import React from './node_modules/react/index.js';
         // ```
         // The first importer in the chunk declares the namespace of each interop mode.
+        let mut is_merged = false;
         let mut other_mode_namespace = None;
         if let Some(info) = merge_info {
           let cjs_ns_map = &self.ctx.chunk_graph.finalized_cjs_ns_map_idx_vec[self.ctx.chunk_idx];
@@ -1833,10 +1847,11 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             if symbol_ref_to_be_merged != &rec.namespace_ref {
               return true;
             }
+            is_merged = true;
             other_mode_namespace = info
               .namespace_refs
               .iter()
-              .copied()
+              .map(|ns| ns.symbol_ref)
               .find(|ns| *ns != rec.namespace_ref && cjs_ns_map.get(ns) == Some(ns));
             if other_mode_namespace.is_some_and(|ns| {
               self.ctx.modules[ns.owner].exec_order() < self.ctx.module.exec_order
@@ -1865,7 +1880,14 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           } else {
             import_record_needs_interop(self.ctx.module, rec_idx)
           };
-          let init_expr = self.cjs_import_init_expr(resolved_module_idx, needs_toesm);
+          let needs_to_string_tag = self.ctx.options.generated_code.symbols
+            && if is_merged {
+              self.ctx.chunk_graph.merged_cjs_ns_needs_to_string_tag.contains(&rec.namespace_ref)
+            } else {
+              import_record_has_namespace_import(self.ctx.module, rec_idx)
+            };
+          let init_expr =
+            self.cjs_import_init_expr(resolved_module_idx, needs_toesm, needs_to_string_tag);
           *stmt = Statement::new_var_decl(binding_name_for_wrapper_call_ret, init_expr, self);
           if let Some(ns) = other_mode_namespace
             && let Statement::VariableDeclaration(decl) = stmt
@@ -1874,9 +1896,17 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               .as_normal()
               .expect("namespace owner is a normal module")
               .should_consider_node_esm_spec_for_static_import();
+            let other_needs_to_string_tag = self.ctx.options.generated_code.symbols
+              && self.ctx.chunk_graph.merged_cjs_ns_needs_to_string_tag.contains(&ns);
             let to_esm = self.finalized_expr_for_runtime_symbol("__toESM");
-            let require_call = self.cjs_import_init_expr(resolved_module_idx, false);
-            let init = Expression::new_to_esm_wrapper(to_esm, require_call, node_mode, self);
+            let require_call = self.cjs_import_init_expr(resolved_module_idx, false, false);
+            let init = Expression::new_to_esm_wrapper(
+              to_esm,
+              require_call,
+              node_mode,
+              other_needs_to_string_tag,
+              self,
+            );
             let name = ast::Str::from_str_in(self.canonical_name_for(ns), self);
             let id = ast::BindingPattern::new_binding_identifier(SPAN, name, self);
             let declarator = ast::VariableDeclarator::new(SPAN, id, None, Some(init), false, self);
@@ -3461,7 +3491,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               }
             }
             WrapKind::Cjs => {
-              //  `__toESM(require_foo())`
+              //  `__toESM(require_foo()[, flags])`
               let to_esm_fn_name = self.canonical_name_for_runtime("__toESM");
               let importee_wrapper_ref_name =
                 self.canonical_name_for(importee_linking_info.wrapper_ref.unwrap());
@@ -3477,6 +3507,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                     self,
                   ),
                   self.ctx.module.should_consider_node_esm_spec_for_dynamic_import(),
+                  self.ctx.options.generated_code.symbols,
                   self,
                 ),
                 self,
@@ -3851,6 +3882,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
                           self,
                         ),
                         self.ctx.module.should_consider_node_esm_spec_for_static_import(),
+                        false,
                         self,
                       ),
                       self,
@@ -4423,11 +4455,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           self,
         );
 
-        // __toESM(require_xxx(), isNodeMode)
+        // __toESM(require_xxx(), flags)
         Expression::new_to_esm_wrapper(
           finalized_to_esm,
           wrapper_ref_call_expr,
           self.ctx.module.should_consider_node_esm_spec_for_dynamic_import(),
+          self.ctx.options.generated_code.symbols,
           self,
         )
       } else if let Some(targets) =
@@ -4539,7 +4572,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           };
 
           if matches!(wrap_kind, WrapKind::Cjs) {
-            // For CJS modules: import('./chunk.js').then(n => __toESM(n.require_xxx()))
+            // For CJS modules: import('./chunk.js').then(n => __toESM(n.require_xxx()[, flags]))
             let finalized_to_esm = self.finalized_expr_for_runtime_symbol("__toESM");
             let call_expr = CallExpression::new_then_call_cjs_wrapper_with_to_esm(
               base_expr,
@@ -4547,6 +4580,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               name,
               finalized_to_esm,
               self.ctx.module.should_consider_node_esm_spec_for_dynamic_import(),
+              self.ctx.options.generated_code.symbols,
               self,
             );
             Some(Expression::CallExpression(call_expr))
@@ -4796,6 +4830,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             to_esm_fn_name,
             require_call,
             self.ctx.module.should_consider_node_esm_spec_for_dynamic_import(),
+            self.ctx.options.generated_code.symbols,
             self,
           );
           Expression::new_promise_resolve_then(wrapped, self)
@@ -4936,11 +4971,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               )
             };
 
-            // __toESM(require('foo.mjs').default, isNodeMode)
+            // __toESM(require('foo.mjs').default, flags)
             require_call_expr = Expression::new_to_esm_wrapper(
               to_esm_fn_name,
               cjs_module_expr,
               self.ctx.module.should_consider_node_esm_spec_for_dynamic_import(),
+              self.ctx.options.generated_code.symbols,
               self,
             );
           } else if importee_chunk_is_default_only {
@@ -5004,7 +5040,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               "__toESMCached",
               self.external_cjs_cache_key(&file_name),
               require_call,
-              node_mode,
+              u8::from(node_mode),
             );
             let deferred_ns = self.deferred_ns_cached_call(
               self.external_cjs_cache_key(&file_name),
@@ -5033,6 +5069,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
               to_esm_fn_name,
               require_call,
               self.ctx.module.should_consider_node_esm_spec_for_dynamic_import(),
+              self.ctx.options.generated_code.symbols,
               self,
             );
             Expression::new_promise_resolve_then(wrapped, self)
@@ -5043,7 +5080,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     }
 
     if needs_to_esm_helper {
-      // Turn `import('./some-cjs-module.js')` into `import('./some-cjs-module.js').then((m) => __toESM(m.default, isNodeMode))`
+      // Turn `import('./some-cjs-module.js')` into `import('./some-cjs-module.js').then((m) => __toESM(m.default[, flags]))`
       // Inline __toDynamicImportESM
 
       // __toESM
@@ -5051,7 +5088,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
 
       // `import('./some-cjs-module.js')`
       node.replace_with(|original_import_expr| {
-        // Build arrow function: (m) => __toESM(m.default, isNodeMode)
+        // Build arrow function: (m) => __toESM(m.default[, flags])
         // m.default
         let m_default_expr = ast::Expression::new_static_member_expression(
           SPAN,
@@ -5061,11 +5098,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           self,
         );
 
-        // __toESM(m.default, isNodeMode)
+        // __toESM(m.default[, flags])
         let to_esm_call = Expression::new_to_esm_wrapper(
           to_esm_fn_name,
           m_default_expr,
           self.ctx.module.should_consider_node_esm_spec_for_dynamic_import(),
+          self.ctx.options.generated_code.symbols,
           self,
         );
 

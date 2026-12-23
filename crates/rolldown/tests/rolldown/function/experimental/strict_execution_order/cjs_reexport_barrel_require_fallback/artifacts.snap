@@ -43,7 +43,7 @@ function init_main() {
 	return (init_main = __esmMin((() => {
 		init_required_barrel();
 		globalThis.__events.push(`main:${cn()}`);
-		loadRoute = () => import("./route.js").then((m) => /* @__PURE__ */ __toESM(m.default));
+		loadRoute = () => import("./route.js").then((m) => /* @__PURE__ */ __toESM(m.default, 2));
 	})))();
 }
 export { required_barrel_exports as i, loadRoute as n, init_required_barrel as r, init_main as t };
@@ -117,7 +117,7 @@ function init_main() {
 	return (init_main = __esmMin((() => {
 		init_required_barrel();
 		globalThis.__events.push(`main:${cn()}`);
-		loadRoute = () => import("./route.js").then((m) => /* @__PURE__ */ __toESM(m.default));
+		loadRoute = () => import("./route.js").then((m) => /* @__PURE__ */ __toESM(m.default, 2));
 	})))();
 }
 export { required_barrel_exports as i, loadRoute as n, init_required_barrel as r, init_main as t };

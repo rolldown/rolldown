@@ -229,8 +229,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       let wrapper_ref = carrier.wrapper_ref;
       let namespace_ref = carrier.namespace_ref;
       let importee = carrier.importee;
-      let needs_to_esm = carrier.needs_to_esm;
-      let is_node_mode = carrier.is_node_mode;
+      let interop = carrier.interop;
       debug_assert_eq!(importee, self.ctx.idx);
 
       let namespace_name = self.canonical_name_for(namespace_ref);
@@ -251,15 +250,18 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         false,
         ast_builder,
       );
-      let init_expr = if needs_to_esm {
-        Expression::new_to_esm_wrapper(
+      let init_expr = match interop {
+        crate::stages::generate_stage::order_wrap_state::OrderCjsInterop::ToEsm {
+          is_node_mode,
+          needs_to_string_tag,
+        } => Expression::new_to_esm_wrapper(
           self.finalized_expr_for_runtime_symbol("__toESM"),
           require_call,
           is_node_mode,
+          needs_to_string_tag && self.ctx.options.generated_code.symbols,
           ast_builder,
-        )
-      } else {
-        require_call
+        ),
+        crate::stages::generate_stage::order_wrap_state::OrderCjsInterop::None => require_call,
       };
       let assignment = ast::Expression::new_assignment_expression(
         SPAN,

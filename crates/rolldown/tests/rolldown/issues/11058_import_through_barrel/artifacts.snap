@@ -40,7 +40,7 @@ assert.deepStrictEqual(Object.keys(barrel_exports), [
 let node_assert = require("node:assert");
 let node_path = require("node:path");
 node_assert = __toESM(node_assert);
-node_path = __toESM(node_path);
+node_path = __toESM(node_path, 2);
 // barrel.js
 var barrel_exports = /* @__PURE__ */ __exportAll({
 	join: () => node_path.join,

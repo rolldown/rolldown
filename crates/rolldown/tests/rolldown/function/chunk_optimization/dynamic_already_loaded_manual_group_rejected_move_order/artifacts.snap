@@ -54,7 +54,7 @@ export { v };
 import { n as __exportAll, r as __toESM } from "./rolldown-runtime.js";
 // m5.js
 var m5_exports = /* @__PURE__ */ __exportAll({ v: () => v });
-globalThis.__loads["m5->c9"] = () => import("./vendor.js").then((n) => /* @__PURE__ */ __toESM(n.n()));
+globalThis.__loads["m5->c9"] = () => import("./vendor.js").then((n) => /* @__PURE__ */ __toESM(n.n(), 2));
 globalThis.__log.push("m5");
 const v = "m5(" + [].join(",") + ")";
 export { v as n, m5_exports as t };

@@ -20,7 +20,7 @@ function init_r() {
 		var require_c = /* @__PURE__ */ __commonJSMin(((exports) => {
 			exports.x = 1;
 		}));
-		import_c = /* @__PURE__ */ __toESM(require_c());
+		import_c = /* @__PURE__ */ __toESM(require_c(), 2);
 		// m.js
 		import_c$1 = /* @__PURE__ */ __toESM(require_c());
 		import_c$1.default.added = true;

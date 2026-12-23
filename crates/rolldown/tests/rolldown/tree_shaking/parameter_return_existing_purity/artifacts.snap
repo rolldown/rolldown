@@ -25,7 +25,7 @@ var require_getter = /* @__PURE__ */ __commonJSMin(((exports) => {
 }));
 
 // component.js
-var import_getter = /* @__PURE__ */ __toESM(require_getter());
+var import_getter = /* @__PURE__ */ __toESM(require_getter(), 2);
 const unused = listed(import_getter.value);
 
 // main.js

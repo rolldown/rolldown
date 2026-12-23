@@ -8,7 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 let fs = require("fs");
-fs = __toESM(fs);
+fs = __toESM(fs, 2);
 // entry.js
 console.log(fs, fs.readFileSync, fs.default);
 

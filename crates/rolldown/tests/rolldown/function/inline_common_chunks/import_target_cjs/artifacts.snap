@@ -61,7 +61,7 @@ import { a as __share_require, n as __esmMin, o as __toESM } from "./rolldown-ru
 // y.js
 function init_y() {
 	return (init_y = __esmMin((() => {
-		globalThis.loadCounter = () => import("./counter.js").then((n) => (n = __share_require("counter-K9S_p2hO"), /* @__PURE__ */ __toESM(n.t())));
+		globalThis.loadCounter = () => import("./counter.js").then((n) => (n = __share_require("counter-K9S_p2hO"), /* @__PURE__ */ __toESM(n.t(), 2)));
 	})))();
 }
 init_y();

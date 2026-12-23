@@ -16,7 +16,7 @@ var import_cjs = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((export
 		value: "defined"
 	});
 	exports.foo = "foo";
-})))());
+})))(), 2);
 assert.strictEqual(import_cjs["\ud800"], "assigned");
 assert.strictEqual(import_cjs["\udc00"], "defined");
 assert.strictEqual("foo", "foo");

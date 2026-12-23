@@ -39,7 +39,7 @@ var require_shared = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 // main.js
 var import_shared = /* @__PURE__ */ __toESM(require_shared());
 const POST = async () => {
-	const { default: dynamic } = await import("./dynamic.js").then((m) => /* @__PURE__ */ __toESM(m.default));
+	const { default: dynamic } = await import("./dynamic.js").then((m) => /* @__PURE__ */ __toESM(m.default, 2));
 	return {
 		same: import_shared.default === dynamic.get(),
 		value: import_shared.default.tag + ":" + dynamic.run()
@@ -95,7 +95,7 @@ var require_shared = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 // main.js
 var import_shared = /* @__PURE__ */ __toESM(require_shared());
 const POST = async () => {
-	const { default: dynamic } = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./dynamic.js").default));
+	const { default: dynamic } = await Promise.resolve().then(() => /* @__PURE__ */ __toESM(require("./dynamic.js").default, 2));
 	return {
 		same: import_shared.default === dynamic.get(),
 		value: import_shared.default.tag + ":" + dynamic.run()

@@ -27,6 +27,9 @@ pub struct ChunkGraph {
   /// execution order, whose import statement declares the namespace. It is not always the canonical symbol (see
   /// `cjs_namespace_link_root`).
   pub finalized_cjs_ns_map_idx_vec: IndexVec<ChunkIdx, FxHashMap<SymbolRef, SymbolRef>>,
+  /// Representatives in `finalized_cjs_ns_map_idx_vec` whose merged group includes a namespace
+  /// import (`import * as` / `export * as`) and therefore needs `Symbol.toStringTag`.
+  pub merged_cjs_ns_needs_to_string_tag: FxHashSet<SymbolRef>,
   /// The `import_x` and `x_deferred` symbols of `import defer * as ns from './x.cjs'` that the
   /// finalizer does not declare. `merge_deferred_cjs_namespaces` puts each symbol of a group here
   /// except the first one by execution order. The first record declares the shared binding under
@@ -173,6 +176,7 @@ impl ChunkGraph {
       sorted_chunk_idx_vec: Vec::new(),
       entry_module_to_entry_chunk: FxHashMap::default(),
       finalized_cjs_ns_map_idx_vec: index_vec![],
+      merged_cjs_ns_needs_to_string_tag: FxHashSet::default(),
       merged_deferred_cjs_namespace_refs: FxHashSet::default(),
       chunk_idx_to_reference_ids: FxHashMap::default(),
       common_chunk_exported_facade_chunk_namespace: FxHashMap::default(),

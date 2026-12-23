@@ -47,7 +47,7 @@ var require_getter = /* @__PURE__ */ __commonJSMin(((exports) => {
 }));
 
 // entry.js
-var import_getter = /* @__PURE__ */ __toESM(require_getter());
+var import_getter = /* @__PURE__ */ __toESM(require_getter(), 2);
 replaced();
 redeclared();
 restDefault();

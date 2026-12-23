@@ -7,7 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-const require_shared = require("./shared-CikiXzUk.cjs");
+const require_shared = require("./shared-Hq0-kbtE.cjs");
 // a.js
 require_shared.import_lib.default.n = 2;
 const n = require_shared.import_lib.default.n;
@@ -19,14 +19,14 @@ exports.n = n;
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-const require_shared = require("./shared-CikiXzUk.cjs");
+const require_shared = require("./shared-Hq0-kbtE.cjs");
 // b.js
 const read = () => require_shared.import_lib.default.n;
 exports.read = read;
 
 ```
 
-## shared-CikiXzUk.cjs
+## shared-Hq0-kbtE.cjs
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]

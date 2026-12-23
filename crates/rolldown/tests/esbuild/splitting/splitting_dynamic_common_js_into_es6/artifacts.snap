@@ -8,7 +8,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 // entry.js
-import("./foo.js").then((m) => /* @__PURE__ */ __toESM(m.default)).then(({ default: { bar } }) => console.log(bar));
+import("./foo.js").then((m) => /* @__PURE__ */ __toESM(m.default, 2)).then(({ default: { bar } }) => console.log(bar));
 export { __commonJSMin as t };
 
 ```

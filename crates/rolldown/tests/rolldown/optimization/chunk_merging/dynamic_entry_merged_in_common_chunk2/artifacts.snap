@@ -25,7 +25,7 @@ import assert from "node:assert";
 // HIDDEN [\0rolldown/runtime.js]
 // main.js
 const load = async () => {
-	import("./imp.js").then((n) => /* @__PURE__ */ __toESM(n.t())).then((m) => {
+	import("./imp.js").then((n) => /* @__PURE__ */ __toESM(n.t(), 2)).then((m) => {
 		assert.strictEqual(m.imp, 1);
 	});
 	import("./imp.js").then((n) => (n.r(), n.n)).then((m) => {
@@ -82,7 +82,7 @@ let node_assert = require("node:assert");
 node_assert = __toESM(node_assert);
 // main.js
 const load = async () => {
-	Promise.resolve().then(() => require("./imp.js")).then((n) => /* @__PURE__ */ __toESM(n.require_imp())).then((m) => {
+	Promise.resolve().then(() => require("./imp.js")).then((n) => /* @__PURE__ */ __toESM(n.require_imp(), 2)).then((m) => {
 		node_assert.default.strictEqual(m.imp, 1);
 	});
 	Promise.resolve().then(() => require("./imp.js")).then((n) => (n.init_imp2(), n.imp2_exports)).then((m) => {

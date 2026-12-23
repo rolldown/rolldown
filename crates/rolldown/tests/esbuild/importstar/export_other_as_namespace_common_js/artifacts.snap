@@ -11,7 +11,7 @@ Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // entry.js
 var import_foo = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.foo = 123;
-})))());
+})))(), 2);
 Object.defineProperty(exports, "ns", {
 	enumerable: true,
 	get: function() {

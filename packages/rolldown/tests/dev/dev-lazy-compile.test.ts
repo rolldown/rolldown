@@ -1651,9 +1651,11 @@ test('requestLazy applies CommonJS interop per importer, on top of the memoized 
   const nodeView = await runtime.requestLazy(cjsId, 1);
   expect(nodeView.default).toBe(cjsExports);
   expect(nodeView.named).toBe('n');
+  expect(Object.prototype.toString.call(nodeView)).toBe('[object Module]');
   const babelView = await runtime.requestLazy(cjsId);
   expect(babelView.default).toBe('inner');
   expect(babelView.named).toBe('n');
+  expect(Object.prototype.toString.call(babelView)).toBe('[object Module]');
 
   // ESM is handed back as is: no extra `default`, same namespace object each time.
   const esmId = 'esm.js';

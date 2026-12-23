@@ -14,10 +14,17 @@ assert.strictEqual(cjsDefault, 'cjs-default');
 assert.strictEqual(esmDefault, 'esm-default');
 assert.strictEqual(cjsNamed, 'cjs-named');
 assert.strictEqual(esmNamed, 'esm-named');
-assert.deepStrictEqual(cjsNamespace, {
-  value: 'cjs-namespace',
-  default: { value: 'cjs-namespace' },
-});
+assert.deepStrictEqual(
+  cjsNamespace,
+  Object.defineProperty(
+    {
+      value: 'cjs-namespace',
+      default: { value: 'cjs-namespace' },
+    },
+    Symbol.toStringTag,
+    { value: 'Module' },
+  ),
+);
 assert.deepEqual(
   esmNamespace,
   Object.defineProperty({ __proto__: null, value: 'esm-namespace' }, Symbol.toStringTag, {

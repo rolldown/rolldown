@@ -43,7 +43,7 @@ export { lazyValue };
 ```js
 import { a as __toESM } from "./rolldown-runtime.js";
 // main.js
-const app = import("./app.js").then((n) => /* @__PURE__ */ __toESM(n.t()));
+const app = import("./app.js").then((n) => /* @__PURE__ */ __toESM(n.t(), 2));
 export { app };
 
 ```

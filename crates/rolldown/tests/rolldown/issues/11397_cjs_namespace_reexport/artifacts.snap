@@ -43,7 +43,7 @@ var target_exports = /* @__PURE__ */ __exportAll({
 	increment: () => increment,
 	ns: () => import_a
 });
-var import_a = /* @__PURE__ */ __toESM(require_a(), 1);
+var import_a = /* @__PURE__ */ __toESM(require_a(), 3);
 let count = 0;
 function increment() {
 	(0, import_a.bump)();

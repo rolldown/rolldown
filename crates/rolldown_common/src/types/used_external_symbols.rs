@@ -1,33 +1,28 @@
+use bitflags::bitflags;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::symbol_ref::SymbolRef;
 use crate::ecmascript::module_idx::ModuleIdx;
 
-/// How included code observes an external module as an ES module.
-///
-/// `require("external")` hands back the raw CommonJS exports object, so non-ESM output formats
-/// must run it through `__toESM` whenever the bundle reads it as a namespace object
-/// (`import * as ns from 'external'`) or through `ns.default`. A named-only import
-/// (`import { foo }`) reads the CommonJS object directly and must *not* be wrapped.
-///
-/// The two flags keep apart importers Node treats as ESM (rendered as `__toESM(mod, 1)`) from the
-/// rest; one external can be observed both ways within a single chunk, which is rendered as two
-/// separate bindings.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ExternalInteropUse {
-  pub node_esm: bool,
-  pub non_node_esm: bool,
-}
-
-impl ExternalInteropUse {
-  /// Combine two observations. A chunk holding both kinds of observer renders both bindings.
-  #[inline]
-  #[must_use]
-  pub fn union(self, other: Self) -> Self {
-    Self {
-      node_esm: self.node_esm || other.node_esm,
-      non_node_esm: self.non_node_esm || other.non_node_esm,
-    }
+bitflags! {
+  /// How included code observes an external module as an ES module.
+  ///
+  /// `require("external")` hands back the raw CommonJS exports object, so non-ESM output formats
+  /// must run it through `__toESM` whenever the bundle reads it as a namespace object
+  /// (`import * as ns from 'external'`) or through `ns.default`. A named-only import
+  /// (`import { foo }`) reads the CommonJS object directly and must *not* be wrapped.
+  ///
+  /// `NODE_ESM` / `NON_NODE_ESM` keep apart importers Node treats as ESM (rendered with bit 0 set
+  /// in `__toESM(mod, flags)`) from the rest; one external can be observed both ways within a
+  /// single chunk, which is rendered as two separate bindings. The `*_NAMESPACE` bits record
+  /// whether the corresponding binding exposes the namespace object directly (e.g.
+  /// `import * as ns` / `export * as ns`) and therefore needs `Symbol.toStringTag: 'Module'`.
+  #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+  pub struct ExternalInteropUse: u8 {
+    const NODE_ESM = 1 << 0;
+    const NON_NODE_ESM = 1 << 1;
+    const NODE_ESM_NAMESPACE = 1 << 2;
+    const NON_NODE_ESM_NAMESPACE = 1 << 3;
   }
 }
 
@@ -82,11 +77,31 @@ impl UsedExternalSymbols {
     observer: ModuleIdx,
   ) {
     let use_ = self.interop_uses.entry(namespace_ref).or_default().entry(observer).or_default();
-    if node_esm {
-      use_.node_esm = true;
+    use_.insert(if node_esm {
+      ExternalInteropUse::NODE_ESM
     } else {
-      use_.non_node_esm = true;
-    }
+      ExternalInteropUse::NON_NODE_ESM
+    });
+  }
+
+  /// Record that `observer` exposes `namespace_ref` as a namespace object directly (not only
+  /// through `.default`), reading either the Node-mode binding (`reads_node_binding = true`) or
+  /// the plain binding (`reads_node_binding = false`). Kept separate from `note_interop_use` so
+  /// recording which binding needs `Symbol.toStringTag` never changes which interop modes a chunk
+  /// renders.
+  #[inline]
+  pub fn note_namespace_tag(
+    &mut self,
+    namespace_ref: SymbolRef,
+    reads_node_binding: bool,
+    observer: ModuleIdx,
+  ) {
+    let use_ = self.interop_uses.entry(namespace_ref).or_default().entry(observer).or_default();
+    use_.insert(if reads_node_binding {
+      ExternalInteropUse::NODE_ESM_NAMESPACE
+    } else {
+      ExternalInteropUse::NON_NODE_ESM_NAMESPACE
+    });
   }
 
   /// All recorded interop uses with their per-observer modes.

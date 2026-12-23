@@ -12,7 +12,7 @@ const require_rolldown_runtime = require("./rolldown-runtime.js");
 var import_node_https;
 function init_d() {
 	return (init_d = require_rolldown_runtime.__esmSync((() => {
-		import_node_https = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("node:https", require("node:https"));
+		import_node_https = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("node:https", require("node:https"), 2);
 	})))();
 }
 // main.js
@@ -29,7 +29,7 @@ exports.loadOther = loadOther;
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 let node_https = require("node:https");
-node_https = require_rolldown_runtime.__toESMCached("node:https", node_https);
+node_https = require_rolldown_runtime.__toESMCached("node:https", node_https, 2);
 // other.js
 const eagerNamespace = () => node_https;
 exports.eagerNamespace = eagerNamespace;

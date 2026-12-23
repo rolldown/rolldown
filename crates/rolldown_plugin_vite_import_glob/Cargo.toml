@@ -23,6 +23,7 @@ globstar-walk = { workspace = true }
 itoa = { workspace = true }
 oxc = { workspace = true }
 path-posix = { workspace = true }
+percent-encoding = { workspace = true }
 rolldown_common = { workspace = true }
 rolldown_ecmascript_utils = { workspace = true }
 rolldown_error = { workspace = true }

@@ -35,6 +35,8 @@ combinations. A failed check is a transform error that points at the wrong argum
 silent skip.
 `as` is deprecated but still converted to `query` (with a warning, like vite); `with` and `phase`
 stay rolldown extensions vite's JS plugin does not know, and `with` takes only string values.
+An object `query` becomes the same string as in vite, so `{ raw: '' }` is `?raw` and the values are
+URL-encoded.
 `StaticValue` reads the literal values. Where these checks depart from vite, and why, is in
 [design.md](./design.md#argument-validation).
 

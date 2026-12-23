@@ -189,6 +189,9 @@ const staticCases: [args: string, same: string][] = [
   ['"/dir/*.js", { eager: !0 }', '"/dir/*.js", { eager: true }'],
   ['"/dir/*.js", { eager: !1 }', '"/dir/*.js", { eager: false }'],
   ['"/dir/*.js", { query: { a: -1 } }', '"/dir/*.js", { query: "?a=-1" }'],
+  // object queries
+  ['"/dir/*.js", { query: { raw: "" } }', '"/dir/*.js", { query: "?raw" }'],
+  ['"/dir/*.js", { query: { "a=b": "x y&z=1" } }', '"/dir/*.js", { query: "?a%3Db=x+y%26z=1" }'],
   // tsdown runs the plugin on TypeScript source
   ['["/dir/*.js" as string] as const', '"/dir/*.js"'],
   ['"/dir/*.js", { eager: true } as const', '"/dir/*.js", { eager: true }'],

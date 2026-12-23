@@ -3015,6 +3015,7 @@ dependencies = [
  "itoa",
  "oxc",
  "path-posix",
+ "percent-encoding",
  "rolldown_common",
  "rolldown_ecmascript_utils",
  "rolldown_error",

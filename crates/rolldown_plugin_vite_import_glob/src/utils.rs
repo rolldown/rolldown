@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::fmt::{Display, Write as _};
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,6 +11,7 @@ use oxc::ast::ast::{
 use oxc::ast_visit::{VisitJs, walk_js};
 use oxc::diagnostics::OxcDiagnostic;
 use oxc::span::{GetSpan, Span};
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use rolldown_common::ImportAttributes;
 use rolldown_ecmascript_utils::ExpressionExt;
 use rolldown_plugin::{LogWithoutPlugin, PluginContext};
@@ -27,6 +28,26 @@ use string_wizard::MagicString;
 use sugar_path::SugarPath;
 
 use crate::matcher::GlobMatcher;
+
+/// The bytes that ufo's `encodeQueryValue` encodes.
+const QUERY_VALUE: &AsciiSet = &CONTROLS
+  .add(b' ')
+  .add(b'"')
+  .add(b'#')
+  .add(b'%')
+  .add(b'&')
+  .add(b'+')
+  .add(b'/')
+  .add(b'<')
+  .add(b'>')
+  .add(b'[')
+  .add(b'\\')
+  .add(b']')
+  .add(b'{')
+  .add(b'}');
+
+/// The bytes that ufo's `encodeQueryKey` encodes.
+const QUERY_KEY: &AsciiSet = &QUERY_VALUE.add(b'=');
 
 pub struct GlobImportVisit<'a> {
   pub ctx: &'a PluginContext,
@@ -839,7 +860,9 @@ impl<'ast> GlobImportVisit<'_> {
     Ok(options)
   }
 
+  /// Like ufo's `stringifyQuery`, which vite uses.
   fn stringify_query(query: &ObjectExpression<'ast>) -> Result<Option<String>, OxcDiagnostic> {
+    let encode = |text: &str, set| utf8_percent_encode(text, set).to_string().replace("%20", "+");
     let mut result = String::new();
     for property in &query.properties {
       let (key, value) = Self::parse_property(property)?;
@@ -858,7 +881,11 @@ impl<'ast> GlobImportVisit<'_> {
         }
       };
       result.push(if result.is_empty() { '?' } else { '&' });
-      write!(result, "{key}={value}").unwrap();
+      result += &encode(&key, QUERY_KEY);
+      if !value.is_empty() {
+        result.push('=');
+        result += &encode(&value, QUERY_VALUE);
+      }
     }
     Ok((!result.is_empty()).then_some(result))
   }

@@ -46,7 +46,7 @@ A write through a local alias such as `const alias = lib` or `var self = exports
 
 Passing the object to `install(lib)` can replace a method that another importer calls with `lib.hook()` or `lib[key]()`. Conversely, `run(lib)` can call a method that an importer replaced. The linker matches these uses across importers and re-exports before tree shaking. A computed call alone leaves constants intact if there are no replacements or unknown receiver writes. See the [receiver update cases](../../crates/rolldown/tests/rolldown/tree_shaking/commonjs_receiver_updates/).
 
-With only named imports and no local access that exposes the receiver, an unknown value such as `exports.x = make()` cannot use the exports object as its call receiver.
+With only named imports and no local access that exposes the receiver, an unknown value such as `exports.x = make()` cannot use the exports object as its call receiver. This allows the [branch pass](../constant-branches/implementation.md) to remove `if (DEBUG)` when `exports.DEBUG = false`.
 
 ## Related
 

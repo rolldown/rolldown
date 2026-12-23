@@ -5,6 +5,10 @@
   "routing": {
     "alwaysUseHttps": true,
     "redirects": {
+      "/guide/notable-features": { "to": "/guide/features", "status": 301 },
+      "/guide/notable-features/": { "to": "/guide/features", "status": 301 },
+      "/guide/notable-features.html": { "to": "/guide/features", "status": 301 },
+      "/guide/notable-features.md": { "to": "/guide/features.md", "status": 301 },
       "/about": { "to": "/guide/introduction", "status": 301 },
       "/about/": { "to": "/guide/introduction", "status": 301 },
       "/plugins/hook-filters": { "to": "/apis/plugin-api/hook-filters", "status": 301 },

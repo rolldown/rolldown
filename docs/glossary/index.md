@@ -1,17 +1,11 @@
 # Glossary
 
-Common terms and concepts used in Rolldown documentation.
+| Term                                       | Meaning                                                         |
+| ------------------------------------------ | --------------------------------------------------------------- |
+| [Entry](./entry)                           | A module from which part of a build starts.                     |
+| [User-defined entry](./user-defined-entry) | An entry specified in [`input`](/reference/InputOptions.input). |
+| [Entry name](./entry-name)                 | The name available to output filename patterns.                 |
+| [Entry chunk](./entry-chunk)               | The output chunk a consumer loads for an entry.                 |
+| [Barrel module](./barrel-module)           | A module that exposes exports from other modules.               |
 
-## B
-
-- [Barrel Module](./barrel-module.md)
-
-## E
-
-- [Entry](./entry.md)
-- [Entry Chunk](./entry-chunk.md)
-- [Entry Name](./entry-name.md)
-
-## U
-
-- [User-defined Entry](./user-defined-entry.md)
+For a working example with two entries and a shared chunk, see [Core Concepts](/guide/core-concepts).

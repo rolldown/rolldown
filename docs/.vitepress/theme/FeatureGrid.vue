@@ -35,9 +35,9 @@ const performanceData = [
   >
     <div class="flex flex-col gap-3 justify-between">
       <div class="p-5 sm:p-15 pb-0 sm:pb-0 flex flex-col gap-3">
-        <h5 class="text-balance sm:text-pretty text-white">Speed of Rust</h5>
+        <h5 class="text-balance sm:text-pretty text-white">Build performance</h5>
         <p class="sm:max-w-[30rem] text-pretty">
-          Rolldown handles tens of thousands of modules without breaking a sweat
+          The benchmark bundles a React application with minification and source maps enabled.
         </p>
       </div>
       <div class="p-5 sm:p-15 flex flex-col gap-10">
@@ -59,17 +59,17 @@ const performanceData = [
             >
             bundling <span class="text-white font-medium">19k</span> modules.
           </p>
-          <p class="text-xs">
-            10k React JSX components + 9k iconify JS files, with minification and source maps.
-          </p>
+          <p class="text-xs">10,000 React components and 9,000 icon modules.</p>
         </div>
       </div>
     </div>
 
     <div class="flex flex-col gap-3 border-r-0 justify-between overflow-hidden">
       <div class="p-5 sm:p-15 sm:pb-10 flex flex-col gap-3">
-        <h5 class="text-white">Rollup Compatible</h5>
-        <p class="max-w-[30rem] text-pretty">Familiar API & options with a rich plugin ecosystem</p>
+        <h5 class="text-white">Rollup plugins</h5>
+        <p class="max-w-[30rem] text-pretty">
+          Use Rollup plugins or write a hook to load, transform, or emit a file.
+        </p>
       </div>
       <div class="relative px-5 sm:px-20 pt-5 sm:pt-10 flex justify-center bg-[#ed4d01]">
         <img
@@ -93,9 +93,9 @@ const performanceData = [
 
     <div class="flex flex-col gap-3 justify-between">
       <div class="p-5 sm:p-15 pb-0 sm:pb-0 flex flex-col gap-3">
-        <h5 class="text-white">Esbuild Feature Parity</h5>
+        <h5 class="text-white">Built-in transforms</h5>
         <p class="max-w-[26rem] text-pretty">
-          Built-in transforms, define, inject, minify & more...
+          Bundle TypeScript and JSX, replace build-time constants, and minify the output.
         </p>
       </div>
       <div class="flex-1 flex items-center justify-center p-8 sm:p-15 sm:pt-10">
@@ -114,7 +114,9 @@ const performanceData = [
     <div class="flex flex-col gap-3 justify-between">
       <div class="p-5 sm:p-15 pb-0 sm:pb-0 flex flex-col gap-3">
         <h5 class="text-white">Designed for Vite</h5>
-        <p class="max-w-[25rem] text-pretty">The unified bundler powering Vite 8+</p>
+        <p class="max-w-[25rem] text-pretty">
+          Vite 8 uses Rolldown to bundle applications for production.
+        </p>
       </div>
       <RiveAnimation
         :desktop-src="vitePoweredAnimation"

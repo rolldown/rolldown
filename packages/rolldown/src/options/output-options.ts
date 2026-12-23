@@ -782,10 +782,10 @@ export interface OutputOptions {
   /**
    * Clean output directory ({@linkcode dir | output.dir}) before emitting output.
    *
-   * @since 1.0.0-beta.44
-   * @default false
-   *
    * {@include ./docs/output-clean-dir.md}
+   *
+   * @default false
+   * @since 1.0.0-beta.44
    */
   cleanDir?: boolean;
   /**

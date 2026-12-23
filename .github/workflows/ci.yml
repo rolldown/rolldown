@@ -85,6 +85,7 @@ jobs:
               - 'scripts/src/esbuild-tests/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - '.cargo/**'
               - 'rust-toolchain.toml'
               - '.gitattributes'
               - 'justfile'
@@ -195,6 +196,14 @@ jobs:
   wasi:
     needs: changes
     uses: ./.github/workflows/reusable-wasi.yml
+    with:
+      changed: ${{ needs.changes.outputs.node-changes == 'true' }}
+
+  # Builds `@rolldown/workerd` on the `wasm32-unknown-emscripten` binding and runs it in workerd
+  # and in Chrome.
+  emscripten:
+    needs: changes
+    uses: ./.github/workflows/reusable-emscripten.yml
     with:
       changed: ${{ needs.changes.outputs.node-changes == 'true' }}
 

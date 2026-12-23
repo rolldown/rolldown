@@ -3,7 +3,7 @@ use std::sync::Arc;
 use napi::bindgen_prelude::ObjectFinalize;
 use napi::{
   Env,
-  bindgen_prelude::{BufferSlice, JsObjectValue, Object},
+  bindgen_prelude::{JsObjectValue, Object},
 };
 use napi_derive::napi;
 
@@ -56,7 +56,13 @@ impl BindingOutputAsset {
         source.set_named_property("inner", env.create_string(value)?)?;
       }
       rolldown_common::StrOrBytes::Bytes(value) => {
-        source.set_named_property("inner", BufferSlice::copy_from(env, value)?)?;
+        // emnapi creates a `Buffer` only on hosts that have one, which workerd without
+        // `nodejs_compat` and web pages do not.
+        #[cfg(target_os = "emscripten")]
+        let bytes = napi::bindgen_prelude::Uint8ArraySlice::copy_from(env, value)?;
+        #[cfg(not(target_os = "emscripten"))]
+        let bytes = napi::bindgen_prelude::BufferSlice::copy_from(env, value)?;
+        source.set_named_property("inner", bytes)?;
       }
     }
     Ok(source)

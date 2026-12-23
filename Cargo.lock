@@ -2510,7 +2510,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arcstr",
- "dashmap",
  "derive_more",
  "futures",
  "indexmap",

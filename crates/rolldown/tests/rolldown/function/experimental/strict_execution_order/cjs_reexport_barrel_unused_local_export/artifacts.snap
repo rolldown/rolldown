@@ -154,6 +154,7 @@ export { __esmMin as n, __commonJSMin as t };
 ### lazy-barrel.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 // lazy-dep.cjs
 var require_lazy_dep = /* @__PURE__ */ require_rolldown_runtime.__commonJSMin(((exports) => {

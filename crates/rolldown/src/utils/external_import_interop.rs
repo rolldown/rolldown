@@ -1,7 +1,7 @@
 use oxc_index::IndexVec;
 use rolldown_common::{
-  ChunkIdx, ExternalInteropUse, ImportRecordIdx, ModuleIdx, NamedImport, NormalModule,
-  PostChunkOptimizationOperation, Specifier, SymbolRef,
+  ChunkIdx, ExternalInteropUse, ImportRecordIdx, ImportRecordMeta, ModuleIdx, NamedImport,
+  NormalModule, PostChunkOptimizationOperation, Specifier, SymbolRef,
 };
 use rustc_hash::FxHashMap;
 
@@ -25,20 +25,18 @@ pub fn external_import_needs_interop(
 /// Check if an import record from a module needs the `__toESM` helper.
 /// Only namespace imports (`import * as foo`) and default imports (`import foo`)
 /// need the `__toESM` helper. Named imports (`import { foo }`) do not need it.
+#[inline]
 pub fn import_record_needs_interop(module: &NormalModule, rec_idx: ImportRecordIdx) -> bool {
-  module
-    .named_imports
-    .values()
-    .any(|import| import.record_idx == rec_idx && specifier_needs_interop(&import.imported))
+  module.import_records[rec_idx]
+    .meta
+    .intersects(ImportRecordMeta::ImportsDefault | ImportRecordMeta::ImportsNamespace)
 }
 
 /// Check if an import record from a module exposes the module namespace object directly
 /// (`import * as ns` or `export * as ns`).
+#[inline]
 pub fn import_record_has_namespace_import(module: &NormalModule, rec_idx: ImportRecordIdx) -> bool {
-  module
-    .named_imports
-    .values()
-    .any(|import| import.record_idx == rec_idx && matches!(import.imported, Specifier::Star))
+  module.import_records[rec_idx].meta.contains(ImportRecordMeta::ImportsNamespace)
 }
 
 /// Optional trailing flags argument for `__toESM(mod[, flags])` / `__toESMCached(key, mod[, flags])`.

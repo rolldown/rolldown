@@ -46,7 +46,7 @@ impl ImportRecordStateResolved {
 
 bitflags::bitflags! {
   #[derive(Debug, Clone, Copy)]
-  pub struct ImportRecordMeta: u16 {
+  pub struct ImportRecordMeta: u32 {
     /// the import is inserted during ast transformation, can't get source slice from the original source file
     const IsUnspannedImport = 1 << 0;
     /// `export * from 'mod'` only
@@ -89,6 +89,12 @@ bitflags::bitflags! {
     /// The record is a source phase import: `import source x from 'mod'` or `import.source('mod')`.
     /// See internal-docs/source-phase-imports/implementation.md.
     const SourcePhase = 1 << 15;
+    /// The record imports or re-exports `"default"` (`import d from '...'`, `import { default as d }`,
+    /// `export { default } from '...'`). Recorded during scanning so interop queries stay O(1).
+    const ImportsDefault = 1 << 16;
+    /// The record exposes the namespace object directly (`import * as ns from '...'` or
+    /// `export * as ns from '...'`). Recorded during scanning so interop/tag queries stay O(1).
+    const ImportsNamespace = 1 << 17;
 
     const TopLevelPureDynamicImport = Self::IsTopLevel.bits() | Self::PureDynamicImport.bits();
   }

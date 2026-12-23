@@ -660,6 +660,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     record_idx: ImportRecordIdx,
     span_imported: Span,
   ) {
+    if imported == "default" {
+      self.result.import_records[record_idx].meta.insert(ImportRecordMeta::ImportsDefault);
+    }
     self.result.named_imports.insert(
       (self.immutable_ctx.idx, local).into(),
       NamedImport {
@@ -672,6 +675,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   }
 
   fn add_star_import(&mut self, local: SymbolId, record_idx: ImportRecordIdx, span_imported: Span) {
+    self.result.import_records[record_idx].meta.insert(ImportRecordMeta::ImportsNamespace);
     self.result.named_imports.insert(
       (self.immutable_ctx.idx, local).into(),
       NamedImport {
@@ -851,6 +855,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         came_from_commonjs: false,
       },
     );
+    if imported == "default" {
+      self.result.import_records[record_idx].meta.insert(ImportRecordMeta::ImportsDefault);
+    }
     self.result.named_imports.insert(generated_imported_as_ref, name_import);
   }
 
@@ -860,6 +867,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     record_idx: ImportRecordIdx,
     span_for_export_name: Span,
   ) {
+    self.result.import_records[record_idx].meta.insert(ImportRecordMeta::ImportsNamespace);
     let generated_imported_as_ref = self
       .result
       .symbol_ref_db

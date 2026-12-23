@@ -7,7 +7,7 @@
       { "name": "ns-second", "import": "./ns-second.js" }
     ],
     "format": "cjs",
-    "external": ["ext-cached"],
+    "external": ["ext-cached", "ext-sealed"],
     "experimental": {
       "importDefer": true
     }

@@ -352,6 +352,9 @@ impl LinkStage<'_> {
         };
         let export =
           LocalExport { span: oxc::span::SPAN, referenced: binding, came_from_commonjs: false };
+        if name.as_str() == "default" {
+          entry.import_records[rec_idx].meta.insert(ImportRecordMeta::ImportsDefault);
+        }
         entry.named_imports.insert(binding, import);
         entry.named_exports.insert(name, export);
       }

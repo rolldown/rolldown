@@ -13,7 +13,7 @@ use oxc::{
 use oxc::ast::builder::{AstBuilder, GetAstBuilder};
 use rolldown_common::{
   ExternalModule, ImportRecordIdx, ImportRecordMeta, IndexModules, Module, ModuleIdx, NormalModule,
-  Specifier, is_lazy_proxy,
+  is_lazy_proxy,
 };
 use rolldown_ecmascript::CJS_REQUIRE_REF_STR;
 use rolldown_ecmascript_utils::{
@@ -395,9 +395,9 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
     let id = importee.stable_id.as_ref();
     let interop = self.module.interop(importee);
     let to_string_tag = self.generated_code_symbols
-      && self.module.named_imports.values().any(|import| {
-        matches!(import.imported, Specifier::Star)
-          && self.module.import_records[import.record_idx].resolved_module == Some(importee.idx)
+      && self.module.import_records.iter().any(|rec| {
+        rec.resolved_module == Some(importee.idx)
+          && rec.meta.contains(ImportRecordMeta::ImportsNamespace)
       });
     let call_expr = Expression::new_call_with_arg(
       Expression::new_member_access_expr("__rolldown_runtime__", "loadExports", self),
@@ -579,7 +579,12 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
 
     // TODO: hyf0 should switch to a more robust way to identify lazy proxy modules
     if is_lazy_proxy(&importee.id) {
-      *it = create_request_lazy_call(&importee.stable_id, is_node_mode, self);
+      *it = create_request_lazy_call(
+        &importee.stable_id,
+        is_node_mode,
+        self.generated_code_symbols,
+        self,
+      );
       return;
     }
 

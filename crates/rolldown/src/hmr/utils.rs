@@ -231,7 +231,7 @@ impl<'any, 'ast> HmrAstBuilder<'any, 'ast> for ScopeHoistingFinalizer<'any, 'ast
   }
 }
 
-/// `__rolldown_runtime__.requestLazy("<stable_real_id>"[, 1])`
+/// `__rolldown_runtime__.requestLazy("<stable_real_id>"[, flags])`
 ///
 /// The one shape both codegen paths emit for a lazy boundary, so a boundary never becomes a
 /// chunk the browser fetches.
@@ -240,11 +240,14 @@ impl<'any, 'ast> HmrAstBuilder<'any, 'ast> for ScopeHoistingFinalizer<'any, 'ast
 /// module by its session number in the pull request, so the dev server decides the URL (Vite
 /// adds its `base`).
 ///
-/// `is_node_mode` is the importer's interop choice, as in a production build. Whether the
-/// importee is CommonJS is unknown here, so the runtime decides that from its registration.
+/// `is_node_mode` is the importer's interop choice, as in a production build, and
+/// `generated_code_symbols` controls `Symbol.toStringTag` (`flags` bit 0 = Node mode,
+/// bit 1 = omit `Symbol.toStringTag`). Whether the importee is CommonJS is unknown here, so the
+/// runtime decides that from its registration.
 pub fn create_request_lazy_call<'ast, B>(
   stable_proxy_id: &str,
   is_node_mode: bool,
+  generated_code_symbols: bool,
   builder: &B,
 ) -> ast::Expression<'ast>
 where
@@ -259,8 +262,9 @@ where
     )],
     builder,
   );
-  if is_node_mode {
-    arguments.push(ast::Argument::new_numeric_literal(SPAN, 1.0, None, builder));
+  let flags = (u8::from(!generated_code_symbols) << 1) | u8::from(is_node_mode);
+  if flags != 0 {
+    arguments.push(ast::Argument::new_numeric_literal(SPAN, f64::from(flags), None, builder));
   }
 
   ast::Expression::new_call_expression(

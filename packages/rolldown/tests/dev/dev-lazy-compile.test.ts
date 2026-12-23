@@ -1656,6 +1656,14 @@ test('requestLazy applies CommonJS interop per importer, on top of the memoized 
   expect(babelView.default).toBe('inner');
   expect(babelView.named).toBe('n');
   expect(Object.prototype.toString.call(babelView)).toBe('[object Module]');
+  const nodeNoSymbolsView = await runtime.requestLazy(cjsId, 3);
+  expect(nodeNoSymbolsView.default).toBe(cjsExports);
+  expect(nodeNoSymbolsView.named).toBe('n');
+  expect(Object.prototype.toString.call(nodeNoSymbolsView)).toBe('[object Object]');
+  const babelNoSymbolsView = await runtime.requestLazy(cjsId, 2);
+  expect(babelNoSymbolsView.default).toBe('inner');
+  expect(babelNoSymbolsView.named).toBe('n');
+  expect(Object.prototype.toString.call(babelNoSymbolsView)).toBe('[object Object]');
 
   // ESM is handed back as is: no extra `default`, same namespace object each time.
   const esmId = 'esm.js';
@@ -1666,6 +1674,76 @@ test('requestLazy applies CommonJS interop per importer, on top of the memoized 
   expect(await runtime.requestLazy(esmId, 1)).toBe(esmNs);
   expect(await runtime.requestLazy(esmId)).toBe(esmNs);
 });
+
+test(
+  'requestLazy honors generatedCode.symbols: false for lazy CommonJS imports',
+  { timeout: TEST_TIMEOUT },
+  async ({ onTestFinished }) => {
+    const uniqueId = crypto.randomUUID().slice(0, 8);
+    const dir = path.join(import.meta.dirname, 'temp', `dev-lazy-no-symbols-${uniqueId}`);
+    fs.mkdirSync(dir, { recursive: true });
+    // `main.js` (under an untyped package.json, def_format = Unknown) uses Babel mode +
+    // `module_finalizers` (flags = 2); `outer.mjs` (pulled lazily) uses Node ESM mode +
+    // `hmr_ast_finalizer` (flags = 3).
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}\n');
+    fs.writeFileSync(
+      path.join(dir, 'main.js'),
+      `export const load = () => import('./lazy.cjs');\nexport const loadOuter = () => import('./outer.mjs');\n`,
+    );
+    fs.writeFileSync(
+      path.join(dir, 'outer.mjs'),
+      `export const loadInner = () => import('./lazy.cjs');\n`,
+    );
+    fs.writeFileSync(path.join(dir, 'lazy.cjs'), `module.exports = { value: 42 };\n`);
+
+    const engine = await dev(
+      {
+        input: path.join(dir, 'main.js'),
+        experimental: { devMode: { lazy: true, implement: '' } },
+      },
+      { dir: path.join(dir, 'dist'), format: 'esm', generatedCode: { symbols: false } },
+      {},
+    );
+
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+
+    const mainCode = readBuild(dir);
+    expect(mainCode).toMatch(/requestLazy\("[^"]*lazy\.cjs", 2\)/);
+
+    const outerChunk = await compileChunk(engine, await lazyQuery(mainCode, 'outer.mjs'));
+    expect(outerChunk.code).toMatch(/requestLazy\("[^"]*lazy\.cjs", 3\)/);
+
+    const lazyChunk = await compileChunk(engine, await lazyQuery(mainCode, 'lazy.cjs'));
+    const runtime = await createDevRuntime();
+    runInRuntime(lazyChunk.code, runtime);
+
+    const realId = /registerFactory\("([^"]*lazy\.cjs)"/.exec(lazyChunk.code)![1];
+    const savedSymbol = globalThis.Symbol;
+    let babelNs: any;
+    let nodeNs: any;
+    try {
+      (globalThis as any).Symbol = undefined;
+      babelNs = await runtime.requestLazy(realId, 2);
+      nodeNs = await runtime.requestLazy(realId, 3);
+    } finally {
+      globalThis.Symbol = savedSymbol;
+    }
+
+    expect(babelNs.value).toBe(42);
+    expect(nodeNs.value).toBe(42);
+    expect(Object.prototype.toString.call(babelNs)).toBe('[object Object]');
+    expect(Object.prototype.toString.call(nodeNs)).toBe('[object Object]');
+    expect(Object.getOwnPropertyDescriptor(babelNs, Symbol.toStringTag)).toBeUndefined();
+    expect(Object.getOwnPropertyDescriptor(nodeNs, Symbol.toStringTag)).toBeUndefined();
+  },
+);
 
 // After an HMR patch the module is evicted and its factory replaced. A repeat `import()` re-runs
 // it, and the new registration must carry the CommonJS flag again.

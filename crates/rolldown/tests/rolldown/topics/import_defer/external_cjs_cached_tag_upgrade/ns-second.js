@@ -1,2 +1,3 @@
 import * as ns from 'ext-cached';
-export { ns };
+import * as sealedNs from 'ext-sealed';
+export { ns, sealedNs };

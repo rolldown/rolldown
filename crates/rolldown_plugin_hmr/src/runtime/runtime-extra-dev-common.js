@@ -677,13 +677,15 @@ export class DevRuntime {
    *
    * A CommonJS module resolves to its `__toESM` view, as in a production build. The runtime
    * decides from the registration: the importer is compiled before the importee is in the
-   * graph. `isNodeMode` is the importer's choice, so the view is built per call, not memoized.
+   * graph. `flags` carries the importer's interop options (`1` = Node mode, `2` = omit
+   * `Symbol.toStringTag` when `generatedCode.symbols: false`), so the view is built per call,
+   * not memoized.
    *
    * @param {string} id
-   * @param {boolean | 0 | 1} [isNodeMode]
+   * @param {boolean | 0 | 1 | 2 | 3} [flags]
    * @returns {Promise<any>}
    */
-  requestLazy(id, isNodeMode) {
+  requestLazy(id, flags) {
     let pending = this.lazyRequests.get(id);
     if (!pending) {
       // Factories outlive `removeModuleCache`, so an evicted module can be re-run without the
@@ -717,7 +719,9 @@ export class DevRuntime {
     }
 
     return pending.then((exports) =>
-      this.moduleCache.get(id)?.isCommonJs ? this.__toESM(exports, isNodeMode ? 3 : 2) : exports,
+      this.moduleCache.get(id)?.isCommonJs
+        ? this.__toESM(exports, (Number(flags) & 3) ^ 2)
+        : exports,
     );
   }
 

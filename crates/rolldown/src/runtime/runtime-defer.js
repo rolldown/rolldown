@@ -283,7 +283,7 @@ var __toESMCache = [];
 export var __toESMCached = (key, mod, flags, cache, ns) => {
   cache = __toESMCache[flags & 1] || (__toESMCache[flags & 1] = new Map());
   if (!(ns = cache.get(key))) cache.set(key, (ns = __toESM(mod, flags)));
-  else if (flags & 2 && !__hasOwnProp.call(ns, Symbol.toStringTag))
+  else if (flags & 2 && !__hasOwnProp.call(ns, Symbol.toStringTag) && Object.isExtensible(ns))
     __defProp(ns, Symbol.toStringTag, { value: 'Module' });
   return ns;
 };

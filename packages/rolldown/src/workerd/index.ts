@@ -13,5 +13,5 @@ export { getDefaultInstance } from './default-instance';
 
 /** Replaces the `watch` of `rolldown`, which would never emit an event here. */
 export const watch: typeof rolldownWatch = () => {
-  throw new Error('@rolldown/workerd has no watch mode: it has no file system');
+  throw new Error('@rolldown/workerd has no watch mode because it has no file system');
 };

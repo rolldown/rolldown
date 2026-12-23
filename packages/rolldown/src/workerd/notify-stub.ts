@@ -3,7 +3,7 @@
 import type * as Notify from '../utils/notify';
 
 function unsupported(): never {
-  throw new Error('@rolldown/workerd cannot watch files: it has no file system');
+  throw new Error('@rolldown/workerd cannot watch files because it has no file system');
 }
 
 export const FSWatcher = unsupported as unknown as typeof Notify.FSWatcher;

@@ -28,8 +28,8 @@ function create(after: Promise<unknown>): Promise<WorkerdRolldownInstance> {
     createManagedInstance(wasmModule!, undefined, () => {
       setDefaultBinding(
         new Error(
-          'The default workerd Rolldown instance has ended, and a new one is being created; ' +
-            'retry the call',
+          'The default workerd Rolldown instance has ended, and a new one is being created. ' +
+            'Retry the call',
         ),
       );
       current = create(creating.then((ended) => ended.dispose()).catch(() => {}));

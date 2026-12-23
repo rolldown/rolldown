@@ -1,6 +1,6 @@
 # @rolldown/workerd
 
-Rolldown on single-thread WebAssembly (`wasm32-unknown-emscripten`). It needs no threads and no `SharedArrayBuffer`, so it runs where WebAssembly threads are not available, such as workerd (Cloudflare Workers) and web pages without cross-origin isolation. In workerd it needs the global `MessageChannel`: a compatibility date of 2025-08-15 or later, or the `expose_global_message_channel` flag. It needs no other compatibility flags.
+Rolldown on single-thread WebAssembly (`wasm32-unknown-emscripten`). It needs no threads and no `SharedArrayBuffer`, so it runs where WebAssembly threads are not available, such as workerd (Cloudflare Workers) and web pages without cross-origin isolation. In workerd it needs the global `MessageChannel`, which takes a compatibility date of 2025-08-15 or later, or the `expose_global_message_channel` flag. It needs no other compatibility flags.
 
 In Node.js, use [`rolldown`](https://www.npmjs.com/package/rolldown).
 
@@ -46,9 +46,9 @@ const code = await withInstance(instance, async () => {
 });
 ```
 
-`withInstance()` runs the calls of its callback on the instance until the promise that the callback returns settles. Read the results inside the callback: objects from an instance can no longer be read once it is disposed. Only one instance can be in use at a time. While a `withInstance()` call runs, a call on another instance rejects, and calls made without `withInstance()` use its instance too.
+`withInstance()` runs the calls of its callback on the instance until the promise that the callback returns settles. Read the results inside the callback, because objects from an instance can no longer be read once it is disposed. Only one instance can be in use at a time. While a `withInstance()` call runs, a call on another instance rejects, and calls made without `withInstance()` use its instance too.
 
-If the instance crashes or reaches `maximumMemoryPages` (64 KiB pages), its calls reject and `instance.broken` becomes `true`. A broken instance is never used again: dispose it and create a new one. Set the cap below your platform's memory limit, which also counts the JavaScript heap and the compiled module. Each instance has its own Wasm memory, so do not create one per request.
+If the instance crashes or reaches `maximumMemoryPages` (64 KiB pages), its calls reject and `instance.broken` becomes `true`. A broken instance is never used again. Dispose it and create a new one. Set the cap below your platform's memory limit, which also counts the JavaScript heap and the compiled module. Each instance has its own Wasm memory, so do not create one per request.
 
 ## In a web page
 
@@ -58,6 +58,6 @@ Outside workerd there is no default instance. Create one from `await WebAssembly
 
 There is no file system, dev server or watch mode, and `watch()` throws. Modules come from plugins, output stays in memory (use `generate()`, or `build()` with `write: false`), and no tsconfig file is found (pass TypeScript options through `transform`).
 
-There is no native MagicString: hooks get no `meta.magicString`, and `new RolldownMagicString()` throws. Use the [`magic-string`](https://www.npmjs.com/package/magic-string) package instead.
+There is no native MagicString, so hooks get no `meta.magicString`, and `new RolldownMagicString()` throws. Use the [`magic-string`](https://www.npmjs.com/package/magic-string) package instead.
 
 A build whose plugin waits on a request that has ended never finishes, because workerd stops that request's work. It keeps its memory until its instance is disposed.

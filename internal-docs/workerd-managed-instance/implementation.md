@@ -118,7 +118,7 @@ These come from `@napi-rs/cli` and `napi` (napi-rs/napi-rs#3781):
 - The proxy routes a call to the exports that `withInstance()` entered, else to
   the default exports, else throws the stored error.
 - When a trap or `dispose()` ends the default instance, the proxy gets the
-  error "…a new one is being created; retry the call" at once, so no call
+  error "…a new one is being created. Retry the call" at once, so no call
   reaches the ended exports. The old instance is disposed, then a new one is
   created and its exports are set.
 

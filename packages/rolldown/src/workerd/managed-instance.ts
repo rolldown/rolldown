@@ -231,10 +231,10 @@ function trapError(trap: WasmTrap, maximumBytes: number | undefined, isDefault: 
     ? `crashed (${cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)}) with ${memory}`
     : trap.failedAllocationBytes === undefined
       ? `ran out of memory with ${memory}`
-      : `ran out of memory: allocating ${trap.failedAllocationBytes} bytes failed with ${memory}`;
+      : `ran out of memory while allocating ${trap.failedAllocationBytes} bytes with ${memory}`;
   const next = isDefault
     ? 'A new instance replaces it.'
-    : 'It cannot be used again: dispose() it and create a new instance.';
+    : 'It cannot be used again. Call dispose() on it and create a new instance.';
   return releaseFrames(
     new Error(`The ${isDefault ? 'default ' : ''}workerd Rolldown instance ${what}. ${next}`, {
       cause,

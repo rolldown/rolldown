@@ -10,8 +10,8 @@
 type BindingExports = Record<string, unknown>;
 
 export const NO_DEFAULT_INSTANCE: string =
-  'There is no default workerd Rolldown instance outside workerd; ' +
-  'create an instance and run the call inside withInstance()';
+  'There is no default workerd Rolldown instance outside workerd. ' +
+  'Create an instance and run the call inside withInstance()';
 
 let activeExports: BindingExports | undefined;
 let defaultExports: BindingExports | Error = new Error(NO_DEFAULT_INSTANCE);
@@ -20,8 +20,8 @@ let defaultExports: BindingExports | Error = new Error(NO_DEFAULT_INSTANCE);
 export function enterBinding(exports: BindingExports): void {
   if (activeExports !== undefined && activeExports !== exports) {
     throw new Error(
-      'Another workerd Rolldown instance is currently active in this module; ' +
-        'finish or close builds on it first',
+      'Another workerd Rolldown instance is currently active in this module. ' +
+        'Finish or close builds on it first',
     );
   }
   activeExports = exports;

@@ -13,7 +13,7 @@ export const wasm = path.join(distDir, 'rolldown-binding.wasm32-emscripten.wasm'
 for (const file of [path.join(distDir, 'index.mjs'), wasm]) {
   if (!existsSync(file)) {
     throw new Error(
-      `Missing ${path.relative(process.cwd(), file)}; build it with \`just build-rolldown\` and ` +
+      `Missing ${path.relative(process.cwd(), file)}. Build it with \`just build-rolldown\` and ` +
         '`pnpm --filter rolldown build-workerd-pkg:release`',
     );
   }

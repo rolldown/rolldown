@@ -54,6 +54,8 @@ type IndexImportsFromOtherChunks =
 pub(super) struct ChunkImportRanks {
   chunks: FxHashMap<ChunkIdx, u32>,
   pub(super) externals: FxHashMap<ModuleIdx, u32>,
+  /// A preserved CommonJS cycle starts at the first facade the importer loads.
+  loads_cjs_cycle: bool,
   /// The earliest kept barrel that loads each unranked declaring chunk.
   barrel_by_owner: FxHashMap<ChunkIdx, ChunkIdx>,
 }
@@ -268,7 +270,9 @@ impl GenerateStage<'_> {
     // The strict path keeps the `exec_order` sort of chunk importees: its order analysis models
     // chunk evaluation with that order, and the plan's wrappers fix the module order. The analysis
     // does not model external imports, so they get ranks on both paths. On the strict path the ranks
-    // of the chunk importees only place the external imports among the chunk imports.
+    // of the chunk importees normally only place the external imports among the chunk imports.
+    // A preserved CommonJS cycle runs at load even on the strict path. Its DFS postorder
+    // would start the cycle at the last import if the importer names both ends.
     let is_strict_execution_order = self.options.is_strict_execution_order_enabled();
     let index_import_ranks = chunk_graph
       .chunk_table
@@ -287,9 +291,11 @@ impl GenerateStage<'_> {
       .iter()
       .zip(chunk_graph.chunk_table.iter())
       .map(|(ranks, chunk)| {
-        ranks
-          .as_ref()
-          .filter(|_| !is_strict_execution_order || is_empty_entry_facade_with_star(chunk))
+        ranks.as_ref().filter(|ranks| {
+          !is_strict_execution_order
+            || ranks.loads_cjs_cycle
+            || is_empty_entry_facade_with_star(chunk)
+        })
       })
       .collect::<Vec<_>>();
 
@@ -488,6 +494,8 @@ impl GenerateStage<'_> {
       );
     }
 
+    // Preserved CommonJS cycle facades are already present during order analysis and can have
+    // static importers outside the cycle. The following invariant applies to the other facades.
     // Empty entry facades (order-wrap trigger facades and dynamic-entry facades) hold zero modules,
     // so they export no symbols and nothing can depend on them across a *static* import — their only
     // inbound edges are dynamic, routed through `entry_module_to_entry_chunk` outside the static SCC
@@ -501,7 +509,10 @@ impl GenerateStage<'_> {
         .chunk_table
         .iter_enumerated()
         .filter(|(_, chunk)| {
-          matches!(chunk.kind, ChunkKind::EntryPoint { .. }) && chunk.modules.is_empty()
+          chunk.modules.is_empty()
+            && chunk
+              .entry_module_idx()
+              .is_some_and(|module| !chunk_graph.preserved_cjs_cycles.contains(&module))
         })
         .map(|(idx, _)| idx)
         .collect::<FxHashSet<_>>();
@@ -559,6 +570,7 @@ impl GenerateStage<'_> {
     let runtime_idx = self.link_output.runtime.id();
     let mut ranks = FxHashMap::default();
     let mut external_ranks = FxHashMap::default();
+    let mut loads_cjs_cycle = false;
     let mut next_rank = 0u32;
     let mut take_rank = || {
       let rank = next_rank;
@@ -616,6 +628,14 @@ impl GenerateStage<'_> {
       }
       match chunk_graph.module_to_chunk[module_idx] {
         Some(importee) if importee != chunk_idx => {
+          // The facade evaluates the module at the source import's position.
+          if chunk_graph.preserved_cjs_cycles.contains(&module_idx) {
+            let facade = chunk_graph.entry_module_to_entry_chunk[&module_idx];
+            if imports[chunk_idx].contains(&facade) {
+              loads_cjs_cycle = true;
+              ranks.entry(facade).or_insert_with(&mut take_rank);
+            }
+          }
           ranks.entry(importee).or_insert_with(&mut take_rank);
         }
         Some(_) => {
@@ -651,7 +671,7 @@ impl GenerateStage<'_> {
     } else {
       FxHashMap::default()
     };
-    ChunkImportRanks { chunks: ranks, externals: external_ranks, barrel_by_owner }
+    ChunkImportRanks { chunks: ranks, externals: external_ranks, loads_cjs_cycle, barrel_by_owner }
   }
 
   /// The earliest barrel for each direct import that the source order walk missed.
@@ -1906,6 +1926,12 @@ impl GenerateStage<'_> {
             if matches!(entry_meta.wrap_kind(), WrapKind::Cjs) {
               depended_symbols
                 .insert(entry_meta.wrapper_ref.expect("CJS entry should have a wrapper"));
+              // A preserved cycle separates the default export from its wrapper declaration.
+              if let Some(default_ref) = entry_meta.preserved_cjs_default_ref
+                && chunk_graph.module_to_chunk[entry.idx] != Some(chunk_id)
+              {
+                cross_owner_declared.push((default_ref, chunk_id));
+              }
             } else if let Some(targets) = order_state.consumer_local_namespace_targets(entry.idx) {
               for &target in targets {
                 self.add_wrapped_esm_init_target_depended_symbol(
@@ -2904,7 +2930,9 @@ impl GenerateStage<'_> {
             }
           }
 
-          if self.options.preserve_modules {
+          if self.options.preserve_modules
+            && !chunk_graph.preserved_cjs_cycles.contains(entry_module_idx)
+          {
             let entry_module =
               chunk.entry_module(&self.link_output.module_table).expect("Should have entry module");
             entry_module
@@ -2957,6 +2985,14 @@ impl GenerateStage<'_> {
             let Some(importee_chunk_idx) = chunk_graph.module_to_chunk[importee_module_idx] else {
               continue;
             };
+            // Static imports run the module before the next import. A require only needs the
+            // wrapper and runs it at the call site. See internal-docs/code-splitting/implementation.md.
+            let importee_chunk_idx =
+              if chunk_graph.preserved_cjs_cycles.contains(&importee_module_idx) {
+                chunk_graph.entry_module_to_entry_chunk[&importee_module_idx]
+              } else {
+                importee_chunk_idx
+              };
             if importee_chunk_idx == chunk_id {
               continue;
             }

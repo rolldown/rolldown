@@ -12,6 +12,13 @@ pub fn synchronous_cycle_modules(
   modules: &IndexModules,
   include_record: impl Fn(ModuleIdx, &ResolvedImportRecord) -> bool,
 ) -> FxHashSet<ModuleIdx> {
+  synchronous_cycles(modules, include_record).flatten().collect()
+}
+
+pub fn synchronous_cycles(
+  modules: &IndexModules,
+  include_record: impl Fn(ModuleIdx, &ResolvedImportRecord) -> bool,
+) -> impl Iterator<Item = Vec<ModuleIdx>> {
   let mut graph = petgraph::prelude::DiGraphMap::<ModuleIdx, ()>::new();
   for module in modules.iter().filter_map(|module| module.as_normal()) {
     graph.add_node(module.idx);
@@ -26,12 +33,8 @@ pub fn synchronous_cycle_modules(
     }
   }
 
-  let mut cyclic = FxHashSet::default();
   // Use iterative DFS even for deeply nested module graphs.
-  for component in petgraph::algo::kosaraju_scc(&graph) {
-    if component.len() > 1 || graph.contains_edge(component[0], component[0]) {
-      cyclic.extend(component);
-    }
-  }
-  cyclic
+  petgraph::algo::kosaraju_scc(&graph)
+    .into_iter()
+    .filter(move |component| component.len() > 1 || graph.contains_edge(component[0], component[0]))
 }

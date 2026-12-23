@@ -206,13 +206,8 @@ impl<'a> GenerateStage<'a> {
   ) -> BuildResult<BundleOutput> {
     self.plugin_driver.render_start(self.options).await?;
     self.prepare_inline_common_chunks().await?;
-    let mut chunk_graph = self.generate_chunks(&mut used_symbol_refs_builder).await?;
-
-    let cyclic_modules = if self.options.preserve_modules {
-      order_wrapping::synchronous_cycle_modules(&self.link_output.module_table.modules)
-    } else {
-      FxHashSet::default()
-    };
+    let (mut chunk_graph, cyclic_modules) =
+      self.generate_chunks(&mut used_symbol_refs_builder).await?;
 
     let finalize_chunk_plan::FinalizedChunkPlan {
       mut order_state,

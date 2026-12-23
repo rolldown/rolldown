@@ -61,7 +61,7 @@ impl GenerateStage<'_> {
   pub async fn generate_chunks(
     &mut self,
     used_symbol_refs_builder: &mut UsedSymbolRefsBuilder,
-  ) -> BuildResult<ChunkGraph> {
+  ) -> BuildResult<(ChunkGraph, FxHashSet<ModuleIdx>)> {
     // Count total entry points (not unique modules) to handle duplicates correctly
     let entries_len: u32 = self
       .link_output
@@ -87,7 +87,19 @@ impl GenerateStage<'_> {
         .get_common_dir_of_all_modules(self.link_output.module_table.modules.as_vec())
         .unwrap_or_default(),
     );
+    let mut cyclic_modules = FxHashSet::default();
     if self.options.preserve_modules {
+      for component in
+        crate::utils::synchronous_cycles(&self.link_output.module_table.modules, |_, _| true)
+      {
+        if self.options.format.is_esm()
+          && component.len() > 1
+          && component.iter().all(|&idx| self.link_output.metas[idx].wrap_kind() == WrapKind::Cjs)
+        {
+          chunk_graph.preserved_cjs_cycles.extend(component.iter().copied());
+        }
+        cyclic_modules.extend(component);
+      }
       let modules_len = self
         .link_output
         .module_table
@@ -171,6 +183,12 @@ impl GenerateStage<'_> {
         );
         // bits_to_chunk.insert(bits, chunk); // This line is intentionally commented out because `bits_to_chunk` is not used in this loop. It is updated elsewhere in the `init_entry_point` and `split_chunks` methods.
         chunk_graph.entry_module_to_entry_chunk.entry(module.idx).or_insert(chunk_idx);
+        // The public file runs `export default require_x()`. Keep that call outside the cycle
+        // so all wrappers exist before the first require, whichever file loads first.
+        // See internal-docs/code-splitting/implementation.md.
+        if chunk_graph.preserved_cjs_cycles.contains(&idx) {
+          self.create_entry_facade(&mut chunk_graph, chunk_idx);
+        }
       }
     } else {
       self.init_entry_point(&mut chunk_graph, &mut bits_to_chunk, entries_len, &input_base);
@@ -195,7 +213,7 @@ impl GenerateStage<'_> {
     self.assign_chunk_exec_orders(&mut chunk_graph);
     chunk_graph.rebuild_sorted_chunk_idx_vec(false);
 
-    Ok(chunk_graph)
+    Ok((chunk_graph, cyclic_modules))
   }
 
   /// Assign each live chunk a render `exec_order` from the execution order of its lead module, so

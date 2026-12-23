@@ -333,9 +333,9 @@ impl GenerateStage<'_> {
   ///   and a nested hop's init is owned by a wrapped ancestor and tree-shaken away for an eager
   ///   forwarder (its `init_*` import is DCE'd). Projecting either would fabricate a cycle and
   ///   over-wrap a tree-shaking-equivalent graph (the `retained_star_renamed_cycle` shape).
-  /// - **Entry-facade transitive init imports** — an entry facade holds zero modules, so it has zero
-  ///   internal static indegree and can never sit inside a static chunk SCC; only dynamic edges route
-  ///   through it (asserted in `compute_cross_chunk_links`). So no facade edge is constructible.
+  /// - **Entry-facade transitive init imports** — facades created by order lowering have no
+  ///   static importers (asserted in `compute_cross_chunk_links`). Preserved CommonJS cycle
+  ///   facades already exist in the baseline and have no ESM initializer.
   ///
   /// Unioning the projected edges with the baseline value/side-effect edges still over-approximates
   /// the real post-lowering topology — it omits the wrapping's own liveness suppression, and it

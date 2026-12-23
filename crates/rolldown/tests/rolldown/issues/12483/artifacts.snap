@@ -16,7 +16,7 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 var import_lib;
 // main.js
 __esmMin((() => {
-	import_lib = /* @__PURE__ */ __toESM(require_lib(), 1);
+	import_lib = /* @__PURE__ */ __toESM(require_lib(), 3);
 }))();
 assert.strictEqual(import_lib.greet(), "hi");
 

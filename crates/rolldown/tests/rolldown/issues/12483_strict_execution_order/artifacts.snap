@@ -15,7 +15,7 @@ var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
 var import_lib;
 function init_inner_cjs_0() {
 	return (init_inner_cjs_0 = __esmMin((() => {
-		import_lib = /* @__PURE__ */ __toESM(require_lib(), 1);
+		import_lib = /* @__PURE__ */ __toESM(require_lib(), 3);
 	})))();
 }
 // index.js

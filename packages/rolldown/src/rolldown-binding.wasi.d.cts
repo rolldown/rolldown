@@ -3152,10 +3152,10 @@ export interface BindingOutputOptions {
   entryFileNames?: string | ((chunk: PreRenderedChunk) => string)
   chunkFileNames?: string | ((chunk: PreRenderedChunk) => string)
   sanitizeFileName?: boolean | ((name: string) => string)
-  banner?: string | ((chunk: BindingOutputHookChunk) => MaybePromise<VoidNullable<string>>)
-  postBanner?: string | ((chunk: BindingOutputHookChunk) => MaybePromise<VoidNullable<string>>)
-  footer?: string | ((chunk: BindingOutputHookChunk) => MaybePromise<VoidNullable<string>>)
-  postFooter?: string | ((chunk: BindingOutputHookChunk) => MaybePromise<VoidNullable<string>>)
+  banner?: string | ((chunk: BindingRenderedChunk) => MaybePromise<VoidNullable<string>>)
+  postBanner?: string | ((chunk: BindingRenderedChunk) => MaybePromise<VoidNullable<string>>)
+  footer?: string | ((chunk: BindingRenderedChunk) => MaybePromise<VoidNullable<string>>)
+  postFooter?: string | ((chunk: BindingRenderedChunk) => MaybePromise<VoidNullable<string>>)
   dir?: string
   file?: string
   charset?: 'ascii' | 'utf8'
@@ -3169,8 +3169,8 @@ export interface BindingOutputOptions {
   hashCharacters?: 'base64' | 'base36' | 'hex'
   inlineDynamicImports?: boolean
   dynamicImportInCjs?: boolean
-  intro?: string | ((chunk: BindingOutputHookChunk) => MaybePromise<VoidNullable<string>>)
-  outro?: string | ((chunk: BindingOutputHookChunk) => MaybePromise<VoidNullable<string>>)
+  intro?: string | ((chunk: BindingRenderedChunk) => MaybePromise<VoidNullable<string>>)
+  outro?: string | ((chunk: BindingRenderedChunk) => MaybePromise<VoidNullable<string>>)
   paths?: Record<string, string> | ((id: string) => string)
   plugins: (BindingBuiltinPlugin | BindingPluginOptions)[]
   sourcemap?: 'file' | 'inline' | 'hidden'
@@ -3316,13 +3316,13 @@ export interface BindingPluginOptions {
   hotUpdateMeta?: BindingPluginHookMeta
   closeWatcher?: (ctx: BindingPluginContext) => MaybePromise<VoidNullable>
   closeWatcherMeta?: BindingPluginHookMeta
-  banner?: (ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => void
+  banner?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void
   bannerMeta?: BindingPluginHookMeta
-  footer?: (ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => void
+  footer?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void
   footerMeta?: BindingPluginHookMeta
-  intro?: (ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => void
+  intro?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void
   introMeta?: BindingPluginHookMeta
-  outro?: (ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => void
+  outro?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => void
   outroMeta?: BindingPluginHookMeta
 }
 

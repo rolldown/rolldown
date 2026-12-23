@@ -7,7 +7,7 @@ import type {
 import type { RolldownOutputPluginOption } from '../plugin';
 import type { SourcemapIgnoreListOption, SourcemapPathTransformOption } from '../types/misc';
 import type { ModuleInfo } from '../types/module-info';
-import type { OutputHookChunk } from '../types/rolldown-output';
+import type { RenderedChunk } from '../types/rolldown-output';
 import type { NullValue, StringOrRegExp } from '../types/utils';
 import type { AssetSource } from '../utils/asset-source';
 // oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
@@ -59,7 +59,7 @@ export interface GeneratedCodeOptions {
 export type ModuleFormat = 'es' | 'cjs' | 'esm' | 'module' | 'commonjs' | 'iife' | 'umd';
 
 /** @inline */
-export type AddonFunction = (chunk: OutputHookChunk) => string | Promise<string>;
+export type AddonFunction = (chunk: RenderedChunk) => string | Promise<string>;
 
 /** @inline */
 export type ChunkFileNamesFunction = (chunkInfo: PreRenderedChunk) => string;

@@ -263,56 +263,70 @@ impl<'a> EcmaGenerator<'a> {
 
     let banner = {
       let injection = match ctx.options.banner.as_ref() {
-        Some(hook) => hook.call(self.rendered_chunk.clone()).await?,
+        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk.metadata)).await?,
         None => None,
       };
       ctx
         .plugin_driver
-        .banner(HookAddonArgs { chunk: self.rendered_chunk.clone() }, injection.unwrap_or_default())
+        .banner(
+          HookAddonArgs { chunk: Arc::clone(&self.rendered_chunk.metadata) },
+          injection.unwrap_or_default(),
+        )
         .await?
     };
 
     let intro = {
       let injection = match ctx.options.intro.as_ref() {
-        Some(hook) => hook.call(self.rendered_chunk.clone()).await?,
+        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk.metadata)).await?,
         None => None,
       };
       ctx
         .plugin_driver
-        .intro(HookAddonArgs { chunk: self.rendered_chunk.clone() }, injection.unwrap_or_default())
+        .intro(
+          HookAddonArgs { chunk: Arc::clone(&self.rendered_chunk.metadata) },
+          injection.unwrap_or_default(),
+        )
         .await?
     };
 
     let outro = {
       let injection = match ctx.options.outro.as_ref() {
-        Some(hook) => hook.call(self.rendered_chunk.clone()).await?,
+        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk.metadata)).await?,
         None => None,
       };
       ctx
         .plugin_driver
-        .outro(HookAddonArgs { chunk: self.rendered_chunk.clone() }, injection.unwrap_or_default())
+        .outro(
+          HookAddonArgs { chunk: Arc::clone(&self.rendered_chunk.metadata) },
+          injection.unwrap_or_default(),
+        )
         .await?
     };
 
     let footer = {
       let injection = match ctx.options.footer.as_ref() {
-        Some(hook) => hook.call(self.rendered_chunk.clone()).await?,
+        Some(hook) => hook.call(Arc::clone(&self.rendered_chunk.metadata)).await?,
         None => None,
       };
       ctx
         .plugin_driver
-        .footer(HookAddonArgs { chunk: self.rendered_chunk.clone() }, injection.unwrap_or_default())
+        .footer(
+          HookAddonArgs { chunk: Arc::clone(&self.rendered_chunk.metadata) },
+          injection.unwrap_or_default(),
+        )
         .await?
     };
 
+    // Resolve post addons with the other callbacks so asynchronous calls can overlap across
+    // chunks. See internal-docs/chunk-hash/implementation.md.
     let post_banner = match ctx.options.post_banner.as_ref() {
-      Some(hook) => hook.call(self.rendered_chunk.clone()).await?,
+      Some(hook) => hook.call(Arc::clone(&self.rendered_chunk.metadata)).await?,
       None => None,
     }
     .filter(|banner| !banner.is_empty());
 
     let post_footer = match ctx.options.post_footer.as_ref() {
-      Some(hook) => hook.call(self.rendered_chunk.clone()).await?,
+      Some(hook) => hook.call(Arc::clone(&self.rendered_chunk.metadata)).await?,
       None => None,
     }
     .filter(|footer| !footer.is_empty());

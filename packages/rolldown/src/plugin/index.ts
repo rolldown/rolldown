@@ -1039,7 +1039,7 @@ export type PluginHooks = {
   >;
 };
 
-type AddonHookFunction = (this: PluginContext, chunk: OutputHookChunk) => string | Promise<string>;
+type AddonHookFunction = (this: PluginContext, chunk: RenderedChunk) => string | Promise<string>;
 
 type AddonHook = string | AddonHookFunction;
 

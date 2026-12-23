@@ -307,7 +307,7 @@ export function bindingifyAddonHook<K extends 'banner' | 'footer' | 'intro' | 'o
         return handler;
       }
 
-      return handler.call(createPluginContext(args, ctx), transformOutputHookChunk(chunk));
+      return handler.call(createPluginContext(args, ctx), transformRenderedChunk(chunk));
     },
   }));
 }

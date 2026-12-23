@@ -120,7 +120,7 @@ export interface RenderedChunk extends Omit<BindingRenderedChunk, 'modules'> {
 export type ChunkSourceType = BindingOutputHookChunk['sourceType'];
 
 /**
- * The chunk passed to `renderChunk`, `renderBundle`, `augmentChunkHash`, and addon callbacks.
+ * The chunk passed to `renderChunk`, `renderBundle`, and `augmentChunkHash`.
  *
  * @category Plugin APIs
  */

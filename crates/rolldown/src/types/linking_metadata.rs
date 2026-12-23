@@ -6,8 +6,8 @@ use rolldown_common::{
   ConcatenateWrappedModuleKind, EntryPointKind, ImportRecordIdx, IndexModules,
   MemberExprRefResolutionMap, MemberExprWriteKind, Module, ModuleIdx,
   ModuleNamespaceIncludedReason, ModuleType, NormalModule, OutputFormat, ResolvedExport,
-  RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, WrapKind,
-  dynamic_import_usage::DynamicImportExportsUsage,
+  RuntimeHelper, StmtInfoIdx, StmtInfoMeta, StmtInfos, SymbolOrMemberExprRef, SymbolRef,
+  SymbolRefDb, WrapKind, dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_utils::IndexBitSet;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -251,6 +251,12 @@ impl LinkingMetadata {
 
   pub fn has_included_wrapper(&self) -> bool {
     self.wrapper_stmt_info.is_some_and(|stmt| self.stmt_info_included.has_bit(stmt))
+  }
+
+  pub fn has_included_import_meta(&self, stmts: &StmtInfos) -> bool {
+    stmts.iter_enumerated().any(|(idx, stmt)| {
+      self.stmt_info_included.has_bit(idx) && stmt.meta.contains(StmtInfoMeta::ImportMeta)
+    })
   }
 
   pub fn deferred_readiness_ref(&self) -> Option<SymbolRef> {

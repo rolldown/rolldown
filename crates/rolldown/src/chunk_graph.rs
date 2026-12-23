@@ -22,7 +22,7 @@ pub struct ChunkGraph {
   /// Module to chunk that contains the module
   pub module_to_chunk: IndexVec<ModuleIdx, Option<ChunkIdx>>,
   pub entry_module_to_entry_chunk: FxHashMap<ModuleIdx, ChunkIdx>,
-  /// Preserved modules whose public ESM file calls the wrapper outside the cycle.
+  /// Preserved cycle members and their static imports with separate loading facades.
   pub preserved_cycle_wrappers: FxHashSet<ModuleIdx>,
   /// If the namespace is not merged, `Key` == `Value`.
   /// If the namespace is merged, `Key` is the original namespace symbol, and `Value` is the first symbol of the group by

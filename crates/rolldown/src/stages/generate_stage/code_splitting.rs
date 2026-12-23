@@ -96,23 +96,16 @@ impl GenerateStage<'_> {
         // synchronous interop wrappers, before strict execution order adds its own wrappers.
         if self.options.format.is_esm()
           && component.len() > 1
-          && component.iter().all(|&idx| {
-            let meta = &self.link_output.metas[idx];
-            match meta.wrap_kind() {
-              WrapKind::Cjs => true,
-              WrapKind::Esm => {
-                meta.has_included_wrapper()
-                  && !meta.wrapped_by_import_defer
-                  && !meta.is_tla_or_contains_tla_dependency
-              }
-              WrapKind::None => false,
-            }
-          })
+          && component.iter().all(|&idx| self.can_split_preserved_wrapper(idx))
         {
           chunk_graph.preserved_cycle_wrappers.extend(component.iter().copied());
         }
         cyclic_modules.extend(component);
       }
+      self.include_preserved_wrapper_imports(
+        &mut chunk_graph.preserved_cycle_wrappers,
+        &cyclic_modules,
+      );
       let modules_len = self
         .link_output
         .module_table
@@ -227,6 +220,53 @@ impl GenerateStage<'_> {
     chunk_graph.rebuild_sorted_chunk_idx_vec(false);
 
     Ok((chunk_graph, cyclic_modules))
+  }
+
+  fn can_split_preserved_wrapper(&self, idx: ModuleIdx) -> bool {
+    let meta = &self.link_output.metas[idx];
+    match meta.wrap_kind() {
+      WrapKind::Cjs => true,
+      WrapKind::Esm => {
+        meta.has_included_wrapper()
+          && !meta.wrapped_by_import_defer
+          && !meta.is_tla_or_contains_tla_dependency
+      }
+      WrapKind::None => false,
+    }
+  }
+
+  /// An interop wrapper calls its static dependencies in source order. If a later
+  /// import runs at file load, it observes state before those calls, even when the
+  /// earlier dependency belongs to another cycle. Keep the calls in the wrapper.
+  /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
+  fn include_preserved_wrapper_imports(
+    &self,
+    wrappers: &mut FxHashSet<ModuleIdx>,
+    cyclic_modules: &FxHashSet<ModuleIdx>,
+  ) {
+    let mut pending = wrappers.iter().copied().collect_vec();
+    while let Some(idx) = pending.pop() {
+      for rec in self.link_output.module_table[idx].import_records() {
+        if rec.kind != ImportKind::Import || rec.is_defer_phase() {
+          continue;
+        }
+        let Some(target) = rec.resolved_module else { continue };
+        // A cycle is selected as a unit above. Never split just one member here.
+        if cyclic_modules.contains(&target) || wrappers.contains(&target) {
+          continue;
+        }
+        let meta = &self.link_output.metas[target];
+        // A dependency called directly from a wrapper has no public entry call
+        // to supply its original import.meta. Keep that file in place.
+        if meta.is_included
+          && self.can_split_preserved_wrapper(target)
+          && !meta.has_included_import_meta(&self.link_output.stmt_infos[target])
+        {
+          wrappers.insert(target);
+          pending.push(target);
+        }
+      }
+    }
   }
 
   /// Assign each live chunk a render `exec_order` from the execution order of its lead module, so

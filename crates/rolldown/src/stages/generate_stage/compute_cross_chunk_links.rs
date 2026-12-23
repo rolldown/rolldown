@@ -3009,9 +3009,9 @@ impl GenerateStage<'_> {
             let Some(importee_module_idx) = rec.resolved_module else {
               continue;
             };
-            // An outside import must run the facade before the next import. Inside the
-            // cycle, init_* and require_* call one another when the wrapper runs. Importing
-            // the facade there would reintroduce the top-level call into the cycle.
+            // An outside import runs the facade before the next import. A split wrapper
+            // calls its dependencies itself in source order, even across cycles. Loading
+            // their facades here would run them before the wrapper's earlier imports.
             // See internal-docs/code-splitting/implementation.md#chunk-import-order.
             let load_facade = chunk_graph.preserved_cycle_wrappers.contains(&importee_module_idx)
               && !chunk_graph.preserved_cycle_wrappers.contains(&module_idx);

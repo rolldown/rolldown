@@ -2,8 +2,10 @@
   "config": {
     "input": [
       { "name": "via-cjs", "import": "./via-cjs.mjs" },
-      { "name": "main", "import": "./main.mjs" }
+      { "name": "main", "import": "./main.mjs" },
+      { "name": "cli", "import": "./cli.mjs" }
     ],
+    "platform": "node",
     "preserveModules": true
   },
   "configVariants": [{ "strictExecutionOrder": true }],

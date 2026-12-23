@@ -1530,6 +1530,37 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         if !self.ctx.options.format.keep_esm_import_export_syntax() {
           self.record_surviving_import_meta(import_meta.span, EmptyImportMetaKind::Plain);
           *expr = ast::Expression::new_object_expression(SPAN, [], self);
+        } else if self.ctx.chunk_graph.preserved_cycle_wrappers.contains(&self.ctx.idx)
+          && let ModuleWrapperMode::InteropEsm(target) = self.ctx.wrapper_mode()
+        {
+          // A require can run the wrapper before its public file ever loads. Keep
+          // the first metadata object in that case too, so later reads stay stable.
+          // See internal-docs/code-splitting/implementation.md.
+          let name = self.canonical_name_for(target.wrapper_ref);
+          let meta = || {
+            Expression::new_static_member_expression(
+              SPAN,
+              Expression::new_id_ref_expr(SPAN, name, self),
+              ast::IdentifierName::new(SPAN, "__importMeta", self),
+              false,
+              self,
+            )
+          };
+          let fallback = Expression::new_assignment_expression(
+            SPAN,
+            ast::AssignmentOperator::Assign,
+            AssignmentTarget::from(meta().into_member_expression()),
+            Expression::new_import_meta(import_meta.span, self),
+            self,
+          );
+          *expr = Expression::new_logical_expression(
+            SPAN,
+            meta(),
+            ast::LogicalOperator::Or,
+            fallback,
+            self,
+          );
+          return;
         }
       }
       ast::Expression::ChainExpression(_) => {

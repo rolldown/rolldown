@@ -13,7 +13,7 @@ use rolldown_common::{
   LocalExport, MemberExprObjectReferencedType, MemberExprRef, MemberExprRefResolution,
   MemberExprWriteKind, Module, ModuleIdx, ModuleType, NamedImport, NamespaceAlias, NormalModule,
   OutputFormat, ResolvedExport, ResolvedImportRecord, Specifier, StmtInfoIdx, StmtInfos,
-  StrictMode, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, SymbolRefFlags,
+  StrictMode, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, SymbolRefFlags, WrapKind,
 };
 use rolldown_error::{
   AmbiguousExternalNamespaceModule, BuildDiagnostic, Diagnostics, EventKindSwitcher,
@@ -2252,6 +2252,10 @@ impl BindImportsAndExportsContext<'_> {
       // The preserved ESM chunk already exports module.exports as its default. Bind to it
       // directly so a reader in a cycle can use it before the importer's own body runs.
       if let Some(symbol) = self.metas[importee.idx].preserved_cjs_default_ref
+        // An ESM interop wrapper needs to call require() in source order. A
+        // binding to the public default would run that file before the wrapper.
+        // See internal-docs/linking/module-execution-order/implementation.md.
+        && self.metas[importer.idx].wrap_kind() != WrapKind::Esm
         && importer.should_consider_node_esm_spec_for_static_import()
         && matches!(&named_import.imported, Specifier::Literal(name) if name == "default")
         && !self.import_cycles.imports_finish_before_evaluation(self.index_modules, importer.idx)

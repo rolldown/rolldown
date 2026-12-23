@@ -126,7 +126,7 @@ cli.parse(process.argv, { run: true });
 ### What We Implement Ourselves
 
 - **Object parsing** — `--module-types .a=text,.b=json`: split on `,` then `=`. Supports both comma-separated single flag and repeated flags.
-- **Unknown option warning** — `allowUnknownOptions()` suppresses cac's error; we detect and warn with our own message format.
+- **Unknown option warning** — `allowUnknownOptions()` suppresses cac's error; we detect and warn with our own message format. Keys that start with `config` get no warning, as in Rollup: they are left for config functions to read.
 - **Prototype pollution guard** — cac's `setDotProp` doesn't guard against `__proto__`, `constructor`, `prototype`.
 - **Input/output splitting** — rolldown-specific logic in `normalize.ts` that splits flat options into `InputOptions` and `OutputOptions`.
 - **Custom help text** — don't use `cli.help()`; keep our custom generator with sorting, padding, examples, notes.

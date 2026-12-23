@@ -1,5 +1,6 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { parseCliArguments } from '../../src/cli/arguments/index';
+import { logger } from '../../src/cli/logger';
 
 test.each([
   { args: ['--', 'entry.js'], input: ['entry.js'] },
@@ -40,6 +41,33 @@ test('keeps every `--environment` value', () => {
     expect(parseCliArguments().environment).toEqual(['A,B:1', 'C:2']);
   } finally {
     process.argv = originalArgv;
+  }
+});
+
+test.each(['-c', 'entry.js'])('keeps custom config options in rawArgs for %s', (inputArg) => {
+  const originalArgv = process.argv;
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+  try {
+    process.argv = [
+      'node',
+      'rolldown',
+      inputArg,
+      '--configLorem=first',
+      '--config-ipsum=second',
+      '--lorem',
+    ];
+    const { input, output, rawArgs } = parseCliArguments();
+    expect(rawArgs).toMatchObject({ configLorem: 'first', configIpsum: 'second', lorem: true });
+    for (const key of ['configLorem', 'configIpsum', 'lorem']) {
+      expect(input).not.toHaveProperty(key);
+      expect(output).not.toHaveProperty(key);
+    }
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('Option `lorem` is unrecognized.'),
+    );
+  } finally {
+    process.argv = originalArgv;
+    warn.mockRestore();
   }
 });
 

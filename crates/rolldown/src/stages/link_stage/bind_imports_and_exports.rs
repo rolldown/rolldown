@@ -10,10 +10,11 @@ use oxc_str::CompactStr;
 // if we want more enhancements related to exports.
 use rolldown_common::{
   EcmaModuleAstUsage, ExportsKind, ImportKind, ImportRecordIdx, ImportRecordMeta, IndexModules,
-  LocalExport, MemberExprObjectReferencedType, MemberExprRef, MemberExprRefResolution,
-  MemberExprWriteKind, Module, ModuleIdx, ModuleType, NamedImport, NamespaceAlias, NormalModule,
-  OutputFormat, ResolvedExport, ResolvedImportRecord, Specifier, StmtInfoIdx, StmtInfos,
-  StrictMode, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, SymbolRefFlags,
+  LocalExport, MemberExprObjectReferencedType, MemberExprProp, MemberExprRef,
+  MemberExprRefResolution, MemberExprWriteKind, Module, ModuleIdx, ModuleType, NamedImport,
+  NamespaceAlias, NormalModule, OutputFormat, ResolvedExport, ResolvedImportRecord, Specifier,
+  StmtInfoIdx, StmtInfos, StrictMode, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
+  SymbolRefFlags,
 };
 use rolldown_error::{
   AmbiguousExternalNamespaceModule, BuildDiagnostic, Diagnostics, EventKindSwitcher,
@@ -44,6 +45,20 @@ use crate::{
 };
 
 use super::{LinkStage, refine_stmt_side_effects::ImportCycles};
+
+/// The import record owns the interop mode, even when a barrel renames the default.
+pub(super) fn has_separate_cjs_default(
+  modules: &IndexModules,
+  ns: SymbolRef,
+  target: ModuleIdx,
+) -> bool {
+  modules[target]
+    .as_normal()
+    .is_some_and(|m| m.ast_usage.contains(EcmaModuleAstUsage::SeparateCjsDefault))
+    && modules[ns.owner]
+      .as_normal()
+      .is_some_and(|m| !m.should_consider_node_esm_spec_for_static_import())
+}
 
 #[derive(Clone, Debug)]
 struct ImportTracker {
@@ -1078,6 +1093,34 @@ impl LinkStage<'_> {
     }
   }
 
+  /// Match a call or write on the exports object. A known object can still
+  /// have an unknown property, for example when an importer added the method.
+  fn cjs_receiver_target(
+    &self,
+    props: &[MemberExprProp],
+    module: Option<ModuleIdx>,
+    is_default_import: bool,
+    resolved: Option<(SymbolRef, bool, usize)>,
+  ) -> Option<(ModuleIdx, Option<SymbolRef>)> {
+    if let Some((target, _, offset)) = resolved {
+      return (props.len() == offset + 1).then_some((module?, Some(target)));
+    }
+    let prop = match props {
+      [prop] => prop,
+      // `ns.default.parse()` can call on the exports object. In
+      // `lib.default.parse()` the default import already refers to the object.
+      [first, prop] if !is_default_import && first.name == "default" => prop,
+      _ => return None,
+    };
+    let idx = module?;
+    let target = self.metas[idx]
+      .resolved_exports
+      .get(&prop.name)
+      .filter(|export| export.came_from_commonjs)
+      .map(|export| export.symbol_ref);
+    Some((idx, target))
+  }
+
   /// Try to find the final pointed `SymbolRef` of the member expression.
   /// ```js
   /// // index.js
@@ -1473,20 +1516,21 @@ impl LinkStage<'_> {
                   let maybe_namespace = depended_refs
                     .last()
                     .map_or(object_canonical_ref, |&symbol| self.symbols.canonical_ref_for(symbol));
-                  let maybe_namespace_symbol = self.symbols.get(maybe_namespace);
+                  let alias = self.symbols.get(maybe_namespace).namespace_alias.as_ref();
+                  let ns = alias.map_or(maybe_namespace, |alias| alias.namespace_ref);
                   let is_cjs_default = self.metas[maybe_namespace.owner].preserved_cjs_default_ref
                     == Some(maybe_namespace);
-                  let is_default_import =
-                    is_cjs_default || maybe_namespace_symbol.namespace_alias.is_some();
-                  let continue_resolve =
-                    if let Some(ref ns) = maybe_namespace_symbol.namespace_alias {
-                      // If the property_name is not "default", it means the symbol reference a imported binding
-                      // rather than a namespace object.
-                      // e.g. import { foo } from './cjs'
-                      ns.property_name.as_str() == "default"
-                    } else {
-                      true
-                    };
+                  let is_default_import = is_cjs_default || alias.is_some();
+                  // Named imports and explicit default values have their own
+                  // properties, even if the exports object uses the same names.
+                  // A barrel can rename the default. Its import record still owns interop.
+                  let default_module =
+                    alias.filter(|alias| alias.property_name == "default").and_then(|_| {
+                      self.metas[ns.owner].import_record_ns_to_cjs_module.get(&ns).copied()
+                    });
+                  let continue_resolve = alias.is_none_or(|alias| alias.property_name == "default")
+                    && !default_module
+                      .is_some_and(|idx| has_separate_cjs_default(&self.module_table, ns, idx));
                   // corresponding to cases in:
                   // https://github.com/rolldown/rolldown/blob/30a5a2fc8fa6785821153922e21dc0273cc00c7a/crates/rolldown/tests/rolldown/tree_shaking/commonjs/main.js?plain=1#L3-L10
                   let cjs_module_idx = continue_resolve
@@ -1512,22 +1556,37 @@ impl LinkStage<'_> {
                     })
                     .flatten()
                     .or_else(|| is_cjs_default.then_some(maybe_namespace.owner));
+                  let prop = &member_expr_ref.prop_and_span_list[cursor].name;
+                  let is_default = prop == "default";
+                  // A re-export keeps the __toESM mode of the file that imported
+                  // the CommonJS module, even if its reader uses the other mode.
+                  let uses_default = is_default_import || is_default;
+                  let is_node_esm = is_cjs_default
+                    || (uses_default
+                      && cjs_module_idx.is_some()
+                      && self.module_table[ns.owner].as_normal().is_some_and(
+                        NormalModule::should_consider_node_esm_spec_for_static_import,
+                      ));
+                  // Keep a conditional default at runtime. Still match calls
+                  // and writes below in case it is the whole exports object.
+                  let conditional_default = uses_default
+                    && !is_node_esm
+                    && cjs_module_idx
+                      .and_then(|idx| self.module_table[idx].as_normal())
+                      .is_some_and(|target| {
+                        target.ast_usage.contains(EcmaModuleAstUsage::ConditionalCjsDefault)
+                      });
                   if let Some(cjs_idx) = cjs_module_idx
-                    && let Some(m) = self.metas[cjs_idx]
-                      .resolved_exports
-                      .get(&member_expr_ref.prop_and_span_list[cursor].name)
-                      .and_then(|resolved_export| {
-                        resolved_export.came_from_commonjs.then_some(resolved_export)
-                      })
+                    && !conditional_default
+                    && let Some(m) = self.metas[cjs_idx].resolved_exports.get(prop)
+                    && m.came_from_commonjs
                   {
-                    let is_default = member_expr_ref.prop_and_span_list[cursor].name == "default";
                     // When the accessed property is `default`, check if `.default` represents
                     // the whole `module.exports` (rather than `exports.default`). This is true when:
                     // - Node ESM mode: __toESM always ignores __esModule flag
                     // - Non-node mode without __esModule: __toESM sets .default = module.exports
                     // In these cases, skip resolving `.default` to a specific CJS export.
                     let default_is_module_exports = is_default && {
-                      let is_node_esm = module.should_consider_node_esm_spec_for_static_import();
                       let importee_has_es_module_flag =
                         self.module_table[cjs_idx].as_normal().is_some_and(|importee| {
                           importee.ecma_view.ast_usage.contains(EcmaModuleAstUsage::EsModuleFlag)
@@ -1623,39 +1682,51 @@ impl LinkStage<'_> {
                       written_cjs_exports.push(m.symbol_ref);
                     }
                   }
-                  // Either side can install a replacement that reads or writes any export:
-                  // `this.hook = fn` with `lib.hook()`, or `lib.hook = fn` with `this.hook()`.
-                  // An arrow ignores the receiver. The write still invalidates the property itself.
-                  if (member_expr_ref.is_callee
-                    || (member_expr_ref.write_target.is_some()
-                      && !member_expr_ref.assigns_top_level_arrow))
-                    && let Some(idx) = cjs_module_idx
+                  // A conditional default can still be the whole exports object.
+                  if continue_resolve
+                    && (member_expr_ref.is_callee || member_expr_ref.write_target.is_some())
+                    && let Some((idx, target)) = self.cjs_receiver_target(
+                      &member_expr_ref.prop_and_span_list[cursor..],
+                      default_module.or(cjs_module_idx),
+                      is_default_import,
+                      target_commonjs_exported_symbol,
+                    )
                   {
-                    let rest = &member_expr_ref.prop_and_span_list[cursor..];
+                    if member_expr_ref.write_target.is_some() {
+                      if target_commonjs_exported_symbol.is_none()
+                        && let Some(target) = target
+                      {
+                        written_cjs_exports.push(target);
+                      }
+                      // A Node importer can change what a later __toESM call returns.
+                      // A CommonJS forwarder passes on the same object, so invalidate
+                      // constants on the module that owns the resolved default.
+                      if member_expr_ref
+                        .prop_and_span_list
+                        .last()
+                        .is_some_and(|prop| matches!(prop.name.as_str(), "default" | "__esModule"))
+                        && let Some(default) = self.metas[idx].resolved_exports.get("default")
+                        && let Some(owner) = self.module_table[default.symbol_ref.owner].as_normal()
+                        && owner.ast_usage.contains(EcmaModuleAstUsage::SeparateCjsDefault)
+                      {
+                        unknown_receivers.push(owner.idx);
+                        target_commonjs_exported_symbol = None;
+                      }
+                    }
                     let flag = if member_expr_ref.is_callee {
                       SymbolRefFlags::CjsWrittenViaThis
                     } else {
                       SymbolRefFlags::CjsCalledViaThis
                     };
-                    let receiver = match target_commonjs_exported_symbol {
-                      Some((target, _, offset))
-                        if rest.len() == offset + 1
-                          && target.flags(&self.symbols).is_some_and(|f| f.contains(flag)) =>
+                    if let Some(target) = target {
+                      if !member_expr_ref.assigns_top_level_arrow
+                        && target.flags(&self.symbols).is_some_and(|f| f.contains(flag))
                       {
-                        Some(target.owner)
+                        unknown_receivers.push(target.owner);
+                        target_commonjs_exported_symbol = None;
                       }
-                      None
-                        if member_expr_ref.is_callee
-                          && (rest.len() == 1
-                            || (rest.len() == 2 && rest[0].name == "default")) =>
-                      {
-                        Some(idx)
-                      }
-                      _ => None,
-                    };
-                    if let Some(receiver) = receiver {
-                      unknown_receivers.push(receiver);
-                      target_commonjs_exported_symbol = None;
+                    } else if member_expr_ref.is_callee {
+                      unknown_receivers.push(idx);
                     }
                   }
                 }

@@ -472,8 +472,8 @@ Rust keeps the JS functions of the bundler options only while their owner is ope
 - The group keeps weak references to the slots. So it does not keep a callback alive after its options are gone.
 - When a call starts before the release, the call keeps its own clone and ends normally. `onLog` still uses `invoke_eager`, which queues the JS call before it returns (rolldown/rolldown#11374).
 - A call after the release gives an error with the message "A JS function of the bundler options was called after the bundle closed." A call of `watch.onInvalidate` after the release does nothing.
-  - Example: a plugin keeps `this`, and the options have an `external` function. After a watcher close, the plugin calls `this.resolve()`. Then `this.resolve()` rejects, and the `cause` of its error has the release message.
-  - After `bundle.close()` or a dev engine close, the same call fails before it gets to the option function, because these closes drop the plugin driver.
+  - Example: a plugin keeps `this`, the options have an `external` function, and JS keeps an event result of a watcher. The event result keeps the plugin driver. After the watcher closes, the plugin calls `this.resolve()`. Then `this.resolve()` rejects, and the `cause` of its error has the release message.
+  - Without an event result, the same call fails before it gets to the option function, because the watcher close drops the plugin driver. `bundle.close()` and a dev engine close drop it too.
 - Option getters still work after the close, because each options object reads all its values in its constructor (see [Normalized options objects](#normalized-options-objects)).
 - The compiler checks only the fields that use `UntrackedJsCallback`. So a new function option must use it too. Nothing checks a new field that uses `JsCallback` or `MaybeAsyncJsCallback` directly, because plugin hooks and the watcher event listener also use them.
 

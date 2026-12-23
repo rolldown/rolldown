@@ -2586,8 +2586,8 @@ test.concurrent(
   },
 );
 
-// The watcher keeps the plugin driver after its close, so a kept plugin context still reaches an
-// option function, which the close released.
+// The event result keeps the plugin driver after the watcher closes, so a kept plugin context still
+// reaches an option function, which the close released.
 test.concurrent(
   'a kept plugin context gets a clear error when an option function runs after the watcher closes',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
@@ -2618,11 +2618,11 @@ test.concurrent(
       }
     });
 
-    await new Promise<void>((resolve) => {
+    const result = await new Promise<{ close(): Promise<void> }>((resolve) => {
       watcher.on('event', async (event) => {
         if (event.code === 'BUNDLE_END' || event.code === 'ERROR') {
           await event.result.close();
-          resolve();
+          resolve(event.result);
         }
       });
     });
@@ -2630,6 +2630,8 @@ test.concurrent(
     await watcher.close();
 
     const error = await context!.resolve('ext').catch((error: unknown) => error);
+    // This use keeps the event result alive during the `resolve` above.
+    await result.close();
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toBe('Errored while resolving "ext" in `this.resolve`.');
     expect(((error as Error).cause as Error).message).toContain(

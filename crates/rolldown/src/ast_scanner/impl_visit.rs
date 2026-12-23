@@ -763,8 +763,18 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             );
             self.update_ast_usage_for_commonjs_export(v.as_ref());
             // `module.exports.test = ...` writes the same property as `exports.test = ...`.
-            if let Some(CommonJsAstType::ExportsPropWrite(prop)) = v {
-              self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
+            match v {
+              Some(CommonJsAstType::ExportsPropWrite(prop)) => {
+                self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
+              }
+              Some(
+                CommonJsAstType::Reexport(_)
+                | CommonJsAstType::EsModuleFlag
+                | CommonJsAstType::ToStringTag,
+              ) => {}
+              Some(CommonJsAstType::DynamicWrite | CommonJsAstType::ExportsRead) | None => {
+                self.cjs.has_opaque_module_ref = true;
+              }
             }
           }
           "exports" => {

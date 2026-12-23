@@ -835,7 +835,10 @@ impl LinkStage<'_> {
     }
     // `leaf` is a non-direct `IsCjsReexport` (e.g. conditional or augmented
     // `module.exports = require(...)`). Walk all reachable re-export targets:
-    // if any branch can unwrap `.default` at runtime, keep the default lookup.
+    // `__toESM` unwraps `.default` only when the resulting object can have both
+    // a truthy `__esModule` marker and an own `default` property.
+    let mut may_have_es_module = false;
+    let mut may_have_default = false;
     let mut visited = FxHashSet::default();
     let mut stack = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[leaf.idx]);
     while let Some(idx) = stack.pop() {
@@ -846,31 +849,33 @@ impl LinkStage<'_> {
         // An external target's `__esModule` / `default` is unknown at link time.
         return true;
       };
-      if !module.exports_kind.is_commonjs() {
+      if module.exports_kind.is_commonjs() {
+        if module.ast_usage.intersects(
+          EcmaModuleAstUsage::SeparateCjsDefault | EcmaModuleAstUsage::ConditionalCjsDefault,
+        ) {
+          return true;
+        }
+        may_have_es_module |= module
+          .ast_usage
+          .intersects(EcmaModuleAstUsage::EsModuleFlag | EcmaModuleAstUsage::MayHaveCjsEsModule);
+        may_have_default |= module.ast_usage.contains(EcmaModuleAstUsage::MayHaveCjsDefault);
+        if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
+          for &rec_idx in &module.cjs_reexport_import_record_ids {
+            if let Some(dep_idx) = module.import_records[rec_idx].resolved_module {
+              stack.push(dep_idx);
+            }
+          }
+        }
+      } else {
         if module.named_exports.contains_key("default")
           || self.metas[idx].resolved_exports.contains_key("module.exports")
         {
           return true;
         }
-        continue;
+        // `__toCommonJS` still sets `__esModule: true` on the returned object.
+        may_have_es_module = true;
       }
-      if module.ast_usage.intersects(
-        EcmaModuleAstUsage::SeparateCjsDefault
-          | EcmaModuleAstUsage::ConditionalCjsDefault
-          | EcmaModuleAstUsage::EsModuleFlag,
-      ) {
-        return true;
-      }
-      if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
-        for &rec_idx in &module.cjs_reexport_import_record_ids {
-          if let Some(dep_idx) = module.import_records[rec_idx].resolved_module {
-            stack.push(dep_idx);
-          }
-        }
-      } else if module.ast_usage.contains(EcmaModuleAstUsage::ModuleRef)
-        && module.named_exports.is_empty()
-      {
-        // Opaque `module.exports = ...` branch alongside another branch's static exports.
+      if may_have_es_module && may_have_default {
         return true;
       }
     }

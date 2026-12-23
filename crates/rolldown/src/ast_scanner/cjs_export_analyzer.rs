@@ -97,6 +97,8 @@ pub(super) struct CjsScanState<'ast> {
   pub(super) annex_b_writes: Vec<SymbolId>,
   /// The exports object can be replaced or its properties written through `this`.
   pub(super) has_unknown_writes: bool,
+  /// `module` is used outside static property writes, namespace markers, and `module.exports = require(...)`.
+  pub(super) has_opaque_module_ref: bool,
   /// The wrapper uses the object as a receiver or lets it escape.
   has_wrapper_receiver: bool,
   pub(super) interop: CjsDefaultInterop,
@@ -119,6 +121,7 @@ impl CjsScanState<'_> {
       bindings: FxHashMap::default(),
       annex_b_writes: Vec::new(),
       has_unknown_writes: false,
+      has_opaque_module_ref: false,
       has_wrapper_receiver: false,
       interop: CjsDefaultInterop::default(),
     }
@@ -471,6 +474,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let mut calls = Vec::new();
     let mut writes = Vec::new();
     let mut deferred_unknown_writes = false;
+    let mut this_interop = EcmaModuleAstUsage::empty();
     let stmts = &mut self.result.stmt_infos;
     let mut reference = |stmt: StmtInfoIdx, symbol: SymbolRef, defer: bool| {
       if defer {
@@ -499,7 +503,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         }
         continue;
       }
-      let defer = only_static_writes && !matches!(target, CjsFunction::Wrapper(_));
+      let is_wrapper = matches!(target, CjsFunction::Wrapper(_));
+      let defer = only_static_writes && !is_wrapper;
       let mut keep_all = false;
       for &access in accesses {
         let name = match access {
@@ -508,6 +513,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             continue;
           }
           CjsThisUsage::Unknown => {
+            if is_wrapper {
+              this_interop |=
+                EcmaModuleAstUsage::MayHaveCjsDefault | EcmaModuleAstUsage::MayHaveCjsEsModule;
+            }
             if defer {
               deferred_unknown_writes = true;
             } else {
@@ -520,7 +529,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             calls.push((stmt, name));
             continue;
           }
-          CjsThisUsage::Read(name) | CjsThisUsage::Write(name) => name,
+          CjsThisUsage::Read(name) => name,
+          CjsThisUsage::Write(name) => {
+            if name == "default" {
+              this_interop |= EcmaModuleAstUsage::MayHaveCjsDefault;
+            } else if name == "__esModule" {
+              this_interop |= EcmaModuleAstUsage::MayHaveCjsEsModule;
+            }
+            name
+          }
         };
         let Some(exports) = self.result.commonjs_exports.get(name) else {
           // A computed call can also invoke a newly installed method.
@@ -570,18 +587,34 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       refs.unknown_writes = deferred_unknown_writes;
       refs.writes = writes;
     }
-    self.record_cjs_default_interop(only_static_writes && !deferred_unknown_writes);
+    self.record_cjs_default_interop(only_static_writes && !deferred_unknown_writes, this_interop);
   }
 
   // __toESM needs both a truthy marker and an own default (#10360).
   // See internal-docs/linking/commonjs-import-calls/implementation.md.
-  fn record_cjs_default_interop(&mut self, only_static_writes: bool) {
-    if !self.result.commonjs_exports.contains_key("default") {
-      return;
-    }
+  fn record_cjs_default_interop(
+    &mut self,
+    only_static_writes: bool,
+    this_interop: EcmaModuleAstUsage,
+  ) {
     // A logical assignment can enable the marker without a plain `= true`.
     // A helper declared before the marker can clear it after initialization.
     let marker_written = self.cjs.named_exports_usage["__esModule"].write != 0;
+    let has_direct_eval =
+      self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval();
+    let opaque_exports = has_direct_eval
+      || self.cjs.has_opaque_module_ref
+      || self.result.ast_usage.contains(EcmaModuleAstUsage::UnknownExportsRead);
+    self.result.ast_usage.insert(this_interop);
+    if self.cjs.named_exports_usage.contains_key("default") || opaque_exports {
+      self.result.ast_usage.insert(EcmaModuleAstUsage::MayHaveCjsDefault);
+    }
+    if marker_written || opaque_exports {
+      self.result.ast_usage.insert(EcmaModuleAstUsage::MayHaveCjsEsModule);
+    }
+    if !self.result.commonjs_exports.contains_key("default") {
+      return;
+    }
     if !marker_written && !self.result.ast_usage.contains(EcmaModuleAstUsage::EsModuleFlag) {
       return;
     }

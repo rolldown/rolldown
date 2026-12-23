@@ -327,6 +327,10 @@ bitflags! {
         const SeparateCjsDefault = 1 << 10;
         /// The marker or own default can be absent or change. Resolve default members at runtime.
         const ConditionalCjsDefault = 1 << 11;
+        /// The module may define an own `default` property on its exports object.
+        const MayHaveCjsDefault = 1 << 12;
+        /// The module may set `__esModule` via a non-static or opaque exports write.
+        const MayHaveCjsEsModule = 1 << 13;
         const ModuleOrExports = Self::ModuleRef.bits() | Self::ExportsRef.bits();
     }
 }

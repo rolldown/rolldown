@@ -59,6 +59,178 @@ fn import_defer_removal_warning(
   }
 }
 
+#[derive(Debug)]
+pub struct GlobalDefineConfig {
+  config: ReplaceGlobalDefinesConfig,
+  /// Root identifier segment of every non-`import.meta`, non-`this` define key
+  /// (after stripping any `"typeof "` prefix). E.g.:
+  /// - `"process.env.NODE_ENV"` -> `"process"`
+  /// - `"typeof window.foo"` -> `"window"`
+  /// - `"__DEV__"` -> `"__DEV__"`
+  root_identifiers: FxHashSet<CompactStr>,
+  /// True if any define targets `import.meta` (bare, property chain, wildcard, or `typeof`).
+  has_import_meta: bool,
+  /// True if any define targets `this` (`this`, `this.foo`, `typeof this`, `typeof this.foo`).
+  has_this: bool,
+}
+
+impl GlobalDefineConfig {
+  pub fn new<S: AsRef<str>>(
+    defines: &[(S, S)],
+  ) -> Result<Self, Vec<oxc::diagnostics::OxcDiagnostic>> {
+    let config = ReplaceGlobalDefinesConfig::new(defines)?;
+    let mut root_identifiers = FxHashSet::default();
+    let mut has_import_meta = false;
+    let mut has_this = false;
+
+    for (raw_key, _) in defines {
+      let key = raw_key.as_ref();
+      let stripped = key.strip_prefix("typeof ").unwrap_or(key);
+      let mut parts = stripped.split('.');
+      let first = parts.next().expect("validated define key has at least one segment");
+      let second = parts.next();
+      if first == "import" && second == Some("meta") {
+        has_import_meta = true;
+      } else if first == "this" {
+        has_this = true;
+      } else {
+        root_identifiers.insert(CompactStr::new(first));
+      }
+    }
+
+    Ok(Self { config, root_identifiers, has_import_meta, has_this })
+  }
+
+  pub fn config(&self) -> &ReplaceGlobalDefinesConfig {
+    &self.config
+  }
+
+  pub fn has_root_identifiers(&self) -> bool {
+    !self.root_identifiers.is_empty()
+  }
+
+  pub fn matches_identifier(&self, name: &str) -> bool {
+    self.root_identifiers.contains(name)
+  }
+
+  pub fn may_match(
+    &self,
+    scoping: &Scoping,
+    source_bytes: &[u8],
+    has_ambient_define_match: bool,
+    has_lazy_export: bool,
+    has_transform_ast_plugins: bool,
+  ) -> bool {
+    if has_lazy_export && !has_transform_ast_plugins {
+      return false;
+    }
+    if has_ambient_define_match {
+      return true;
+    }
+    // Safe against Unicode escapes: `oxc_parser` rejects escapes on `Kind::Meta` and `Kind::This`.
+    // Searching for `b"meta"` also matches spaced/commented forms (`import . meta`, `import/*c*/.meta`),
+    // while `has_transform_ast_plugins` conservatively covers synthetic AST nodes not present in source.
+    if self.has_import_meta
+      && (has_transform_ast_plugins || memchr::memmem::find(source_bytes, b"meta").is_some())
+    {
+      return true;
+    }
+    if self.has_this
+      && (has_transform_ast_plugins || memchr::memmem::find(source_bytes, b"this").is_some())
+    {
+      return true;
+    }
+    if !self.root_identifiers.is_empty() {
+      let unresolved = scoping.root_unresolved_references();
+      if self.root_identifiers.len() <= unresolved.len() {
+        if self.root_identifiers.iter().any(|ident| unresolved.contains_key(ident.as_str())) {
+          return true;
+        }
+      } else if unresolved.keys().any(|ident| self.root_identifiers.contains(ident.as_str())) {
+        return true;
+      }
+    }
+    false
+  }
+}
+
+/// Extract the member values of top-level enums, and whether the module uses an ambient
+/// declaration (`declare const __DEV__`) that a global define can match.
+///
+/// This runs before Step 3 (transformer) because `optimize_const_enums` / `optimize_enums`
+/// remove or rewrite enum declarations, making member values unrecoverable afterward.
+///
+/// Both const and regular enums are extracted so member accesses can be inlined.
+/// Tree-shaking in `include_statements.rs` skips including the enum declaration
+/// when a member access will be inlined. Regular enum IIFEs are `@__PURE__`, so
+/// they are naturally tree-shaken if no other references keep them alive.
+/// Enums and ambient declarations are TypeScript-only constructs, so only Ts/Tsx modules can
+/// declare them. For plain JS/JSX modules, skip the full symbol-table walk and the map
+/// allocation entirely (the result would always be empty).
+///
+/// Only top-level enums are collected. The transformer inlines member accesses inside this
+/// module, and other modules can only import top-level enums. They are keyed by name here
+/// because the symbol ids change when the scoping is rebuilt. A top-level name has one
+/// binding, so the final map is keyed by that binding.
+fn extract_ts_enum_values_and_ambient_match(
+  scoping: &Scoping,
+  parsed_type: &OxcParseType,
+  replace_global_define_config: Option<&GlobalDefineConfig>,
+) -> (FxHashMap<CompactStr, FxHashMap<CompactStr, ConstExportMeta>>, bool) {
+  if !matches!(parsed_type, OxcParseType::Ts | OxcParseType::Tsx) {
+    debug_assert!(
+      !scoping.symbol_ids().any(|id| scoping.symbol_flags(id).is_ambient()),
+      "non-TypeScript module unexpectedly contains an ambient symbol"
+    );
+    return (FxHashMap::default(), false);
+  }
+
+  let mut enum_values: FxHashMap<CompactStr, FxHashMap<CompactStr, ConstExportMeta>> =
+    FxHashMap::default();
+  let mut has_ambient_define_match = false;
+
+  // Walk enum declarations → body scopes → member bindings to collect values, and detect
+  // referenced ambient bindings matching a global define.
+  for symbol_id in scoping.symbol_ids() {
+    let flags = scoping.symbol_flags(symbol_id);
+    if !has_ambient_define_match
+      && flags.is_ambient()
+      && let Some(define_config) = replace_global_define_config
+      && define_config.has_root_identifiers()
+      && !scoping.get_resolved_reference_ids(symbol_id).is_empty()
+      && define_config.matches_identifier(scoping.symbol_name(symbol_id))
+    {
+      has_ambient_define_match = true;
+    }
+    if !(flags.is_const_enum() || flags.contains(SymbolFlags::RegularEnum))
+      || scoping.symbol_scope_id(symbol_id) != scoping.root_scope_id()
+    {
+      continue;
+    }
+    let Some(body_scopes) = scoping.get_enum_body_scopes(symbol_id) else { continue };
+    let members = enum_values.entry(CompactStr::from(scoping.symbol_name(symbol_id))).or_default();
+
+    for &body_scope in body_scopes {
+      for (member_name, &member_sym) in scoping.get_bindings(body_scope) {
+        if let Some(value) = scoping.get_enum_member_value(member_sym) {
+          let rolldown_value = match value {
+            oxc::syntax::constant_value::ConstantValue::Number(n) => ConstantValue::Number(*n),
+            oxc::syntax::constant_value::ConstantValue::String(s) => {
+              ConstantValue::String(s.to_string())
+            }
+          };
+          members.insert(
+            CompactStr::from(member_name.as_str()),
+            ConstExportMeta::new(rolldown_value, false),
+          );
+        }
+      }
+    }
+  }
+
+  (enum_values, has_ambient_define_match)
+}
+
 fn transform_options_for_module(
   options: &TransformOptions,
   module_id: &ModuleId,
@@ -99,9 +271,10 @@ impl PreProcessEcmaAst {
     module_id: &ModuleId,
     should_warn_on_invalid_annotation: bool,
     parsed_type: &OxcParseType,
-    replace_global_define_config: Option<&ReplaceGlobalDefinesConfig>,
+    replace_global_define_config: Option<&GlobalDefineConfig>,
     bundle_options: &NormalizedBundlerOptions,
     has_lazy_export: bool,
+    has_transform_ast_plugins: bool,
   ) -> BuildResult<ParseToEcmaAstResult> {
     let resolved_id = module_id.as_str();
     let source = ast.source().clone();
@@ -144,71 +317,38 @@ impl PreProcessEcmaAst {
     let mut scoping = Some(semantic_ret.semantic.into_scoping());
     self.clear_no_side_effects_replaceable_by_eval(&mut ast, &mut scoping);
 
-    // Extract enum member values before the transformer converts enums.
-    // This runs before Step 3 (transformer) because `optimize_const_enums` / `optimize_enums`
-    // remove or rewrite enum declarations, making member values unrecoverable afterward.
-    //
-    // Both const and regular enums are extracted so member accesses can be inlined.
-    // Tree-shaking in `include_statements.rs` skips including the enum declaration
-    // when a member access will be inlined. Regular enum IIFEs are `@__PURE__`, so
-    // they are naturally tree-shaken if no other references keep them alive.
-    // Enums are a TypeScript-only construct, so only Ts/Tsx modules can declare
-    // them. For plain JS/JSX modules, skip the full symbol-table walk and the map
-    // allocation entirely (the result would always be empty).
-    //
-    // Only top-level enums are collected. The transformer inlines member accesses inside this
-    // module, and other modules can only import top-level enums. They are keyed by name here
-    // because the symbol ids change when the scoping is rebuilt. A top-level name has one
-    // binding, so the final map is keyed by that binding.
-    let enum_values_by_name = if matches!(parsed_type, OxcParseType::Ts | OxcParseType::Tsx) {
-      let scoping_ref = scoping.as_mut().unwrap();
-      let mut enum_values: FxHashMap<CompactStr, FxHashMap<CompactStr, ConstExportMeta>> =
-        FxHashMap::default();
-
-      // Walk enum declarations → body scopes → member bindings to collect values.
-      for symbol_id in scoping_ref.symbol_ids() {
-        let flags = scoping_ref.symbol_flags(symbol_id);
-        if !(flags.is_const_enum() || flags.contains(SymbolFlags::RegularEnum))
-          || scoping_ref.symbol_scope_id(symbol_id) != scoping_ref.root_scope_id()
-        {
-          continue;
-        }
-        let Some(body_scopes) = scoping_ref.get_enum_body_scopes(symbol_id) else { continue };
-        let members =
-          enum_values.entry(CompactStr::from(scoping_ref.symbol_name(symbol_id))).or_default();
-
-        for &body_scope in body_scopes {
-          for (member_name, &member_sym) in scoping_ref.get_bindings(body_scope) {
-            if let Some(value) = scoping_ref.get_enum_member_value(member_sym) {
-              let rolldown_value = match value {
-                oxc::syntax::constant_value::ConstantValue::Number(n) => ConstantValue::Number(*n),
-                oxc::syntax::constant_value::ConstantValue::String(s) => {
-                  ConstantValue::String(s.to_string())
-                }
-              };
-              members.insert(
-                CompactStr::from(member_name.as_str()),
-                ConstExportMeta::new(rolldown_value, false),
-              );
-            }
-          }
-        }
-      }
-      enum_values
-    } else {
-      FxHashMap::default()
-    };
+    let (enum_values_by_name, has_ambient_define_match) = extract_ts_enum_values_and_ambient_match(
+      scoping.as_ref().unwrap(),
+      parsed_type,
+      replace_global_define_config,
+    );
 
     // Step 2: Run define plugin.
-    if let Some(replace_global_define_config) = replace_global_define_config {
-      // SAFETY: ReplaceGlobalDefines builds replacement expressions in the program's arena.
-      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
-        let ret = ReplaceGlobalDefines::new(allocator, replace_global_define_config.clone())
-          .build(scoping.take().unwrap(), program);
-        if !ret.changed {
-          scoping = Some(ret.scoping);
-        }
-      });
+    if let Some(define_config) = replace_global_define_config {
+      let may_match = define_config.may_match(
+        scoping.as_ref().unwrap(),
+        source.as_bytes(),
+        has_ambient_define_match,
+        has_lazy_export,
+        has_transform_ast_plugins,
+      );
+      // Debug builds always run the pass, to check that `may_match` follows the rules of oxc.
+      if may_match || cfg!(debug_assertions) {
+        // SAFETY: ReplaceGlobalDefines builds replacement expressions in the program's arena.
+        unsafe { ast.program_cell_mut() }.with_mut(
+          |WithMutFields { program, allocator, .. }| {
+            let ret = ReplaceGlobalDefines::new(allocator, define_config.config().clone())
+              .build(scoping.take().unwrap(), program);
+            debug_assert!(
+              may_match || !ret.changed,
+              "`may_match` missed a define in {resolved_id}"
+            );
+            if !ret.changed {
+              scoping = Some(ret.scoping);
+            }
+          },
+        );
+      }
     }
 
     // Step 3: Run the transformer. Check the updated AST because `define` can introduce decorators.
@@ -295,7 +435,17 @@ impl PreProcessEcmaAst {
         let defer_spans = pre_processor.take_defer_spans();
         let facade_symbol_reserve =
           facade_symbol_reserve(program, bundle_options.is_dev_mode_enabled());
-        (self.build_scoping(program, facade_symbol_reserve), defer_spans, facade_symbol_reserve)
+        // See internal-docs/ast-mutation/implementation.md
+        let scoping = match scoping {
+          Some(mut scoping) if !pre_processor.invalidated_scoping() => {
+            #[cfg(debug_assertions)]
+            assert_scoping_is_current(&scoping, program);
+            scoping.reserve(facade_symbol_reserve as usize, 0, 0);
+            scoping
+          }
+          _ => self.build_scoping(program, facade_symbol_reserve),
+        };
+        (scoping, defer_spans, facade_symbol_reserve)
       });
 
     let is_dev_mode = bundle_options.is_dev_mode_enabled();
@@ -378,6 +528,43 @@ impl PreProcessEcmaAst {
     self.stats = ret.stats();
     ret.into_scoping()
   }
+}
+
+/// Checks that a new semantic build gives the same result as `scoping`. It uses a copy of the
+/// program, because the build writes to the AST.
+#[cfg(debug_assertions)]
+fn assert_scoping_is_current(scoping: &Scoping, program: &Program<'_>) {
+  use oxc::allocator::CloneIn;
+
+  fn summary(scoping: &Scoping) -> impl PartialEq + std::fmt::Debug {
+    let symbols = scoping
+      .symbol_ids()
+      .map(|id| {
+        (
+          scoping.symbol_name(id).to_string(),
+          scoping.symbol_flags(id),
+          scoping.symbol_scope_id(id),
+          scoping.symbol_declaration(id),
+          scoping.get_resolved_reference_ids(id).to_vec(),
+        )
+      })
+      .collect::<Vec<_>>();
+    let unresolved = scoping
+      .root_unresolved_references()
+      .iter()
+      .map(|(name, ids)| (name.to_string(), ids.to_vec()))
+      .collect::<std::collections::BTreeMap<_, _>>();
+    (symbols, unresolved, scoping.references_len(), scoping.scopes_len())
+  }
+
+  let allocator = Allocator::default();
+  let program = program.clone_in_with_semantic_ids(&allocator);
+  let fresh = semantic_builder_for_transform().build(&program).semantic.into_scoping();
+  assert_eq!(
+    summary(scoping),
+    summary(&fresh),
+    "`PreProcessor` must set `invalidated_scoping` when it changes the AST"
+  );
 }
 
 fn run_module_dce<'ast>(
@@ -546,10 +733,10 @@ fn invalid_annotation_warnings(
 #[cfg(test)]
 mod tests {
   use oxc::span::SourceType;
-  use rolldown_ecmascript::EcmaCompiler;
+  use rolldown_ecmascript::{EcmaCompiler, semantic_builder_for_transform};
   use rolldown_error::Severity;
 
-  use super::invalid_annotation_warnings;
+  use super::{GlobalDefineConfig, invalid_annotation_warnings};
 
   #[test]
   fn invalid_annotations_have_warning_severity_and_matching_guidance() {
@@ -569,6 +756,35 @@ mod tests {
       assert!(rendered.contains(&format!(
         "Correct annotation placement: https://rolldown.rs/in-depth/dead-code-elimination#{anchor}"
       )));
+    }
+  }
+
+  #[test]
+  fn define_pass_runs_only_when_a_define_can_match() {
+    let config =
+      GlobalDefineConfig::new(&[("process.env.X", "1"), ("import.meta.env", "1"), ("this.x", "1")])
+        .unwrap();
+    for (source, has_lazy_export, has_transform_ast_plugins, expected) in [
+      ("foo();", false, false, false),
+      ("const process = {}; process.env.X;", false, false, false),
+      // A plugin can add nodes that are not in the source.
+      ("foo();", false, true, true),
+      ("export default 'this meta';", true, false, false),
+      ("export default 'this meta';", true, true, true),
+    ] {
+      let mut ast = EcmaCompiler::parse("test.js", source, SourceType::mjs()).unwrap();
+      let scoping = semantic_builder_for_transform().build(ast.program()).semantic.into_scoping();
+      assert_eq!(
+        config.may_match(
+          &scoping,
+          source.as_bytes(),
+          false,
+          has_lazy_export,
+          has_transform_ast_plugins
+        ),
+        expected,
+        "{source}"
+      );
     }
   }
 }

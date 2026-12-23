@@ -22,6 +22,9 @@ pub struct PreProcessor<'ast, 'a> {
   /// `import.defer()` whose specifier is not a static string or that has a
   /// `/* @vite-ignore */` comment.
   import_defer: bool,
+  /// True when the pass changed the AST shape, the statement order or the bindings.
+  /// Clearing `ImportPhase::Defer` does not count, `oxc_semantic` never reads it.
+  invalidated_scoping: bool,
   /// The positions that the `/* @vite-ignore */` comments attach to, in order.
   vite_ignore_positions: Vec<u32>,
   /// The `import defer ...` statements / expressions whose `defer` phase
@@ -55,9 +58,14 @@ impl<'ast, 'a> PreProcessor<'ast, 'a> {
       top_level_stmt_temp_storage: vec![],
       drop_labels: drop_labels.filter(|set| !set.is_empty()),
       import_defer,
+      invalidated_scoping: false,
       vite_ignore_positions: vec![],
       defer_spans: vec![],
     }
+  }
+
+  pub fn invalidated_scoping(&self) -> bool {
+    self.invalidated_scoping
   }
 
   /// Whether a `/* @vite-ignore */` comment attaches to a token in `span`. The scanner uses the
@@ -74,12 +82,13 @@ impl<'ast, 'a> PreProcessor<'ast, 'a> {
   /// Replace `it` with an empty statement when it is a `LabeledStatement`
   /// whose label name appears in `drop_labels`. Returns true if a replacement
   /// was performed, so callers can skip walking into the dropped subtree.
-  fn try_drop_labeled(&self, it: &mut Statement<'ast>) -> bool {
+  fn try_drop_labeled(&mut self, it: &mut Statement<'ast>) -> bool {
     let Some(labels) = self.drop_labels else { return false };
     if let Statement::LabeledStatement(stmt) = it
       && labels.contains(stmt.label.name.as_str())
     {
       *it = ast::Statement::new_empty_statement(stmt.span, self);
+      self.invalidated_scoping = true;
       return true;
     }
     false
@@ -116,6 +125,7 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
       }
       walk_js_mut::walk_statement(self, &mut stmt);
       if stmt.is_module_declaration_with_source() {
+        self.invalidated_scoping |= !self.top_level_stmt_temp_storage.is_empty();
         program.body.push(stmt);
       } else {
         self.top_level_stmt_temp_storage.push(stmt);
@@ -156,6 +166,7 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
         Some(ast::Expression::ConditionalExpression(_))
       ))
     {
+      self.invalidated_scoping = true;
       it.replace_with(|old| {
         let ast::Expression::CallExpression(call_expr) = old else { unreachable!() };
         let Some(ast::Argument::ConditionalExpression(cond_expr)) =
@@ -195,6 +206,7 @@ impl<'ast> VisitJsMut<'ast> for PreProcessor<'ast, '_> {
         && matches!(expr.source, ast::Expression::ConditionalExpression(_))
         && !self.has_vite_ignore_comment(expr.span))
     {
+      self.invalidated_scoping = true;
       it.replace_with(|old| {
         let ast::Expression::ImportExpression(import_expr) = old else { unreachable!() };
         let import_expr = import_expr.unbox();
@@ -242,5 +254,37 @@ impl<'ast> GetAllocator<'ast> for PreProcessor<'ast, '_> {
   #[inline]
   fn allocator(&self) -> &'ast Allocator {
     self.ast_builder.allocator()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use oxc::ast_visit::VisitJsMut;
+  use oxc::span::SourceType;
+  use rolldown_ecmascript::{EcmaCompiler, WithMutFields};
+  use rustc_hash::FxHashSet;
+
+  use super::PreProcessor;
+
+  #[test]
+  fn invalidates_scoping_only_when_the_ast_changes() {
+    let drop_labels = FxHashSet::from_iter(["DEBUG".to_string()]);
+    for (source, expected) in [
+      ("import x from 'a'; export const y = x;", false),
+      ("import defer * as ns from 'a'; import.defer('b');", false),
+      ("KEEP: foo();", false),
+      ("foo(); import 'a';", true),
+      ("DEBUG: foo();", true),
+      ("require(cond ? 'a' : 'b');", true),
+      ("import(cond ? 'a' : 'b');", true),
+    ] {
+      let mut ast = EcmaCompiler::parse("test.js", source, SourceType::mjs()).unwrap();
+      // SAFETY: PreProcessor builds new nodes in the program's arena.
+      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
+        let mut pre_processor = PreProcessor::new(allocator, program, Some(&drop_labels), false);
+        pre_processor.visit_program(program);
+        assert_eq!(pre_processor.invalidated_scoping(), expected, "{source}");
+      });
+    }
   }
 }

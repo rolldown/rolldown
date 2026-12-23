@@ -30,6 +30,7 @@ Symbol.asyncDispose ??= Symbol('Symbol.asyncDispose');
 export class RolldownBuild {
   #inputOptions: InputOptions;
   #bundler: BindingBundler;
+  #buildFailed = false;
   #closing?: Promise<void>;
 
   /** @hidden should not be used directly */
@@ -58,7 +59,7 @@ export class RolldownBuild {
    * @throws {@linkcode BundleError} When an error occurs during the build.
    */
   async generate(outputOptions: OutputOptions = {}): Promise<RolldownOutput> {
-    return this.#build(false, outputOptions);
+    return this.#buildWithFailureTracking(false, outputOptions);
   }
 
   /**
@@ -77,11 +78,14 @@ export class RolldownBuild {
           'Use `generate()`, or `build()` with `write: false`',
       );
     }
-    return this.#build(true, outputOptions);
+    return this.#buildWithFailureTracking(true, outputOptions);
   }
 
   /**
    * Close the bundle and free resources.
+   *
+   * If building an output with `generate()` or `write()` fails, `close()` suppresses cleanup
+   * errors so that the original error can propagate through the caller's `finally` block.
    *
    * This method should be called even if the {@linkcode generate} method
    * or the {@linkcode write} method threw an error. It should be called
@@ -102,9 +106,8 @@ export class RolldownBuild {
    * ```
    */
   async close(): Promise<void> {
-    // Every cleanup step (`BindingBundler.close`, release the async runtime) runs exactly once,
-    // even when the native close fails, and a repeated `close` never re-runs any of them. The first
-    // caller gets any error; a repeat only waits.
+    // The first call runs native cleanup and releases the async runtime. It suppresses native
+    // cleanup errors after a failed build. Repeated calls wait for it and resolve.
     // See internal-docs/rust-classic-bundler/implementation.md ("Close Mechanism").
     if (this.#closing) {
       await this.#closing.catch(noop);
@@ -118,6 +121,8 @@ export class RolldownBuild {
     try {
       // `BindingBundler.close` spawns onto the runtime, so release only after it settles.
       await this.#bundler.close();
+    } catch (error) {
+      if (!this.#buildFailed) throw error;
     } finally {
       shutdownAsyncRuntime();
     }
@@ -137,6 +142,20 @@ export class RolldownBuild {
    */
   get watchFiles(): Promise<string[]> {
     return Promise.resolve(this.#bundler.getWatchFiles());
+  }
+
+  async #buildWithFailureTracking(
+    isWrite: boolean,
+    outputOptions: OutputOptions,
+  ): Promise<RolldownOutput> {
+    // A call after `close()` is only refused, so it must not suppress an error of that `close()`.
+    const closed = this.closed;
+    try {
+      return await this.#build(isWrite, outputOptions);
+    } catch (error) {
+      if (!closed) this.#buildFailed = true;
+      throw error;
+    }
   }
 
   async #build(isWrite: boolean, outputOptions: OutputOptions): Promise<RolldownOutput> {

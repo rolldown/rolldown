@@ -626,7 +626,7 @@ enum StaticValue<'a, 'ast> {
   Boolean(bool),
   Number(f64),
   Object(&'a ObjectExpression<'ast>),
-  /// A value no option takes, as its `typeof`.
+  /// A value no option takes: its `typeof`, or `null`, `array` or `regexp`.
   Other(&'static str),
 }
 
@@ -646,9 +646,9 @@ impl<'a, 'ast> StaticValue<'a, 'ast> {
         (UnaryOperator::UnaryNegation, Self::Number(value)) => Self::Number(-value),
         _ => return None,
       },
-      Expression::NullLiteral(_)
-      | Expression::RegExpLiteral(_)
-      | Expression::ArrayExpression(_) => Self::Other("object"),
+      Expression::NullLiteral(_) => Self::Other("null"),
+      Expression::ArrayExpression(_) => Self::Other("array"),
+      Expression::RegExpLiteral(_) => Self::Other("regexp"),
       Expression::BigIntLiteral(_) => Self::Other("bigint"),
       Expression::ArrowFunctionExpression(_)
       | Expression::FunctionExpression(_)
@@ -658,7 +658,7 @@ impl<'a, 'ast> StaticValue<'a, 'ast> {
     })
   }
 
-  fn type_of(&self) -> &'static str {
+  fn kind(&self) -> &'static str {
     match self {
       Self::String(_) => "string",
       Self::Boolean(_) => "boolean",
@@ -728,7 +728,7 @@ impl<'ast> GlobImportVisit<'_> {
     let reason = match glob.and_then(StaticValue::new) {
       Some(StaticValue::String(glob)) => return Ok(glob.into_owned()),
       Some(value) => {
-        Cow::Owned(format!("Expected glob to be a string, but got \"{}\"", value.type_of()))
+        Cow::Owned(format!("Expected glob to be a string, but got \"{}\"", value.kind()))
       }
       None => Cow::Borrowed(match glob.map(Expression::get_inner_expression) {
         Some(Expression::TemplateLiteral(_)) => {
@@ -751,10 +751,10 @@ impl<'ast> GlobImportVisit<'_> {
     let mut as_option = None;
     for property in &object.properties {
       let (key, value) = Self::parse_property(property)?;
-      let type_of = value.type_of();
+      let kind = value.kind();
       let error = |message: String| Err(OxcDiagnostic::error(message).with_label(property.span()));
       let type_error = |expected: &str| {
-        error(format!("Expected glob option \"{key}\" to be of type {expected}, but got {type_of}"))
+        error(format!("Expected glob option \"{key}\" to be of type {expected}, but got {kind}"))
       };
 
       match (key.as_str(), value) {
@@ -789,13 +789,7 @@ impl<'ast> GlobImportVisit<'_> {
           };
         }
         ("with", StaticValue::Object(attributes)) => {
-          options.attributes =
-            ImportAttributes::from_entries(attributes.properties.iter().filter_map(|property| {
-              let property = property.as_property()?;
-              let key = property.key.literal_name()?;
-              let value = property.value.get_inner_expression().as_static_module_request()?;
-              Some((to_usv_str(key.as_js_str()).into_owned(), value))
-            }));
+          options.attributes = Self::parse_attributes(attributes)?;
         }
         ("eager" | "exhaustive" | "caseSensitive", _) => return type_error("boolean"),
         ("as" | "import" | "base" | "phase", _) => return type_error("string"),
@@ -857,7 +851,7 @@ impl<'ast> GlobImportVisit<'_> {
           return Err(
             OxcDiagnostic::error(format!(
               "Expected glob option \"query.{key}\" to be of type string, number, or boolean, but got {}",
-              value.type_of()
+              value.kind()
             ))
             .with_label(property.span()),
           );
@@ -867,6 +861,26 @@ impl<'ast> GlobImportVisit<'_> {
       write!(result, "{key}={value}").unwrap();
     }
     Ok((!result.is_empty()).then_some(result))
+  }
+
+  fn parse_attributes(
+    attributes: &ObjectExpression<'ast>,
+  ) -> Result<ImportAttributes, OxcDiagnostic> {
+    let entries = attributes
+      .properties
+      .iter()
+      .map(|property| match Self::parse_property(property)? {
+        (key, StaticValue::String(value)) => Ok((key, value)),
+        (key, value) => Err(
+          OxcDiagnostic::error(format!(
+            "Expected glob option \"with.{key}\" to be of type string, but got {}",
+            value.kind()
+          ))
+          .with_label(property.span()),
+        ),
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    Ok(ImportAttributes::from_entries(entries))
   }
 
   fn parse_property<'a>(

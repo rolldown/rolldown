@@ -34,17 +34,9 @@ the right types, `base` starting with `/`, `./` or `../`, and the `as` / `query`
 combinations. A failed check is a transform error with vite's message that points at the wrong
 argument or option, not a silent skip.
 `as` is deprecated but still converted to `query` (with a warning, like vite); `with` and `phase`
-stay rolldown extensions vite's JS plugin does not know.
-
-One check deliberately diverges from vite: a glob that does not resolve to an absolute path is a
-warning and the call is left untransformed, although vite's `toAbsoluteGlob` throws there. #6106
-chose that so tsdown builds don't fail — tsdown enables the plugin by default and libraries in
-the wild carry such globs (`import.meta.glob('*.js')` from #6033).
-
-Where vite `evalValue`s the options object, `StaticValue` only reads literals, and `!` or `-` on
-one, since minifiers write `true` as `!0`. Other expressions that vite can evaluate, like
-`'?' + 'raw'`, are "not static" here. TypeScript syntax like `as const` is skipped, because tsdown
-runs the plugin on TypeScript source.
+stay rolldown extensions vite's JS plugin does not know, and `with` takes only string values.
+`StaticValue` reads the literal values. Where these checks depart from vite, and why, is in
+[design.md](./design.md#argument-validation).
 
 `eval_glob_expr` turns every glob of a call into a `PathWithGlob`, a `(path, glob)` pair. `path` is
 the literal part, up to the last `/` before the first glob syntax. `glob` is the rest, so `path` and

@@ -9,9 +9,7 @@ use crate::{
     linking_metadata::{DeferredAccess, LinkingMetadata, LinkingMetadataVec},
     member_read_star_reexport_path::{MemberReadStarReexportPath, StarReexportPath},
   },
-  utils::external_import_interop::{
-    import_record_has_namespace_import, import_record_needs_interop,
-  },
+  utils::external_import_interop::import_record_needs_interop,
 };
 use itertools::Itertools;
 use oxc::semantic::NodeId;
@@ -64,6 +62,7 @@ pub(super) struct OrderLoweringInput<'a> {
     &'a FxHashMap<SymbolRef, Vec<StarReexportPath>>,
   pub(super) member_read_star_reexport_paths: &'a [MemberReadStarReexportPath],
   pub(super) kept_inlined_constant_reads: &'a FxHashSet<SymbolRef>,
+  pub(super) exposed_import_record_namespaces: &'a FxHashSet<SymbolRef>,
   pub(super) used_symbol_refs_builder: &'a UsedSymbolRefsBuilder,
   pub(super) cyclic_modules: &'a FxHashSet<ModuleIdx>,
   pub(super) tree_shaking: bool,
@@ -274,7 +273,9 @@ pub(super) fn consumer_local_reexport_plan(
                 interop: if import_record_needs_interop(module, rec_idx) {
                   OrderCjsInterop::ToEsm {
                     is_node_mode: module.should_consider_node_esm_spec_for_static_import(),
-                    needs_to_string_tag: import_record_has_namespace_import(module, rec_idx),
+                    needs_to_string_tag: input
+                      .exposed_import_record_namespaces
+                      .contains(&rec.namespace_ref),
                   }
                 } else {
                   OrderCjsInterop::None
@@ -755,6 +756,7 @@ impl GenerateStage<'_> {
         .star_reexport_records_by_imported_symbol,
       member_read_star_reexport_paths: &self.link_output.member_read_star_reexport_paths,
       kept_inlined_constant_reads: &self.link_output.kept_inlined_constant_reads,
+      exposed_import_record_namespaces: &self.link_output.exposed_import_record_namespaces,
       used_symbol_refs_builder,
       cyclic_modules: &cyclic_modules,
       tree_shaking: self.options.treeshake.is_some(),

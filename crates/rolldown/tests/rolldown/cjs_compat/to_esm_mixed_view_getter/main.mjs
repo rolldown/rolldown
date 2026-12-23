@@ -6,6 +6,9 @@ import { readDeadMixedDefault } from './dead-mixed-default.js';
 import * as liveShim from './live-shim.js';
 import liveShimNodeDefault from 'ext-live-shim';
 import { readLiveShimDefault } from './live-shim-default.js';
+import { readBundledDeadDefault } from './bundled-dead.js';
+import * as bundledMixedNs from './bundled-mixed.cjs';
+import { readBundledMixedDefault } from './bundled-mixed-default.js';
 
 const liveShimNs = liveShim.ext;
 
@@ -31,5 +34,14 @@ export const observe = () => ({
     value: liveShimNodeDefault.value,
     defaultValue: readLiveShimDefault(),
     shimRan: globalThis.__liveShimRan,
+  },
+  bundledDead: {
+    defaultValue: readBundledDeadDefault(),
+  },
+  bundledMixed: {
+    namespace: Object.prototype.toString.call(bundledMixedNs),
+    descriptor: Object.getOwnPropertyDescriptor(bundledMixedNs, Symbol.toStringTag),
+    value: bundledMixedNs.value,
+    defaultValue: readBundledMixedDefault(),
   },
 });

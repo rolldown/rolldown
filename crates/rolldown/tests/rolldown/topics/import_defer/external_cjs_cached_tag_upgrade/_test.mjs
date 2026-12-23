@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const expectSymbols = globalThis.__configName !== 'no-symbols';
@@ -33,3 +35,19 @@ assert.deepEqual(
 assert.strictEqual(nsSecond.sealedNs, lazySealedNs);
 assert.equal(nsSecond.sealedNs.default, 42);
 assert.equal(Object.isExtensible(nsSecond.sealedNs), false);
+
+// External loaded inside an import-defer closure with an unused `* as unused` specifier must
+// omit bit 2 so a non-configurable default getter still observes `[object Object]`.
+globalThis.__deferDeadInitCount = 0;
+const deferDead = require('./dist/defer-dead.js');
+assert.equal(globalThis.__deferDeadInitCount, 0);
+assert.equal(deferDead.readDeferredDeadDefault(), '[object Object]');
+assert.equal(globalThis.__deferDeadInitCount, 1);
+if ((globalThis.__configName ?? 'default') === 'default') {
+  const code = fs.readFileSync(path.join(import.meta.dirname, 'dist', 'defer-dead.js'), 'utf8');
+  assert.match(code, /__toESMCached\("ext-defer-dead",\s*require\("ext-defer-dead"\)\)/);
+  assert.doesNotMatch(
+    code,
+    /__toESMCached\("ext-defer-dead",\s*require\("ext-defer-dead"\),\s*[23]\)/,
+  );
+}

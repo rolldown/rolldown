@@ -740,21 +740,20 @@ impl GenerateStage<'_> {
     chunk_graph: &mut ChunkGraph,
     order_state: &super::order_wrap_state::OrderWrapState,
   ) {
-    let mut chunk_list: IndexVec<
-      ChunkIdx,
-      FxHashMap<(ModuleIdx, bool), Vec<crate::stages::link_stage::SafelyMergeCjsNsRef>>,
-    > = index_vec![FxHashMap::default(); chunk_graph.chunk_table.len()];
+    let mut chunk_list: IndexVec<ChunkIdx, FxHashMap<(ModuleIdx, bool), Vec<SymbolRef>>> =
+      index_vec![FxHashMap::default(); chunk_graph.chunk_table.len()];
     for (k, info) in &self.link_output.safely_merge_cjs_ns_map {
       for ns_ref in info
         .namespace_refs
         .iter()
-        .filter(|ns| !order_state.is_order_cjs_carrier_namespace(ns.symbol_ref))
-        .filter(|ns| self.cjs_namespace_stmt_is_included(ns.symbol_ref))
+        .copied()
+        .filter(|ns| !order_state.is_order_cjs_carrier_namespace(*ns))
+        .filter(|ns| self.cjs_namespace_stmt_is_included(*ns))
         // Determine safely merged cjs ns binding should put in where
         // We should put it in the importRecord which first reference the cjs ns binding.
-        .sorted_by_key(|item| self.link_output.module_table[item.symbol_ref.owner].exec_order())
+        .sorted_by_key(|item| self.link_output.module_table[item.owner].exec_order())
       {
-        let owner = ns_ref.symbol_ref.owner;
+        let owner = ns_ref.owner;
         let chunk_idx = chunk_graph.module_to_chunk[owner].expect("Module should be in chunk");
 
         if !self.link_output.metas[owner].wrap_kind().is_none() {
@@ -766,26 +765,25 @@ impl GenerateStage<'_> {
             .as_normal()
             .expect("namespace owner is a normal module")
             .should_consider_node_esm_spec_for_static_import();
-        chunk_list[chunk_idx].entry((*k, node_mode)).or_default().push(*ns_ref);
+        chunk_list[chunk_idx].entry((*k, node_mode)).or_default().push(ns_ref);
       }
     }
 
     for (chunk_idx, mut safely_merge_cjs_ns_map) in chunk_list.into_iter_enumerated() {
       let finalized_cjs_ns_map = &mut chunk_graph.finalized_cjs_ns_map_idx_vec[chunk_idx];
       for ns_refs in safely_merge_cjs_ns_map.values_mut() {
-        let first = ns_refs[0].symbol_ref;
-        let symbol_refs: Vec<SymbolRef> = ns_refs.iter().map(|r| r.symbol_ref).collect();
+        let first = ns_refs[0];
         let root = cjs_namespace_link_root(
           &chunk_graph.chunk_table[chunk_idx],
           &self.link_output.symbol_db,
-          &symbol_refs,
+          ns_refs,
         );
-        if ns_refs.iter().any(|r| r.is_namespace_import) {
+        if ns_refs.iter().any(|r| self.link_output.exposed_import_record_namespaces.contains(r)) {
           chunk_graph.merged_cjs_ns_needs_to_string_tag.insert(first);
         }
         // The namespace takes the name of the root. The import statement of the first importer
         // in the chunk declares it, also for the group of the other interop mode.
-        for &symbol_ref in &symbol_refs {
+        for &symbol_ref in ns_refs.iter() {
           if symbol_ref != root {
             self.link_output.symbol_db.link(symbol_ref, root);
           }

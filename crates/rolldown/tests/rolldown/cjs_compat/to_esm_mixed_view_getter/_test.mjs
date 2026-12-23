@@ -55,6 +55,16 @@ assert.deepEqual(
 );
 assert.equal(observed.liveShim.defaultValue, '[object Object]');
 
+assert.equal(observed.bundledDead.defaultValue, '[object Object]');
+
+assert.equal(observed.bundledMixed.value, 11);
+assert.equal(observed.bundledMixed.namespace, expectedTag);
+assert.deepEqual(
+  observed.bundledMixed.descriptor ? { ...observed.bundledMixed.descriptor } : undefined,
+  expectedDesc,
+);
+assert.equal(observed.bundledMixed.defaultValue, '[object Object]');
+
 if (configName === 'default' || configName === 'iife' || configName === 'umd') {
   assert.match(code, /let\s+ext\$?\d+\s*=\s*(?:\w+\.)?__toESM\(ext,\s*3\);/);
   assert.match(code, /ext\s*=\s*(?:\w+\.)?__toESM\(ext\);/);
@@ -70,4 +80,17 @@ if (configName === 'default' || configName === 'iife' || configName === 'umd') {
   assert.match(code, /let\s+ext_live_shim\$?\d+\s*=\s*(?:\w+\.)?__toESM\(ext_live_shim,\s*3\);/);
   assert.match(code, /ext_live_shim\s*=\s*(?:\w+\.)?__toESM\(ext_live_shim\);/);
   assert.doesNotMatch(code, /__toESM\(ext_live_shim,\s*2\)/);
+
+  const bundledDeadSection = code.slice(
+    code.indexOf('var import_bundled_getter'),
+    code.indexOf('function readBundledDeadDefault'),
+  );
+  assert.match(
+    bundledDeadSection,
+    /var\s+import_bundled_getter\s*=\s*\/\* @__PURE__ \*\/\s*__toESM\(/,
+  );
+  assert.doesNotMatch(bundledDeadSection, /,\s*[23]\);/);
+  assert.match(code, /__toESM\(require_bundled_mixed\(\),\s*3\)/);
+  assert.match(code, /__toESM\(require_bundled_mixed\(\)\)/);
+  assert.doesNotMatch(code, /__toESM\(require_bundled_mixed\(\),\s*2\)/);
 }

@@ -4,10 +4,11 @@
   "config": {
     "input": [
       { "name": "default-first", "import": "./default-first.js" },
-      { "name": "ns-second", "import": "./ns-second.js" }
+      { "name": "ns-second", "import": "./ns-second.js" },
+      { "name": "defer-dead", "import": "./defer-dead.js" }
     ],
     "format": "cjs",
-    "external": ["ext-cached", "ext-sealed"],
+    "external": ["ext-cached", "ext-sealed", "ext-defer-dead"],
     "experimental": {
       "importDefer": true
     }

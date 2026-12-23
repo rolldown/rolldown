@@ -54,18 +54,11 @@ pub use tree_shaking::{
 };
 mod wrapping;
 
-#[derive(Debug, Clone, Copy)]
-pub struct SafelyMergeCjsNsRef {
-  pub symbol_ref: SymbolRef,
-  /// Whether this import record exposes the namespace object (`import * as` / `export * as`).
-  pub is_namespace_import: bool,
-}
-
 /// Information about safely merged CJS namespaces for a module
 #[derive(Debug, Default, Clone)]
 pub struct SafelyMergeCjsNsInfo {
   /// Namespace symbol refs that can be merged into a single binding
-  pub namespace_refs: Vec<SafelyMergeCjsNsRef>,
+  pub namespace_refs: Vec<SymbolRef>,
   /// Whether this CJS module needs `__toESM` interop (has namespace or default imports)
   pub needs_interop: bool,
 }
@@ -85,6 +78,11 @@ pub struct LinkStageOutput {
   pub runtime: RuntimeModuleBrief,
   pub diagnostics: Diagnostics,
   pub used_external_symbols: UsedExternalSymbols,
+  /// `ImportRecord::namespace_ref` symbols (for bundled CJS imports and lazy deferred-closure
+  /// external imports) reached by at least one surviving whole-namespace read (`* as ns` /
+  /// `export * as ns`, not only through a property `namespace_alias`). Used to decide bit `2`
+  /// (`Symbol.toStringTag: 'Module'`) on `__toESM` / `__toESMCached` calls.
+  pub exposed_import_record_namespaces: FxHashSet<SymbolRef>,
   /// See [`RetainedExportSymbols`]; empty until the generate stage projects it.
   pub retained_export_symbols: RetainedExportSymbols,
   pub dynamic_import_exports_usage_map: FxHashMap<ModuleIdx, DynamicImportExportsUsage>,
@@ -139,6 +137,7 @@ pub struct LinkStage<'a> {
   pub options: &'a SharedOptions,
   pub used_symbol_refs_builder: UsedSymbolRefsBuilder,
   pub used_external_symbols: UsedExternalSymbols,
+  pub exposed_import_record_namespaces: FxHashSet<SymbolRef>,
   pub safely_merge_cjs_ns_map: FxHashMap<ModuleIdx, SafelyMergeCjsNsInfo>,
   /// Filled in by `create_exports_for_ecma_modules`.
   pub dynamic_import_exports_usage_map: FxHashMap<ModuleIdx, DynamicImportExportsUsage>,
@@ -311,6 +310,7 @@ impl<'a> LinkStage<'a> {
       options,
       used_symbol_refs_builder: UsedSymbolRefsBuilder::default(),
       used_external_symbols: UsedExternalSymbols::default(),
+      exposed_import_record_namespaces: FxHashSet::default(),
       safely_merge_cjs_ns_map: FxHashMap::default(),
       normal_symbol_exports_chain_map: FxHashMap::default(),
       star_reexport_records_by_imported_symbol: FxHashMap::default(),
@@ -393,6 +393,7 @@ impl<'a> LinkStage<'a> {
         runtime: self.runtime,
         diagnostics: self.diagnostics,
         used_external_symbols: self.used_external_symbols,
+        exposed_import_record_namespaces: self.exposed_import_record_namespaces,
         retained_export_symbols: RetainedExportSymbols::default(),
         dynamic_import_exports_usage_map: self.dynamic_import_exports_usage_map,
         safely_merge_cjs_ns_map: self.safely_merge_cjs_ns_map,

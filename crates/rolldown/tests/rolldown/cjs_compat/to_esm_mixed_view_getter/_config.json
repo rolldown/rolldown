@@ -1,5 +1,5 @@
 {
-  "_comment": "External namespace tags come strictly from rendered reads per view: direct mixed-mode, unused `* as unused` specifiers (single-mode and mixed-mode), and live `.js` re-export shims read through the Node-mode view all keep unexposed default-only wrappers untagged so reused non-configurable getters still observe [object Object].",
+  "_comment": "External and bundled CJS namespace tags come strictly from surviving whole-namespace reads per view: direct mixed-mode, unused `* as unused` specifiers (external single/mixed, bundled single/mixed/strict-order), and live `.js` re-export shims all keep unexposed default-only wrappers untagged so reused non-configurable getters still observe [object Object].",
   "snapshot": false,
   "config": {
     "input": [{ "name": "main", "import": "./main.mjs" }],
@@ -15,6 +15,7 @@
   "configVariants": [
     { "_configName": "no-symbols", "generatedCode": { "symbols": false } },
     { "_configName": "preserve-modules", "preserveModules": true },
+    { "_configName": "strict-order", "strictExecutionOrder": true },
     { "_configName": "iife", "format": "iife", "name": "bundle", "codeSplitting": false },
     { "_configName": "umd", "format": "umd", "name": "bundle", "codeSplitting": false }
   ]

@@ -3,11 +3,9 @@ use rolldown_common::{
   ModuleIdx, OutputFormat, ThisExprReplaceKind, WrapKind,
 };
 
-use crate::utils::external_import_interop::{
-  import_record_has_namespace_import, import_record_needs_interop,
-};
+use crate::utils::external_import_interop::import_record_needs_interop;
 
-use super::{LinkStage, SafelyMergeCjsNsRef};
+use super::LinkStage;
 
 impl LinkStage<'_> {
   #[tracing::instrument(level = "debug", skip_all)]
@@ -142,10 +140,7 @@ impl LinkStage<'_> {
           && matches!(importee.exports_kind, ExportsKind::CommonJs)
         {
           let info = self.safely_merge_cjs_ns_map.entry(importee.idx).or_default();
-          info.namespace_refs.push(SafelyMergeCjsNsRef {
-            symbol_ref: rec.namespace_ref,
-            is_namespace_import: import_record_has_namespace_import(importer, rec_idx),
-          });
+          info.namespace_refs.push(rec.namespace_ref);
           info.needs_interop |= import_record_needs_interop(importer, rec_idx);
         }
       }

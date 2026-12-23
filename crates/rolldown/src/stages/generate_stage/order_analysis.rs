@@ -714,6 +714,7 @@ impl GenerateStage<'_> {
         .star_reexport_records_by_imported_symbol,
       member_read_star_reexport_paths: &self.link_output.member_read_star_reexport_paths,
       kept_inlined_constant_reads: &self.link_output.kept_inlined_constant_reads,
+      exposed_import_record_namespaces: &self.link_output.exposed_import_record_namespaces,
       used_symbol_refs_builder,
       cyclic_modules: &cyclic_modules,
       tree_shaking: self.options.treeshake.is_some(),

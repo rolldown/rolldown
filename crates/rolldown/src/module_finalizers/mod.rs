@@ -54,9 +54,7 @@ use crate::stages::generate_stage::{
 };
 use crate::types::linking_metadata::LinkingMetadata;
 use crate::utils;
-use crate::utils::external_import_interop::{
-  import_record_has_namespace_import, import_record_needs_interop,
-};
+use crate::utils::external_import_interop::import_record_needs_interop;
 
 mod hmr;
 mod rename;
@@ -1645,7 +1643,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     let rec = &self.ctx.module.import_records[rec_idx];
     let needs_interop = import_record_needs_interop(self.ctx.module, rec_idx);
     let needs_to_string_tag = self.ctx.options.generated_code.symbols
-      && import_record_has_namespace_import(self.ctx.module, rec_idx);
+      && self.ctx.exposed_import_record_namespaces.contains(&rec.namespace_ref);
     Statement::new_var_decl(
       self.canonical_name_for(rec.namespace_ref),
       self.external_require_expr(external, needs_interop, needs_to_string_tag),
@@ -1851,7 +1849,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             other_mode_namespace = info
               .namespace_refs
               .iter()
-              .map(|ns| ns.symbol_ref)
+              .copied()
               .find(|ns| *ns != rec.namespace_ref && cjs_ns_map.get(ns) == Some(ns));
             if other_mode_namespace.is_some_and(|ns| {
               self.ctx.modules[ns.owner].exec_order() < self.ctx.module.exec_order
@@ -1884,7 +1882,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
             && if is_merged {
               self.ctx.chunk_graph.merged_cjs_ns_needs_to_string_tag.contains(&rec.namespace_ref)
             } else {
-              import_record_has_namespace_import(self.ctx.module, rec_idx)
+              self.ctx.exposed_import_record_namespaces.contains(&rec.namespace_ref)
             };
           let init_expr =
             self.cjs_import_init_expr(resolved_module_idx, needs_toesm, needs_to_string_tag);

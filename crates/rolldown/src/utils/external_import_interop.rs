@@ -32,13 +32,6 @@ pub fn import_record_needs_interop(module: &NormalModule, rec_idx: ImportRecordI
     .intersects(ImportRecordMeta::ImportsDefault | ImportRecordMeta::ImportsNamespace)
 }
 
-/// Check if an import record from a module exposes the module namespace object directly
-/// (`import * as ns` or `export * as ns`).
-#[inline]
-pub fn import_record_has_namespace_import(module: &NormalModule, rec_idx: ImportRecordIdx) -> bool {
-  module.import_records[rec_idx].meta.contains(ImportRecordMeta::ImportsNamespace)
-}
-
 /// Optional trailing flags argument for `__toESM(mod[, flags])` / `__toESMCached(key, mod[, flags])`.
 /// Bit 0 is Node ESM interop mode; bit 1 defines `Symbol.toStringTag: 'Module'`.
 #[inline]

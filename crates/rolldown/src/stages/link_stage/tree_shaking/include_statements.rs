@@ -139,6 +139,7 @@ pub struct IncludeContext<'a> {
   pub metas: &'a LinkingMetadataVec,
   pub used_symbol_refs_builder: &'a mut UsedSymbolRefsBuilder,
   pub used_external_symbols: &'a mut UsedExternalSymbols,
+  pub exposed_import_record_namespaces: &'a mut FxHashSet<SymbolRef>,
   pub constant_symbol_map: &'a FxHashMap<SymbolRef, ConstExportMeta>,
   pub options: &'a NormalizedBundlerOptions,
   pub normal_symbol_exports_chain_map: &'a FxHashMap<SymbolRef, Vec<SymbolRef>>,
@@ -201,6 +202,7 @@ impl<'a> IncludeContext<'a> {
     metas: &'a LinkingMetadataVec,
     used_symbol_refs_builder: &'a mut UsedSymbolRefsBuilder,
     used_external_symbols: &'a mut UsedExternalSymbols,
+    exposed_import_record_namespaces: &'a mut FxHashSet<SymbolRef>,
     constant_symbol_map: &'a FxHashMap<SymbolRef, ConstExportMeta>,
     options: &'a NormalizedBundlerOptions,
     normal_symbol_exports_chain_map: &'a FxHashMap<SymbolRef, Vec<SymbolRef>>,
@@ -224,6 +226,7 @@ impl<'a> IncludeContext<'a> {
       metas,
       used_symbol_refs_builder,
       used_external_symbols,
+      exposed_import_record_namespaces,
       constant_symbol_map,
       options,
       normal_symbol_exports_chain_map,
@@ -386,6 +389,7 @@ impl LinkStage<'_> {
     let mut used_symbol_refs_builder =
       UsedSymbolRefsBuilder::with_module_count(self.module_table.modules.len());
     let mut used_external_symbols = UsedExternalSymbols::default();
+    let mut exposed_import_record_namespaces = FxHashSet::default();
     let mut is_module_included_vec: ModuleInclusionVec =
       IndexBitSet::new(self.module_table.modules.len());
     let mut module_namespace_included_reason: ModuleNamespaceReasonVec =
@@ -413,6 +417,7 @@ impl LinkStage<'_> {
       &self.metas,
       &mut used_symbol_refs_builder,
       &mut used_external_symbols,
+      &mut exposed_import_record_namespaces,
       &self.global_constant_symbol_map,
       self.options,
       &self.normal_symbol_exports_chain_map,
@@ -582,6 +587,7 @@ impl LinkStage<'_> {
       &self.metas,
       &mut used_symbol_refs_builder,
       &mut used_external_symbols,
+      &mut exposed_import_record_namespaces,
       &self.global_constant_symbol_map,
       self.options,
       &self.normal_symbol_exports_chain_map,
@@ -595,6 +601,7 @@ impl LinkStage<'_> {
 
     self.used_symbol_refs_builder = used_symbol_refs_builder;
     self.used_external_symbols = used_external_symbols;
+    self.exposed_import_record_namespaces = exposed_import_record_namespaces;
     // Store the final statement inclusion results back to metas.
     is_stmt_info_included_vec.into_iter_enumerated().for_each(|(module_idx, stmt_included_vec)| {
       self.metas[module_idx].stmt_info_included = stmt_included_vec;
@@ -930,7 +937,11 @@ fn handle_include_symbol(
   // CJS bailout checks are handled by `include_symbol_and_check_cjs_bailout`
   // at most call sites. This keeps `include_symbol` focused on inclusion only.
 
+  let alias_holder_ref = canonical_ref;
   follow_cjs_namespace_alias(ctx, &mut canonical_ref);
+  if alias_holder_ref == canonical_ref && is_import_record_namespace_ref(ctx, canonical_ref) {
+    ctx.exposed_import_record_namespaces.insert(canonical_ref);
+  }
 
   let is_simulated_facade_chunk =
     note_namespace_inclusion_reason(ctx, symbol_ref, canonical_ref, include_reason);
@@ -1103,6 +1114,26 @@ fn drain_body_demand_stmts(ctx: &mut IncludeContext, canonical_ref: SymbolRef) {
       },
     );
   }
+}
+
+/// Whether `canonical_ref` is an `ImportRecord::namespace_ref` whose `__toESM` / `__toESMCached`
+/// call needs bit `2` (`Symbol.toStringTag: 'Module'`) when reached directly (not via a property
+/// `namespace_alias`): bundled CJS import records and lazy external import records inside an
+/// `import defer` closure in CommonJS output.
+fn is_import_record_namespace_ref(ctx: &IncludeContext, canonical_ref: SymbolRef) -> bool {
+  let owner_meta = &ctx.metas[canonical_ref.owner];
+  if owner_meta.import_record_ns_to_cjs_module.contains_key(&canonical_ref) {
+    return true;
+  }
+  matches!(ctx.options.format, rolldown_common::OutputFormat::Cjs)
+    && owner_meta.wrapped_by_import_defer
+    && ctx.modules[canonical_ref.owner].as_normal().is_some_and(|module| {
+      module.import_records.iter().any(|rec| {
+        !rec.is_defer_phase()
+          && rec.namespace_ref == canonical_ref
+          && rec.resolved_module.is_some_and(|idx| ctx.modules[idx].is_external())
+      })
+    })
 }
 
 /// Follow the CJS-interop alias: the canonical of `import { a } from './cjs.js'` points at the

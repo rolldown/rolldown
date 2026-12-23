@@ -94,6 +94,7 @@ impl GenerateStage<'_> {
       &self.link_output.metas,
       used_symbol_refs_builder,
       &mut self.link_output.used_external_symbols,
+      &mut self.link_output.exposed_import_record_namespaces,
       &self.link_output.global_constant_symbol_map,
       self.options,
       &self.link_output.normal_symbol_exports_chain_map,

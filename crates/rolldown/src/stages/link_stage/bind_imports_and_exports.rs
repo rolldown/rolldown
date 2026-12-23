@@ -753,8 +753,16 @@ impl LinkStage<'_> {
     }
   }
 
-  fn expose_cjs_reexport_chain(&self, exposed: &mut IndexBitSet<ModuleIdx>, mut idx: ModuleIdx) {
-    while exposed.set_bit(idx) {
+  /// Return the end of the chain so receiver exposure can continue through an ESM barrel.
+  fn expose_cjs_reexport_chain(
+    &self,
+    exposed: &mut IndexBitSet<ModuleIdx>,
+    mut idx: ModuleIdx,
+  ) -> Option<ModuleIdx> {
+    loop {
+      if !exposed.set_bit(idx) {
+        return None;
+      }
       let Some(module) = self.module_table[idx].as_normal() else { break };
       if !module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
         break;
@@ -762,6 +770,21 @@ impl LinkStage<'_> {
       let [record] = module.cjs_reexport_import_record_ids.as_slice() else { break };
       let Some(target) = module.import_records[*record].resolved_module else { break };
       idx = target;
+    }
+    Some(idx)
+  }
+
+  /// A named read through `export *` is still unbound. Propagate exposure
+  /// through the barrel only if its namespace can be a receiver.
+  fn expose_cjs_receiver(&self, exposed: &mut IndexBitSet<ModuleIdx>, idx: ModuleIdx) {
+    let mut pending = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[idx]);
+    while let Some(idx) = pending.pop() {
+      if let Some(idx) = self.expose_cjs_reexport_chain(exposed, idx)
+        && let Some(module) = self.module_table[idx].as_normal()
+        && module.has_star_export()
+      {
+        pending.extend(module.star_export_module_ids());
+      }
     }
   }
 
@@ -773,7 +796,7 @@ impl LinkStage<'_> {
   ) -> IndexBitSet<ModuleIdx> {
     let mut exposed = IndexBitSet::new(self.module_table.modules.len());
     for &idx in self.entries.keys() {
-      self.expose_cjs_reexport_chain(&mut exposed, idx);
+      self.expose_cjs_receiver(&mut exposed, idx);
     }
     for idx in importers {
       let Some(module) = self.module_table[idx].as_normal() else { continue };
@@ -781,18 +804,17 @@ impl LinkStage<'_> {
         continue;
       }
       for record in &module.import_records {
-        if (record.kind != ImportKind::Import
-          || record.meta.contains(ImportRecordMeta::IsExportStar))
+        if record.kind != ImportKind::Import
           && let Some(target) = record.resolved_module
         {
-          self.expose_cjs_reexport_chain(&mut exposed, target);
+          self.expose_cjs_receiver(&mut exposed, target);
         }
       }
       for import in module.named_imports.values() {
         if specifier_needs_interop(&import.imported)
           && let Some(target) = module.import_records[import.record_idx].resolved_module
         {
-          self.expose_cjs_reexport_chain(&mut exposed, target);
+          self.expose_cjs_receiver(&mut exposed, target);
         }
       }
     }
@@ -1121,6 +1143,23 @@ impl LinkStage<'_> {
     Some((idx, target))
   }
 
+  /// Resolve identifier replacements after ESM imports and re-exports have been bound.
+  fn may_replace_cjs_method(&self, member: &MemberExprRef, stmts: &StmtInfos) -> bool {
+    if member.ignores_receiver {
+      return false;
+    }
+    let Some(&rhs) =
+      stmts.cjs_receiver_refs.as_ref().and_then(|refs| refs.replacements.get(&member.node_id))
+    else {
+      return true;
+    };
+    !self
+      .symbols
+      .canonical_ref_for(rhs)
+      .flags(&self.symbols)
+      .is_some_and(|flags| flags.contains(SymbolRefFlags::NeverReadsThis))
+  }
+
   /// Try to find the final pointed `SymbolRef` of the member expression.
   /// ```js
   /// // index.js
@@ -1141,6 +1180,9 @@ impl LinkStage<'_> {
   ) {
     let diagnostics = append_only_vec::AppendOnlyVec::new();
     let unknown_receivers = append_only_vec::AppendOnlyVec::new();
+    let called_exports = append_only_vec::AppendOnlyVec::new();
+    let replacements = append_only_vec::AppendOnlyVec::new();
+    let unresolved_replacements = append_only_vec::AppendOnlyVec::new();
     let reexported_receivers = append_only_vec::AppendOnlyVec::new();
     // A JSON default object whose `data.key` accesses get rewritten to the statically split
     // per-key exports must stay un-split once it is mutated or escapes (see
@@ -1172,7 +1214,7 @@ impl LinkStage<'_> {
     // Same modes as the React rule for named imports in `update_cjs_module_meta`.
     let allows_react_member_calls =
       !self.options.preserve_modules && !self.options.is_dev_mode_enabled();
-    let resolved_meta_data = self
+    let mut resolved_meta_data = self
       .module_table
       .modules
       .par_iter()
@@ -1682,7 +1724,8 @@ impl LinkStage<'_> {
                       written_cjs_exports.push(m.symbol_ref);
                     }
                   }
-                  // A conditional default can still be the whole exports object.
+                  // Calls and writes can come from different importers. Pair them
+                  // by the symbol on the original exports object after resolution.
                   if continue_resolve
                     && (member_expr_ref.is_callee || member_expr_ref.write_target.is_some())
                     && let Some((idx, target)) = self.cjs_receiver_target(
@@ -1692,7 +1735,13 @@ impl LinkStage<'_> {
                       target_commonjs_exported_symbol,
                     )
                   {
-                    if member_expr_ref.write_target.is_some() {
+                    if member_expr_ref.is_callee {
+                      if let Some(target) = target {
+                        called_exports.push(target);
+                      } else {
+                        unknown_receivers.push(idx);
+                      }
+                    } else {
                       if target_commonjs_exported_symbol.is_none()
                         && let Some(target) = target
                       {
@@ -1712,21 +1761,13 @@ impl LinkStage<'_> {
                         unknown_receivers.push(owner.idx);
                         target_commonjs_exported_symbol = None;
                       }
-                    }
-                    let flag = if member_expr_ref.is_callee {
-                      SymbolRefFlags::CjsWrittenViaThis
-                    } else {
-                      SymbolRefFlags::CjsCalledViaThis
-                    };
-                    if let Some(target) = target {
-                      if !member_expr_ref.assigns_top_level_arrow
-                        && target.flags(&self.symbols).is_some_and(|f| f.contains(flag))
-                      {
-                        unknown_receivers.push(target.owner);
-                        target_commonjs_exported_symbol = None;
+                      if self.may_replace_cjs_method(member_expr_ref, stmt_infos) {
+                        if let Some(target) = target {
+                          replacements.push((target, module.idx, member_expr_ref.node_id));
+                        } else {
+                          unresolved_replacements.push(idx);
+                        }
                       }
-                    } else if member_expr_ref.is_callee {
-                      unknown_receivers.push(idx);
                     }
                   }
                 }
@@ -1807,10 +1848,69 @@ impl LinkStage<'_> {
     self.diagnostics.extend(diagnostics);
     if let Some(exposed) = &mut exposed {
       for idx in reexported_receivers {
-        self.expose_cjs_reexport_chain(exposed, idx);
+        self.expose_cjs_receiver(exposed, idx);
       }
     }
     let mut receivers = unknown_receivers.into_iter().collect::<FxHashSet<_>>();
+    let called = called_exports.into_iter().collect::<FxHashSet<_>>();
+    let mut computed_calls = IndexBitSet::new(self.module_table.modules.len());
+    let mut escaped = IndexBitSet::new(self.module_table.modules.len());
+    for meta in &self.metas {
+      for (symbol, &idx) in
+        meta.named_import_to_cjs_module.iter().chain(&meta.import_record_ns_to_cjs_module)
+      {
+        let Some(flags) = symbol.flags(&self.symbols) else { continue };
+        if self
+          .symbols
+          .get(*symbol)
+          .namespace_alias
+          .as_ref()
+          .is_some_and(|alias| alias.property_name != "default")
+        {
+          continue;
+        }
+        if flags.contains(SymbolRefFlags::HasComputedMemberWrite) {
+          receivers.insert(idx);
+        }
+        if flags.contains(SymbolRefFlags::HasComputedMemberCall) {
+          self.expose_cjs_receiver(&mut computed_calls, idx);
+        }
+        if flags.contains(SymbolRefFlags::CjsObjectEscapes) {
+          self.expose_cjs_receiver(&mut escaped, idx);
+        }
+      }
+    }
+    // `install(lib)` can supply a replacement to a static or computed call in
+    // another importer. Conversely, `run(lib)` can call a known replacement.
+    if !escaped.is_empty() {
+      receivers
+        .extend(called.iter().map(|symbol| symbol.owner).filter(|&idx| escaped.has_bit(idx)));
+      receivers.extend(escaped.index_of_one().filter(|&idx| computed_calls.has_bit(idx)));
+      computed_calls.union(&escaped);
+    }
+    // A new or multiply assigned property has no export symbol to match.
+    // The write already keeps the namespace. A computed call on the same
+    // object can invoke the replacement, even through a different forwarder.
+    if unresolved_replacements.len() != 0 && !computed_calls.is_empty() {
+      let mut written = IndexBitSet::new(self.module_table.modules.len());
+      for idx in unresolved_replacements {
+        self.expose_cjs_reexport_chain(&mut written, idx);
+      }
+      receivers.extend(written.index_of_one().filter(|&idx| computed_calls.has_bit(idx)));
+    }
+    // An assignment keeps the namespace only when it can supply a method
+    // to a call, and only while the assignment itself survives tree shaking.
+    for (target, importer, node) in replacements {
+      if called.contains(&target)
+        || computed_calls.has_bit(target.owner)
+        || target.flags(&self.symbols).is_some_and(|f| f.contains(SymbolRefFlags::CjsCalledViaThis))
+      {
+        receivers.insert(target.owner);
+        if let Some(resolution) = resolved_meta_data[importer.index()].0.get_mut(&node) {
+          resolution.target_commonjs_exported_symbol = None;
+        }
+      }
+    }
     for (idx, (_, _, _, writes, _, _, _)) in self.metas.indices().zip(&resolved_meta_data) {
       // A barrel call can replace a sibling before a named import calls it.
       // Decide whether to bind the receiver only after resolving those calls.
@@ -1825,25 +1925,26 @@ impl LinkStage<'_> {
       if let Some(refs) = stmts.cjs_receiver_refs.take()
         && exposed.as_ref().is_none_or(|set| set.has_bit(idx))
       {
-        for (stmt, symbol) in *refs {
+        if refs.unknown_writes {
+          receivers.insert(idx);
+        }
+        for (stmt, symbol) in refs.dependencies {
           stmts[stmt].referenced_symbols.push(symbol.into());
+        }
+        for (stmt, symbol) in refs.writes {
+          if called.contains(&symbol) || computed_calls.has_bit(idx) {
+            receivers.insert(idx);
+            // A call to `lib.log()` must not keep an unused function which
+            // assigns `this.log`. Put the dependency on the installer.
+            let namespace = self.module_table[idx].as_normal().unwrap().namespace_object_ref;
+            stmts[stmt].referenced_symbols.push(namespace.into());
+          }
         }
       }
       // Inlining runs before tree shaking. A computed write or an unknown method
       // can change any property, even if the statement later drops out.
       for symbol in writes {
         self.global_constant_symbol_map.remove(symbol);
-      }
-      let meta = &self.metas[idx];
-      for (symbol, idx) in
-        meta.named_import_to_cjs_module.iter().chain(&meta.import_record_ns_to_cjs_module)
-      {
-        if symbol
-          .flags(&self.symbols)
-          .is_some_and(|f| f.contains(SymbolRefFlags::HasComputedMemberWrite))
-        {
-          receivers.insert(*idx);
-        }
       }
     }
     for idx in receivers {
@@ -2251,6 +2352,20 @@ impl BindImportsAndExportsContext<'_> {
           self.symbol_db.link(*imported_as_ref, namespace_ref);
         }
         MatchImportKind::NormalAndNamespace { namespace_ref, alias } => {
+          // For `export { default as lib }`, the import record that points to
+          // the CommonJS object belongs to the barrel, not to the caller.
+          if alias == "default"
+            && namespace_ref.owner != module_idx
+            && let Some(flags) = imported_as_ref.flags(self.symbol_db)
+          {
+            let uses = *flags
+              & (SymbolRefFlags::HasComputedMemberWrite
+                | SymbolRefFlags::HasComputedMemberCall
+                | SymbolRefFlags::CjsObjectEscapes);
+            if !uses.is_empty() {
+              namespace_ref.flags_mut(self.symbol_db).insert(uses);
+            }
+          }
           self.symbol_db.get_mut(*imported_as_ref).namespace_alias =
             Some(NamespaceAlias { property_name: alias, namespace_ref });
 

@@ -10,7 +10,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { parseReadySpec, describeReady, runEnv, startupRun } from '../lib/node/launch.mjs';
+import {
+  describeReady,
+  measureBootFloor,
+  parseExec,
+  parseReadySpec,
+  runEnv,
+  startupRun,
+} from '../lib/node/launch.mjs';
 import {
   attributeStartupCoverage,
   coldModules,
@@ -334,6 +341,24 @@ test('a node startup profile maps the entry through its sourcemap', () => {
   assert.equal(result.ownership.appMs, 30);
   assert.equal(result.ownership.engineMs, 5);
   assert.equal(result.ownership.runtimeMs, 50);
+});
+
+test('--exec carries arguments for the runtime, in timed and inspected runs', async (t) => {
+  assert.deepEqual(parseExec('deno run -A'), { execPath: 'deno', execArgv: ['run', '-A'] });
+  await assert.rejects(measureBootFloor({ ...parseExec(''), runs: 1 }));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-kit-node exec-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const spaced = path.join(dir, 'node');
+  fs.writeFileSync(spaced, '');
+  assert.deepEqual(parseExec(spaced), { execPath: spaced, execArgv: [] });
+
+  const exec = parseExec('node --title=perf-kit-exec');
+  const entry = path.join(dir, 'entry.mjs');
+  fs.writeFileSync(entry, 'console.log(process.title);\n');
+  const ready = parseReadySpec('stdout:^perf-kit-exec$');
+  await startupRun({ ...exec, entry, cwd: dir, ready, timeoutMs: 20_000 });
+  await startupRun({ ...exec, entry, cwd: dir, ready, timeoutMs: 20_000, inspect: true });
+  await assert.rejects(measureBootFloor({ ...parseExec('node --no-such-flag'), runs: 1 }));
 });
 
 test('the exit probe and a stdout anchor are reached under the inspector', async () => {

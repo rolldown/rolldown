@@ -278,8 +278,9 @@ measured different moments are not comparable.
 | `http://127.0.0.1:3000/health` | an HTTP probe returns 2xx                         |
 | `exit`                         | the process exits 0 (CLIs, lambda-shaped entries) |
 
-Other options: `--cache cold|warm|off`, `--args "..."`, `--exec <bin>` (deno, another
-node), `--cwd <dir>`, `--runs`, `--timeout <seconds>`, `--label`, `--pin`.
+Other options: `--cache cold|warm|off`, `--args "..."`, `--exec "..."` (the runtime and its own
+arguments: `--exec "deno run -A"`, or another node), `--cwd <dir>`, `--runs`,
+`--timeout <seconds>`, `--label`, `--pin`.
 
 Metrics are `runtime.startup_ms`, `runtime.boot_floor_ms` (what an empty script costs on
 this machine) and `runtime.app_startup_ms` (the difference — the part a bundle change can
@@ -294,7 +295,8 @@ actually move), plus the same `delta` / `baselineDelta` shape the browser side w
   by tens of ms; the instrumented runs are separate and used for attribution only.
 - **Bun is not supported.** It runs JavaScriptCore, whose inspector is the WebKit
   protocol and whose profile/coverage formats are not V8's, so attribution cannot work
-  there. Deno is V8 + CDP and rides the same driver via `--exec`.
+  there. Deno is V8 + CDP and rides the same driver via `--exec "deno run -A"`; without
+  `run -A`, Deno grants no permissions and a server cannot open its port.
 - **Other edge runtimes cannot be measured this way** — no local process. Cloudflare
   Workers have one (workerd); see the next section. The static half (`graph`, `what-if`,
   `cut`) still applies to any edge bundle; the measured half does not.

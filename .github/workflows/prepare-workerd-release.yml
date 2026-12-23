@@ -46,10 +46,10 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token }}
           add-paths: packages/workerd/package.json
-          commit-message: 'release: workerd@${{ inputs.version }}'
+          commit-message: 'release: @rolldown/workerd@${{ inputs.version }}'
           body: Merging this publishes `@rolldown/workerd@${{ inputs.version }}`.
           branch: release-workerd-v${{ inputs.version }}
           branch-suffix: timestamp
           base: main
-          title: 'release: workerd@${{ inputs.version }}'
+          title: 'release: @rolldown/workerd@${{ inputs.version }}'
           assignees: Boshen, shulaoda

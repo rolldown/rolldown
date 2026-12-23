@@ -17,7 +17,7 @@ __rolldown_runtime__.registerGraph({
 	entries: [1]
 });
 // a.js
-var require_a = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+var require_a = /* @__PURE__ */ __rolldown_runtime__.wrapCommonJs("a.js", ((exports, module) => {
 	const a_hot = __rolldown_runtime__.createModuleHotContext("a.js");
 	__rolldown_runtime__.registerModule("a.js", module, 1);
 	exports = module.exports = {};

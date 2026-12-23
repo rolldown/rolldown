@@ -1,0 +1,205 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+__rolldown_runtime__.registerGraph({
+	ids: [
+		"trigger.js",
+		"x.js",
+		"q.js",
+		"main.js"
+	],
+	localCount: 4,
+	edges: [
+		[],
+		[],
+		[1],
+		[0, 1]
+	],
+	dynamicEdges: { 3: [2] },
+	nums: [
+		2,
+		3,
+		1,
+		0
+	],
+	epoch: 1,
+	entries: [3]
+});
+// trigger.js
+var trigger_exports = /* @__PURE__ */ __exportAll({});
+const trigger_hot = __rolldown_runtime__.createModuleHotContext("trigger.js");
+__rolldown_runtime__.registerModule("trigger.js", { exports: trigger_exports });
+trigger_hot.accept();
+// x.js
+var x_exports = /* @__PURE__ */ __exportAll({ d: () => d }), d;
+var init_x = __rolldown_runtime__.wrapEsm("x.js", (ns) => ns ? x_exports = ns : x_exports, (() => {
+	__rolldown_runtime__.createModuleHotContext("x.js");
+	__rolldown_runtime__.registerModule("x.js", { exports: x_exports });
+	d = String("d1");
+}));
+// q.js
+var q_exports = /* @__PURE__ */ __exportAll({ qv: () => qv }), qv;
+var init_q = __esmMin((async () => {
+	init_x();
+	__rolldown_runtime__.createModuleHotContext("q.js");
+	__rolldown_runtime__.registerModule("q.js", { exports: q_exports });
+	await 0;
+	qv = "q1:" + d;
+}));
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({});
+__rolldown_runtime__.createModuleHotContext("main.js");
+__rolldown_runtime__.registerModule("main.js", { exports: main_exports });
+globalThis.loadX = () => (init_x(), __requireESM(x_exports)).d;
+globalThis.loadQ = () => Promise.resolve().then(() => init_q()).then(() => q_exports);
+process.on("beforeExit", () => assert.ok(globalThis.__async_importer_pulled_then_dep_edited));
+
+```
+
+# HMR Step 0
+
+## Meta
+
+- update type: changed
+- gen: 1
+
+### Changed Ids
+
+- q.js
+
+### Stale Ids
+
+- q.js
+
+## Pull 0
+
+- g: 1
+- update: q.js
+- executed: main.js, trigger.js
+- factories: x.js
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
+__rolldown_payload__.registerGraph({ids:["q.js","x.js"],localCount:1,edges:[[1]],nums:[1,3]});
+//#region q.js
+__rolldown_payload__.registerFactory("q.js", (async function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ qv: () => qv });
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		__rolldown_runtime__.initModule("x.js");
+		var import_x_0 = __rolldown_runtime__.loadExports("x.js");
+		const hot_q = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		await 0;
+		const qv = "q2:" + import_x_0.d;
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Client
+
+- result: noop
+
+# HMR Step 1
+
+## Meta
+
+- update type: changed
+- gen: 2
+
+### Changed Ids
+
+- x.js
+
+### Stale Ids
+
+- x.js
+
+## Pull 0
+
+- g: 2
+- update: x.js
+- executed: main.js, trigger.js
+- factories: q.js
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2, 2);
+__rolldown_payload__.registerGraph({ids:["x.js"],localCount:1,edges:[[]],nums:[3]});
+//#region x.js
+__rolldown_payload__.registerFactory("x.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ d: () => d });
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_x = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		let d = String("d2");
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Client
+
+- result: noop
+
+# HMR Step 2
+
+## Meta
+
+- update type: changed
+- gen: 3
+
+### Changed Ids
+
+- trigger.js
+
+### Stale Ids
+
+- trigger.js
+- main.js
+
+## Pull 0
+
+- g: 3
+- update: trigger.js
+- executed: main.js
+- factories: q.js, x.js
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(3, 3);
+__rolldown_payload__.registerGraph({ids:["trigger.js"],localCount:1,edges:[[]],nums:[2]});
+//#region trigger.js
+import * as import$trigger$2ejs_0_node_assert_strict from "node:assert/strict";
+__rolldown_payload__.registerFactory("trigger.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_trigger = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		globalThis.loadQ().then((q) => import$trigger$2ejs_0_node_assert_strict.default.fail(`q.js ran with ${q.qv}`), (error) => {
+			import$trigger$2ejs_0_node_assert_strict.default.strictEqual(error.message, "No factory registered for module x.js");
+			globalThis.__async_importer_pulled_then_dep_edited = true;
+		});
+		hot_trigger.accept();
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Client
+
+- result: applied

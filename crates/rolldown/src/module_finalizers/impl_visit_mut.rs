@@ -470,6 +470,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
           self.ctx.linking_info.is_tla_or_contains_tla_dependency,
           self,
         ));
+        self.use_dev_cjs_wrapper(program);
       }
       ModuleWrapperMode::InteropEsm(target) | ModuleWrapperMode::ExecutionOrder(target) => {
         let group_kind = self.ctx.linking_info.concatenated_wrapped_module_kind;
@@ -556,6 +557,7 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
         // See internal-docs/import-defer/implementation.md ("Deferred groups").
         match group_kind {
           ConcatenateWrappedModuleKind::None => {
+            let dev_wrapper = self.can_use_dev_esm_wrapper(wrapper_mode);
             self.push_esm_wrapper_stmt(
               program,
               target.wrapper_ref,
@@ -563,6 +565,9 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
               dependency_count,
               wrapper_mode,
             );
+            if dev_wrapper {
+              self.use_dev_esm_wrapper(program);
+            }
             // The chunk runs this deferred module at its place, as the build without `import
             // defer` does (`ChunkGraph::deferred_modules_run_at_load`). The anchor of a moved
             // module runs the call (`ChunkGraph::run_at_load_anchors`). Such a module is not in
@@ -1069,6 +1074,38 @@ fn has_optional_member_access(expr: &Expression) -> bool {
 }
 
 impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
+  /// In dev mode, the CommonJS wrapper at the end of `program` becomes a runtime wrapper
+  /// (`use_dev_runtime_wrapper`).
+  fn use_dev_cjs_wrapper(&self, program: &mut ast::Program<'ast>) {
+    if self.ctx.options.is_dev_mode_enabled()
+      && let Some(stmt) = program.body.last_mut()
+    {
+      self.use_dev_runtime_wrapper(stmt, "wrapCommonJs", None);
+    }
+  }
+
+  /// Whether the next `push_esm_wrapper_stmt` pushes a `var init_x = __esmMin(...)` wrapper that
+  /// becomes a runtime wrapper in dev mode.
+  fn can_use_dev_esm_wrapper(&self, wrapper_mode: ModuleWrapperMode) -> bool {
+    self.ctx.options.is_dev_mode_enabled()
+      && self.async_dep_inits.is_none()
+      && self.esm_wrapper_runtime_ref() == self.canonical_ref_for_runtime("__esmMin")
+      && matches!(self.esm_wrapper_decl_kind(wrapper_mode), EsmWrapperDeclKind::Var)
+  }
+
+  /// The ESM wrapper at the end of `program` becomes a runtime wrapper
+  /// (`use_dev_runtime_wrapper`).
+  fn use_dev_esm_wrapper(&self, program: &mut ast::Program<'ast>) {
+    let exports_var = if self.module_namespace_included {
+      self.namespace_accessor(self.canonical_name_for(self.ctx.module.namespace_object_ref))
+    } else {
+      Expression::new_void_0(SPAN, self)
+    };
+    if let Some(stmt) = program.body.last_mut() {
+      self.use_dev_runtime_wrapper(stmt, "wrapEsm", Some(exports_var));
+    }
+  }
+
   /// `function init_foo() { return (init_foo = __esmMin(() => { <statements> }))(); }` or the
   /// `var` form, at the end of `program`.
   fn push_esm_wrapper_stmt(

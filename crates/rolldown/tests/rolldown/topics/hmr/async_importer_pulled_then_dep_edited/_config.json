@@ -1,0 +1,11 @@
+{
+  "_comment": "q.js has a top-level await, so its wrapper keeps its helper. Editing q.js makes the client pull it, but the chunk still runs the old body of q.js, which reads the bindings of x.js in the chunk. Then x.js is edited. The first run of x.js through q.js must ask for a reload instead of giving q.js an empty value.",
+  "config": {
+    "codeSplitting": false,
+    "experimental": {
+      "devMode": {
+        "lazy": false
+      }
+    }
+  }
+}

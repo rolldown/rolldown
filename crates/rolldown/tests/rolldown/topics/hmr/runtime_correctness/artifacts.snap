@@ -95,20 +95,20 @@ __rolldown_runtime__.registerGraph({
 });
 // trigger-dep.js
 var trigger_dep_exports = /* @__PURE__ */ __exportAll({});
-var init_trigger_dep = __esmMin((() => {
+var init_trigger_dep = __rolldown_runtime__.wrapEsm("trigger-dep.js", (ns) => ns ? trigger_dep_exports = ns : trigger_dep_exports, (() => {
 	__rolldown_runtime__.createModuleHotContext("trigger-dep.js");
 	__rolldown_runtime__.registerModule("trigger-dep.js", { exports: trigger_dep_exports });
 	console.log();
 }));
 // cases/require/cjs-lib-assign-exports.js
-var require_cjs_lib_assign_exports = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+var require_cjs_lib_assign_exports = /* @__PURE__ */ __rolldown_runtime__.wrapCommonJs("cases/require/cjs-lib-assign-exports.js", ((exports, module) => {
 	init_trigger_dep();
 	__rolldown_runtime__.createModuleHotContext("cases/require/cjs-lib-assign-exports.js");
 	__rolldown_runtime__.registerModule("cases/require/cjs-lib-assign-exports.js", module, 1);
 	exports = "exports";
 }));
 // cases/require/cjs-lib-reassign-module-exports.js
-var require_cjs_lib_reassign_module_exports = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+var require_cjs_lib_reassign_module_exports = /* @__PURE__ */ __rolldown_runtime__.wrapCommonJs("cases/require/cjs-lib-reassign-module-exports.js", ((exports, module) => {
 	init_trigger_dep();
 	__rolldown_runtime__.createModuleHotContext("cases/require/cjs-lib-reassign-module-exports.js");
 	__rolldown_runtime__.registerModule("cases/require/cjs-lib-reassign-module-exports.js", module, 1);
@@ -118,7 +118,7 @@ var require_cjs_lib_reassign_module_exports = /* @__PURE__ */ __commonJSMin(((ex
 	module.exports.foo = "foo";
 }));
 // cases/require/cjs-lib.js
-var require_cjs_lib = /* @__PURE__ */ __commonJSMin(((exports, module, this$2) => {
+var require_cjs_lib = /* @__PURE__ */ __rolldown_runtime__.wrapCommonJs("cases/require/cjs-lib.js", ((exports, module, this$2) => {
 	init_trigger_dep();
 	__rolldown_runtime__.createModuleHotContext("cases/require/cjs-lib.js");
 	__rolldown_runtime__.registerModule("cases/require/cjs-lib.js", module, 1);
@@ -134,7 +134,7 @@ var require_cjs_lib = /* @__PURE__ */ __commonJSMin(((exports, module, this$2) =
 	this$2.qux = "qux";
 }));
 // cases/require/umd-lib.js
-var require_umd_lib = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
+var require_umd_lib = /* @__PURE__ */ __rolldown_runtime__.wrapCommonJs("cases/require/umd-lib.js", ((exports, module, this$1) => {
 	var define;
 	init_trigger_dep();
 	__rolldown_runtime__.createModuleHotContext("cases/require/umd-lib.js");

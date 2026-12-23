@@ -272,6 +272,30 @@ export class DevRuntime {
    */
   factoriesNotRun = new Set();
   /**
+   * The ids whose factory is the code of a full-build chunk: a wrapped module that did not run
+   * yet (`wrapCommonJs`, `wrapEsm`). A push drops such a factory like any other, so the first run
+   * of the module never runs code older than the client knows.
+   * @type {Set<string>}
+   */
+  builtFactoryIds = new Set();
+  /**
+   * The ids of `builtFactoryIds` whose wrapper is an ESM wrapper (`wrapEsm`).
+   * @type {Set<string>}
+   */
+  builtEsmIds = new Set();
+  /**
+   * The ids whose wrapper in a chunk is one of the runtime (`wrapCommonJs`, `wrapEsm`), also after
+   * the module ran or lost its body.
+   * @type {Set<string>}
+   */
+  wrappedIds = new Set();
+  /**
+   * The ids whose code is in a full-build chunk that this page loaded, from the full-build rows.
+   * Chunk code can still run a module that did not run, also after a pull gave it a factory.
+   * @type {Set<string>}
+   */
+  chunkCodeIds = new Set();
+  /**
    * The generation of the payload whose row each id has. A late payload (a slow lazy load after
    * an HMR patch) must not replace a row from a newer one. Full-build rows have no entry.
    * @type {Map<string, number>}
@@ -424,6 +448,7 @@ export class DevRuntime {
       const id = delta.ids[i];
       if (isBuildRows) {
         this.rowGens.delete(id);
+        this.chunkCodeIds.add(id);
       } else {
         if (gen < (this.rowGens.get(id) ?? 0)) continue;
         this.rowGens.set(id, gen);
@@ -477,6 +502,9 @@ export class DevRuntime {
    */
   registerFactory(id, fn, gen = 0, payload = undefined) {
     if (gen < (this.factoryGens.get(id) ?? 0)) return false;
+    // The code of the chunk is current while no push dropped it, so a payload copy is the same
+    // code. The chunk's wrapper also fills the bindings that its importers in the chunk read.
+    if (this.builtFactoryIds.has(id)) return false;
     this.factoryGens.set(id, gen);
     this.factories.set(id, fn);
     if (!this.moduleCache.has(id)) this.factoriesNotRun.add(id);
@@ -549,8 +577,137 @@ export class DevRuntime {
     module.isCommonJs = !!isCommonJs;
     this.moduleCache.set(id, module);
     this.factoriesNotRun.delete(id);
+    // A wrapper runs its body once, so it cannot run the module again for an update.
+    if (this.builtFactoryIds.delete(id)) {
+      this.builtEsmIds.delete(id);
+      this.factories.delete(id);
+    }
     this.registerCount++;
   }
+
+  /**
+   * The `require_x` function of a CommonJS module that a full-build chunk wraps, in place of
+   * `__commonJSMin(body)`. Until the module runs, the body is a factory the runtime holds
+   * (`builtFactoryIds`). So the first `require_x()` runs the newest code the client holds: the
+   * body, or a pulled factory once a push dropped the body. When it holds neither, `initModule`
+   * throws `MissingFactoryError`, which asks for a reload, instead of running old code.
+   * @param {string} id
+   * @param {(exports: any, module: { exports: any }, self: any) => void} body
+   * @returns {() => any}
+   */
+  wrapCommonJs(id, body) {
+    /** @type {{ exports: any } | undefined} */
+    let module;
+    const run = () => {
+      if (!module) {
+        module = { exports: {} };
+        body(module.exports, module, module.exports);
+      }
+      return module.exports;
+    };
+    this.registerBuilt(id, run, false);
+    return () => {
+      if (!module && !this.builtFactoryIds.has(id)) module = { exports: this.initModule(id) };
+      return run();
+    };
+  }
+
+  /**
+   * The `init_x` function of an ESM module that a full-build chunk wraps, in place of
+   * `__esmMin(body)`, with the same rules as `wrapCommonJs`. `exportsVar` reads the chunk's
+   * namespace variable of the module, and with an argument sets it. A pulled factory that runs
+   * the module sets it to its exports. The other bindings of the module in the chunk stay empty,
+   * so an ESM importer in the chunk that did not run must run a pulled factory too
+   * (`dropFactory`).
+   * @param {string} id
+   * @param {((exports?: any) => any) | undefined} exportsVar
+   * @param {() => void} body
+   * @returns {() => void}
+   */
+  wrapEsm(id, exportsVar, body) {
+    let done = false;
+    let running = false;
+    /** @type {[unknown] | undefined} */
+    let error;
+    /** @param {string} [byRuntime] the id, when `initModule` runs the body as a factory */
+    const run = (byRuntime) => {
+      if (error) throw error[0];
+      if (done) {
+        // A pulled factory of a dep in an import cycle asks for this module before the body
+        // registered it. The body is still running, and its namespace already exists.
+        if (byRuntime && running && !this.moduleCache.has(id) && exportsVar) {
+          this.registerModule(id, { exports: exportsVar() });
+        }
+        return;
+      }
+      done = running = true;
+      try {
+        body();
+      } catch (e) {
+        error = [e];
+        throw e;
+      } finally {
+        running = false;
+      }
+    };
+    this.registerBuilt(id, run, true);
+    return () => {
+      if (done || this.builtFactoryIds.has(id)) return run();
+      // That importer reads the empty bindings, so only a reload gives it the new code.
+      if (this.hasBindingReader(id)) {
+        this.hooks?.onMissingFactory?.(id);
+        throw new MissingFactoryError(id);
+      }
+      done = true;
+      try {
+        const exports = this.initModule(id);
+        exportsVar?.(exports);
+      } catch (e) {
+        // The client can still pull the factory, so a later call tries again.
+        if (e instanceof MissingFactoryError) done = false;
+        else error = [e];
+        throw e;
+      }
+    };
+  }
+
+  /**
+   * Whether chunk code can still run an importer of the ESM wrapper `id` that reads the bindings
+   * of `id` directly: the importer did not run, its code is in a loaded chunk, and its wrapper is
+   * not one of the runtime (it keeps its helper, such as an async body, or the module is a plain
+   * module of a chunk that runs right now), or it is a runtime wrapper whose body its chunk
+   * installed after the push that dropped `id`.
+   * @internal
+   * @param {string} id
+   */
+  hasBindingReader(id) {
+    for (const importer of this.importers.get(id) ?? []) {
+      if (
+        this.chunkCodeIds.has(importer) &&
+        !this.moduleCache.has(importer) &&
+        (!this.wrappedIds.has(importer) || this.builtEsmIds.has(importer))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Installs the body of a wrapped module of a full-build chunk as its factory, at generation 0.
+   * `registerFactory` refuses it when a push already dropped the module: its code is old then.
+   * @internal
+   * @param {string} id
+   * @param {() => void} run
+   * @param {boolean} isEsm
+   */
+  registerBuilt(id, run, isEsm) {
+    this.wrappedIds.add(id);
+    if (this.moduleCache.has(id) || !this.registerFactory(id, run)) return;
+    this.builtFactoryIds.add(id);
+    if (isEsm) this.builtEsmIds.add(id);
+  }
+
 
   /**
    * @param {string} id
@@ -901,11 +1058,28 @@ export class DevRuntime {
    */
   markStaleAt(id, gen) {
     if ((this.factoryGens.get(id) ?? 0) < gen) {
-      this.factories.delete(id);
-      this.factoriesNotRun.delete(id);
       this.factoryGens.set(id, gen);
-      if (this.isDroppedDep(id)) this.droppedDeps.add(id);
-      this.setPayloadOf(this.factoryPayloads, id, undefined);
+      this.dropFactory(id);
+    }
+  }
+
+  /**
+   * Drops the factory of `id`. A dropped ESM wrapper of a chunk also drops the wrappers of its
+   * ESM importers in the chunk that did not run: their code reads its bindings, which stay empty
+   * when a pulled factory runs it.
+   * @internal
+   * @param {string} id
+   */
+  dropFactory(id) {
+    const isBuiltEsm = this.builtEsmIds.delete(id);
+    this.builtFactoryIds.delete(id);
+    this.factories.delete(id);
+    this.factoriesNotRun.delete(id);
+    if (this.isDroppedDep(id)) this.droppedDeps.add(id);
+    this.setPayloadOf(this.factoryPayloads, id, undefined);
+    if (!isBuiltEsm) return;
+    for (const importer of this.importers.get(id) ?? []) {
+      if (this.builtEsmIds.has(importer)) this.dropFactory(importer);
     }
   }
 
@@ -923,16 +1097,23 @@ export class DevRuntime {
   /**
    * Whether a module that ran reaches `id` through static imports, passing only modules that did
    * not run and hold a factory. Only a factory calls `initModule` on its deps, so a module that
-   * did not run and holds no factory ends the path.
+   * did not run and holds no factory ends the path. A module whose code is in a loaded chunk is
+   * also reached through an `import()`: the chunk inlines the `import()` of its own modules.
    * @internal
    * @param {string} id
    */
   hasExecutedAncestor(id) {
     const seen = new Set([id]);
     for (const current of seen) {
-      for (const importer of this.importers.get(current) ?? []) {
-        if (this.moduleCache.has(importer)) return true;
-        if (this.factoriesNotRun.has(importer)) seen.add(importer);
+      const inChunk = this.chunkCodeIds.has(current);
+      for (const importers of [
+        this.importers.get(current),
+        inChunk ? this.dynamicImporters.get(current) : undefined,
+      ]) {
+        for (const importer of importers ?? []) {
+          if (this.moduleCache.has(importer)) return true;
+          if (this.factoriesNotRun.has(importer)) seen.add(importer);
+        }
       }
     }
     return false;

@@ -376,6 +376,109 @@ dropped; the second run gets the gen-4 copy. If a pull fails, the
 `require()` later finds no factory, and the page reloads (Failure
 policy).
 
+#### Wrapped modules that did not run
+
+A full-build chunk keeps a CommonJS module in a wrapper, and also an ES
+module that is required, or imported by a wrapped module.
+`require_x()` or `init_x()` runs the body on the first call. That call
+can come after the file was edited, so the body in the chunk can be
+older than the code on the server. In dev mode the runtime makes these
+wrappers:
+
+```js
+var require_dep = __rolldown_runtime__.wrapCommonJs("dep.cjs", (exports, module) => { … });
+var init_util = __rolldown_runtime__.wrapEsm("util.js", (ns) => ns ? util_exports = ns : util_exports, () => { … });
+```
+
+The runtime class and the generated code must come from the same
+Rolldown version. Vite loads the class from the installed `rolldown`
+package, so they always match there.
+
+Until the module runs, its body is a factory that the runtime holds at
+generation 0 (`builtFactoryIds`). It works like any other factory:
+
+- A push drops it (`markStale`), so a body that is older than the
+  client knows never runs.
+- It is in `f`, so a pull does not carry the module. A pulled factory
+  runs the body through `initModule`.
+- `hasExecutedAncestor` passes through it. So a dropped module that a
+  wrapper requires, while a module that ran reaches the wrapper, goes
+  to `droppedDeps`, and the client pulls it again. For a module whose
+  code is in a loaded chunk, the walk also follows `import()` edges: a
+  chunk inlines the `import()` of its own modules
+  (`Promise.resolve().then(() => (init_x(), x_exports))`).
+
+The first call of the wrapper runs the newest code that the client
+holds: the body, or the factory that a pull brought. When the client
+holds neither, `initModule` throws `MissingFactoryError`, and the page
+reloads (Failure policy) instead of running old code. After the module
+ran, the body is no longer a factory. A wrapper runs only once, so an
+update runs the module again from a pulled factory.
+
+```mermaid
+flowchart LR
+  E["edit dep.cjs"] --> P["push: staleIds [dep.cjs]"]
+  P --> D["markStale drops the body of dep.cjs"]
+  D --> R["refetchDropped pulls dep.cjs"]
+  R --> C["first require_dep()"]
+  C --> F["the pulled factory runs: new code"]
+  D -. "the pull is not done yet" .-> M["MissingFactoryError: reload"]
+```
+
+Example: `main.js` ran, and calls `require('./mid.cjs')` inside a
+function. `mid.cjs` requires `dep.cjs`. Neither ran. The user edits
+`dep.cjs`, and the push drops its body. `main.js` reaches `dep.cjs`
+through `mid.cjs`, which holds its body, so the client pulls `dep.cjs`.
+Later `require_mid()` runs the body of `mid.cjs`, and its
+`require_dep()` runs the pulled factory of `dep.cjs`. The edit itself
+does not reload the page.
+
+An ES wrapper needs more rules. Its importers in the chunk read its
+bindings directly (`value`, not `util_exports.value`). When a pulled
+factory runs the module, these bindings stay empty, and only the
+namespace variable gets the exports (the second argument of `wrapEsm`).
+
+- When the body of an ES wrapper is dropped, the bodies of its ES
+  importers that did not run are dropped too (`dropFactory`), and the
+  client pulls them. A CommonJS importer reads `require_x()` or the
+  namespace variable, so it keeps its body.
+- Chunk code can still run some importers that did not run, whatever
+  the client holds for them: a wrapper that keeps its helper (an async
+  body), a plain module of a chunk that runs right now, and a runtime
+  wrapper whose chunk installed its body after the push. Before a
+  pulled factory runs the module, `wrapEsm` checks for such an importer
+  (`hasBindingReader`, over the modules of the loaded chunks,
+  `chunkCodeIds`). If there is one, it throws `MissingFactoryError`, so
+  the page reloads instead of giving that importer empty bindings.
+- In an import cycle, a pulled factory of a dep can ask for the module
+  through `initModule` while its body still runs, before the body
+  registered it. The body then registers its namespace variable right
+  away, which the chunk already holds.
+
+Rejected: a check at the top of the body that runs a held factory
+instead (`if (hasFactory(id)) …`). It runs old code when the client
+holds no newer factory, it does not make the client pull the deps of a
+module that did not run, and it cannot reach the bindings that ES
+importers read.
+
+Limits:
+
+- Some wrappers keep their helper, so their first run still runs the
+  code of the chunk: an async body (top-level `await`), a CommonJS
+  wrapper with a second argument (`import defer`), a hoisted
+  `function init_x()` wrapper (execution order, cycles), and the
+  `__esmState` wrappers of `import defer`. When such a wrapper imports
+  an ES wrapper whose body was dropped, the page reloads (see above).
+- A push can arrive while the page still loads its chunks. It can drop
+  a module before the chunk of that module runs. The chunk then cannot
+  install the body, so the first run of the module reloads the page.
+  The same happens to a chunk of a newer output, which Vite's module
+  runner can load: its body is current, but the floor of the push
+  refuses it.
+- A module that ran from its body and was then updated runs again from
+  a pulled factory. An importer in the chunk that did not run yet still
+  reads the values of the first run.
+
 A push at or below `appliedGen` (the newest generation the client
 already applied) only runs `markStale`. The client does not walk again.
 
@@ -1078,6 +1181,9 @@ Full reload is the fallback for these delivery and state failures:
   and the Vite hook requests a reload. `requestLazy` does the same when
   the module is still not runnable after two pulls, and
   `loadDynamic` when its target is still not runnable after two pulls.
+  The first run of a wrapped module whose body a push dropped, before
+  the client pulled the new code, ends here too (see "Wrapped modules
+  that did not run").
 
 A failed lazy load or a failed `loadDynamic` pull is not on this list.
 It rejects the user's `import()` and does not reload, like a failed
@@ -1213,10 +1319,6 @@ way), the patch would start with
   code, and `missedUpdate()` is false, so nothing catches up until the
   next edit of them.
 
-- **Cold `__commonJSMin` wrappers** — a CommonJS module that a full-build
-  chunk wraps in `__commonJSMin` runs only when first required. How a
-  payload's code reaches such a wrapper that has not run yet is not
-  settled.
 - **CSS HMR** — CSS goes through the JS walk today: a style module
   re-runs and calls `updateStyle` through `import.meta.hot._internal`
   (untyped, marked TODO in `bundledDevClient.ts`). `hot.prune`, the

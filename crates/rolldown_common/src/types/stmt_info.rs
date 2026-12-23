@@ -1,4 +1,5 @@
 use bitflags::bitflags;
+use oxc::semantic::NodeId;
 use oxc_index::IndexVec;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -20,6 +21,17 @@ pub type DeclaredSymbols = SmallVec<[TaggedSymbolRef; 2]>;
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<DeclaredSymbols>() == size_of::<Vec<TaggedSymbolRef>>());
 
+/// Link-time checks for calls with the CommonJS exports object as the receiver.
+#[derive(Debug, Clone, Default)]
+pub struct CjsReceiverRefs {
+  /// Identifier assignments such as `lib.log = noop`. Resolve imports after binding.
+  pub replacements: FxHashMap<NodeId, SymbolRef>,
+  pub dependencies: Vec<(StmtInfoIdx, SymbolRef)>,
+  /// A replaced method can access any sibling, but only if its installer survives.
+  pub writes: Vec<(StmtInfoIdx, SymbolRef)>,
+  pub unknown_writes: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct StmtInfos {
   /// The first `StmtInfo` is used to represent the statement that declares and constructs Module Namespace Object
@@ -27,10 +39,7 @@ pub struct StmtInfos {
   /// Only multi-declarator statements change the correspondence between body and info indices.
   #[expect(clippy::box_collection, reason = "keep the common case to one pointer per module")]
   multi_declarations: Option<Box<Vec<MultiDeclaration>>>,
-  /// Dependencies through `this` that only apply if an importer can call a method
-  /// with the CommonJS exports object as its receiver.
-  #[expect(clippy::box_collection, reason = "keep the common case to one pointer per module")]
-  pub cjs_receiver_refs: Option<Box<Vec<(StmtInfoIdx, SymbolRef)>>>,
+  pub cjs_receiver_refs: Option<Box<CjsReceiverRefs>>,
   // Top-level symbols usually have only one declaration.
   symbol_ref_to_declared_stmt_idx: FxHashMap<SymbolRef, SmallVec<[StmtInfoIdx; 2]>>,
   /// When `PropertyWriteSideEffects` is `false`, property write access stmt should be included

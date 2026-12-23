@@ -51,7 +51,7 @@ jobs:
           args: >-
             --unreleased
             --include-path "packages/perf-kit/**"
-            --tag-pattern "^perf-kit@"
+            --tag-pattern "perf-kit@"
             --prepend packages/perf-kit/CHANGELOG.md
             --tag ${{ inputs.version }}
 
@@ -70,10 +70,10 @@ jobs:
           add-paths: |
             packages/perf-kit/CHANGELOG.md
             packages/perf-kit/package.json
-          commit-message: 'release: perf-kit@${{ inputs.version }}'
+          commit-message: 'release: @rolldown/perf-kit@${{ inputs.version }}'
           body: ${{ steps.changelog.outputs.content }}
           branch: release-perf-kit-v${{ inputs.version }}
           branch-suffix: timestamp
           base: main
-          title: 'release: perf-kit@${{ inputs.version }}'
+          title: 'release: @rolldown/perf-kit@${{ inputs.version }}'
           assignees: Boshen, shulaoda, IWANABETHATGUY

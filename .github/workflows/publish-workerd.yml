@@ -57,8 +57,22 @@ jobs:
       changed: true
       upload-dist: true
 
-  publish:
+  notify-before-publish:
     needs: [check, build]
+    if: github.repository == 'rolldown/rolldown'
+    name: Notify Before Publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify Discord
+        uses: tsickert/discord-webhook@b217a69502f52803de774ded2b1ab7c282e99645 # v7.0.0
+        with:
+          webhook-url: ${{ secrets.DISCORD_ROLLDOWN_CHANNEL }}
+          embed-title: '@rolldown/workerd Release'
+          embed-description: Requesting approval for @rolldown/workerd v${{ needs.check.outputs.version }}.
+          embed-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+  publish:
+    needs: [check, build, notify-before-publish]
     if: github.repository == 'rolldown/rolldown'
     name: Publish to npm
     runs-on: ubuntu-latest
@@ -97,9 +111,10 @@ jobs:
     permissions:
       contents: write # for `gh release create`
     steps:
-      # GitHub writes the notes: the merged pull requests and a compare link. Without a start tag it
-      # would compare with the latest release of `rolldown` or `perf-kit`.
+      # The notes are only a compare link. GitHub's generated notes would list every pull request
+      # merged since the previous release, and most of them do not touch this package.
       - name: Create GitHub Release
+        id: github_release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -108,9 +123,17 @@ jobs:
         # Rolldown keeps GitHub's "Latest" release.
         run: |
           previous=$(git ls-remote --tags --refs --sort=-version:refname "https://github.com/${GH_REPO}.git" 'refs/tags/workerd@*' | head -n 1 | sed 's|.*refs/tags/||')
-          gh release create "$TAG_NAME" \
+          url=$(gh release create "$TAG_NAME" \
             --target "$TARGET" \
             --title "$TAG_NAME" \
-            --generate-notes \
-            ${previous:+--notes-start-tag "$previous"} \
-            --latest=false
+            --notes "**Full Changelog**: https://github.com/${GH_REPO}/compare/${previous}...${TAG_NAME}" \
+            --latest=false)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Notify Discord
+        uses: tsickert/discord-webhook@b217a69502f52803de774ded2b1ab7c282e99645 # v7.0.0
+        with:
+          webhook-url: ${{ secrets.DISCORD_ROLLDOWN_CHANNEL }}
+          embed-title: '@rolldown/workerd Release'
+          embed-description: Released @rolldown/workerd v${{ needs.check.outputs.version }}.
+          embed-url: ${{ steps.github_release.outputs.url }}

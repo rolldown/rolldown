@@ -136,10 +136,23 @@ because `deopt_args` applies each recorded write only once.
 
 `arg_join` takes the call count before evaluating arguments, since evaluation can append calls.
 It stops early only at `Unknown(Truth::Any)`. Both `Unknown(Truthy)` and `Unknown(Falsy)` can
-still lose their truth value. For repeated literal arguments, `literal_arg_joins` stores the
-prefix length and its join per function and parameter index. Appending a call then costs one
-more join. Only direct literals and missing arguments qualify. A spread at or before the
-parameter gives an unknown value before the cache is updated.
+still lose their truth value. Limiting the number of calls and giving up would keep the guard
+and every argument even for thousands of calls that all pass objects.
+
+Calls are append-only. Within a pass, `arg_joins` keeps the length and value of a prefix per
+function and parameter index. Alternating references to two objects then cost one more join
+per new call. A new pass or any fact change other than adding a call clears these prefixes.
+After a fact change, `fresh_summaries` prevents rebuilding a prefix from older per-pass
+summaries until those caches have also been cleared.
+
+A new call can change an earlier argument through a parameter. `ParamReads` tracks this
+dependency during evaluation, including through cached return values. For `f(id(a))` and
+`f(id(b))`, the prefix for `f` depends on the parameter of `id`. Re-evaluating the first
+argument can refresh that parameter. Reuse the prefix only if the parameter is available and
+its abstract value still matches. Otherwise continue the scan from the first evaluated
+argument. Multiple distinct parameter reads, a reduce accumulator, invalidation during
+evaluation or a deferred summary prevent caching. The forwarded write in `issues/12385`
+checks that a change to a parameter takes effect before a write selects its target.
 
 `syntax` caches results that only depend on the AST (`uses_this`, `uses_arguments`,
 `class_opaque`, `caught_params`, `local_tdz` for each top-level statement, and `methods` for each

@@ -19,13 +19,15 @@ export function check() {
   ];
 }
 
-// A new call must invalidate prior values before a write selects its target.
+// A new call to forward changes an existing argument of choose.
 const a = { flag: false };
 const b = { flag: false };
 const choose = (value) => value;
+const forward = (value) => choose(value);
 function set(target) {
   target.flag = true;
 }
 set(choose(true) ? a : b);
-set(choose(false) ? a : b);
+set(forward(true) ? a : b);
+set(forward(false) ? a : b);
 export const written = b.flag ? 1 : 0;

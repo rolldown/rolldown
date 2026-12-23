@@ -22,6 +22,33 @@ pub type InvokeKey = (NodeKey, Option<NodeKey>);
 pub type SummaryKey = (NodeKey, Option<NodeKey>, u8);
 /// A binding inside a function: its module and symbol.
 pub type LocalKey = (ModuleIdx, SymbolId);
+
+/// Reads that can make a value depend on the set of known calls. Track at most one
+/// parameter, so checking whether an argument prefix still applies takes constant space.
+#[derive(Clone, Copy, Default)]
+pub enum ParamReads {
+  #[default]
+  None,
+  One(LocalKey),
+  Untracked,
+}
+
+impl ParamReads {
+  pub fn merge(&mut self, other: Self) {
+    *self = match (*self, other) {
+      (Self::None, reads) | (reads, Self::None) => reads,
+      (Self::One(a), Self::One(b)) if a == b => Self::One(a),
+      _ => Self::Untracked,
+    };
+  }
+}
+
+pub struct ArgJoin<'a> {
+  pub len: usize,
+  pub value: Value<'a>,
+  pub dependency: Option<(LocalKey, Value<'a>)>,
+}
+
 /// A list of property keys. `None` is an unknown key.
 pub type KeyPath = Vec<Option<CompactStr>>;
 
@@ -327,8 +354,6 @@ pub struct State<'a> {
   /// For each known function, the calls of it that can run: calls in included code, and calls
   /// that an effect check or a value evaluation saw. Keyed by the call.
   pub calls: FxHashMap<NodeKey, FxIndexMap<NodeKey, CallRecord<'a>>>,
-  /// Calls are append-only. A prefix of literal arguments has the same join in every pass.
-  pub literal_arg_joins: FxHashMap<(NodeKey, usize), (usize, Value<'a>)>,
   /// For each function, the demand on the values that its calls return.
   pub return_demands: FxHashMap<NodeKey, PathTree>,
   /// For each function, the write deopts of its parameters: an argument position, the path
@@ -362,8 +387,14 @@ pub struct State<'a> {
   /// The effects of `new`, keyed by the function that runs and the constructor of `this`. A
   /// parent constructor runs with the object of a derived class.
   pub construct_effects: FxHashMap<InvokeKey, bool>,
-  pub return_values: FxHashMap<NodeKey, Value<'a>>,
+  pub return_values: FxHashMap<NodeKey, (Value<'a>, ParamReads)>,
   pub param_values: FxHashMap<LocalKey, Value<'a>>,
+  /// A prefix can survive a new call if its parameter dependency still has the same value.
+  /// See internal-docs/advanced-tree-shaking/implementation.md.
+  pub arg_joins: FxHashMap<(NodeKey, usize), ArgJoin<'a>>,
+  pub param_reads: ParamReads,
+  /// Only extend a prefix from summaries computed since the last non-call fact change.
+  pub fresh_summaries: bool,
   /// Functions and bindings whose analysis is in progress, to stop recursion.
   pub active_calls: FxHashSet<InvokeKey>,
   pub active_constructs: FxHashSet<InvokeKey>,
@@ -400,6 +431,7 @@ pub struct State<'a> {
 impl<'a> State<'a> {
   pub fn begin_pass(&mut self) -> FxHashSet<ModuleIdx> {
     self.clear_caches();
+    self.arg_joins.clear();
     std::mem::take(&mut self.changed_modules)
   }
 
@@ -408,11 +440,31 @@ impl<'a> State<'a> {
     self.construct_effects.clear();
     self.return_values.clear();
     self.param_values.clear();
+    self.fresh_summaries = true;
+    // An evaluation already in progress can have read an old parameter value.
+    self.param_reads = ParamReads::Untracked;
   }
 
   fn changed(&mut self, module: ModuleIdx) {
+    self.invalidate_arg_joins();
+    self.mark_changed(module);
+  }
+
+  fn mark_changed(&mut self, module: ModuleIdx) {
     self.changed_modules.insert(module);
     self.generation += 1;
+  }
+
+  fn invalidate_arg_joins(&mut self) {
+    self.arg_joins.clear();
+    self.fresh_summaries = false;
+    self.param_reads = ParamReads::Untracked;
+  }
+
+  pub fn finish_param_reads(&mut self, outer: ParamReads) -> ParamReads {
+    let reads = std::mem::replace(&mut self.param_reads, outer);
+    self.param_reads.merge(reads);
+    reads
   }
 
   pub fn binding_mut(&mut self, symbol_ref: SymbolRef) -> &mut BindingFacts {
@@ -520,6 +572,7 @@ impl<'a> State<'a> {
   pub fn deopt_all_objects(&mut self) {
     if !self.all_objects_deopted {
       self.all_objects_deopted = true;
+      self.invalidate_arg_joins();
       // No single owner. The final full pass must see this change.
       self.generation += 1;
     }
@@ -549,7 +602,7 @@ impl<'a> State<'a> {
     }
     calls.insert(call, record);
     self.clear_caches();
-    self.changed(func.0);
+    self.mark_changed(func.0);
     true
   }
 

@@ -16,7 +16,7 @@ use super::{
   Analyzer,
   collect::{self, LocalTdz},
   env::{DeclKind, Init, Site},
-  facts::{CallArgs, CallRecord, ElementValues, LocalKey, ParamInfo, Summary},
+  facts::{ArgJoin, CallArgs, CallRecord, ElementValues, LocalKey, ParamInfo, ParamReads, Summary},
 };
 
 /// Keys of a function whose reads can lead to calls that the analysis does not see.
@@ -960,6 +960,7 @@ impl<'a> Analyzer<'_, 'a> {
   /// that can run is in `State::calls` by the end of the fixpoint, unless unknown code can call
   /// the function. Then the parameter is unknown.
   fn param_value(&mut self, key: LocalKey, param: ParamInfo<'a>) -> Value<'a> {
+    self.state.param_reads.merge(ParamReads::One(key));
     if param.rest {
       return Value::UNKNOWN;
     }
@@ -1018,35 +1019,59 @@ impl<'a> Analyzer<'_, 'a> {
       let record = calls[0];
       return self.arg_value(&record, index);
     }
-    // A new call clears the per-pass caches. Joining all preceding literals again for
-    // every call would be quadratic. Only reuse values independent of mutable facts.
+    // A new call resets parameter and return summaries. When the arguments read a
+    // parameter (e.g. f(id(a)), f(id(b))), evaluate the first argument to refresh it
+    // before checking the cached prefix. Do not evaluate calls out of order.
     // See internal-docs/advanced-tree-shaking/implementation.md.
-    let (start, mut acc) = self
-      .state
-      .literal_arg_joins
-      .get(&(key, index))
-      .map_or((0, None), |(len, value)| (*len, Some(value.clone())));
-    let mut all_literals = true;
+    let outer = std::mem::take(&mut self.state.param_reads);
+    let mut start = 0;
+    let mut acc = None;
+    if self.state.arg_joins.get(&(key, index)).is_some_and(|p| p.dependency.is_some()) {
+      let first = calls[0];
+      acc = Some(self.arg_value(&first, index));
+      start = 1;
+    }
+    if let Some(prefix) = self.state.arg_joins.get(&(key, index))
+      && prefix.dependency.as_ref().is_none_or(|(param, old)| {
+        self.state.param_values.get(param).is_some_and(|value| match (old, value) {
+          (Value::Unknown(a), Value::Unknown(b)) | (Value::Prim(a), Value::Prim(b)) => a == b,
+          _ => old.same(value),
+        })
+      })
+    {
+      if let Some((param, _)) = prefix.dependency {
+        self.state.param_reads.merge(ParamReads::One(param));
+      }
+      start = prefix.len;
+      acc = Some(prefix.value.clone());
+    }
     for i in start..count {
       let record = self.state.calls[&key][i];
-      let value = self.arg_value(&record, index);
-      join_value(&mut acc, value);
+      join_value(&mut acc, self.arg_value(&record, index));
       // Different objects join to Unknown(Truthy). A later call can still omit the argument.
       if matches!(acc, Some(Value::Unknown(Truth::Any))) {
-        return Value::UNKNOWN;
+        break;
       }
-      // A spread at or before this position already returned UNKNOWN above.
-      all_literals &= match record.args {
-        CallArgs::Ast(args) => args.get(index).is_none_or(|arg| {
-          matches!(arg, Argument::ObjectExpression(_) | Argument::ArrayExpression(_))
-            || arg.as_expression().is_some_and(Expression::is_literal)
-        }),
-        _ => false,
-      };
     }
+    let reads = self.state.finish_param_reads(outer);
     let value = acc.unwrap_or(Value::UNKNOWN);
-    if all_literals && count > start {
-      self.state.literal_arg_joins.insert((key, index), (count, value.clone()));
+    if self.state.fresh_summaries
+      && !self.state.cut
+      && count > start
+      && !matches!(value, Value::Unknown(Truth::Any))
+    {
+      let dependency = match reads {
+        ParamReads::None => None,
+        ParamReads::One(param) => {
+          let Some(current) = self.state.param_values.get(&param) else { return value };
+          Some((param, current.clone()))
+        }
+        ParamReads::Untracked => return value,
+      };
+      self
+        .state
+        .arg_joins
+        .insert((key, index), ArgJoin { len: count, value: value.clone(), dependency });
     }
     value
   }
@@ -1184,6 +1209,7 @@ impl<'a> Analyzer<'_, 'a> {
   /// with a primitive, and each other call passes one. A failed check clears the results that
   /// depend on the assumption.
   fn accumulator_value(&mut self, callback: FnValue<'a>) -> Value<'a> {
+    self.state.param_reads = ParamReads::Untracked;
     let acc_key = match callback.node.params().items.first().map(|item| &item.pattern) {
       Some(BindingPattern::BindingIdentifier(id)) => id.symbol_id.get(),
       _ => None,
@@ -1816,7 +1842,8 @@ impl<'a> Analyzer<'_, 'a> {
   /// The value that every call of `func` returns, if it is the same for every call.
   pub fn return_value(&mut self, func: FnValue<'a>) -> Value<'a> {
     let key = func.key();
-    if let Some(value) = self.state.return_values.get(&key) {
+    if let Some((value, reads)) = self.state.return_values.get(&key) {
+      self.state.param_reads.merge(*reads);
       return value.clone();
     }
     if func.node.is_async() || func.node.is_generator() || self.state.active_returns.contains(&key)
@@ -1831,6 +1858,7 @@ impl<'a> Analyzer<'_, 'a> {
       return Value::UNKNOWN;
     }
     self.state.active_returns.insert(key);
+    let outer = std::mem::take(&mut self.state.param_reads);
     let saved_cut = std::mem::replace(&mut self.state.cut, false);
     self.state.depth += 1;
     self.register_params(&func);
@@ -1847,10 +1875,11 @@ impl<'a> Analyzer<'_, 'a> {
     };
     self.state.depth -= 1;
     self.state.active_returns.remove(&key);
+    let reads = self.state.finish_param_reads(outer);
     if std::mem::replace(&mut self.state.cut, saved_cut) {
       self.state.cut = true;
     } else {
-      self.state.return_values.insert(key, value.clone());
+      self.state.return_values.insert(key, (value.clone(), reads));
     }
     value
   }

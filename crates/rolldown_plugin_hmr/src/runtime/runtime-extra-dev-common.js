@@ -720,7 +720,7 @@ export class DevRuntime {
 
     return pending.then((exports) =>
       this.moduleCache.get(id)?.isCommonJs
-        ? this.__toESM(exports, (Number(flags) & 3) ^ 2)
+        ? this.__toESM(exports, (+(flags ?? 0) & 3) ^ 2)
         : exports,
     );
   }

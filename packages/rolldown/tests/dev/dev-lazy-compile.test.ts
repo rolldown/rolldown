@@ -1726,16 +1726,23 @@ test(
 
     const realId = /registerFactory\("([^"]*lazy\.cjs)"/.exec(lazyChunk.code)![1];
     const savedSymbol = globalThis.Symbol;
+    const savedNumber = globalThis.Number;
     let babelNs: any;
     let nodeNs: any;
+    let taggedNs: any;
     try {
+      (globalThis as any).Number = class extends savedNumber {};
+      taggedNs = await runtime.requestLazy(realId, 1);
       (globalThis as any).Symbol = undefined;
       babelNs = await runtime.requestLazy(realId, 2);
       nodeNs = await runtime.requestLazy(realId, 3);
     } finally {
       globalThis.Symbol = savedSymbol;
+      globalThis.Number = savedNumber;
     }
 
+    expect(taggedNs.value).toBe(42);
+    expect(Object.prototype.toString.call(taggedNs)).toBe('[object Module]');
     expect(babelNs.value).toBe(42);
     expect(nodeNs.value).toBe(42);
     expect(Object.prototype.toString.call(babelNs)).toBe('[object Object]');

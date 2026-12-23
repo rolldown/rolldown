@@ -230,7 +230,6 @@
 
 ### The `output.generatedCode.symbols` is not supported properly
  - rollup@function@name-conflict-symbol: avoids name conflicts with local variables named Symbol
- - rollup@function@namespace-tostring@dynamic-import: adds Symbol.toStringTag property to dynamic imports
  - rollup@function@namespace-tostring@external-namespaces: adds Symbol.toStringTag property to external namespaces
  - rollup@function@namespace-tostring@property-descriptor: namespace export should have @@toStringTag with correct property descriptors #4336
 

@@ -70,7 +70,7 @@ impl GenerateStage<'_> {
     self.trace_action_package_graph_ready(chunk_graph, &instantiated_chunks);
     self.trace_action_module_rendered(&instantiated_chunks);
 
-    // Chunks are minified inside `render_chunks`, each right after its `renderChunk` hooks.
+    // Chunks are minified inside `render_chunks`, after the rendering hooks have edited the code.
     // `augmentChunkHash` runs afterwards; minification changes nothing that hook receives.
     let minifier =
       ChunkMinifier::new(self.options, &instantiated_chunks, &mut self.link_output.diagnostics)?

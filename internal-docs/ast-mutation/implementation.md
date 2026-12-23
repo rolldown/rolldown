@@ -10,7 +10,7 @@ The public oxc type is `oxc::semantic::NodeId`. It is the implementation behind 
 
 Rolldown's bundling pipeline has three stages that interact with the AST:
 
-- **Scan** - `ScanStage::scan` parses each module, runs Rolldown's pre-scan AST tweaks, then rebuilds semantic/scoping information. This final rebuild is what assigns every node — including the nodes the tweaks created — its `NodeId`, so the subsequent read-only walk via `AstScanner` sees stable ids while populating `EcmaView` side tables.
+- **Scan** - `ScanStage::scan` parses each module, runs Rolldown's pre-scan AST tweaks, then rebuilds semantic/scoping information. This final rebuild is what assigns every node — including the nodes the tweaks created — its `NodeId`, so the subsequent read-only walk via `AstScanner` sees stable ids while populating `EcmaView` side tables. When nothing changed the AST since the last semantic build, the final rebuild is skipped and its `Scoping` and ids are kept. Every change in `PreProcessor` must therefore set `invalidated_scoping`, except clearing `ImportPhase::Defer`. Debug builds check this: they rebuild a copy of the program and compare.
 - **Link** - `LinkStage::link` performs cross-module work such as symbol binding, export resolution, tree shaking, and cross-module optimization. It still does not mutate the AST, but it can derive additional side tables from scan-time records.
 - **Generate / Finalize** - `ScopeHoistingFinalizer`, driven from `GenerateStage::generate`, is the main stage that mutates the AST in place. It visits interesting nodes, calls `node_id()`, and queries the side tables to decide what to rewrite.
 

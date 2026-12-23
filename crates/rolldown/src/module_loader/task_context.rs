@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
-use oxc::transformer_plugins::ReplaceGlobalDefinesConfig;
 use rolldown_common::{JsModuleMeta, ModuleId, ModuleInfo, ModuleLoaderMsg, ResolvedId};
 use rolldown_error::BuildDiagnostic;
 use rolldown_fs::FileSystem;
 use rolldown_plugin::{ContextLoadProgress, SharedPluginDriver};
 use rolldown_utils::dashmap::FxDashSet;
 
-use crate::{SharedOptions, SharedResolver, persistent_cache::ScanCacheSession};
+use crate::{
+  SharedOptions, SharedResolver, persistent_cache::ScanCacheSession,
+  utils::pre_process_ecma_ast::GlobalDefineConfig,
+};
 
 /// Used to store common data shared between all tasks.
 pub struct TaskContext<Fs: FileSystem> {
@@ -71,7 +73,7 @@ impl<Fs: FileSystem> TaskContext<Fs> {
 }
 
 pub struct TaskContextMeta {
-  pub replace_global_define_config: Option<ReplaceGlobalDefinesConfig>,
+  pub replace_global_define_config: Option<GlobalDefineConfig>,
 }
 
 /// The loader waits for one message from each module task. If a task panics before it sends

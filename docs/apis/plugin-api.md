@@ -78,6 +78,7 @@ To parse that source in a plugin, pass its language to `this.parse`, for example
 ### Output generation hooks
 
 Use `renderChunk` for edits that belong in the chunk’s source map and content hash.
+`renderBundle` runs once per output, after `renderChunk` has finished for every chunk.
 Use `generateBundle` when a manifest needs the final filenames.
 Both `generate()` and `write()` run those hooks.
 Only `write()` writes the files and calls `writeBundle`.
@@ -88,11 +89,13 @@ Only `write()` writes the files and calls `writeBundle`.
 # nodes
 renderStart(/reference/Interface.Plugin#renderstart): hook
 renderChunk(/reference/Interface.Plugin#renderchunk): hook
+renderBundle(/reference/Interface.Plugin#renderbundle): hook
 generateBundle(/reference/Interface.Plugin#generatebundle): hook
 writeBundle(/reference/Interface.Plugin#writebundle): hook
 # edges
 renderStart -> renderChunk: each chunk
-renderChunk -> generateBundle: after hashing
+renderChunk -> renderBundle: after all chunks
+renderBundle -> generateBundle: after hashing
 generateBundle -> writeBundle: after writing to disk
 ```
 

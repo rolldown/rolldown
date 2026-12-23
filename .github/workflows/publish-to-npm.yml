@@ -146,6 +146,11 @@ jobs:
         run: |
           find ./packages/ -type d -maxdepth 1 -exec cp LICENSE {} \;
           find ./packages/ -type d -maxdepth 1 -exec cp THIRD-PARTY-LICENSE {} \;
+          # The WASI bindings get theirs from `stage-wasi-packages.mjs`.
+          for dir in $(dirname ./packages/rolldown/npm/*/*.node); do
+            cp LICENSE THIRD-PARTY-LICENSE "$dir"
+            (cd "$dir" && npm pkg set 'files[]=THIRD-PARTY-LICENSE')
+          done
 
       - name: Install npm
         # Needed before any `npm publish` so OIDC provenance uses a current npm.

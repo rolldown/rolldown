@@ -1,4 +1,8 @@
-use std::{borrow::Cow, collections::BTreeMap, sync::OnceLock};
+use std::{
+  borrow::Cow,
+  collections::BTreeMap,
+  sync::{Arc, OnceLock},
+};
 
 use oxc::{
   codegen::{CodegenOptions, CommentOptions, LegalComment},
@@ -17,7 +21,7 @@ use crate::type_alias::IndexInstantiatedChunks;
 use super::GenerateStage;
 
 /// Everything needed to minify ECMAScript chunks, computed once per build. It owns its options,
-/// so `render_chunks` can hand each chunk to the rayon pool as soon as its `renderChunk` hooks
+/// so `render_chunks` can hand each chunk to the rayon pool as soon as its rendering hooks
 /// return.
 pub struct ChunkMinifier {
   compress: bool,
@@ -90,9 +94,10 @@ impl ChunkMinifier {
   /// Minifies one chunk's code, returning the new code and its map chained onto `map`. With
   /// `keep_imports`, no import declaration loses a binding, even an unused one.
   #[tracing::instrument(level = "debug", skip_all)]
+  #[expect(clippy::rc_buffer, reason = "Share the code with unread renderBundle getters")]
   pub fn minify(
     &self,
-    content: String,
+    content: Arc<String>,
     map: Option<SourceMap>,
     filename: &str,
     keep_imports: bool,

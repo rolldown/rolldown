@@ -19,6 +19,7 @@ exports.page = page;
 ## page.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 const require_target$1 = require("./target.js");
 // page.js

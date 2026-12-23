@@ -4,9 +4,9 @@ use super::plugin_context::PluginContext;
 use crate::{
   __inner::{Pluginable, SharedPluginable},
   HookAddonArgs, HookBuildEndArgs, HookCloseBundleArgs, HookFilterArgs, HookGenerateBundleArgs,
-  HookLoadArgs, HookLoadOutput, HookRenderChunkArgs, HookRenderChunkOutput, HookResolveIdArgs,
-  HookResolveIdOutput, HookTransformArgs, HookUsage, HookWriteBundleArgs, PluginHookMeta,
-  SharedLoadPluginContext, SharedTransformPluginContext,
+  HookLoadArgs, HookLoadOutput, HookRenderBundleArgs, HookRenderChunkArgs, HookRenderChunkOutput,
+  HookResolveIdArgs, HookResolveIdOutput, HookTransformArgs, HookUsage, HookWriteBundleArgs,
+  PluginHookMeta, SharedLoadPluginContext, SharedTransformPluginContext,
   types::{
     hook_build_start_args::HookBuildStartArgs, hook_hot_update_args::HookHotUpdateArgs,
     hook_render_error::HookRenderErrorArgs, hook_render_start_args::HookRenderStartArgs,
@@ -16,7 +16,9 @@ use crate::{
 };
 use anyhow::Result;
 use arcstr::ArcStr;
-use rolldown_common::{ModuleInfo, NormalModule, RollupRenderedChunk, WatcherChangeKind};
+use rolldown_common::{
+  InsChunkIdx, ModuleInfo, NormalModule, RollupRenderedChunk, WatcherChangeKind,
+};
 use rolldown_ecmascript::EcmaAst;
 
 pub type HookResolveIdReturn = Result<Option<HookResolveIdOutput>>;
@@ -25,6 +27,7 @@ pub type HookTransformReturn = Result<Option<HookTransformOutput>>;
 pub type HookLoadReturn = Result<Option<HookLoadOutput>>;
 pub type HookNoopReturn = Result<()>;
 pub type HookRenderChunkReturn = Result<Option<HookRenderChunkOutput>>;
+pub type HookRenderBundleReturn = Result<Option<Vec<(InsChunkIdx, HookRenderChunkOutput)>>>;
 pub type HookAugmentChunkHashReturn = Result<Option<String>>;
 pub type HookResolveFileUrlReturn = Result<Option<String>>;
 pub type HookInjectionOutputReturn = Result<Option<String>>;
@@ -208,6 +211,18 @@ pub trait Plugin: Any + Debug + Send + Sync + 'static {
   }
 
   fn render_chunk_meta(&self) -> Option<PluginHookMeta> {
+    None
+  }
+
+  fn render_bundle(
+    &self,
+    _ctx: &PluginContext,
+    _args: HookRenderBundleArgs<'_>,
+  ) -> impl std::future::Future<Output = HookRenderBundleReturn> + Send {
+    async { Ok(None) }
+  }
+
+  fn render_bundle_meta(&self) -> Option<PluginHookMeta> {
     None
   }
 

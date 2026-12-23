@@ -1338,7 +1338,6 @@ impl LinkStage<'_> {
                   || is_json_import_ns
                   || matches!(deferred_access, Some(DeferredAccess::Esm(_)));
                 if strict_execution_order
-                  && is_namespace_ref
                   && let Some(import) = module.named_imports.get(&member_expr_ref.object_ref)
                   && let Specifier::Literal(name) = &import.imported
                   && let Some(importee) = module.import_records[import.record_idx].resolved_module
@@ -1661,7 +1660,7 @@ impl LinkStage<'_> {
                   }
                 }
 
-                if cursor > 0 {
+                if cursor > 0 || target_commonjs_exported_symbol.is_some() {
                   // The module namespace might be created in the other module get imported via named import instead of `import * as`.
                   // We need to include the possible export chain.
                   depended_refs.push(member_expr_ref.object_ref);

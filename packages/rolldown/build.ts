@@ -499,13 +499,6 @@ function patchBindingJs(): Plugin {
 if (!nativeBinding && globalThis.process?.versions?.["webcontainer"]) {
   try {
     nativeBinding = require('./webcontainer-fallback.cjs');
-    // The fallback loads a generated WASI loader, which reports its own
-    // flavor; adopt it the same way upstream's NAPI_RS_NATIVE_LIBRARY_PATH
-    // branch does, or this loader would misreport the artifact as native.
-    __napiLoadedBindingTarget =
-      typeof nativeBinding.__napiBindingTarget === 'string'
-        ? nativeBinding.__napiBindingTarget
-        : 'native';
   } catch (err) {
     loadErrors.push(err)
   }

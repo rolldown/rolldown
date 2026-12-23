@@ -109,10 +109,6 @@ An error thrown in the body becomes a rejected promise that `initModule` drops, 
 
 We do not keep the order of top-level await in pulled payloads. For now, we only make sure the syntax is correct, not the semantics.
 
-### Link-Stage-Synthesized Exports (JSON, text, base64, dataurl)
-
-Modules whose exports are synthesized at link time are **broken inside pulled payloads**: JSON/text/base64/dataurl modules are scanned as a bare expression statement with `ExportsKind::None`, and the `export default` is materialized only by the link stage's `generate_lazy_export` — which the lazy/HMR render path never runs (it renders pristine scan-time AST clones). The lazy payload registers them with no exports holder — `registerModule(id)`, which the runtime fills in as `{ exports: {} }` — so importers see **empty exports on first lazy load**; the same import still sees empty exports after a page refresh, because the route still arrives as a lazy payload. No playground fixture covers this yet.
-
 ### CSS
 
 CSS bundling was removed from rolldown (#4271), and the lazy boundary is created without loading the target — so `import('./style.css')` builds fine and the hard error (`Bundling CSS is no longer supported`) is **deferred to the first lazy pull**: HTTP 500, catchable rejection at the consumer's `await import()`.

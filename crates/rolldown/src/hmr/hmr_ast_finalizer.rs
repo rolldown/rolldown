@@ -12,8 +12,8 @@ use oxc::{
 
 use oxc::ast::builder::{AstBuilder, GetAstBuilder};
 use rolldown_common::{
-  ExternalModule, ImportRecordIdx, ImportRecordMeta, IndexModules, Module, ModuleIdx, NormalModule,
-  is_lazy_proxy,
+  ExternalModule, ImportRecordIdx, ImportRecordMeta, IndexModules, Module, ModuleIdx, ModuleType,
+  NormalModule, is_lazy_proxy,
 };
 use rolldown_ecmascript::CJS_REQUIRE_REF_STR;
 use rolldown_ecmascript_utils::{
@@ -27,13 +27,19 @@ use rolldown_utils::{
 use rustc_hash::FxHashMap;
 use std::fmt::Write as _;
 
-use crate::hmr::utils::{HmrAstBuilder, MODULE_EXPORTS_NAME_FOR_ESM, create_request_lazy_call};
+use crate::hmr::{
+  hmr_stage::hmr_exports_kind,
+  utils::{HmrAstBuilder, MODULE_EXPORTS_NAME_FOR_ESM, create_request_lazy_call},
+};
 
 pub struct HmrAstFinalizer<'me, 'ast> {
   // Outside input
   pub ast_builder: AstBuilder<'ast>,
   pub modules: &'me IndexModules,
   pub module: &'me NormalModule,
+  /// How the factory registers the module (`hmr_exports_kind`).
+  pub exports_kind: rolldown_common::ExportsKind,
+  pub code_splitting_disabled: bool,
   pub use_pife_for_module_wrappers: bool,
 
   // --- Internal state
@@ -65,6 +71,7 @@ pub struct HmrAstFinalizer<'me, 'ast> {
 }
 
 impl<'ast> HmrAstFinalizer<'_, 'ast> {
+  #[expect(clippy::too_many_lines)]
   pub fn handle_top_level_stmt(
     &mut self,
     program_body: &mut oxc::allocator::Vec<'ast, ast::Statement<'ast>>,
@@ -298,6 +305,9 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
           self.re_export_all_dependencies.insert(importee_idx);
         }
       }
+      ast::Statement::ExpressionStatement(stmt) if self.module.meta.has_lazy_export() => {
+        self.export_lazy_value(program_body, stmt.unbox().expression);
+      }
       // Every other statement is kept as-is. That's ordinary statements, which need no
       // rewriting, and also the TypeScript module declarations (`export =`, `export as
       // namespace`), which rolldown should have pre-processed away already - if one reaches
@@ -318,12 +328,71 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
     })
   }
 
-  pub fn module_exports_name(&self) -> &'static str {
-    if self.module.exports_kind.is_commonjs() {
-      "module.exports"
-    } else {
-      MODULE_EXPORTS_NAME_FOR_ESM
+  /// A module with a lazy export (JSON, text, base64, data URL) is one expression statement: its
+  /// value. The full build exports the value in `generate_lazy_export`, so the factory exports it
+  /// in the same shape. CommonJS: `module.exports = <value>`. ESM: `var __rolldown_default__ =
+  /// <value>`, exported as `default`, and each top-level key of a JSON object exported by name, as
+  /// `json_object_expr_to_esm` does.
+  fn export_lazy_value(
+    &mut self,
+    program_body: &mut oxc::allocator::Vec<'ast, ast::Statement<'ast>>,
+    value: Expression<'ast>,
+  ) {
+    if self.exports_kind.is_commonjs() {
+      // `module` in the source becomes the factory's local module object, so the new statement
+      // names that local.
+      program_body.push(Statement::new_module_exports_stmt(Self::cjs_module_name(), value, self));
+      return;
     }
+    if matches!(self.module.module_type, ModuleType::Json)
+      && !self.module.is_default_only_json_module()
+      && let Expression::ObjectExpression(object) = value.without_parentheses()
+    {
+      for property in &object.properties {
+        let ast::ObjectPropertyKind::ObjectProperty(property) = property else {
+          unreachable!("JSON objects contain only data properties")
+        };
+        // A key with broken Unicode, like half an emoji (`"\uD83D"`), can't be an export name. The
+        // full build skips it too, so it stays only on the default export.
+        let Some(key) =
+          property.key.static_name().and_then(oxc::ast::StaticPropertyName::into_cow_str)
+        else {
+          continue;
+        };
+        if key.is_empty() || key == "default" {
+          continue;
+        }
+        let export = ObjectPropertyKind::new_lazy_export_property(
+          &key,
+          Expression::new_computed_member_expression(
+            SPAN,
+            Expression::new_id_ref_expr(SPAN, "__rolldown_default__", &self.ast_builder),
+            Expression::new_string_literal(SPAN, Str::from_str_in(&key, self), None, self),
+            false,
+            &self.ast_builder,
+          ),
+          !is_validate_identifier_name(&key),
+          &self.ast_builder,
+        );
+        self.exports.push(export);
+      }
+    }
+    program_body.push(Statement::new_var_decl("__rolldown_default__", value, self));
+    self.exports.push(ObjectPropertyKind::new_lazy_export_property(
+      "default",
+      Expression::new_identifier(SPAN, "__rolldown_default__", &self.ast_builder),
+      false,
+      &self.ast_builder,
+    ));
+  }
+
+  /// How this module reads `importee`'s exports (`hmr_exports_kind`).
+  fn importee_exports_kind(&self, importee: &NormalModule) -> rolldown_common::ExportsKind {
+    hmr_exports_kind(self.modules, importee, self.code_splitting_disabled)
+  }
+
+  pub fn module_exports_name(&self) -> &'static str {
+    if self.exports_kind.is_commonjs() { "module.exports" } else { MODULE_EXPORTS_NAME_FOR_ESM }
   }
 
   pub fn generate_runtime_module_register_for_hmr(
@@ -331,7 +400,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
     scoping: &Scoping,
   ) -> Vec<ast::Statement<'ast>> {
     let mut ret = vec![];
-    if self.module.exports_kind == rolldown_common::ExportsKind::Esm {
+    if self.exports_kind == rolldown_common::ExportsKind::Esm {
       let binding_name_for_namespace_object_ref = self.module_exports_name();
 
       ret.extend(self.generate_declaration_of_module_namespace_object(
@@ -392,7 +461,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
 
     // Use stable module ID for consistent runtime lookup
     let id = importee.stable_id.as_ref();
-    let interop = self.module.interop(importee);
+    let interop = self.module.interop(self.importee_exports_kind(importee));
     let call_expr = Expression::new_call_with_arg(
       Expression::new_member_access_expr("__rolldown_runtime__", "loadExports", self),
       ast::Expression::new_string_literal(SPAN, Str::from_str_in(id, self), None, self),
@@ -463,7 +532,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
         Expression::new_to_esm_call_with_interop(
           "__rolldown_runtime__.__toESM",
           load_exports_call,
-          self.module.interop(importee),
+          self.module.interop(self.importee_exports_kind(importee)),
           self,
         )
       }
@@ -592,7 +661,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
       self,
     );
 
-    if !importee.exports_kind.is_commonjs() {
+    if !self.importee_exports_kind(importee).is_commonjs() {
       *it = load_dynamic_call;
       return;
     }
@@ -679,8 +748,6 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
       return;
     }
 
-    let is_importee_cjs = importee.exports_kind == rolldown_common::ExportsKind::CommonJs;
-
     // Use stable module ID for consistent runtime lookup
     let load_exports_call = Expression::new_call_with_arg(
       Expression::new_member_access_expr("__rolldown_runtime__", "loadExports", self),
@@ -694,30 +761,9 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
       self,
     );
 
-    let load_exports_expr = if importee.meta.has_lazy_export() || is_importee_cjs {
-      // Note that HMR finalizer is only able to see scanner-level exports_kind, this means that the result
-      // from `determine_module_exports_kind` is not available here. So we have to use some heuristics to determine
-      // whether the importee is CommonJS or has lazy export, and handle them in a special way.
-      //
-      // 1. For the case of `is_importee_cjs`,
-      // the runtime will always have `module.exports`. This is determined in `determine_module_exports_kind`.
-      //
-      // 2. For the case of `has_lazy_export`,
-      // here we're inside `try_rewrite_require`, which means the original code is `require(...)`.
-      //
-      // Modules that have lazy export is of these `ModuleType`: `Json`, `Text`, `Base64`, `Dataurl`.
-      // These data type does not have `export`, `module.exports` or any export keyword at runtime,
-      // so they're `ExportsKind::None` by default.
-      //
-      // For those lazy export modules, if `ImportKind` is `Require`, which is the case here,
-      // and the importee has `ExportsKind::None`, then the importee's `WrapKind` is set to `WrapKind::Cjs`.
-      // So here we know for sure that the importee is using `module.exports` at runtime.
-      // So `loadExports(id)` returns the value directly.
-      //
-      // This is a way to mimic the same mechanism of `determine_module_exports_kind`.
-      //
-      // TODO(hana): we should think about a more robust way to track the consolidated export type of a module in the future.
-      // Listing all the special cases like this is error-prone.
+    let load_exports_expr = if self.importee_exports_kind(importee).is_commonjs() {
+      // A CommonJS importee registers `module.exports`, so `loadExports(id)` is the value. That
+      // includes a module with a lazy export, which this `require` makes CommonJS.
       load_exports_call
     } else if rec.meta.contains(ImportRecordMeta::JsonModule) {
       // Vite-mode JSON: ESM-wrapped at runtime, unwrap to the JSON value.

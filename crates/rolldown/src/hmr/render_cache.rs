@@ -79,7 +79,7 @@ impl FinishedPayload {
   }
 }
 
-/// How many lookups the cache answered since the `Bundler` was created.
+/// How many lookups this render cache answered.
 #[cfg(feature = "testing")]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct RenderCacheHits {

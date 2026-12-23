@@ -28,7 +28,7 @@ Hash computation lives in `crates/rolldown/src/utils/chunk/finalize_chunks.rs::f
   └─ resolve sourcemap chunk names, hash their final content, then emit them
 ```
 
-Each chunk carries its source type from rendering through minification. A `renderChunk` result can update it for subsequent `renderChunk` hooks, and minification uses the final value after any `renderBundle` edits.
+Each chunk carries its source type alongside its current code. `renderChunk` results and `renderBundle` edits can override it. Later render hooks and `augmentChunkHash` see the latest explicit value, and the minifier uses it to interpret the code. Chunk metadata and filenames are derived from the original render.
 
 ## Hash Placeholders
 

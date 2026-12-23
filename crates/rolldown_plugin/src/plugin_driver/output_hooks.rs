@@ -271,6 +271,9 @@ impl PluginDriver {
           );
         }
         chunk.code = Arc::new(edit.code);
+        if let Some(source_type) = edit.source_type {
+          chunk.chunk.source_type = source_type;
+        }
         if sourcemap_enabled && let Some(map) = edit.map.into_sourcemap() {
           chunk.sourcemaps.push(map);
         }

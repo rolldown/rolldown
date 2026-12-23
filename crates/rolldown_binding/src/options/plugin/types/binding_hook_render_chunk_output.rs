@@ -29,7 +29,7 @@ impl TryFrom<BindingHookRenderChunkOutput> for rolldown_plugin::HookRenderChunkO
       Some("script") => Some(ChunkSourceType::Script),
       Some("module") => Some(ChunkSourceType::Module),
       Some("commonjs") => Some(ChunkSourceType::CommonJs),
-      Some(value) => anyhow::bail!("Invalid renderChunk sourceType {value:?}"),
+      Some(value) => anyhow::bail!("Invalid sourceType {value:?}"),
       None => None,
     };
     Ok(rolldown_plugin::HookRenderChunkOutput { code: value.code, map, source_type })

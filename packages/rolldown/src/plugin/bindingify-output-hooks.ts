@@ -160,7 +160,7 @@ export function bindingifyRenderBundle(
       const outputOptions = args.pluginContextData.getOutputOptions(opts);
       const bundle: RenderedBundle = Object.fromEntries(
         chunks.map((bindingChunk) => {
-          const chunk = transformRenderedChunk(bindingChunk.chunk);
+          const chunk = transformOutputHookChunk(bindingChunk.chunk);
           let code: string;
           let hasCode = false;
           Object.defineProperty(chunk, 'code', {

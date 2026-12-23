@@ -2240,7 +2240,7 @@ export declare class BindingPluginContext {
 }
 
 export declare class BindingRenderBundleChunk {
-  get chunk(): BindingRenderedChunk
+  get chunk(): BindingOutputHookChunk
   takeCode(): string
 }
 

@@ -1,3 +1,5 @@
+import vm from 'node:vm';
+
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
 import { rolldown, RolldownMagicString } from 'rolldown';
 import { expect, onTestFinished, test, vi } from 'vitest';
@@ -89,6 +91,53 @@ test('renderBundle sees all rendered chunks, and composes edits before minificat
     column: 0,
   });
 });
+
+test.each([true, 'dce-only', false] as const)(
+  'renderBundle carries per-chunk source type edits through minify %s',
+  async (minify) => {
+    const build = await rolldown({
+      input: ['./legacy.js', './modern.js'],
+      plugins: [
+        virtualPlugin({
+          './legacy.js': 'globalThis.legacy = true;',
+          './modern.js': 'export const url = import.meta.url;',
+        }),
+        {
+          name: 'source-type-edit',
+          renderChunk(code, chunk) {
+            if (chunk.name === 'legacy') return { code, sourceType: 'commonjs' };
+          },
+          renderBundle(_options, bundle) {
+            const legacy = Object.values(bundle).find((chunk) => chunk.name === 'legacy')!;
+            expect(legacy.sourceType).toBe('commonjs');
+            const code = new RolldownMagicString(legacy.code).prepend('var legacyGlobal = 42;\n');
+            return new Map([[legacy.fileName, { code, sourceType: 'script' }]]);
+          },
+        },
+        {
+          name: 'source-type-observer',
+          renderBundle(_options, bundle) {
+            const legacy = Object.values(bundle).find((chunk) => chunk.name === 'legacy')!;
+            expect(legacy.sourceType).toBe('script');
+            return new Map([[legacy.fileName, { code: legacy.code }]]);
+          },
+          augmentChunkHash(chunk) {
+            expect(chunk.sourceType).toBe(chunk.name === 'legacy' ? 'script' : 'module');
+          },
+        },
+      ],
+    });
+    onTestFinished(() => build.close());
+
+    const chunks = getOutputChunk(await build.generate({ format: 'es', minify }));
+    const legacy = chunks.find((chunk) => chunk.name === 'legacy')!;
+    const modern = chunks.find((chunk) => chunk.name === 'modern')!;
+    const context = {};
+    vm.runInNewContext(legacy.code, context);
+    expect(context).toMatchObject({ legacyGlobal: 42, legacy: true });
+    expect(modern.code).toContain('import.meta.url');
+  },
+);
 
 test('renderBundle errors reach renderError with the plugin name', async () => {
   const onRenderError = vi.fn();

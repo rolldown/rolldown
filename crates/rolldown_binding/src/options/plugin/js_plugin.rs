@@ -515,7 +515,10 @@ impl Plugin for JsPlugin {
             let index = *chunk_indexes.get(edit.file_name.as_str()).with_context(|| {
               format!("renderBundle returned an edit for an unknown chunk: {}", edit.file_name)
             })?;
-            Ok((index, edit.output.try_into()?))
+            let output = edit.output.try_into().with_context(|| {
+              format!("Invalid renderBundle edit for chunk: {}", edit.file_name)
+            })?;
+            Ok((index, output))
           })
           .collect()
       })

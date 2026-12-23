@@ -122,7 +122,7 @@ pub async fn render_chunks(
     let mut bundle = rendered
       .iter_mut()
       .map(|rendered| RenderBundleChunk {
-        chunk: Arc::clone(&rendered.asset.ecma_meta.rendered_chunk.metadata),
+        chunk: rendered.asset.ecma_meta.rendered_chunk.clone(),
         code: std::mem::take(&mut rendered.code),
         sourcemaps: std::mem::take(&mut rendered.sourcemaps),
       })
@@ -133,6 +133,7 @@ pub async fn render_chunks(
       .into_iter()
       .zip(bundle)
       .map(|(mut rendered, edited)| {
+        rendered.asset.ecma_meta.rendered_chunk = edited.chunk;
         rendered.code = edited.code;
         rendered.sourcemaps = edited.sourcemaps;
         finish(rendered)

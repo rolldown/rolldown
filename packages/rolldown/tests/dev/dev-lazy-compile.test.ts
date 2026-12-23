@@ -1817,6 +1817,8 @@ test(
         `if (false) globalThis.__never?.(ns.value);`,
         `false && globalThis.__never?.(ns.value);`,
         `switch (0) { case 1: globalThis.__never?.(ns.value); }`,
+        `for (; true; globalThis.__never?.(ns.value)) { break; }`,
+        `do { break; } while (globalThis.__never?.(ns.value));`,
         `function unused() { return ns.value; }`,
         `export function readDefault() {`,
         `  function unusedNested() { return ns.value; }`,

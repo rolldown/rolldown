@@ -128,6 +128,9 @@ pub fn analyze_module_reachable_exposure<'a, 'c, 'ast>(
     activated_symbols: FxHashSet::default(),
     deferred_sym_scope: FxHashMap::default(),
     deferred_syms_by_scope: FxHashMap::default(),
+    deferred_scope_version: FxHashMap::default(),
+    canonical_ancestor_shadow_cache: FxHashMap::default(),
+    checked_deferred_eval_scopes: FxHashMap::default(),
     pending_activations_by_scope: FxHashMap::default(),
     result: ModuleReachableExposure::default(),
   };
@@ -198,10 +201,12 @@ struct FlowOutcome<'ast> {
   falls_through: bool,
   /// Whether an unlabeled `break` can exit an enclosing loop or `switch`.
   breaks_unlabeled: bool,
-  /// Whether a `continue` can re-test an enclosing loop's condition.
-  continues: bool,
+  /// Whether an unlabeled `continue` can re-enter the nearest enclosing loop's update/test.
+  continues_unlabeled: bool,
   /// Target label names of any `break <label>` exiting this statement.
   breaks_labels: SmallVec<[Ident<'ast>; 1]>,
+  /// Target label names of any `continue <label>` targeting an enclosing labeled loop.
+  continues_labels: SmallVec<[Ident<'ast>; 1]>,
 }
 
 impl<'ast> FlowOutcome<'ast> {
@@ -209,8 +214,9 @@ impl<'ast> FlowOutcome<'ast> {
     Self {
       falls_through: true,
       breaks_unlabeled: false,
-      continues: false,
+      continues_unlabeled: false,
       breaks_labels: SmallVec::new(),
+      continues_labels: SmallVec::new(),
     }
   }
 
@@ -218,25 +224,46 @@ impl<'ast> FlowOutcome<'ast> {
     Self {
       falls_through: false,
       breaks_unlabeled: false,
-      continues: false,
+      continues_unlabeled: false,
       breaks_labels: SmallVec::new(),
+      continues_labels: SmallVec::new(),
     }
   }
 
-  fn merge_labels(&mut self, labels: SmallVec<[Ident<'ast>; 1]>) {
+  fn merge_labels(dst: &mut SmallVec<[Ident<'ast>; 1]>, labels: SmallVec<[Ident<'ast>; 1]>) {
     for label in labels {
-      if !self.breaks_labels.contains(&label) {
-        self.breaks_labels.push(label);
+      if !dst.contains(&label) {
+        dst.push(label);
       }
     }
   }
 
+  fn merge_abrupt_exits(&mut self, other: Self) {
+    self.breaks_unlabeled |= other.breaks_unlabeled;
+    self.continues_unlabeled |= other.continues_unlabeled;
+    Self::merge_labels(&mut self.breaks_labels, other.breaks_labels);
+    Self::merge_labels(&mut self.continues_labels, other.continues_labels);
+  }
+
   fn join(mut self, other: Self) -> Self {
     self.falls_through |= other.falls_through;
-    self.breaks_unlabeled |= other.breaks_unlabeled;
-    self.continues |= other.continues;
-    self.merge_labels(other.breaks_labels);
+    self.merge_abrupt_exits(other);
     self
+  }
+
+  /// Consume unlabeled `continue` and any `continue <label>` targeting `loop_labels`, returning
+  /// whether the loop body can reach the loop's update/test expression.
+  fn consume_loop_continues(&mut self, loop_labels: &[Ident<'ast>]) -> bool {
+    let mut continues_this_loop = self.continues_unlabeled;
+    self.continues_unlabeled = false;
+    if !loop_labels.is_empty() && !self.continues_labels.is_empty() {
+      let before = self.continues_labels.len();
+      self.continues_labels.retain(|lbl| !loop_labels.contains(lbl));
+      if self.continues_labels.len() != before {
+        continues_this_loop = true;
+      }
+    }
+    self.falls_through || continues_this_loop
   }
 }
 
@@ -266,6 +293,15 @@ struct ReachableExposureAnalyzer<'a, 'c, 'ast> {
   /// Currently deferred symbols indexed by declaring `ScopeId`, so direct `eval` only inspects
   /// ancestor scopes instead of scanning every deferred declaration in the module.
   deferred_syms_by_scope: FxHashMap<ScopeId, Vec<SymbolId>>,
+  /// Per-scope monotonic counter incremented whenever a new deferred declaration is registered in
+  /// that scope, used to invalidate cached deferred-eval scans when the deferred set grows.
+  deferred_scope_version: FxHashMap<ScopeId, u64>,
+  /// Memoized nearest scope between `eval_scope` and `ancestor_scope` (inclusive of `ancestor_scope`)
+  /// that binds any name declared in `ancestor_scope`. Depends only on immutable `scoping`.
+  canonical_ancestor_shadow_cache: FxHashMap<(ScopeId, ScopeId), ScopeId>,
+  /// Last `deferred_scope_version[ancestor]` checked for `(canonical_shadow_scope, ancestor)` so
+  /// repeated evals in equivalent lexical environments skip re-scanning shadowed deferred helpers.
+  checked_deferred_eval_scopes: FxHashMap<(ScopeId, ScopeId), u64>,
   /// Activated deferred symbols waiting to be drained by their owning `visit_statement_list` frame.
   pending_activations_by_scope: FxHashMap<ScopeId, Vec<SymbolId>>,
   result: ModuleReachableExposure,
@@ -446,6 +482,47 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     }
   }
 
+  fn canonical_shadow_scope_for_ancestor(
+    &mut self,
+    scope_id: ScopeId,
+    ancestor: ScopeId,
+  ) -> ScopeId {
+    if scope_id == ancestor {
+      return ancestor;
+    }
+    if let Some(&cached) = self.canonical_ancestor_shadow_cache.get(&(scope_id, ancestor)) {
+      return cached;
+    }
+    let mut chain: SmallVec<[ScopeId; 8]> = SmallVec::new();
+    let mut cur = scope_id;
+    let resolved = loop {
+      if cur == ancestor {
+        break ancestor;
+      }
+      if let Some(&cached) = self.canonical_ancestor_shadow_cache.get(&(cur, ancestor)) {
+        break cached;
+      }
+      let shadows_ancestor = self
+        .scoping
+        .get_bindings(cur)
+        .keys()
+        .any(|name| self.scoping.get_binding(ancestor, *name).is_some());
+      if shadows_ancestor {
+        break cur;
+      }
+      let Some(parent) = self.scoping.scope_parent_id(cur) else {
+        break ancestor;
+      };
+      chain.push(cur);
+      cur = parent;
+    };
+    self.canonical_ancestor_shadow_cache.insert((cur, ancestor), resolved);
+    for id in chain {
+      self.canonical_ancestor_shadow_cache.insert((id, ancestor), resolved);
+    }
+    resolved
+  }
+
   fn record_reachable_eval(&mut self) {
     let scope_id = self.current_scope_id();
     if !self.remaining_eval_candidates.is_empty() {
@@ -478,22 +555,46 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
       }
     }
 
-    // Activate only deferred declarations in ancestor scopes of `scope_id` (O(scope depth)),
-    // removing activated symbols from their scope bucket so subsequent evals skip them.
+    // Activate deferred declarations in ancestor scopes of `scope_id`, reusing prior scans for
+    // equivalent lexical environments while the ancestor's deferred set is unchanged.
     let mut to_activate: SmallVec<[SymbolId; 4]> = SmallVec::new();
     let mut cur = Some(scope_id);
     while let Some(s) = cur {
-      if let Some(syms) = self.deferred_syms_by_scope.get_mut(&s) {
-        let scoping = self.scoping;
-        let param_scopes = &self.param_scopes;
-        syms.retain(|&sym| {
-          if is_binding_visible_at_scope(scoping, scope_id, param_scopes, sym) {
-            to_activate.push(sym);
-            false
-          } else {
-            true
+      let has_deferred = self.deferred_syms_by_scope.get(&s).is_some_and(|syms| !syms.is_empty());
+      if has_deferred {
+        if self.param_scopes.is_empty() {
+          let eff = self.canonical_shadow_scope_for_ancestor(scope_id, s);
+          let version = self.deferred_scope_version.get(&s).copied().unwrap_or(0);
+          if self.checked_deferred_eval_scopes.get(&(eff, s)).copied() != Some(version) {
+            if let Some(syms) = self.deferred_syms_by_scope.get_mut(&s) {
+              if eff == s {
+                to_activate.extend(syms.drain(..));
+              } else {
+                let scoping = self.scoping;
+                syms.retain(|&sym| {
+                  if is_binding_visible_at_scope(scoping, eff, &[], sym) {
+                    to_activate.push(sym);
+                    false
+                  } else {
+                    true
+                  }
+                });
+              }
+            }
+            self.checked_deferred_eval_scopes.insert((eff, s), version);
           }
-        });
+        } else if let Some(syms) = self.deferred_syms_by_scope.get_mut(&s) {
+          let scoping = self.scoping;
+          let param_scopes = &self.param_scopes;
+          syms.retain(|&sym| {
+            if is_binding_visible_at_scope(scoping, scope_id, param_scopes, sym) {
+              to_activate.push(sym);
+              false
+            } else {
+              true
+            }
+          });
+        }
       }
       cur = self.scoping.scope_parent_id(s);
     }
@@ -518,6 +619,7 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     } else if first_for_sym {
       self.deferred_sym_scope.insert(sym, scope);
       self.deferred_syms_by_scope.entry(scope).or_default().push(sym);
+      *self.deferred_scope_version.entry(scope).or_insert(0) += 1;
     }
   }
 
@@ -541,6 +643,7 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
       self.deferred_sym_scope.remove(&sym);
     }
     self.deferred_syms_by_scope.remove(&scope);
+    self.deferred_scope_version.remove(&scope);
     self.pending_activations_by_scope.remove(&scope);
   }
 
@@ -638,9 +741,7 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
 
       let stmt_out = self.visit_reachable_stmt(stmt, scope, is_program_body, local_deferred);
       outcome.falls_through = stmt_out.falls_through;
-      outcome.breaks_unlabeled |= stmt_out.breaks_unlabeled;
-      outcome.continues |= stmt_out.continues;
-      outcome.merge_labels(stmt_out.breaks_labels);
+      outcome.merge_abrupt_exits(stmt_out);
     }
     outcome
   }
@@ -672,9 +773,13 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         }
         out
       }
-      Statement::ContinueStatement(_) => {
+      Statement::ContinueStatement(cont) => {
         let mut out = FlowOutcome::abrupt();
-        out.continues = true;
+        if let Some(label) = &cont.label {
+          out.continues_labels.push(label.name);
+        } else {
+          out.continues_unlabeled = true;
+        }
         out
       }
       Statement::BlockStatement(block) => {
@@ -726,9 +831,7 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
           self.leave_scope();
           if fin_out.falls_through {
             let mut combined = try_or_catch;
-            combined.breaks_unlabeled |= fin_out.breaks_unlabeled;
-            combined.continues |= fin_out.continues;
-            combined.merge_labels(fin_out.breaks_labels);
+            combined.merge_abrupt_exits(fin_out);
             combined
           } else {
             fin_out
@@ -737,93 +840,12 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
           try_or_catch
         }
       }
-      Statement::LabeledStatement(labeled) => {
-        let mut inner = self.visit_stmt_for_flow(&labeled.body);
-        if let Some(pos) = inner.breaks_labels.iter().position(|&l| l == labeled.label.name) {
-          inner.breaks_labels.swap_remove(pos);
-          inner.falls_through = true;
-        }
-        inner
-      }
-      Statement::WhileStatement(while_stmt) => {
-        self.visit_expression(&while_stmt.test);
-        match self.const_truthiness(&while_stmt.test) {
-          Some(false) => FlowOutcome::normal(),
-          Some(true) => {
-            let body_out = self.visit_stmt_for_flow(&while_stmt.body);
-            FlowOutcome {
-              falls_through: body_out.breaks_unlabeled,
-              breaks_unlabeled: false,
-              continues: false,
-              breaks_labels: body_out.breaks_labels,
-            }
-          }
-          None => {
-            let body_out = self.visit_stmt_for_flow(&while_stmt.body);
-            FlowOutcome {
-              falls_through: true,
-              breaks_unlabeled: false,
-              continues: false,
-              breaks_labels: body_out.breaks_labels,
-            }
-          }
-        }
-      }
-      Statement::DoWhileStatement(do_while) => {
-        let body_out = self.visit_stmt_for_flow(&do_while.body);
-        self.visit_expression(&do_while.test);
-        let test_truth = self.const_truthiness(&do_while.test);
-        let falls_through = if test_truth == Some(true) {
-          body_out.breaks_unlabeled
-        } else {
-          body_out.falls_through || body_out.breaks_unlabeled || body_out.continues
-        };
-        FlowOutcome {
-          falls_through,
-          breaks_unlabeled: false,
-          continues: false,
-          breaks_labels: body_out.breaks_labels,
-        }
-      }
-      Statement::ForStatement(for_stmt) => {
-        self.enter_scope(ScopeFlags::empty(), &for_stmt.scope_id);
-        if let Some(init) = &for_stmt.init {
-          self.visit_for_statement_init(init);
-        }
-        if let Some(test) = &for_stmt.test {
-          self.visit_expression(test);
-        }
-        let test_truth = for_stmt.test.as_ref().map(|t| self.const_truthiness(t));
-        let out = match test_truth {
-          Some(Some(false)) => FlowOutcome::normal(),
-          None | Some(Some(true)) => {
-            if let Some(update) = &for_stmt.update {
-              self.visit_expression(update);
-            }
-            let body_out = self.visit_stmt_for_flow(&for_stmt.body);
-            FlowOutcome {
-              falls_through: body_out.breaks_unlabeled,
-              breaks_unlabeled: false,
-              continues: false,
-              breaks_labels: body_out.breaks_labels,
-            }
-          }
-          Some(None) => {
-            if let Some(update) = &for_stmt.update {
-              self.visit_expression(update);
-            }
-            let body_out = self.visit_stmt_for_flow(&for_stmt.body);
-            FlowOutcome {
-              falls_through: true,
-              breaks_unlabeled: false,
-              continues: false,
-              breaks_labels: body_out.breaks_labels,
-            }
-          }
-        };
-        self.leave_scope();
-        out
-      }
+      Statement::LabeledStatement(labeled) => self.visit_labeled_for_flow(labeled),
+      Statement::WhileStatement(while_stmt) => self.visit_while_for_flow(while_stmt, &[]),
+      Statement::DoWhileStatement(do_while) => self.visit_do_while_for_flow(do_while, &[]),
+      Statement::ForStatement(for_stmt) => self.visit_for_for_flow(for_stmt, &[]),
+      Statement::ForInStatement(for_in) => self.visit_for_in_for_flow(for_in, &[]),
+      Statement::ForOfStatement(for_of) => self.visit_for_of_for_flow(for_of, &[]),
       Statement::SwitchStatement(switch_stmt) => self.visit_switch_for_flow(switch_stmt),
       Statement::ClassDeclaration(cls) => {
         if is_pure_class(cls)
@@ -845,6 +867,153 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         self.visit_statement(stmt);
         FlowOutcome::normal()
       }
+    }
+  }
+
+  fn visit_labeled_for_flow(&mut self, labeled: &ast::LabeledStatement<'ast>) -> FlowOutcome<'ast> {
+    let mut labels: SmallVec<[Ident<'ast>; 2]> = SmallVec::new();
+    labels.push(labeled.label.name);
+    let mut body = &labeled.body;
+    while let Statement::LabeledStatement(nested) = body {
+      labels.push(nested.label.name);
+      body = &nested.body;
+    }
+    let mut inner = match body {
+      Statement::WhileStatement(while_stmt) => self.visit_while_for_flow(while_stmt, &labels),
+      Statement::DoWhileStatement(do_while) => self.visit_do_while_for_flow(do_while, &labels),
+      Statement::ForStatement(for_stmt) => self.visit_for_for_flow(for_stmt, &labels),
+      Statement::ForInStatement(for_in) => self.visit_for_in_for_flow(for_in, &labels),
+      Statement::ForOfStatement(for_of) => self.visit_for_of_for_flow(for_of, &labels),
+      _ => self.visit_stmt_for_flow(body),
+    };
+    let before = inner.breaks_labels.len();
+    inner.breaks_labels.retain(|lbl| !labels.contains(lbl));
+    if inner.breaks_labels.len() != before {
+      inner.falls_through = true;
+    }
+    inner
+  }
+
+  fn visit_while_for_flow(
+    &mut self,
+    while_stmt: &ast::WhileStatement<'ast>,
+    loop_labels: &[Ident<'ast>],
+  ) -> FlowOutcome<'ast> {
+    self.visit_expression(&while_stmt.test);
+    match self.const_truthiness(&while_stmt.test) {
+      Some(false) => FlowOutcome::normal(),
+      test_truth => {
+        let mut body_out = self.visit_stmt_for_flow(&while_stmt.body);
+        body_out.consume_loop_continues(loop_labels);
+        FlowOutcome {
+          falls_through: if test_truth == Some(true) { body_out.breaks_unlabeled } else { true },
+          breaks_unlabeled: false,
+          continues_unlabeled: false,
+          breaks_labels: body_out.breaks_labels,
+          continues_labels: body_out.continues_labels,
+        }
+      }
+    }
+  }
+
+  fn visit_do_while_for_flow(
+    &mut self,
+    do_while: &ast::DoWhileStatement<'ast>,
+    loop_labels: &[Ident<'ast>],
+  ) -> FlowOutcome<'ast> {
+    let mut body_out = self.visit_stmt_for_flow(&do_while.body);
+    let reaches_test = body_out.consume_loop_continues(loop_labels);
+    let falls_through = if reaches_test {
+      self.visit_expression(&do_while.test);
+      if self.const_truthiness(&do_while.test) == Some(true) {
+        body_out.breaks_unlabeled
+      } else {
+        true
+      }
+    } else {
+      body_out.breaks_unlabeled
+    };
+    FlowOutcome {
+      falls_through,
+      breaks_unlabeled: false,
+      continues_unlabeled: false,
+      breaks_labels: body_out.breaks_labels,
+      continues_labels: body_out.continues_labels,
+    }
+  }
+
+  fn visit_for_for_flow(
+    &mut self,
+    for_stmt: &ast::ForStatement<'ast>,
+    loop_labels: &[Ident<'ast>],
+  ) -> FlowOutcome<'ast> {
+    self.enter_scope(ScopeFlags::empty(), &for_stmt.scope_id);
+    if let Some(init) = &for_stmt.init {
+      self.visit_for_statement_init(init);
+    }
+    if let Some(test) = &for_stmt.test {
+      self.visit_expression(test);
+    }
+    let test_truth = for_stmt.test.as_ref().map(|t| self.const_truthiness(t));
+    let out = match test_truth {
+      Some(Some(false)) => FlowOutcome::normal(),
+      _ => {
+        let mut body_out = self.visit_stmt_for_flow(&for_stmt.body);
+        let reaches_update = body_out.consume_loop_continues(loop_labels);
+        if reaches_update && let Some(update) = &for_stmt.update {
+          self.visit_expression(update);
+        }
+        let infinite_test = matches!(test_truth, None | Some(Some(true)));
+        FlowOutcome {
+          falls_through: if infinite_test { body_out.breaks_unlabeled } else { true },
+          breaks_unlabeled: false,
+          continues_unlabeled: false,
+          breaks_labels: body_out.breaks_labels,
+          continues_labels: body_out.continues_labels,
+        }
+      }
+    };
+    self.leave_scope();
+    out
+  }
+
+  fn visit_for_in_for_flow(
+    &mut self,
+    for_in: &ast::ForInStatement<'ast>,
+    loop_labels: &[Ident<'ast>],
+  ) -> FlowOutcome<'ast> {
+    self.enter_scope(ScopeFlags::empty(), &for_in.scope_id);
+    self.visit_for_statement_left(&for_in.left);
+    self.visit_expression(&for_in.right);
+    let mut body_out = self.visit_stmt_for_flow(&for_in.body);
+    body_out.consume_loop_continues(loop_labels);
+    self.leave_scope();
+    FlowOutcome {
+      falls_through: true,
+      breaks_unlabeled: false,
+      continues_unlabeled: false,
+      breaks_labels: body_out.breaks_labels,
+      continues_labels: body_out.continues_labels,
+    }
+  }
+
+  fn visit_for_of_for_flow(
+    &mut self,
+    for_of: &ast::ForOfStatement<'ast>,
+    loop_labels: &[Ident<'ast>],
+  ) -> FlowOutcome<'ast> {
+    self.enter_scope(ScopeFlags::empty(), &for_of.scope_id);
+    self.visit_for_statement_left(&for_of.left);
+    self.visit_expression(&for_of.right);
+    let mut body_out = self.visit_stmt_for_flow(&for_of.body);
+    body_out.consume_loop_continues(loop_labels);
+    self.leave_scope();
+    FlowOutcome {
+      falls_through: true,
+      breaks_unlabeled: false,
+      continues_unlabeled: false,
+      breaks_labels: body_out.breaks_labels,
+      continues_labels: body_out.continues_labels,
     }
   }
 
@@ -960,16 +1129,15 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
       let case_out =
         self.visit_statement_list_pass2(&case.consequent, scope, false, local_deferred);
       outcome.falls_through = case_out.falls_through;
-      outcome.breaks_unlabeled |= case_out.breaks_unlabeled;
-      outcome.continues |= case_out.continues;
-      outcome.merge_labels(case_out.breaks_labels);
+      outcome.merge_abrupt_exits(case_out);
     }
 
     FlowOutcome {
       falls_through: outcome.falls_through || outcome.breaks_unlabeled,
       breaks_unlabeled: false,
-      continues: outcome.continues,
+      continues_unlabeled: outcome.continues_unlabeled,
       breaks_labels: outcome.breaks_labels,
+      continues_labels: outcome.continues_labels,
     }
   }
 
@@ -983,8 +1151,7 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
   ) -> FlowOutcome<'ast> {
     let mut has_default = false;
     let mut any_falls_through_or_breaks = false;
-    let mut continues = false;
-    let mut breaks_labels: SmallVec<[Ident<'ast>; 1]> = SmallVec::new();
+    let mut merged = FlowOutcome::abrupt();
 
     for (idx, case) in switch_stmt.cases.iter().enumerate() {
       if case.test.is_none() {
@@ -1002,20 +1169,16 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         {
           any_falls_through_or_breaks = true;
         }
-        continues |= case_out.continues;
-        for lbl in case_out.breaks_labels {
-          if !breaks_labels.contains(&lbl) {
-            breaks_labels.push(lbl);
-          }
-        }
+        merged.merge_abrupt_exits(case_out);
       }
     }
 
     FlowOutcome {
       falls_through: !has_default || any_falls_through_or_breaks,
       breaks_unlabeled: false,
-      continues,
-      breaks_labels,
+      continues_unlabeled: merged.continues_unlabeled,
+      breaks_labels: merged.breaks_labels,
+      continues_labels: merged.continues_labels,
     }
   }
 
@@ -1188,29 +1351,28 @@ impl<'ast> VisitJs<'ast> for ReachableExposureAnalyzer<'_, '_, 'ast> {
     }
   }
 
+  fn visit_labeled_statement(&mut self, it: &ast::LabeledStatement<'ast>) {
+    self.visit_labeled_for_flow(it);
+  }
+
   fn visit_while_statement(&mut self, it: &ast::WhileStatement<'ast>) {
-    self.visit_expression(&it.test);
-    if self.const_truthiness(&it.test) != Some(false) {
-      self.visit_statement(&it.body);
-    }
+    self.visit_while_for_flow(it, &[]);
+  }
+
+  fn visit_do_while_statement(&mut self, it: &ast::DoWhileStatement<'ast>) {
+    self.visit_do_while_for_flow(it, &[]);
   }
 
   fn visit_for_statement(&mut self, it: &ast::ForStatement<'ast>) {
-    self.enter_scope(ScopeFlags::empty(), &it.scope_id);
-    if let Some(init) = &it.init {
-      self.visit_for_statement_init(init);
-    }
-    if let Some(test) = &it.test {
-      self.visit_expression(test);
-    }
-    let enters_loop = it.test.as_ref().and_then(|t| self.const_truthiness(t)) != Some(false);
-    if enters_loop {
-      if let Some(update) = &it.update {
-        self.visit_expression(update);
-      }
-      self.visit_statement(&it.body);
-    }
-    self.leave_scope();
+    self.visit_for_for_flow(it, &[]);
+  }
+
+  fn visit_for_in_statement(&mut self, it: &ast::ForInStatement<'ast>) {
+    self.visit_for_in_for_flow(it, &[]);
+  }
+
+  fn visit_for_of_statement(&mut self, it: &ast::ForOfStatement<'ast>) {
+    self.visit_for_of_for_flow(it, &[]);
   }
 }
 
@@ -1521,10 +1683,64 @@ mod tests {
         }
         console.log(ns.value);
       }
+      export function loopBreak() {
+        for (; true; console.log(ns.value)) { break; }
+        do { break; } while (console.log(ns.value));
+        outer: while (globalThis.cond) {
+          for (; true; console.log(ns.value)) { continue outer; }
+          do { continue outer; } while (console.log(ns.value));
+        }
+        return d;
+      }
     ";
     let (reads, evals) = analyze(code, &["ns"], &["ns"]);
     assert_eq!(reads, Vec::<String>::new());
     assert_eq!(evals, Vec::<String>::new());
+  }
+
+  #[test]
+  fn eval_refreshes_deferred_visibility_when_new_helper_is_registered() {
+    let code = r"
+      import d, * as ns from './dep.cjs';
+      function shadowedTop() { return ns.value; }
+      export function run() {
+        const early = () => 1;
+        {
+          let ns, shadowedTop;
+          eval('1 + 1');
+        }
+        const late = () => ns.value;
+        {
+          let ns, shadowedTop;
+          eval('late()');
+        }
+        return d;
+      }
+    ";
+    let (reads, evals) = analyze(code, &["ns"], &["ns"]);
+    assert_eq!(reads, vec!["ns"]);
+    assert_eq!(evals, Vec::<String>::new());
+
+    // Control without `late`: `shadowedTop` remains shadowed at both evals so `ns` stays unexposed.
+    let control = r"
+      import d, * as ns from './dep.cjs';
+      function shadowedTop() { return ns.value; }
+      export function run() {
+        const early = () => 1;
+        {
+          let ns, shadowedTop;
+          eval('1 + 1');
+        }
+        {
+          let ns, shadowedTop;
+          eval('2 + 2');
+        }
+        return d;
+      }
+    ";
+    let (control_reads, control_evals) = analyze(control, &["ns"], &["ns"]);
+    assert_eq!(control_reads, Vec::<String>::new());
+    assert_eq!(control_evals, Vec::<String>::new());
   }
 
   #[test]
@@ -1542,6 +1758,10 @@ mod tests {
       "import d, * as ns from './dep.cjs'; switch (0) { case ns.value: break; }",
       "import d, * as ns from './dep.cjs'; switch (0) { case 0: h(); break; case 1: function h() { return ns; } }",
       "import d, * as ns from './dep.cjs'; export function f() { switch (0) { case 0: break; } console.log(ns); }",
+      "import d, * as ns from './dep.cjs'; for (let i = 0; i < 1; console.log(ns.value)) { if (globalThis.c) continue; break; }",
+      "import d, * as ns from './dep.cjs'; do { if (globalThis.c) continue; break; } while (console.log(ns.value));",
+      "import d, * as ns from './dep.cjs'; outer: for (; true; console.log(ns.value)) { while (true) { continue outer; } }",
+      "import d, * as ns from './dep.cjs'; outer: do { if (globalThis.c) continue outer; break; } while (console.log(ns.value));",
     ];
     for code in cases {
       let (reads, _) = analyze(code, &["ns"], &["ns"]);

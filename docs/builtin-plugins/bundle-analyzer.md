@@ -39,10 +39,12 @@ for (const chunk of chunks) {
 }
 ```
 
-| Field     | Contents                                                                                                                                                                            |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `meta`    | Optional bundler name, version, and build timestamp.                                                                                                                                |
-| `chunks`  | Chunk names, sizes in bytes, and types. `moduleIndices` and `entryModule` index into `modules`. `imports` records the import type and `targetChunkIndex` for each referenced chunk. |
-| `modules` | Module IDs, paths, and sizes in bytes.                                                                                                                                              |
+| Field     | Contents                                                                                                                                                                                        |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meta`    | Optional bundler name, version, and build timestamp.                                                                                                                                            |
+| `chunks`  | Chunk names, output code sizes in bytes, and types. `moduleIndices` and `entryModule` index into `modules`. `imports` records the import type and `targetChunkIndex` for each referenced chunk. |
+| `modules` | Module IDs, paths, and source sizes in bytes, after plugin transforms and before tree shaking. The size is `0` when the source is unavailable.                                                  |
+
+The Markdown report lists rendered module sizes instead: the code left after tree shaking, before `renderChunk` hooks and chunk minification.
 
 Use [Build Reports](/in-depth/build-report) for plugin timings, comparisons between builds, and estimates of how much code a deferred import can move off the initial load.

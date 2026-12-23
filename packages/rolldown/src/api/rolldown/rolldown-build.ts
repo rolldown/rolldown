@@ -71,6 +71,12 @@ export class RolldownBuild {
    * @throws {@linkcode BundleError} When an error occurs during the build.
    */
   async write(outputOptions: OutputOptions = {}): Promise<RolldownOutput> {
+    if (import.meta.workerdBuild) {
+      throw new Error(
+        '@rolldown/workerd cannot write files because it has no file system. ' +
+          'Use `generate()`, or `build()` with `write: false`',
+      );
+    }
     return this.#build(true, outputOptions);
   }
 

@@ -719,6 +719,43 @@ test('a redirect comes back as the answer and is not followed', async () => {
   assert.equal(init.redirect, 'manual');
 });
 
+test('a scan of a build without the report ends with the command that adds it', (t) => {
+  const app = tmp();
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  const install = (name, code) => {
+    write(app, `node_modules/${name}/package.json`, JSON.stringify({ name, version: '4.108.0' }));
+    write(app, `node_modules/${name}/index.js`, code);
+  };
+  install(
+    'wrangler',
+    "exports.unstable_getMiniflareWorkerOptions = () => ({ workerOptions: {}, main: 'index.js' });",
+  );
+  install(
+    'miniflare',
+    `exports.Log = class {};
+exports.LogLevel = {};
+exports.Miniflare = class { dispatchFetch() { return new Response('ok'); } dispose() {} };`,
+  );
+  install('rolldown', '');
+  write(app, 'node_modules/rolldown/dist/index.d.ts', "type M = { mode?: 'full' | 'report' };");
+  write(app, 'package.json', '{}');
+  write(app, 'dist/web/wrangler.json', '{}');
+  write(app, 'dist/web/index.js', '');
+  const cli = fileURLToPath(new URL('../harness.mjs', import.meta.url));
+  const run = spawnSync(
+    process.execPath,
+    [cli, 'worker-scan', '--app', '.', '--no-profile', '--no-coverage'],
+    {
+      cwd: app,
+      encoding: 'utf8',
+      timeout: 20_000,
+      env: { ...process.env, ROLLDOWN_PERF_KIT_STATE: path.join(app, 'state') },
+    },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /no module-graph\.json for this worker: `.* worker-config --app/);
+});
+
 test('worker-attrib finds the attribution build named after the environment', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-kit-attrib-'));
   try {

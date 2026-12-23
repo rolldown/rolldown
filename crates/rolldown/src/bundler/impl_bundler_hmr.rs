@@ -155,6 +155,18 @@ impl Bundler {
     &self.bundle_factory.hmr_session
   }
 
+  /// Releases the caches and the plugins once the dev coordinator and close hooks have finished.
+  #[doc(hidden)]
+  pub fn release_after_close(&mut self) {
+    self.cache = crate::types::scan_stage_cache::ScanStageCache::default();
+    self.hmr_render_cache = crate::hmr::render_cache::HmrRenderCache::default();
+    // A JS plugin that reaches the JS dev engine would otherwise keep it alive.
+    self.bundle_factory.plugin_driver_factory.clear_plugins();
+    if self.bundle_factory.last_bundle_handle.take().is_some() {
+      crate::notify_memory_released();
+    }
+  }
+
   /// See `HmrSession::begin_full_reload`.
   pub fn begin_hmr_full_reload(&mut self) {
     self.bundle_factory.hmr_session.lock().begin_full_reload();

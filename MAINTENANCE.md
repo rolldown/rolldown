@@ -51,6 +51,16 @@ The changelog covers the commits since the last tag reachable from the target br
 2. Review the generated `release: perf-kit@x.y.z` pull request and squash-merge it without changing the title.
 3. Approve the `release` environment deployment in the [Publish perf-kit](https://github.com/rolldown/rolldown/actions/workflows/publish-perf-kit.yml) run.
 
+## workerd
+
+`@rolldown/workerd` is versioned independently (`0.x`) and only released from `main`, whenever a build is worth testing. Its tags are `workerd@x.y.z`. It has no changelog file. The release notes are only a link that compares it with the previous `workerd@` tag.
+
+1. Run the [Prepare workerd Release](https://github.com/rolldown/rolldown/actions/workflows/prepare-workerd-release.yml) workflow from `main` with the version to release.
+2. Squash-merge the generated `release: workerd@x.y.z` pull request without changing the title.
+3. Approve the `release` environment deployment in the [Publish workerd](https://github.com/rolldown/rolldown/actions/workflows/publish-workerd.yml) run. It asks after the build has passed the workerd and Chrome tests.
+
+To test a commit without a release, use its [pkg.pr.new](#canary) preview, which includes this package.
+
 ## Canary
 
 Current Canary/preview distribution is handled by `publish-to-pkg.pr.new.yml` (not by an npm canary workflow).

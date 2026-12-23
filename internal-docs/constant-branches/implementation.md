@@ -28,10 +28,14 @@ output. See [AST mutation](../ast-mutation/implementation.md) for the identity c
 ## Conservative boundaries
 
 Only statements referencing a known constant are revisited. The pass is parallel per module,
-and is disabled when tree shaking or constant inlining is disabled. It does not use CommonJS
-property constants or reassigned bindings. A binding whose writes cannot run counts as not
-reassigned (see [Constants whose writers cannot run](#constants-whose-writers-cannot-run)).
-Modules containing direct `eval` are left untouched.
+and is disabled when tree shaking or constant inlining is disabled. Modules with direct `eval`
+and bindings that can be reassigned are excluded. See [Constants whose writers cannot run](#constants-whose-writers-cannot-run).
+
+For a direct named CommonJS import such as `DEBUG`, the local binding is a namespace alias.
+The pass checks the original property in the [constant map](../inline-const/design.md#commonjs-exports)
+after the linker accounts for mutations. The property must have one local definition in a module
+that permits CommonJS tree shaking and runs first, outside the importer's cycle. Only values
+eligible for smart inlining qualify. Dropping the dead branch keeps the import and its effects.
 
 A condition that contains an array, object, or regexp literal is not decided. oxc converts such a
 literal with the default `toString` and keeps the source order of regexp flags, but a program can

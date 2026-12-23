@@ -6,10 +6,14 @@ use std::{
 use arcstr::ArcStr;
 use dashmap::Entry;
 use oxc::transformer::{EngineTargets, EnvOptions, TransformOptions as OxcTransformOptions};
-use oxc_resolver::ResolverGeneric;
+use oxc_resolver::{ResolveError, ResolverGeneric, TsConfig as OxcTsConfig, TsconfigDiscovery};
 use rolldown_error::{BuildDiagnostic, BuildResult};
 use rolldown_fs::OsFileSystem;
-use rolldown_utils::dashmap::{FxDashMap, FxDashSet};
+use rolldown_std_utils::PathExt as _;
+use rolldown_utils::{
+  dashmap::{FxDashMap, FxDashSet},
+  indexmap::FxIndexSet,
+};
 
 use super::tsconfig_merge::merge_transform_options_with_tsconfig as merge_tsconfig;
 use crate::BundlerTransformOptions;
@@ -56,6 +60,79 @@ impl RawTransformOptions {
   /// The tsconfig contents live in the cache shared with the main resolver.
   pub fn clear_cache(&self) {
     self.cache.clear();
+  }
+
+  fn discover_tsconfig_files(&self, file_path: &Path) -> FxIndexSet<PathBuf> {
+    let mut paths = FxIndexSet::default();
+    let owner = self.find_tsconfig(file_path).ok().flatten();
+    if let Some(owner) = &owner {
+      collect_tsconfig_graph(owner, &mut paths);
+    }
+    match &self.resolver.options().tsconfig {
+      Some(TsconfigDiscovery::Manual(options)) => {
+        if let Ok(tsconfig) = self.resolver.resolve_tsconfig(&options.config_file) {
+          collect_tsconfig_graph(&tsconfig, &mut paths);
+        }
+      }
+      Some(TsconfigDiscovery::Auto | TsconfigDiscovery::AutoStrict) => {
+        if file_path.is_in_node_modules() {
+          return paths;
+        }
+        self.collect_ancestor_tsconfig_files(file_path, owner.as_deref(), &mut paths);
+      }
+      _ => {}
+    }
+    paths
+  }
+
+  fn collect_ancestor_tsconfig_files(
+    &self,
+    file_path: &Path,
+    owner: Option<&OxcTsConfig>,
+    paths: &mut FxIndexSet<PathBuf>,
+  ) {
+    let owner_path = owner.map(|tsconfig| tsconfig.path.as_path());
+    let mut seen_tsconfig = false;
+    let mut missing_candidates = FxIndexSet::default();
+    let mut dir = file_path.parent();
+    while let Some(current_dir) = dir {
+      let mut found_owner = false;
+      let mut has_existing_tsconfig = false;
+      for name in ["tsconfig.json", "jsconfig.json"] {
+        let candidate = current_dir.join(name);
+        match self.resolver.resolve_tsconfig(&candidate) {
+          Ok(tsconfig) => {
+            has_existing_tsconfig = true;
+            collect_tsconfig_graph(&tsconfig, paths);
+            if owner_path.is_some_and(|path| tsconfig_graph_contains(&tsconfig, path)) {
+              found_owner = true;
+              break;
+            }
+          }
+          Err(ResolveError::TsconfigNotFound(_)) => {
+            // A tsconfig created between `file_path` and its current tsconfig changes the
+            // owner. Stop adding ancestor candidates when there is no owner and an existing
+            // tsconfig was already found, so builds without tsconfig do not walk to root.
+            if owner.is_some() || !seen_tsconfig {
+              missing_candidates.insert(candidate);
+            }
+          }
+          Err(ResolveError::TsconfigLoadFailed { path, .. }) => {
+            has_existing_tsconfig = true;
+            paths.insert(path);
+          }
+          Err(_) => {}
+        }
+      }
+      if found_owner {
+        break;
+      }
+      if has_existing_tsconfig {
+        seen_tsconfig = true;
+      }
+      dir = current_dir.parent();
+    }
+    paths.extend(missing_candidates);
   }
 
   fn find_tsconfig(
@@ -171,20 +248,22 @@ impl TransformOptions {
     }
   }
 
-  /// Find the tsconfig governing `file_path` and the files it extends, so
-  /// callers can watch them. Discovery errors are ignored because they surface
-  /// later in `options_for_file`.
+  /// Find every tsconfig file that can change how `file_path` is resolved or transformed, so
+  /// callers can watch and cache-depend on it. This includes the governing tsconfig, the files
+  /// it extends and references, missing targets that creating can change the result, and the
+  /// ancestor tsconfig candidates read while finding the owner of `file_path` (including
+  /// skipped ones). Discovery errors are ignored because they surface later in `options_for_file`.
   pub fn discover_tsconfig_files(&self, file_path: &Path) -> Vec<ArcStr> {
     let TransformOptionsInner::Raw(raw) = &self.inner else {
       return vec![];
     };
-    let Ok(Some(tsconfig)) = raw.find_tsconfig(file_path) else {
-      return vec![];
-    };
-    std::iter::once(&tsconfig.path)
-      .chain(tsconfig.extended_paths())
-      .map(|path| path.to_string_lossy().as_ref().into())
-      .collect()
+    let paths = raw.discover_tsconfig_files(file_path);
+    for path in &paths {
+      if !raw.known_tsconfig_paths.contains(path) {
+        raw.known_tsconfig_paths.insert(path.clone());
+      }
+    }
+    paths.into_iter().map(|path| path.to_string_lossy().as_ref().into()).collect()
   }
 
   /// Whether `path` was discovered as a tsconfig file by an earlier build.
@@ -201,6 +280,57 @@ impl TransformOptions {
       raw.clear_cache();
     }
   }
+}
+
+fn add_missing_tsconfig_candidates(path: &Path, paths: &mut FxIndexSet<PathBuf>) {
+  paths.insert(path.to_path_buf());
+  if path.extension().is_none_or(|ext| ext != "json") {
+    let mut with_json = path.as_os_str().to_os_string();
+    with_json.push(".json");
+    paths.insert(PathBuf::from(with_json));
+    if path.extension().is_none() {
+      paths.insert(path.join("tsconfig.json"));
+    }
+  }
+}
+
+fn collect_tsconfig_graph(tsconfig: &OxcTsConfig, paths: &mut FxIndexSet<PathBuf>) {
+  let mut stack = vec![tsconfig];
+  while let Some(current) = stack.pop() {
+    if !paths.insert(current.path.clone()) {
+      continue;
+    }
+    for path in current.extended_paths() {
+      paths.insert(path.clone());
+    }
+    for diagnostic in current.diagnostics() {
+      if let ResolveError::TsconfigNotFound(path) = &diagnostic.error
+        && path.is_absolute()
+      {
+        add_missing_tsconfig_candidates(path, paths);
+      }
+    }
+    for reference in &current.references_resolved {
+      stack.push(reference);
+    }
+  }
+}
+
+fn tsconfig_graph_contains(tsconfig: &OxcTsConfig, path: &Path) -> bool {
+  let mut stack = vec![tsconfig];
+  let mut seen = FxIndexSet::default();
+  while let Some(current) = stack.pop() {
+    if current.path == path {
+      return true;
+    }
+    if !seen.insert(current.path.clone()) {
+      continue;
+    }
+    for reference in &current.references_resolved {
+      stack.push(reference);
+    }
+  }
+  false
 }
 
 impl Default for TransformOptions {

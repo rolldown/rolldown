@@ -7,6 +7,7 @@ use rolldown_plugin::{
   __inner::SharedPluginable, HookFilterArgs, HookUsage, Plugin, typedmap::TypedMapKey,
 };
 use rolldown_utils::filter_expression::filter_exprs_interpreter;
+use rustc_hash::FxHashMap;
 use tracing::{Instrument, debug_span};
 
 use super::{
@@ -21,6 +22,7 @@ use super::{
     binding_hot_update_args::BindingHotUpdateArgs,
     binding_import_attributes::to_binding_import_attributes,
     binding_plugin_transform_extra_args::BindingTransformHookExtraArgs,
+    binding_render_bundle::BindingRenderBundleChunk,
     binding_render_chunk_meta_chunks::BindingRenderedChunkMeta,
     binding_shared_string::BindingSharedString,
   },
@@ -477,6 +479,51 @@ impl Plugin for JsPlugin {
 
   fn render_chunk_meta(&self) -> Option<rolldown_plugin::PluginHookMeta> {
     self.render_chunk_meta.as_ref().map(Into::into)
+  }
+
+  async fn render_bundle(
+    &self,
+    ctx: &rolldown_plugin::PluginContext,
+    args: rolldown_plugin::HookRenderBundleArgs<'_>,
+  ) -> rolldown_plugin::HookRenderBundleReturn {
+    let Some(cb) = &self.render_bundle else { return Ok(None) };
+    // The filename-keyed JS bundle exposes the same chunk as renderChunk's graph on collisions.
+    let chunk_indexes: FxHashMap<_, _> = args
+      .chunks()
+      .iter_enumerated()
+      .map(|(index, chunk)| (chunk.chunk.filename.as_str(), index))
+      .collect();
+    let chunks = args
+      .chunks()
+      .iter_enumerated()
+      .filter(|(index, chunk)| chunk_indexes[chunk.chunk.filename.as_str()] == *index)
+      .map(|(_, chunk)| BindingRenderBundleChunk::new(chunk))
+      .collect();
+    let edits = cb
+      .await_call(
+        (ctx.clone().into(), BindingNormalizedOptions::new(Arc::clone(args.options)), chunks)
+          .into(),
+      )
+      .instrument(debug_span!("render_bundle_hook", plugin_name = self.name))
+      .await
+      .context("renderBundle hook threw an error")?;
+    edits
+      .map(|edits| {
+        edits
+          .into_iter()
+          .map(|edit| {
+            let index = *chunk_indexes.get(edit.file_name.as_str()).with_context(|| {
+              format!("renderBundle returned an edit for an unknown chunk: {}", edit.file_name)
+            })?;
+            Ok((index, edit.output.try_into()?))
+          })
+          .collect()
+      })
+      .transpose()
+  }
+
+  fn render_bundle_meta(&self) -> Option<rolldown_plugin::PluginHookMeta> {
+    self.render_bundle_meta.as_ref().map(Into::into)
   }
 
   async fn augment_chunk_hash(

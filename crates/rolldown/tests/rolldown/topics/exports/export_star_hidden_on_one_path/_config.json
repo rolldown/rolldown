@@ -1,0 +1,10 @@
+{
+  "config": {
+    "input": [{ "name": "main", "import": "./main.js" }],
+    "format": "esm",
+    "platform": "node"
+  },
+  "snapshot": false,
+  "expectExecuted": false,
+  "_comment": "`shared.js` is reached first through `overrides.js`, which hides `version` and `name` but not `visible`, and then through `plain.js`, which hides nothing."
+}

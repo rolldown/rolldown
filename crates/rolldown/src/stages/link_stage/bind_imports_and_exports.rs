@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 
 use arcstr::ArcStr;
 use indexmap::IndexSet;
@@ -23,7 +25,7 @@ use rolldown_error::{
 #[cfg(not(target_family = "wasm"))]
 use rolldown_utils::rayon::IndexedParallelIterator;
 use rolldown_utils::{
-  IndexBitSet,
+  BitSet, IndexBitSet,
   ecmascript::{
     is_validate_identifier_name, legitimize_identifier_name,
     none_preserved_keyword_or_global_object_ext,
@@ -821,6 +823,32 @@ impl LinkStage<'_> {
     exposed
   }
 
+  /// The modules `module` takes names from through `export *`, in source order. A CommonJS
+  /// re-export edge has no `export *` record.
+  fn star_export_edges(
+    module: &NormalModule,
+  ) -> impl Iterator<Item = (Option<ImportRecordIdx>, ModuleIdx)> {
+    let cjs_reexports = module
+      .ast_usage
+      .contains(EcmaModuleAstUsage::IsCjsReexport)
+      .then_some(&module.ecma_view.cjs_reexport_import_record_ids)
+      .into_iter()
+      .flatten()
+      .filter_map(|&rec_idx| module.import_records[rec_idx].resolved_module);
+    module
+      .star_export_records()
+      .map(|(rec_idx, dep_id)| (Some(rec_idx), dep_id))
+      .chain(cjs_reexports.map(|dep_id| (None, dep_id)))
+  }
+
+  /// Collects `root`'s star exports without replacing existing bindings.
+  ///
+  /// Walking every path through overlapping barrels can take exponential time.
+  /// Visit each reachable module once to resolve names with a single exporter.
+  ///
+  /// For contested names, walk in source order with one bit per name. Stop
+  /// forwarding a name where it is explicitly exported. Another path may bypass
+  /// that exporter, so shared barrels must track which names have reached them.
   fn add_exports_for_export_star(
     normal_modules: &IndexModules,
     resolve_exports: &mut FxHashMap<CompactStr, ResolvedExport>,
@@ -828,121 +856,184 @@ impl LinkStage<'_> {
     root: ModuleIdx,
     shimmed_exports: Option<&LinkingMetadataVec>,
   ) {
-    enum Step {
-      Enter(ModuleIdx, Option<ImportRecordIdx>),
-      AddExportsOf(ModuleIdx, Option<ImportRecordIdx>),
-      Leave,
+    struct StarModule {
+      /// Range in `edges`.
+      edges: Range<usize>,
+      /// More than one edge leads here.
+      is_shared: bool,
     }
-    // Depth first with an explicit stack, since a long `export *` chain overflows the call stack.
-    let mut module_stack = vec![];
-    let mut steps = vec![Step::Enter(root, None)];
-    while let Some(step) = steps.pop() {
-      let (dep_id, root_record) = match step {
-        Step::Enter(module_idx, root_record) => {
-          if module_stack.contains(&module_idx) {
-            continue;
-          }
-          let Module::Normal(module) = &normal_modules[module_idx] else {
-            continue;
-          };
-          module_stack.push(module_idx);
-          steps.push(Step::Leave);
-          // Only the root module's own records go into its map. A CommonJS re-export edge has no
-          // `export *` record, so names reached through it get none, not a deeper module's record.
-          let is_root = module_stack.len() == 1;
-          let cjs_reexports = module
-            .ast_usage
-            .contains(EcmaModuleAstUsage::IsCjsReexport)
-            .then_some(&module.ecma_view.cjs_reexport_import_record_ids)
-            .into_iter()
-            .flatten()
-            .filter_map(|&rec_idx| module.import_records[rec_idx].resolved_module);
-          let start = steps.len();
-          steps.extend(
-            module
-              .star_export_records()
-              .map(|(rec_idx, dep_id)| (Some(rec_idx), dep_id))
-              .chain(cjs_reexports.map(|dep_id| (None, dep_id)))
-              .map(|(rec_idx, dep_id)| {
-                Step::AddExportsOf(dep_id, if is_root { rec_idx } else { root_record })
-              }),
-          );
-          // Reversed so they are taken in source order.
-          steps[start..].reverse();
-          continue;
-        }
-        Step::AddExportsOf(dep_id, root_record) => (dep_id, root_record),
-        Step::Leave => {
-          module_stack.pop();
-          continue;
-        }
-      };
-      let Module::Normal(dep_module) = &normal_modules[dep_id] else {
+    #[derive(Clone, Copy)]
+    struct StarExport {
+      /// Index in `modules`.
+      module: usize,
+      symbol_ref: SymbolRef,
+      came_from_commonjs: bool,
+    }
+    struct Candidates {
+      first: StarExport,
+      root_record: Option<ImportRecordIdx>,
+      others: Vec<StarExport>,
+    }
+
+    // The reachable modules. The root is the first one.
+    let mut modules = FxIndexMap::<ModuleIdx, StarModule>::default();
+    let mut edges = vec![];
+    let mut candidates_by_name = FxIndexMap::<&CompactStr, Candidates>::default();
+
+    // Both walks use explicit stacks to avoid overflowing the call stack on long chains.
+    // Push edges in reverse to visit them in source order. Keep only the root's record:
+    // a CommonJS edge at the root has none, even if a later hop uses `export *`.
+    let mut steps = vec![(root, None)];
+    while let Some((module_idx, root_record)) = steps.pop() {
+      let Module::Normal(module) = &normal_modules[module_idx] else {
         continue;
       };
-      // if matches!(dep_module.exports_kind, ExportsKind::CommonJs) {
-      //   continue;
-      // }
+      let entry = match modules.entry(module_idx) {
+        indexmap::map::Entry::Vacant(entry) => entry,
+        indexmap::map::Entry::Occupied(mut entry) => {
+          entry.get_mut().is_shared = true;
+          continue;
+        }
+      };
+      let index = entry.index();
+      let start = edges.len();
+      edges.extend(Self::star_export_edges(module));
+      entry.insert(StarModule { edges: start..edges.len(), is_shared: false });
+      steps.extend(
+        edges[start..]
+          .iter()
+          .rev()
+          .map(|&(rec_idx, dep_id)| (dep_id, if index == 0 { rec_idx } else { root_record })),
+      );
+      if index == 0 {
+        continue;
+      }
 
-      let exports = dep_module
+      // Real exports cannot hide a shim here. The root already has every name that a module it
+      // reaches really exports.
+      let exports = module
         .named_exports
         .iter()
         .filter(|_| shimmed_exports.is_none())
         .map(|(name, export)| (name, export.referenced, export.came_from_commonjs))
         .chain(shimmed_exports.into_iter().flat_map(|metas| {
-          metas[dep_id].shimmed_missing_exports.iter().map(|(name, &symbol)| (name, symbol, false))
+          metas[module_idx]
+            .shimmed_missing_exports
+            .iter()
+            .map(|(name, &symbol)| (name, symbol, false))
         }));
-      for (exported_name, referenced, came_from_commonjs) in exports {
-        // ES6 export star statements ignore exports named "default"
-        if exported_name.as_str() == "default" && !came_from_commonjs {
+      for (name, symbol_ref, came_from_commonjs) in exports {
+        if resolve_exports.contains_key(name) {
           continue;
         }
-        // This export star is shadowed if any file in the stack has a matching real named export
-        if module_stack.iter().any(|id| {
-          normal_modules[*id].as_normal().is_some_and(|module| {
-            module.named_exports.contains_key(exported_name)
-              || shimmed_exports
-                .is_some_and(|metas| metas[*id].shimmed_missing_exports.contains_key(exported_name))
-          })
-        }) {
+        let export = StarExport { module: index, symbol_ref, came_from_commonjs };
+        match candidates_by_name.entry(name) {
+          indexmap::map::Entry::Vacant(entry) => {
+            entry.insert(Candidates { first: export, root_record, others: vec![] });
+          }
+          indexmap::map::Entry::Occupied(mut entry) => entry.get_mut().others.push(export),
+        }
+      }
+    }
+
+    // ES6 export star statements ignore exports named "default". They still hide one that comes from
+    // CommonJS.
+    let is_ignored =
+      |name: &str, export: &StarExport| name == "default" && !export.came_from_commonjs;
+
+    let mut contested_names = vec![];
+    let mut contested_exports = FxHashMap::<usize, Vec<(u32, StarExport)>>::default();
+    for (name, Candidates { first, root_record, others }) in candidates_by_name {
+      if is_ignored(name, &first) && others.iter().all(|export| is_ignored(name, export)) {
+        continue;
+      }
+      if others.is_empty() {
+        resolve_exports
+          .insert(name.clone(), ResolvedExport::new(first.symbol_ref, first.came_from_commonjs));
+        if let Some(root_record) = root_record
+          && let Some(map) = star_export_record_by_name.as_deref_mut()
+        {
+          map.insert(name.clone(), root_record);
+        }
+        continue;
+      }
+      let bit = u32::try_from(contested_names.len()).unwrap();
+      contested_names.push(name);
+      for export in std::iter::once(first).chain(others) {
+        contested_exports.entry(export.module).or_default().push((bit, export));
+      }
+    }
+    if contested_names.is_empty() {
+      return;
+    }
+
+    let name_count = u32::try_from(contested_names.len()).unwrap();
+    // Only for shared modules that re-export something. This is what keeps memory down on wide
+    // barrels: a name reaches an unshared module only once.
+    let mut seen_names = FxHashMap::<usize, BitSet>::default();
+    let mut steps = vec![(root, None, Rc::new(BitSet::all(name_count)))];
+    while let Some((module_idx, root_record, mut names)) = steps.pop() {
+      let Some((index, _, module)) = modules.get_full(&module_idx) else {
+        continue;
+      };
+      let has_edges = !module.edges.is_empty();
+      if has_edges && module.is_shared {
+        let seen = seen_names.entry(index).or_insert_with(|| BitSet::new(name_count));
+        if names.is_subset(seen) {
           continue;
         }
-        // We have filled `resolve_exports` with `named_exports`. If the export is already exists, it means that the importer
-        // has a named export with the same name. So the export from dep module is shadowed.
-        if let Some(resolved_export) = resolve_exports.get_mut(exported_name) {
-          // Shims are fallbacks: they cannot invalidate a real export or its ambiguity.
-          // See internal-docs/code-splitting/implementation.md.
-          if shimmed_exports.is_some() {
-            continue;
-          }
-          if referenced != resolved_export.symbol_ref {
-            if resolved_export.came_from_commonjs || came_from_commonjs {
-              // CJS conflict: at least one side came from CJS (e.g., conditional re-exports
-              // mixing ESM and CJS targets). Track these separately — they're expected runtime
-              // branches, not static ambiguity errors.
-              resolved_export
-                .cjs_conflicting_symbol_refs
-                .get_or_insert(Box::default())
-                .push(referenced);
-            } else {
-              resolved_export
-                .potentially_ambiguous_symbol_refs
-                .get_or_insert(Box::default())
-                .push(referenced);
-            }
-          }
-        } else {
-          resolve_exports
-            .insert(exported_name.clone(), ResolvedExport::new(referenced, came_from_commonjs));
+        Rc::make_mut(&mut names).subtract(seen);
+        seen.union(&names);
+      }
+
+      // Removing matched exports lets shared leaves emit each name once without a bit set.
+      let exports = contested_exports
+        .get_mut(&index)
+        .map(|exports| exports.extract_if(.., |(bit, _)| names.has_bit(*bit)).collect::<Vec<_>>())
+        .unwrap_or_default();
+      for (bit, export) in exports {
+        if has_edges {
+          // Everything this module re-exports under this name is hidden.
+          Rc::make_mut(&mut names).clear_bit(bit);
+        }
+        let name = contested_names[bit as usize];
+        if is_ignored(name, &export) {
+          continue;
+        }
+        let Some(resolved_export) = resolve_exports.get_mut(name) else {
+          resolve_exports.insert(
+            name.clone(),
+            ResolvedExport::new(export.symbol_ref, export.came_from_commonjs),
+          );
           if let Some(root_record) = root_record
             && let Some(map) = star_export_record_by_name.as_deref_mut()
           {
-            map.insert(exported_name.clone(), root_record);
+            map.insert(name.clone(), root_record);
           }
+          continue;
+        };
+        // Shims are fallbacks: they cannot invalidate a real export or its ambiguity.
+        // See internal-docs/code-splitting/implementation.md.
+        if shimmed_exports.is_some() || export.symbol_ref == resolved_export.symbol_ref {
+          continue;
         }
+        let conflicts = if resolved_export.came_from_commonjs || export.came_from_commonjs {
+          // CJS conflict: at least one side came from CJS (e.g., conditional re-exports
+          // mixing ESM and CJS targets). Track these separately — they're expected runtime
+          // branches, not static ambiguity errors.
+          &mut resolved_export.cjs_conflicting_symbol_refs
+        } else {
+          &mut resolved_export.potentially_ambiguous_symbol_refs
+        };
+        conflicts.get_or_insert_default().push(export.symbol_ref);
       }
 
-      steps.push(Step::Enter(dep_id, root_record));
+      if !has_edges || names.is_empty() {
+        continue;
+      }
+      steps.extend(edges[module.edges.clone()].iter().rev().map(|&(rec_idx, dep_id)| {
+        (dep_id, if index == 0 { rec_idx } else { root_record }, Rc::clone(&names))
+      }));
     }
   }
 

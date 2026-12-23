@@ -334,8 +334,8 @@ impl GenerateStage<'_> {
   ///   forwarder (its `init_*` import is DCE'd). Projecting either would fabricate a cycle and
   ///   over-wrap a tree-shaking-equivalent graph (the `retained_star_renamed_cycle` shape).
   /// - **Entry-facade transitive init imports** — facades created by order lowering have no
-  ///   static importers (asserted in `compute_cross_chunk_links`). Preserved CommonJS cycle
-  ///   facades already exist in the baseline and have no ESM initializer.
+  ///   static importers (asserted in `compute_cross_chunk_links`). Preserved cycle facades
+  ///   and their interop wrapper imports already exist in the baseline.
   ///
   /// Unioning the projected edges with the baseline value/side-effect edges still over-approximates
   /// the real post-lowering topology — it omits the wrapping's own liveness suppression, and it

@@ -54,8 +54,8 @@ type IndexImportsFromOtherChunks =
 pub(super) struct ChunkImportRanks {
   chunks: FxHashMap<ChunkIdx, u32>,
   pub(super) externals: FxHashMap<ModuleIdx, u32>,
-  /// A preserved CommonJS cycle starts at the first facade the importer loads.
-  loads_cjs_cycle: bool,
+  /// The first facade the importer loads determines where the cycle starts.
+  loads_cycle_facade: bool,
   /// The earliest kept barrel that loads each unranked declaring chunk.
   barrel_by_owner: FxHashMap<ChunkIdx, ChunkIdx>,
 }
@@ -271,7 +271,7 @@ impl GenerateStage<'_> {
     // chunk evaluation with that order, and the plan's wrappers fix the module order. The analysis
     // does not model external imports, so they get ranks on both paths. On the strict path the ranks
     // of the chunk importees normally only place the external imports among the chunk imports.
-    // A preserved CommonJS cycle runs at load even on the strict path. Its DFS postorder
+    // A preserved cycle facade runs at load even on the strict path. Its DFS postorder
     // would start the cycle at the last import if the importer names both ends.
     let is_strict_execution_order = self.options.is_strict_execution_order_enabled();
     let index_import_ranks = chunk_graph
@@ -293,17 +293,18 @@ impl GenerateStage<'_> {
       .map(|(ranks, chunk)| {
         ranks.as_ref().filter(|ranks| {
           !is_strict_execution_order
-            || ranks.loads_cjs_cycle
+            || ranks.loads_cycle_facade
             || is_empty_entry_facade_with_star(chunk)
         })
       })
       .collect::<Vec<_>>();
 
-    let cycle_paths = if is_strict_execution_order && !chunk_graph.preserved_cjs_cycles.is_empty() {
-      Self::strict_cycle_paths(chunk_graph, &index_cross_chunk_imports, &index_importee_ranks)
-    } else {
-      FxHashMap::default()
-    };
+    let cycle_paths =
+      if is_strict_execution_order && !chunk_graph.preserved_cycle_wrappers.is_empty() {
+        Self::strict_cycle_paths(chunk_graph, &index_cross_chunk_imports, &index_importee_ranks)
+      } else {
+        FxHashMap::default()
+      };
     let sort_imports = |idx: ChunkIdx, importees: &mut [ChunkIdx]| {
       sort_chunk_importees(chunk_graph, importees, index_importee_ranks[idx.index()], &cycle_paths);
     };
@@ -499,7 +500,7 @@ impl GenerateStage<'_> {
       );
     }
 
-    // Preserved CommonJS cycle facades are already present during order analysis and can have
+    // Preserved cycle facades are already present during order analysis and can have
     // static importers outside the cycle. The following invariant applies to the other facades.
     // Empty entry facades (order-wrap trigger facades and dynamic-entry facades) hold zero modules,
     // so they export no symbols and nothing can depend on them across a *static* import — their only
@@ -517,7 +518,7 @@ impl GenerateStage<'_> {
           chunk.modules.is_empty()
             && chunk
               .entry_module_idx()
-              .is_some_and(|module| !chunk_graph.preserved_cjs_cycles.contains(&module))
+              .is_some_and(|module| !chunk_graph.preserved_cycle_wrappers.contains(&module))
         })
         .map(|(idx, _)| idx)
         .collect::<FxHashSet<_>>();
@@ -575,7 +576,7 @@ impl GenerateStage<'_> {
     let runtime_idx = self.link_output.runtime.id();
     let mut ranks = FxHashMap::default();
     let mut external_ranks = FxHashMap::default();
-    let mut loads_cjs_cycle = false;
+    let mut loads_cycle_facade = false;
     let mut next_rank = 0u32;
     let mut take_rank = || {
       let rank = next_rank;
@@ -634,10 +635,10 @@ impl GenerateStage<'_> {
       match chunk_graph.module_to_chunk[module_idx] {
         Some(importee) if importee != chunk_idx => {
           // The facade evaluates the module at the source import's position.
-          if chunk_graph.preserved_cjs_cycles.contains(&module_idx) {
+          if chunk_graph.preserved_cycle_wrappers.contains(&module_idx) {
             let facade = chunk_graph.entry_module_to_entry_chunk[&module_idx];
             if imports[chunk_idx].contains(&facade) {
-              loads_cjs_cycle = true;
+              loads_cycle_facade = true;
               ranks.entry(facade).or_insert_with(&mut take_rank);
             }
           }
@@ -676,7 +677,12 @@ impl GenerateStage<'_> {
     } else {
       FxHashMap::default()
     };
-    ChunkImportRanks { chunks: ranks, externals: external_ranks, loads_cjs_cycle, barrel_by_owner }
+    ChunkImportRanks {
+      chunks: ranks,
+      externals: external_ranks,
+      loads_cycle_facade,
+      barrel_by_owner,
+    }
   }
 
   /// The earliest barrel for each direct import that the source order walk missed.
@@ -834,7 +840,7 @@ impl GenerateStage<'_> {
     }
   }
 
-  /// Share the walk over the emitted imports across all importers of a CommonJS facade.
+  /// Share the walk over the emitted imports across all importers of a cycle facade.
   /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
   fn strict_cycle_paths(
     chunk_graph: &ChunkGraph,
@@ -844,13 +850,13 @@ impl GenerateStage<'_> {
     let mut paths = FxHashMap::default();
     // The wrapper cycle itself is safe to enter in either order. A path to just those
     // declarations, for example a CommonJS observer, must keep its source position too.
-    for &module in &chunk_graph.preserved_cjs_cycles {
+    for &module in &chunk_graph.preserved_cycle_wrappers {
       if let Some(host) = chunk_graph.module_to_chunk[module] {
         paths.insert(host, false);
       }
     }
     for (idx, importees) in imports.iter_enumerated() {
-      if ranks[idx.index()].is_some_and(|ranks| ranks.loads_cjs_cycle) {
+      if ranks[idx.index()].is_some_and(|ranks| ranks.loads_cycle_facade) {
         for &target in
           importees.iter().chain(chunk_graph.chunk_table[idx].imports_from_other_chunks.keys())
         {
@@ -2963,7 +2969,7 @@ impl GenerateStage<'_> {
           }
 
           if self.options.preserve_modules
-            && !chunk_graph.preserved_cjs_cycles.contains(entry_module_idx)
+            && !chunk_graph.preserved_cycle_wrappers.contains(entry_module_idx)
           {
             let entry_module =
               chunk.entry_module(&self.link_output.module_table).expect("Should have entry module");
@@ -3003,7 +3009,14 @@ impl GenerateStage<'_> {
             let Some(importee_module_idx) = rec.resolved_module else {
               continue;
             };
-            if self.options.is_strict_execution_order_enabled()
+            // An outside import must run the facade before the next import. Inside the
+            // cycle, init_* and require_* call one another when the wrapper runs. Importing
+            // the facade there would reintroduce the top-level call into the cycle.
+            // See internal-docs/code-splitting/implementation.md#chunk-import-order.
+            let load_facade = chunk_graph.preserved_cycle_wrappers.contains(&importee_module_idx)
+              && !chunk_graph.preserved_cycle_wrappers.contains(&module_idx);
+            if !load_facade
+              && self.options.is_strict_execution_order_enabled()
               && order_state
                 .esm_init_target(importee_module_idx, &self.link_output.metas[importee_module_idx])
                 .is_some()
@@ -3017,14 +3030,11 @@ impl GenerateStage<'_> {
             let Some(importee_chunk_idx) = chunk_graph.module_to_chunk[importee_module_idx] else {
               continue;
             };
-            // Static imports run the module before the next import. A require only needs the
-            // wrapper and runs it at the call site. See internal-docs/code-splitting/implementation.md.
-            let importee_chunk_idx =
-              if chunk_graph.preserved_cjs_cycles.contains(&importee_module_idx) {
-                chunk_graph.entry_module_to_entry_chunk[&importee_module_idx]
-              } else {
-                importee_chunk_idx
-              };
+            let importee_chunk_idx = if load_facade {
+              chunk_graph.entry_module_to_entry_chunk[&importee_module_idx]
+            } else {
+              importee_chunk_idx
+            };
             if importee_chunk_idx == chunk_id {
               continue;
             }
@@ -4060,7 +4070,7 @@ fn sort_chunk_importees(
 
   // A barrel and an unranked shortcut to its binding can both enter a cycle. Restore the
   // relative order of every such path after the source sort, keeping facade positions intact.
-  if !cycle_paths.is_empty() && ranks.is_some_and(|ranks| ranks.loads_cjs_cycle) {
+  if !cycle_paths.is_empty() && ranks.is_some_and(|ranks| ranks.loads_cycle_facade) {
     let needs_exec_order = |idx: ChunkIdx| cycle_paths.get(&idx) == Some(&true);
     let mut ordered = importees.iter().copied().filter(|&idx| needs_exec_order(idx)).collect_vec();
     if ordered.len() > 1 {

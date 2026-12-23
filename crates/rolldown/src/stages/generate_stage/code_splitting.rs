@@ -92,11 +92,24 @@ impl GenerateStage<'_> {
       for component in
         crate::utils::synchronous_cycles(&self.link_output.module_table.modules, |_, _| true)
       {
+        // A require can reach an ESM initializer as well as a CommonJS wrapper. Only split
+        // synchronous interop wrappers, before strict execution order adds its own wrappers.
         if self.options.format.is_esm()
           && component.len() > 1
-          && component.iter().all(|&idx| self.link_output.metas[idx].wrap_kind() == WrapKind::Cjs)
+          && component.iter().all(|&idx| {
+            let meta = &self.link_output.metas[idx];
+            match meta.wrap_kind() {
+              WrapKind::Cjs => true,
+              WrapKind::Esm => {
+                meta.has_included_wrapper()
+                  && !meta.wrapped_by_import_defer
+                  && !meta.is_tla_or_contains_tla_dependency
+              }
+              WrapKind::None => false,
+            }
+          })
         {
-          chunk_graph.preserved_cjs_cycles.extend(component.iter().copied());
+          chunk_graph.preserved_cycle_wrappers.extend(component.iter().copied());
         }
         cyclic_modules.extend(component);
       }
@@ -183,10 +196,10 @@ impl GenerateStage<'_> {
         );
         // bits_to_chunk.insert(bits, chunk); // This line is intentionally commented out because `bits_to_chunk` is not used in this loop. It is updated elsewhere in the `init_entry_point` and `split_chunks` methods.
         chunk_graph.entry_module_to_entry_chunk.entry(module.idx).or_insert(chunk_idx);
-        // The public file runs `export default require_x()`. Keep that call outside the cycle
-        // so all wrappers exist before the first require, whichever file loads first.
+        // Keep the public file's require_x() or init_x() call outside the cycle so all
+        // wrappers exist before the first call, whichever file loads first.
         // See internal-docs/code-splitting/implementation.md.
-        if chunk_graph.preserved_cjs_cycles.contains(&idx) {
+        if chunk_graph.preserved_cycle_wrappers.contains(&idx) {
           self.create_entry_facade(&mut chunk_graph, chunk_idx);
         }
       }

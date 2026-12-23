@@ -387,14 +387,20 @@ impl<'a> GenerateStage<'a> {
   /// Node resolves `__dirname` and `createRequire(import.meta.url)` from the wrapper file.
   /// Reuse the facade's directory after applying `preserveModulesRoot` and sanitization.
   /// See internal-docs/code-splitting/implementation.md.
-  fn name_preserved_cjs_wrappers(
+  fn name_preserved_cycle_wrappers(
+    &self,
     chunk_graph: &mut ChunkGraph,
     names: &mut IndexVec<ChunkIdx, PreGeneratedChunkName>,
   ) {
-    for &module in &chunk_graph.preserved_cjs_cycles {
+    for &module in &chunk_graph.preserved_cycle_wrappers {
       let Some(host) = chunk_graph.module_to_chunk[module] else { continue };
       let facade = chunk_graph.entry_module_to_entry_chunk[&module];
-      let name = ArcStr::from(concat_string!(names[facade].chunk_name, ".require"));
+      let suffix = if self.link_output.metas[module].wrap_kind() == WrapKind::Cjs {
+        ".require"
+      } else {
+        ".init"
+      };
+      let name = ArcStr::from(concat_string!(names[facade].chunk_name, suffix));
       names[host].chunk_name = name.clone();
       // Unnamed common chunks would get the virtual directory prefix.
       chunk_graph.chunk_table[host].name = Some(name);
@@ -546,7 +552,7 @@ impl<'a> GenerateStage<'a> {
 
     let mut index_pre_generated_names: IndexVec<ChunkIdx, PreGeneratedChunkName> =
       try_join_all(index_pre_generated_names_futures).await?.into();
-    Self::name_preserved_cjs_wrappers(chunk_graph, &mut index_pre_generated_names);
+    self.name_preserved_cycle_wrappers(chunk_graph, &mut index_pre_generated_names);
     Self::name_lazy_host_init_chunks(chunk_graph, &mut index_pre_generated_names);
     let lazy_host_init_reserved_names = self.lazy_host_init_reserved_names(chunk_graph);
     let index_record_module_ids: FxHashMap<ChunkIdx, Vec<rolldown_common::ModuleId>> = self
@@ -571,12 +577,12 @@ impl<'a> GenerateStage<'a> {
 
     // A real module such as a.require.cjs gets its public filename before the wrapper for a.cjs.
     let mut naming_order = Cow::Borrowed(chunk_graph.sorted_chunk_idx_vec.as_slice());
-    if !chunk_graph.preserved_cjs_cycles.is_empty() {
+    if !chunk_graph.preserved_cycle_wrappers.is_empty() {
       naming_order.to_mut().sort_by_key(|&idx| {
         chunk_graph.chunk_table[idx]
           .modules
           .first()
-          .is_some_and(|module| chunk_graph.preserved_cjs_cycles.contains(module))
+          .is_some_and(|module| chunk_graph.preserved_cycle_wrappers.contains(module))
       });
     }
     for chunk_id in naming_order.iter() {

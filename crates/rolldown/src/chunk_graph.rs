@@ -22,8 +22,8 @@ pub struct ChunkGraph {
   /// Module to chunk that contains the module
   pub module_to_chunk: IndexVec<ModuleIdx, Option<ChunkIdx>>,
   pub entry_module_to_entry_chunk: FxHashMap<ModuleIdx, ChunkIdx>,
-  /// Preserved CommonJS modules whose public ESM file runs the wrapper outside a require cycle.
-  pub preserved_cjs_cycles: FxHashSet<ModuleIdx>,
+  /// Preserved modules whose public ESM file calls the wrapper outside the cycle.
+  pub preserved_cycle_wrappers: FxHashSet<ModuleIdx>,
   /// If the namespace is not merged, `Key` == `Value`.
   /// If the namespace is merged, `Key` is the original namespace symbol, and `Value` is the first symbol of the group by
   /// execution order, whose import statement declares the namespace. It is not always the canonical symbol (see
@@ -174,7 +174,7 @@ impl ChunkGraph {
       module_to_chunk: index_vec![None; modules_len],
       sorted_chunk_idx_vec: Vec::new(),
       entry_module_to_entry_chunk: FxHashMap::default(),
-      preserved_cjs_cycles: FxHashSet::default(),
+      preserved_cycle_wrappers: FxHashSet::default(),
       finalized_cjs_ns_map_idx_vec: index_vec![],
       merged_deferred_cjs_namespace_refs: FxHashSet::default(),
       chunk_idx_to_reference_ids: FxHashMap::default(),

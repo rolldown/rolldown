@@ -1,0 +1,11 @@
+{
+  "config": {
+    "input": [
+      { "name": "via-cjs", "import": "./via-cjs.mjs" },
+      { "name": "main", "import": "./main.mjs" }
+    ],
+    "preserveModules": true
+  },
+  "configVariants": [{ "strictExecutionOrder": true }],
+  "snapshot": false
+}

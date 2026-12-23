@@ -10,7 +10,7 @@ Rolldown keeps long-lived worker threads and uses mimalloc. Freed memory stays r
 - `crates/rolldown_binding/src/memory_reclaim.rs`: owns the `rolldown-reclaim` thread, created on the first notification, never at import, and starts a `rolldown-purge` thread after a large build drops its module ASTs. Each JS thread that creates a bundler, watcher or dev engine registers a weak threadsafe function, so a round reaches that JS thread too.
 - `BindingOutputChunk` and `BindingOutputAsset`: report their size to V8 through `napi_adjust_external_memory` and notify when finalized. `trackOutputExternalMemory` in `types/output_external_memory.rs` reports a whole output in one adjustment: past V8's external memory limit, each adjustment runs an incremental marking step on the JS thread, and one per object marked the whole heap there (about 0.3 s for 4000 objects with a 500 MB heap).
 - `BuildData` in `build_activity.rs`: one per build, notifies when dropped. `BundleFactory::create_bundle` puts it in the `PluginContextMeta` that every plugin context of the build shares. The plugin driver and its contexts hold the build's data, such as every module's code, so it drops with the last of them. JS can keep a context past `close()`, for example the `this` of a `closeBundle` call, or an error thrown there whose stack is not formatted yet. Rollup keeps that data readable after `close()` too, so `close()` does not clear it.
-- `ClassicBundler::close` and `BundleHandle::close` notify once they drop the build's plugin driver.
+- `ClassicBundler::close` and `BundleHandle::close` notify once they drop the build's plugin driver. The dev engine also notifies when it releases a build's scan and render caches.
 
 ## Data flow
 

@@ -1947,7 +1947,7 @@ Beyond `ensure_latest_bundle_output`, the public methods on `DevEngine`
 | `wait_for_ongoing_bundle()`         | `GetState`, awaits any running future                                                          |
 | `get_bundle_state()`                | `GetState` → `BundleState { last_build_errored, has_stale_output }`                            |
 | `render_patch(query)`               | answers every pull (an update, a lazy `import()`, a `loadDynamic`), or `Reload` (§10)          |
-| `close()`                           | sends `Close`, runs `closeBundle`, awaits coordinator shutdown                                 |
+| `close()`                           | sends `Close`, runs `closeBundle`, awaits the coordinator, drops scan and render caches        |
 | `is_closed()` / `bundler_options()` | accessors                                                                                      |
 
 A lazy load is a pull to `renderPatch` whose query names the target in

@@ -17,7 +17,7 @@ use oxc::{
 use oxc_ecmascript::side_effects::MayHaveSideEffects;
 use oxc_str::CompactStr;
 use rolldown_common::{ModuleIdx, SymbolRef};
-use rolldown_utils::indexmap::FxIndexSet;
+use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 
 use super::{
   Analyzer,
@@ -1545,14 +1545,11 @@ impl<'a> Analyzer<'_, 'a> {
     if !self.state.add_arg_deopt(func, index, &path, self.state.deopt_kind()) {
       return;
     }
-    let records = self
-      .state
-      .calls
-      .get(&func)
-      .map(|calls| calls.values().copied().collect::<Vec<_>>())
-      .unwrap_or_default();
+    // record_args applies this write to calls discovered during the traversal.
+    let count = self.state.calls.get(&func).map_or(0, FxIndexMap::len);
     self.push_deopt(node, path.clone());
-    for record in records {
+    for i in 0..count {
+      let record = self.state.calls[&func][i];
       self.deopt_call_arg(&record, index, &path, depth);
     }
     self.state.active_deopts.pop();

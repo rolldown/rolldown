@@ -31,3 +31,14 @@ set(choose(true) ? a : b);
 set(forward(true) ? a : b);
 set(forward(false) ? a : b);
 export const written = b.flag ? 1 : 0;
+
+// The same call site can write a different object on its next execution.
+const choice = { first: true };
+const other = { flag: false };
+function apply() {
+  set(choice.first ? a : other);
+}
+apply();
+choice.first = false;
+apply();
+export const repeated = other.flag ? 1 : 0;

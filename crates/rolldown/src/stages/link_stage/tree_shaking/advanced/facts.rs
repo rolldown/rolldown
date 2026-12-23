@@ -22,33 +22,6 @@ pub type InvokeKey = (NodeKey, Option<NodeKey>);
 pub type SummaryKey = (NodeKey, Option<NodeKey>, u8);
 /// A binding inside a function: its module and symbol.
 pub type LocalKey = (ModuleIdx, SymbolId);
-
-/// Reads that can make a value depend on the set of known calls. Track at most one
-/// parameter, so checking whether an argument prefix still applies takes constant space.
-#[derive(Clone, Copy, Default)]
-pub enum ParamReads {
-  #[default]
-  None,
-  One(LocalKey),
-  Untracked,
-}
-
-impl ParamReads {
-  pub fn merge(&mut self, other: Self) {
-    *self = match (*self, other) {
-      (Self::None, reads) | (reads, Self::None) => reads,
-      (Self::One(a), Self::One(b)) if a == b => Self::One(a),
-      _ => Self::Untracked,
-    };
-  }
-}
-
-pub struct ArgJoin<'a> {
-  pub len: usize,
-  pub value: Value<'a>,
-  pub dependency: Option<(LocalKey, Value<'a>)>,
-}
-
 /// A list of property keys. `None` is an unknown key.
 pub type KeyPath = Vec<Option<CompactStr>>;
 
@@ -196,8 +169,6 @@ pub struct BindingFacts {
   pub demand: PathTree,
   /// A write to the binding exists in code that the analysis visited, so its value is unknown.
   pub reassigned: bool,
-  /// A cached run of literal arguments can depend on this binding's initializer.
-  pub used_in_literal_run: bool,
   /// The inclusion engine included the binding.
   pub included: bool,
 }
@@ -356,9 +327,6 @@ pub struct State<'a> {
   /// For each known function, the calls of it that can run: calls in included code, and calls
   /// that an effect check or a value evaluation saw. Keyed by the call.
   pub calls: FxHashMap<NodeKey, FxIndexMap<NodeKey, CallRecord<'a>>>,
-  /// Runs of literal arguments, keyed by function, parameter index and first call.
-  /// Each entry holds the exclusive end and the join of just that run.
-  pub literal_arg_runs: FxHashMap<(NodeKey, usize, usize), (usize, Value<'a>)>,
   /// For each function, the demand on the values that its calls return.
   pub return_demands: FxHashMap<NodeKey, PathTree>,
   /// For each function, the write deopts of its parameters: an argument position, the path
@@ -392,14 +360,12 @@ pub struct State<'a> {
   /// The effects of `new`, keyed by the function that runs and the constructor of `this`. A
   /// parent constructor runs with the object of a derived class.
   pub construct_effects: FxHashMap<InvokeKey, bool>,
-  pub return_values: FxHashMap<NodeKey, (Value<'a>, ParamReads)>,
+  pub return_values: FxHashMap<NodeKey, Value<'a>>,
   pub param_values: FxHashMap<LocalKey, Value<'a>>,
-  /// A prefix can survive a new call if its parameter dependency still has the same value.
-  /// See internal-docs/advanced-tree-shaking/implementation.md.
-  pub arg_joins: FxHashMap<(NodeKey, usize), ArgJoin<'a>>,
-  pub param_reads: ParamReads,
-  /// Only extend a prefix from summaries computed since the last non-call fact change.
-  pub fresh_summaries: bool,
+  /// The prefix of calls already joined for this parameter in the current pass.
+  pub arg_joins: FxHashMap<(NodeKey, usize), (usize, Value<'a>)>,
+  /// Write paths already followed in this pass, by function and index in `arg_deopts`.
+  applied_arg_deopts: FxHashSet<(NodeKey, usize)>,
   /// Functions and bindings whose analysis is in progress, to stop recursion.
   pub active_calls: FxHashSet<InvokeKey>,
   pub active_constructs: FxHashSet<InvokeKey>,
@@ -436,40 +402,26 @@ pub struct State<'a> {
 impl<'a> State<'a> {
   pub fn begin_pass(&mut self) -> FxHashSet<ModuleIdx> {
     self.clear_caches();
-    self.arg_joins.clear();
+    self.applied_arg_deopts.clear();
     std::mem::take(&mut self.changed_modules)
   }
 
   pub fn clear_caches(&mut self) {
+    // A failed reduce accumulator assumption also invalidates argument values.
+    self.arg_joins.clear();
+    self.clear_call_summaries();
+  }
+
+  fn clear_call_summaries(&mut self) {
     self.call_effects.clear();
     self.construct_effects.clear();
     self.return_values.clear();
     self.param_values.clear();
-    self.fresh_summaries = true;
-    // An evaluation already in progress can have read an old parameter value.
-    self.param_reads = ParamReads::Untracked;
   }
 
   fn changed(&mut self, module: ModuleIdx) {
-    self.invalidate_arg_joins();
-    self.mark_changed(module);
-  }
-
-  fn mark_changed(&mut self, module: ModuleIdx) {
     self.changed_modules.insert(module);
     self.generation += 1;
-  }
-
-  fn invalidate_arg_joins(&mut self) {
-    self.arg_joins.clear();
-    self.fresh_summaries = false;
-    self.param_reads = ParamReads::Untracked;
-  }
-
-  pub fn finish_param_reads(&mut self, outer: ParamReads) -> ParamReads {
-    let reads = std::mem::replace(&mut self.param_reads, outer);
-    self.param_reads.merge(reads);
-    reads
   }
 
   pub fn binding_mut(&mut self, symbol_ref: SymbolRef) -> &mut BindingFacts {
@@ -488,9 +440,6 @@ impl<'a> State<'a> {
     let facts = self.binding_mut(symbol_ref);
     if !facts.reassigned {
       facts.reassigned = true;
-      if facts.used_in_literal_run {
-        self.literal_arg_runs.clear();
-      }
       self.changed(symbol_ref.owner);
     }
   }
@@ -580,7 +529,6 @@ impl<'a> State<'a> {
   pub fn deopt_all_objects(&mut self) {
     if !self.all_objects_deopted {
       self.all_objects_deopted = true;
-      self.invalidate_arg_joins();
       // No single owner. The final full pass must see this change.
       self.generation += 1;
     }
@@ -601,16 +549,16 @@ impl<'a> State<'a> {
     }
   }
 
-  /// Invalidate summaries immediately. A write through the next argument can use a cached
-  /// return value to select its target, and we only apply each argument deopt once.
+  /// A new call can change parameter and return values. Keep the argument prefixes
+  /// so the next evaluation can extend them in insertion order.
   pub fn record_call(&mut self, func: NodeKey, call: NodeKey, record: CallRecord<'a>) -> bool {
     let calls = self.calls.entry(func).or_default();
     if calls.contains_key(&call) {
       return false;
     }
     calls.insert(call, record);
-    self.clear_caches();
-    self.mark_changed(func.0);
+    self.clear_call_summaries();
+    self.changed(func.0);
     true
   }
 
@@ -629,8 +577,9 @@ impl<'a> State<'a> {
     }
   }
 
-  /// Returns whether the deopt is new. A known deopt `E + [None]` makes the objects below `E`
-  /// escape, so it covers each path below `E`.
+  /// A write through a parameter can reach a different target when an argument changes.
+  /// Revisit each path once per pass, even if the call sites are the same.
+  /// See internal-docs/advanced-tree-shaking/implementation.md.
   pub fn add_arg_deopt(
     &mut self,
     func: NodeKey,
@@ -640,9 +589,11 @@ impl<'a> State<'a> {
   ) -> bool {
     let deopts = self.arg_deopts.entry(func).or_default();
     let mut probe = (index, Vec::with_capacity(path.len() + 1), DeoptKind::default());
-    for key in path {
+    for (i, key) in path.iter().enumerate() {
       probe.1.push(None);
-      if deopts.contains(&probe) {
+      // A wildcard covers narrower paths. The wildcard itself still needs a
+      // visit on this pass, so let an exact match reach the per-pass check.
+      if (key.is_some() || i + 1 < path.len()) && deopts.contains(&probe) {
         return false;
       }
       probe.1.pop();
@@ -651,11 +602,11 @@ impl<'a> State<'a> {
     if !path.last().is_some_and(Option::is_none) {
       probe.2 = kind;
     }
-    if !deopts.insert(probe) {
-      return false;
+    let (slot, inserted) = deopts.insert_full(probe);
+    if inserted {
+      self.changed(func.0);
     }
-    self.changed(func.0);
-    true
+    self.applied_arg_deopts.insert((func, slot))
   }
 
   /// A write deopt follows the initializer of a local, so a new initializer is a new fact.

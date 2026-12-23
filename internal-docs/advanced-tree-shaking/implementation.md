@@ -128,44 +128,30 @@ canonical ref.
 | `caught_fns`                                          | function              | `walk_arg`, for a function that a catching `try` block can call through a parameter                                                       | `walk_function` sets `catching`                                   |
 | `all_objects_deopted`                                 | the build             | a deopt chain deeper than `MAX_DEPTH`                                                                                                     | every escape check                                                |
 
-`begin_pass` clears the per-pass caches `call_effects`, `construct_effects`, `return_values`, and
-`param_values`, because facts that change during a pass can make a cached result too optimistic.
-`record_call` also clears them immediately. A write through an argument can use a cached return
-value to choose between two targets. Waiting for the next pass can miss the second target
-because `deopt_args` applies each recorded write only once.
+A new call can change the values of parameters and returns, so `record_call` clears
+`param_values`, `return_values`, `call_effects`, and `construct_effects`. Calls are append-only.
+Within a pass, `arg_joins` keeps the number of calls already joined and the resulting value for
+each function and parameter index. This lets `arg_join` extend the prefix in call order even
+when each new call writes to a different object. Rescanning the prefix on every write would
+make alternating `record(holder.a)` and `record({})` quadratic.
 
-`arg_join` takes the call count before evaluating arguments, since evaluation can append calls.
+Evaluating an argument can append calls, so `arg_join` takes the call count before it starts.
 It stops early only at `Unknown(Truth::Any)`. Both `Unknown(Truthy)` and `Unknown(Falsy)` can
-still lose their truth value. Limiting the number of calls and giving up would keep the guard
-and every argument even for thousands of calls that all pass objects.
+still lose their truth value. Giving up at a fixed number of calls can keep a dead branch
+and permanently include its dynamic entry. A deferred evaluation cannot seed a prefix.
+A failed assumption about a reduce accumulator clears both the summaries and the prefixes.
 
-Calls are append-only. `literal_arg_runs` caches the join of a run of literals or missing
-arguments by function, parameter index and first call. A write to `options.value` changes
-what a property read sees, but the object passed to `record({ value: i })` is still truthy.
-Keeping each run separate lets the scan revisit an earlier call like `record(getOptions())`
-without revisiting every literal after it. Calls stay in order. A spread at or before the
-index makes the argument unknown.
+Earlier arguments can change within the pass. A fact change forces another pass, and
+`begin_pass` clears all summaries and prefixes. The last full pass sees every argument with
+the final facts. It must also revisit writes. In `issues/12385`, the same call to
+`set(choice.first ? a : other)` reaches a second object after a write to `choice.first`.
+The call site alone cannot tell us whether we have followed the write to every target.
 
-A binding initialized directly with a literal can be part of a run if `ident_init` proves
-that the read is safe. This keeps alternating `record(shared)` and `record({})` in one run.
-Reassigning such a binding clears the runs. The two calls of `read` in `issues/12385` use
-the same call sites before and after a reassignment. Destructuring and member reads can
-depend on property writes, so they end a run.
-
-For other arguments, `arg_joins` can extend a prefix within a pass. A new pass or any fact
-change other than adding a call clears these prefixes. After a fact change,
-`fresh_summaries` prevents rebuilding them from older per-pass summaries until those
-caches have also been cleared.
-
-A new call can change an earlier argument through a parameter. `ParamReads` tracks this
-dependency during evaluation, including through cached return values. For `f(id(a))` and
-`f(id(b))`, the prefix for `f` depends on the parameter of `id`. Re-evaluating the first
-argument after the literal prefix can refresh that parameter. Reuse the longer prefix only
-if the parameter is available and its abstract value still matches. Otherwise continue
-the scan in call order. Reads of more than one parameter, a reduce accumulator,
-invalidation during evaluation or a deferred summary prevent caching. The forwarded
-write in `issues/12385` checks that a change to a parameter takes effect before a write
-selects its target.
+`arg_deopts` keeps each parameter write across passes so that `record_args` can apply it to
+calls discovered later. `applied_arg_deopts` tracks which writes `deopt_args` has followed
+in the current pass, keyed by function and position in the append-only set of writes.
+A wildcard covers narrower paths and still gets its own visit each pass. Only a new path
+or a change to the target's facts requires another pass.
 
 `syntax` caches results that only depend on the AST (`uses_this`, `uses_arguments`,
 `class_opaque`, `caught_params`, `local_tdz` for each top-level statement, and `methods` for each
@@ -227,10 +213,9 @@ top-level statement, and whether the code is in a function body.
   `caller`), reads
   `arguments`, or has a spread argument at or before the index. A rest parameter and a parameter
   with a default are unknown. The walker gives each argument the demand of its parameter
-  (`param_demand`). A write through a parameter goes into `arg_deopts`, and `deopt_args` applies
-  it to the argument of each record, also of a record that comes later. A value evaluation can
-  record a call during a deopt, so `record_args` applies the known deopts apart from the deopt in
-  progress: with no frames, with the kind of each deopt, and with no element values.
+  (`param_demand`). `deopt_args` applies a parameter write to each existing call. A value
+  evaluation can record a call during a deopt, so `record_args` applies the known deopts to
+  the new call with no frames, with the kind of each deopt, and with no element values.
 - **Locals and closures** (G3, N2, R1). A function declaration in a function has a value
   (`register_local_fns`). A class declaration in a function has a `ClassValue` without a holder,
   because it can run more than once (`local_classes`), at a read that `LocalTdz::is_read_safe`

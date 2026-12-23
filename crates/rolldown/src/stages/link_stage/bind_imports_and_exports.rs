@@ -1350,7 +1350,6 @@ impl LinkStage<'_> {
                   || is_json_import_ns
                   || matches!(deferred_access, Some(DeferredAccess::Esm(_)));
                 if strict_execution_order
-                  && is_namespace_ref
                   && let Some(import) = module.named_imports.get(&member_expr_ref.object_ref)
                   && let Specifier::Literal(name) = &import.imported
                   && let Some(importee) = module.import_records[import.record_idx].resolved_module

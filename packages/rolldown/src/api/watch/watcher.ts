@@ -1,16 +1,66 @@
 import {
   type BindingBundlerOptions,
+  type BindingWatcherBundler,
   type BindingWatcherEvent,
   BindingWatcher,
   shutdownAsyncRuntime,
   startAsyncRuntime,
 } from '../../binding.cjs';
 import { aggregateBindingErrorsIntoJsError } from '../../utils/error';
+import type { InputOptions } from '../../options/input-options';
+import type { OutputOptions } from '../../options/output-options';
 import type { WatchOptions } from '../../options/watch-options';
+import type { RolldownOutput } from '../../types/rolldown-output';
 import { PluginDriver } from '../../plugin/plugin-driver';
 import { createBundlerOptions } from '../../utils/create-bundler-option';
 import { arraify } from '../../utils/misc';
+import { RolldownBuild } from '../rolldown/rolldown-build';
 import type { RolldownWatcherEvent, WatcherEmitter } from './watch-emitter';
+
+type WatchResultHandle = Pick<BindingWatcherBundler, 'close'>;
+
+/** The bundle object passed as the `result` of a watch `BUNDLE_END` or `ERROR` event. */
+class WatchBuildResult {
+  #inner: WatchResultHandle;
+  #inputOptions: InputOptions | undefined;
+
+  constructor(inner: WatchResultHandle, inputOptions: InputOptions | undefined) {
+    this.#inner = inner;
+    this.#inputOptions = inputOptions;
+  }
+
+  close(): Promise<void> {
+    return this.#inner.close();
+  }
+
+  generate(outputOptions: OutputOptions = {}): Promise<RolldownOutput> {
+    return this.#build(false, outputOptions);
+  }
+
+  write(outputOptions: OutputOptions = {}): Promise<RolldownOutput> {
+    return this.#build(true, outputOptions);
+  }
+
+  async #build(isWrite: boolean, outputOptions: OutputOptions): Promise<RolldownOutput> {
+    if (!this.#inputOptions) {
+      throw new Error('Cannot generate outputs for a watcher event that did not start a build.');
+    }
+    // Like Rollup, `result.generate`/`result.write` create a new output from the input options.
+    // Rolldown's bundle is single-use, so a fresh `RolldownBuild` produces the additional output.
+    const build = new RolldownBuild(this.#inputOptions);
+    try {
+      return isWrite ? await build.write(outputOptions) : await build.generate(outputOptions);
+    } finally {
+      await build.close();
+    }
+  }
+}
+
+function toBuildInputOptions(options: InputOptions): InputOptions {
+  const { watch: _watch, ...rest } = options as InputOptions & { watch?: unknown };
+  const { output: _output, ...inputOptions } = rest as InputOptions & { output?: unknown };
+  return inputOptions;
+}
 
 function toError(err: unknown): Error {
   try {
@@ -46,7 +96,7 @@ async function emitSetupErrorEvents(
     await emitWatcherEvent(emitter, {
       code: 'ERROR',
       error,
-      result: { close: async () => {} },
+      result: new WatchBuildResult({ close: async () => {} }, undefined),
     });
   }
 }
@@ -65,6 +115,7 @@ async function emitSetupErrors(
 
 function createEventCallback(
   emitter: WatcherEmitter,
+  taskInputOptions: readonly InputOptions[],
   initialFailedSlots?: readonly Error[][],
   isClosed: () => boolean = () => false,
 ): (event: BindingWatcherEvent) => Promise<void> {
@@ -78,6 +129,11 @@ function createEventCallback(
   };
 
   return async (event: BindingWatcherEvent) => {
+    const resultForTask = (handle: WatchResultHandle) => {
+      const taskIndex = event.taskIndex();
+      const inputOptions = typeof taskIndex === 'number' ? taskInputOptions[taskIndex] : undefined;
+      return new WatchBuildResult(handle, inputOptions);
+    };
     switch (event.eventKind()) {
       case 'event': {
         const code = event.bundleEventKind();
@@ -87,7 +143,7 @@ function createEventCallback(
             code: 'BUNDLE_END',
             duration,
             output: [output],
-            result,
+            result: resultForTask(result),
           };
           if (nextFailedSlot >= 0) {
             await emitWatcherEvent(emitter, bundleEndEvent);
@@ -100,7 +156,7 @@ function createEventCallback(
           const errorEvent: RolldownWatcherEvent = {
             code: 'ERROR',
             error: aggregateBindingErrorsIntoJsError(data.error),
-            result: data.result,
+            result: resultForTask(data.result),
           };
           if (nextFailedSlot >= 0) {
             await emitWatcherEvent(emitter, errorEvent);
@@ -201,7 +257,10 @@ export async function createWatcher(
         .map((option) =>
           arraify(option.output || {}).map(async (output) => {
             const inputOptions = await PluginDriver.callOptionsHook(option, true);
-            return createBundlerOptions(inputOptions, output, true);
+            return {
+              inputOptions: toBuildInputOptions(inputOptions),
+              bindingOptions: await createBundlerOptions(inputOptions, output, true),
+            };
           }),
         )
         .flat(),
@@ -209,10 +268,12 @@ export async function createWatcher(
     if (closed) return;
 
     const validOptions: BindingBundlerOptions[] = [];
+    const taskInputOptions: InputOptions[] = [];
     let hasFailedTasks = false;
     for (const result of settled) {
       if (result.status === 'fulfilled') {
-        validOptions.push(result.value);
+        validOptions.push(result.value.bindingOptions);
+        taskInputOptions.push(result.value.inputOptions);
         failedSlots.push([]);
       } else {
         hasFailedTasks = true;
@@ -233,6 +294,7 @@ export async function createWatcher(
     let watcher: Watcher | undefined;
     const callback = createEventCallback(
       emitter,
+      taskInputOptions,
       hasFailedTasks ? failedSlots : undefined,
       () => watcher?.closed ?? closed,
     );

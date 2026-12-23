@@ -128,8 +128,8 @@ if (configName === 'default' || configName === 'cjs') {
     // Dropped `.mjs` shim with no live Node ESM reader: suppressed to a single tagged plain binding
     assert.match(code, /ext_shim\s*=\s*(?:\w+\.)?__toESM\(ext_shim,\s*2\);/);
     assert.doesNotMatch(code, /__toESM\(ext_shim,\s*[13]\)/);
-    // Mixed-mode chunk: Node reader uses default-only (1, no tag), non-Node reader uses plain (2, tagged)
-    assert.match(code, /let\s+ext_mixed\$?\d+\s*=\s*(?:\w+\.)?__toESM\(ext_mixed,\s*1\);/);
+    // Mixed-mode chunk with a live namespace read: both bindings carry bit 2 (`3` and `2`).
+    assert.match(code, /let\s+ext_mixed\$?\d+\s*=\s*(?:\w+\.)?__toESM\(ext_mixed,\s*3\);/);
     assert.match(code, /ext_mixed\s*=\s*(?:\w+\.)?__toESM\(ext_mixed,\s*2\);/);
   }
 }

@@ -14,15 +14,15 @@ bitflags! {
   ///
   /// `NODE_ESM` / `NON_NODE_ESM` keep apart importers Node treats as ESM (rendered with bit 0 set
   /// in `__toESM(mod, flags)`) from the rest; one external can be observed both ways within a
-  /// single chunk, which is rendered as two separate bindings. The `*_NAMESPACE` bits record
-  /// whether the corresponding binding exposes the namespace object directly (e.g.
-  /// `import * as ns` / `export * as ns`) and therefore needs `Symbol.toStringTag: 'Module'`.
+  /// single chunk, which is rendered as two separate bindings. `NAMESPACE` records whether any
+  /// consumer in the chunk exposes the namespace object directly (e.g. `import * as ns` /
+  /// `export * as ns`) so every `__toESM` binding for that external in the chunk defines
+  /// `Symbol.toStringTag: 'Module'`.
   #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
   pub struct ExternalInteropUse: u8 {
     const NODE_ESM = 1 << 0;
     const NON_NODE_ESM = 1 << 1;
-    const NODE_ESM_NAMESPACE = 1 << 2;
-    const NON_NODE_ESM_NAMESPACE = 1 << 3;
+    const NAMESPACE = 1 << 2;
   }
 }
 
@@ -66,42 +66,17 @@ impl UsedExternalSymbols {
     self.inner.contains(symbol_ref)
   }
 
-  /// Record that `namespace_ref` (an external module's canonical namespace ref) is observed as an
-  /// ES module by an importer that Node does (`node_esm`) or does not treat as ESM. `observer` is
-  /// the module whose included code holds the surviving reference.
+  /// Record how `observer` (the module whose included code or entry export holds the surviving
+  /// reference) observes `namespace_ref` (an external module's canonical namespace ref) as an ES
+  /// module.
   #[inline]
   pub fn note_interop_use(
     &mut self,
     namespace_ref: SymbolRef,
-    node_esm: bool,
+    use_: ExternalInteropUse,
     observer: ModuleIdx,
   ) {
-    let use_ = self.interop_uses.entry(namespace_ref).or_default().entry(observer).or_default();
-    use_.insert(if node_esm {
-      ExternalInteropUse::NODE_ESM
-    } else {
-      ExternalInteropUse::NON_NODE_ESM
-    });
-  }
-
-  /// Record that `observer` exposes `namespace_ref` as a namespace object directly (not only
-  /// through `.default`), reading either the Node-mode binding (`reads_node_binding = true`) or
-  /// the plain binding (`reads_node_binding = false`). Kept separate from `note_interop_use` so
-  /// recording which binding needs `Symbol.toStringTag` never changes which interop modes a chunk
-  /// renders.
-  #[inline]
-  pub fn note_namespace_tag(
-    &mut self,
-    namespace_ref: SymbolRef,
-    reads_node_binding: bool,
-    observer: ModuleIdx,
-  ) {
-    let use_ = self.interop_uses.entry(namespace_ref).or_default().entry(observer).or_default();
-    use_.insert(if reads_node_binding {
-      ExternalInteropUse::NODE_ESM_NAMESPACE
-    } else {
-      ExternalInteropUse::NON_NODE_ESM_NAMESPACE
-    });
+    self.interop_uses.entry(namespace_ref).or_default().entry(observer).or_default().insert(use_);
   }
 
   /// All recorded interop uses with their per-observer modes.

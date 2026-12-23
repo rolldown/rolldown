@@ -441,6 +441,7 @@ impl LinkStage<'_> {
       meta.referenced_symbols_by_entry_point_chunk.iter().for_each(
         |(symbol_ref, _came_from_cjs)| {
           if let Module::Normal(_) = &context.modules[symbol_ref.owner] {
+            note_external_interop_use(context, *symbol_ref, entry.idx);
             include_declaring_statements(context, symbol_ref);
             include_symbol_and_check_cjs_bailout(
               context,
@@ -765,11 +766,13 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
   if module.meta.has_eval() && matches!(module.module_type, ModuleType::Js | ModuleType::Jsx) {
     // `eval` can observe any module-level binding, so every import must survive.
     module.named_imports.keys().for_each(|symbol| {
+      note_external_interop_use(ctx, *symbol, module.idx);
       push_symbol_and_check_cjs_bailout(ctx, *symbol, SymbolIncludeReason::Normal);
     });
   }
 
   ctx.metas[module.idx].included_commonjs_export_symbol.iter().for_each(|symbol_ref| {
+    note_external_interop_use(ctx, *symbol_ref, module.idx);
     push_symbol_and_check_cjs_bailout(ctx, *symbol_ref, SymbolIncludeReason::Normal);
   });
 
@@ -922,9 +925,6 @@ fn handle_include_symbol(
   // CJS bailout checks are handled by `include_symbol_and_check_cjs_bailout`
   // at most call sites. This keeps `include_symbol` focused on inclusion only.
 
-  // The alias holder is the module that wrote `import ... from 'external'`; keep it around,
-  // `follow_cjs_namespace_alias` rewrites `canonical_ref` past it.
-  let alias_holder_ref = canonical_ref;
   follow_cjs_namespace_alias(ctx, &mut canonical_ref);
 
   let is_simulated_facade_chunk =
@@ -933,7 +933,6 @@ fn handle_include_symbol(
   ctx.used_symbol_refs_builder.insert(canonical_ref);
   if ctx.modules[canonical_ref.owner].is_external() {
     ctx.used_external_symbols.insert(canonical_ref);
-    note_external_interop_use(ctx, symbol_ref, alias_holder_ref, canonical_ref, include_reason);
   }
   if let Module::Normal(module) = &ctx.modules[canonical_ref.owner] {
     demand_esm_initialization(ctx, symbol_ref, canonical_ref);
@@ -1124,6 +1123,7 @@ fn follow_cjs_namespace_alias(ctx: &mut IncludeContext, canonical_ref: &mut Symb
           return;
         };
         if namespace_alias.property_name.as_str() != "default" {
+          note_external_interop_use(ctx, export_symbol.symbol_ref, *idx);
           push_symbol_work_item(ctx, export_symbol.symbol_ref, SymbolIncludeReason::Normal);
         }
       });
@@ -1131,8 +1131,9 @@ fn follow_cjs_namespace_alias(ctx: &mut IncludeContext, canonical_ref: &mut Symb
   }
 }
 
-/// Record whether this reference makes an external module observable *as an ES module*, which is
-/// what decides the `__toESM` wrapper in non-ESM formats (issue #10069).
+/// Record whether `observer`'s reference to `symbol_ref` makes an external module observable *as
+/// an ES module*, which decides the `__toESM` wrapper and `Symbol.toStringTag` flag in non-ESM
+/// formats (issue #10069).
 ///
 /// See internal-docs/runtime-helpers/implementation.md.
 ///
@@ -1141,20 +1142,27 @@ fn follow_cjs_namespace_alias(ctx: &mut IncludeContext, canonical_ref: &mut Symb
 /// the `<external_ns>.default` reference it produced survives in another module. So the inclusion
 /// pass — the one place that walks the reference *after* linking resolved it — records it.
 ///
+/// Called at every referencing / entry-export site with the referencing module as `observer`
+/// (before `symbol_cache` deduplication), rather than inside `handle_include_symbol` using
+/// `symbol_ref.owner`: a `MemberExprRef` (`shim.ext`), an `export *` barrel's `NAMESPACE_STMT_IDX`,
+/// or an entry re-export holds a `symbol_ref` owned by the re-exported shim, not the module whose
+/// chunk actually renders the read.
+///
 /// - Reached through a `namespace_alias`, the alias names the property: only `default` needs the
 ///   wrapper, a named import reads the CommonJS object directly.
 /// - Reached without one, the reference *is* the namespace object (`import * as ns`), which always
-///   needs it.
-fn note_external_interop_use(
+///   needs the wrapper and `ExternalInteropUse::NAMESPACE` (`Symbol.toStringTag: 'Module'`).
+pub(super) fn note_external_interop_use(
   ctx: &mut IncludeContext,
   symbol_ref: SymbolRef,
-  alias_holder_ref: SymbolRef,
-  external_ref: SymbolRef,
-  include_reason: SymbolIncludeReason,
+  observer: ModuleIdx,
 ) {
   if ctx.options.format.keep_esm_import_export_syntax() {
     return;
   }
+  let alias_holder_ref = ctx.symbols.canonical_ref_for(symbol_ref);
+  let alias = ctx.symbols.get(alias_holder_ref).namespace_alias.as_ref();
+  let external_ref = alias.map_or(alias_holder_ref, |ns| ns.namespace_ref);
   // Only the module-level namespace binding is wrapped. The per-name facade symbols minted by the
   // external import binding merger are read off that (already wrapped) namespace. Key the record
   // by the canonical ref, which is what readers query with.
@@ -1166,58 +1174,43 @@ fn note_external_interop_use(
     return;
   }
 
-  // `symbol_ref` is the binding as written in the module holding the surviving reference, so its
-  // owner is the observer whose chunk has to carry the wrapper. That is a different module from
-  // the importer whenever the import was written by a shim that tree-shaking then dropped.
-  let observer = symbol_ref.owner;
-
-  // `alias_holder_ref == external_ref` means no alias was followed.
-  if alias_holder_ref == external_ref {
-    // A whole-namespace reference (`import * as ns from 'external'`). The importing binding was
-    // linked straight to the external namespace, and `link` is a union-find parent rather than a
-    // provenance chain — resolving it path-compresses, so the shim that wrote the import may no
-    // longer appear between the reference and the external at all. Ask the import records who
-    // actually imported this external instead of trying to recover it from the symbol graph.
-    let modes = external_importer_modes(ctx, external_ref.owner);
-    // Writers disagreeing is genuinely mixed mode; the chunk renders whichever it needs.
-    if modes.contains(ExternalInteropUse::NODE_ESM) {
-      ctx.used_external_symbols.note_interop_use(namespace_ref, true, observer);
+  if let Some(alias) = alias {
+    if alias.property_name.as_str() != "default" {
+      return;
     }
-    // No recoverable importer only costs the node-mode flag — the use itself must still be
-    // recorded, because that is what keeps `__toESM` alive at all (issue #10069).
-    if modes.contains(ExternalInteropUse::NON_NODE_ESM)
-      || !modes.contains(ExternalInteropUse::NODE_ESM)
-    {
-      ctx.used_external_symbols.note_interop_use(namespace_ref, false, observer);
-    }
-    // Record which binding this whole-namespace reference reads at runtime so only exposed
-    // namespace bindings get `Symbol.toStringTag`. Entry exports always read the plain binding
-    // (`render_chunk_exports`), while module references pick the Node binding iff the observer is
-    // Node ESM (`module_finalizers`). Single-mode chunks OR both flags together.
-    let reads_node_binding = !include_reason.contains(SymbolIncludeReason::EntryExport)
-      && ctx.modules[observer]
-        .as_normal()
-        .is_some_and(NormalModule::should_consider_node_esm_spec_for_static_import);
-    ctx.used_external_symbols.note_namespace_tag(namespace_ref, reads_node_binding, observer);
+    // The alias holder is where the `namespace_alias` lives, which makes it the union-find root
+    // rather than an intermediate — so unlike the namespace case below, its owner really is the
+    // module that wrote the import, and path compression cannot move it.
+    let node_esm = ctx.modules[alias_holder_ref.owner]
+      .as_normal()
+      .is_some_and(NormalModule::should_consider_node_esm_spec_for_static_import);
+    ctx.used_external_symbols.note_interop_use(
+      namespace_ref,
+      if node_esm { ExternalInteropUse::NODE_ESM } else { ExternalInteropUse::NON_NODE_ESM },
+      observer,
+    );
     return;
   }
 
-  let imports_default = ctx
-    .symbols
-    .get(alias_holder_ref)
-    .namespace_alias
-    .as_ref()
-    .is_some_and(|alias| alias.property_name.as_str() == "default");
-  if !imports_default {
-    return;
+  // A whole-namespace reference (`import * as ns from 'external'`). The importing binding was
+  // linked straight to the external namespace, and `link` is a union-find parent rather than a
+  // provenance chain — resolving it path-compresses, so the shim that wrote the import may no
+  // longer appear between the reference and the external at all. Ask the import records who
+  // actually imported this external instead of trying to recover it from the symbol graph.
+  let modes = external_importer_modes(ctx, external_ref.owner);
+  let mut use_ = ExternalInteropUse::NAMESPACE;
+  // Writers disagreeing is genuinely mixed mode; the chunk renders whichever it needs.
+  if modes.contains(ExternalInteropUse::NODE_ESM) {
+    use_.insert(ExternalInteropUse::NODE_ESM);
   }
-  // The alias holder is where the `namespace_alias` lives, which makes it the union-find root
-  // rather than an intermediate — so unlike the namespace case above, its owner really is the
-  // module that wrote the import, and path compression cannot move it.
-  let node_esm = ctx.modules[alias_holder_ref.owner]
-    .as_normal()
-    .is_some_and(NormalModule::should_consider_node_esm_spec_for_static_import);
-  ctx.used_external_symbols.note_interop_use(namespace_ref, node_esm, observer);
+  // No recoverable importer only costs the node-mode flag — the use itself must still be
+  // recorded, because that is what keeps `__toESM` alive at all (issue #10069).
+  if modes.contains(ExternalInteropUse::NON_NODE_ESM)
+    || !modes.contains(ExternalInteropUse::NODE_ESM)
+  {
+    use_.insert(ExternalInteropUse::NON_NODE_ESM);
+  }
+  ctx.used_external_symbols.note_interop_use(namespace_ref, use_, observer);
 }
 
 /// The interop modes implied by the modules that actually write `import ... from 'external'`.
@@ -1428,6 +1421,7 @@ fn handle_include_statement(
       // Caveat: If we can get the `MemberExprRefResolution` from the `resolved_member_expr_refs`,
       // it means this member expr definitely contains module namespace ref.
       if let Some(resolved_ref) = member_expr_resolution.resolved {
+        note_external_interop_use(ctx, resolved_ref, module_idx);
         member_expr_resolution.depended_refs.iter().for_each(|sym_ref| {
           retain_forwarding_declaration(ctx, *sym_ref);
         });
@@ -1453,6 +1447,7 @@ fn handle_include_statement(
         return;
       }
       let original_ref = *reference_ref.symbol_ref();
+      note_external_interop_use(ctx, original_ref, module_idx);
       retain_forwarding_declarations(ctx, original_ref);
       push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
     }

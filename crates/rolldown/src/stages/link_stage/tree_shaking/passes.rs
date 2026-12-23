@@ -20,7 +20,7 @@ use crate::types::linking_metadata::LinkingMetadataVec;
 
 use super::include_statements::{
   IncludeContext, ModuleInclusionVec, SymbolIncludeReason, include_module, include_statement,
-  include_symbol, include_symbol_and_check_cjs_bailout,
+  include_symbol, include_symbol_and_check_cjs_bailout, note_external_interop_use,
 };
 
 pub(super) fn include_cjs_bailout_exports(
@@ -31,6 +31,7 @@ pub(super) fn include_cjs_bailout_exports(
   for idx in bailout_modules {
     metas[idx].resolved_exports.values().filter(|local| local.came_from_commonjs).for_each(
       |local| {
+        note_external_interop_use(context, local.symbol_ref, idx);
         include_symbol_and_check_cjs_bailout(
           context,
           local.symbol_ref,
@@ -132,6 +133,7 @@ pub(super) fn preserve_reexported_interfaces(ctx: &mut IncludeContext) {
     for stmt_info_id in declaring_stmts {
       include_statement(ctx, module, stmt_info_id);
     }
+    note_external_interop_use(ctx, symbol_ref, module_idx);
     include_symbol_and_check_cjs_bailout(ctx, symbol_ref, SymbolIncludeReason::EntryExport);
   }
 }

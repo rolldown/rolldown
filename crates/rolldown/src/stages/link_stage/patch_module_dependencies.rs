@@ -5,7 +5,7 @@ use rolldown_common::{
 use rolldown_utils::{
   index_vec_ext::IndexVecRefExt, indexmap::FxIndexSet, rayon::ParallelIterator,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::utils::external_import_interop::{import_record_needs_interop, specifier_needs_interop};
 
@@ -66,12 +66,22 @@ impl LinkStage<'_> {
     // module must demand the helper. Resolved once up front: the answer only depends on the
     // external, and checking it inside the per-reference closure below would rescan a popular
     // external's whole observer set for every module referencing it, making this pass quadratic.
-    let unattributable_externals: FxHashSet<SymbolRef> = self
-      .used_external_symbols
-      .iter_interop_uses()
-      .filter(|(_, observers)| observers.keys().any(|observer| !self.metas[*observer].is_included))
-      .map(|(namespace_ref, _)| *namespace_ref)
-      .collect();
+    //
+    // In the same pass, record each module that is itself a direct observer (and whether any
+    // external it observes has `has_lazy_namespace_load`). That keeps the recorded-observation
+    // runtime edge in lockstep with `chunk_recorded_external_interop` across every observation
+    // site (statements, entry exports, `eval`, `preserveModules` re-export facades).
+    let mut unattributable_externals = FxHashSet::default();
+    let mut observer_interop_lazy: FxHashMap<ModuleIdx, bool> = FxHashMap::default();
+    for (&namespace_ref, observers) in self.used_external_symbols.iter_interop_uses() {
+      let has_lazy = self.metas[namespace_ref.owner].has_lazy_namespace_load;
+      for &observer in observers.keys() {
+        if !self.metas[observer].is_included {
+          unattributable_externals.insert(namespace_ref);
+        }
+        *observer_interop_lazy.entry(observer).or_default() |= has_lazy;
+      }
+    }
     // See `mark_lazy_namespace_externals`. A chunk renders its binding of such an external with
     // `__toESMCached` (`render_cjs_chunk_imports`), so each module that makes the chunk render
     // that binding with `__toESM` asks for `__toESMCached` too.
@@ -92,14 +102,17 @@ impl LinkStage<'_> {
         // `__toESM` that renders it is requested by the import statement, which may sit in a
         // module tree-shaking already dropped, so the edge to the runtime has to be (re)derived
         // from the reference itself. See `chunk_recorded_external_interop` and issue #10069.
-        let mut reads_external_as_esm = false;
-        // Set with `reads_external_as_esm` when that external has `has_lazy_namespace_load`.
-        let mut reads_lazy_loaded_external_as_esm = false;
+        let (mut reads_external_as_esm, mut reads_lazy_loaded_external_as_esm) =
+          match observer_interop_lazy.get(&module_idx) {
+            Some(&has_lazy) => (true, has_lazy),
+            None => (false, false),
+          };
         let mut note_external_interop = |canonical_ref: SymbolRef| {
-          // Runs for every referenced symbol of every module; the flags are monotonic, so once
-          // they are set there is nothing left to learn.
-          if reads_external_as_esm
-            && (reads_lazy_loaded_external_as_esm || !has_lazy_namespace_externals)
+          // Direct observers are already handled by `observer_interop_lazy` above; only
+          // unattributable externals can still promote another referencing module.
+          if unattributable_externals.is_empty()
+            || (reads_external_as_esm
+              && (reads_lazy_loaded_external_as_esm || !has_lazy_namespace_externals))
           {
             return;
           }
@@ -108,17 +121,7 @@ impl LinkStage<'_> {
             Some(ns) => self.symbols.canonical_ref_for(ns.namespace_ref),
             None => canonical_ref,
           };
-          let Some(observers) = self.used_external_symbols.interop_uses_by_observer(&namespace_ref)
-          else {
-            return;
-          };
-          // Mirror `chunk_recorded_external_interop`, which puts the wrapper only in the chunks the
-          // observers land in: a module that merely reads a *name* off the same external renders no
-          // `__toESM` call and must not demand the helper, or its chunk gains a cross-chunk import
-          // whose binding then dies in DCE, leaving a bare `require` of the runtime chunk behind.
-          if unattributable_externals.contains(&namespace_ref)
-            || observers.contains_key(&module_idx)
-          {
+          if unattributable_externals.contains(&namespace_ref) {
             reads_external_as_esm = true;
             // The external module owns its namespace symbol.
             reads_lazy_loaded_external_as_esm |=

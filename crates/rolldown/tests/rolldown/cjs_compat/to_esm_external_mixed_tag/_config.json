@@ -1,0 +1,31 @@
+{
+  "_comment": "CJS chunks with mixed-mode or cross-chunk external namespace shims/barrels always tag the binding the consumer reads, while mixed-mode default-only and named-only externals keep their respective behavior.",
+  "snapshot": false,
+  "config": {
+    "input": [
+      { "name": "shape1", "import": "./entry-shape1.mjs" },
+      { "name": "shape2", "import": "./entry-shape2.js" },
+      { "name": "shape3", "import": "./entry-shape3.mjs" },
+      { "name": "shape3-reexport", "import": "./entry-shape3-reexport.mjs" },
+      { "name": "keep", "import": "./entry-keep.js" },
+      { "name": "barrel-js", "import": "./entry-barrel-js.js" },
+      { "name": "barrel-mjs", "import": "./entry-barrel-mjs.mjs" },
+      { "name": "named-d", "import": "./entry-named-d.js" },
+      { "name": "default-mixed", "import": "./entry-default-mixed.js" }
+    ],
+    "format": "cjs",
+    "external": ["ext-a", "ext-b", "ext-c", "ext-d", "ext-default-mixed"],
+    "treeshake": {
+      "moduleSideEffects": false
+    }
+  },
+  "configVariants": [
+    { "_configName": "preserve-modules", "preserveModules": true },
+    {
+      "_configName": "preserve-modules-live",
+      "preserveModules": true,
+      "treeshake": { "moduleSideEffects": true }
+    },
+    { "_configName": "no-symbols", "generatedCode": { "symbols": false } }
+  ]
+}

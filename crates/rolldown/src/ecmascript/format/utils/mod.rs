@@ -127,18 +127,14 @@ pub fn render_chunk_external_imports<'a>(
           let raw_source = raw_name.as_deref().unwrap_or(&external_module_symbol_name);
           let decl_prefix = if raw_name.is_some() { "let " } else { "" };
 
+          let needs_to_string_tag = ctx.options.generated_code.symbols
+            && interop_modes.contains(ExternalInteropUse::NAMESPACE);
           if let Some(node_mode_name) = ctx.chunk.node_mode_external_ns_names.get(&canonical_ref) {
-            let node_flags_arg = to_esm_flags_arg(
-              true,
-              ctx.options.generated_code.symbols
-                && interop_modes.contains(ExternalInteropUse::NODE_ESM_NAMESPACE),
-            );
-            let plain_flags_arg = to_esm_flags_arg(
-              false,
-              ctx.options.generated_code.symbols
-                && interop_modes.contains(ExternalInteropUse::NON_NODE_ESM_NAMESPACE),
-            );
-            // Mixed-mode: emit two __toESM bindings
+            let node_flags_arg = to_esm_flags_arg(true, needs_to_string_tag);
+            let plain_flags_arg = to_esm_flags_arg(false, needs_to_string_tag);
+            // Mixed-mode: emit two __toESM bindings. When any consumer in this chunk exposes the
+            // namespace object, tag both bindings so re-export shims, `export *` barrels, and
+            // entry exports cannot read an untagged sibling binding.
             import_code.push_str("let ");
             import_code.push_str(&escape_non_ascii(node_mode_name, ctx.options.charset.is_ascii()));
             import_code.push_str(" = ");
@@ -159,14 +155,9 @@ pub fn render_chunk_external_imports<'a>(
           } else {
             // Single-mode. Both flags can still be set: deconflicting suppresses the node binding
             // when no ESM-format module in the chunk would read it (`chunk_has_node_esm_reader`).
-            // Those readers take this plain binding, so non-Node is the mode that matches them,
-            // while either mode's namespace observation requires `Symbol.toStringTag` on it.
+            // Those readers take this plain binding, so non-Node is the mode that matches them.
             let is_node_esm = interop_modes.contains(ExternalInteropUse::NODE_ESM)
               && !interop_modes.contains(ExternalInteropUse::NON_NODE_ESM);
-            let needs_to_string_tag = ctx.options.generated_code.symbols
-              && interop_modes.intersects(
-                ExternalInteropUse::NODE_ESM_NAMESPACE | ExternalInteropUse::NON_NODE_ESM_NAMESPACE,
-              );
             let flags_arg = to_esm_flags_arg(is_node_esm, needs_to_string_tag);
             import_code.push_str(decl_prefix);
             import_code.push_str(&external_module_symbol_name);

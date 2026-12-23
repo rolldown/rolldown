@@ -773,7 +773,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 | CommonJsAstType::ToStringTag,
               ) => {}
               Some(CommonJsAstType::DynamicWrite | CommonJsAstType::ExportsRead) | None => {
-                self.cjs.has_opaque_module_ref = true;
+                if !self
+                  .is_readonly_cjs_ref(ident_ref, CjsGlobalAssignmentType::ModuleExportsAssignment)
+                {
+                  self.cjs.has_opaque_exports_use = true;
+                }
               }
             }
           }
@@ -781,13 +785,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             self.result.ast_usage.insert(EcmaModuleAstUsage::ExportsRef);
             // A write to the binding can detach it from `module.exports`, including
             // destructuring and loop targets. Property writes only read the binding.
-            if self
+            let is_write = self
               .result
               .symbol_ref_db
               .scoping()
               .get_reference(ident_ref.reference_id())
-              .is_write()
-            {
+              .is_write();
+            if is_write {
               self.cjs.has_unknown_writes = true;
             }
             let v =
@@ -806,6 +810,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               }
               Some(CommonJsAstType::DynamicWrite | CommonJsAstType::ExportsRead) | None => {
                 self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
+                if is_write
+                  || !self
+                    .is_readonly_cjs_ref(ident_ref, CjsGlobalAssignmentType::ExportsAssignment)
+                {
+                  self.cjs.has_opaque_exports_use = true;
+                }
               }
             }
           }

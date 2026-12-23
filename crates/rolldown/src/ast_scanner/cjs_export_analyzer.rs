@@ -97,8 +97,9 @@ pub(super) struct CjsScanState<'ast> {
   pub(super) annex_b_writes: Vec<SymbolId>,
   /// The exports object can be replaced or its properties written through `this`.
   pub(super) has_unknown_writes: bool,
-  /// `module` is used outside static property writes, namespace markers, and `module.exports = require(...)`.
-  pub(super) has_opaque_module_ref: bool,
+  /// `module` or `exports` is used outside static property writes, namespace markers,
+  /// `module.exports = require(...)`, and non-escaping read-only checks.
+  pub(super) has_opaque_exports_use: bool,
   /// The wrapper uses the object as a receiver or lets it escape.
   has_wrapper_receiver: bool,
   pub(super) interop: CjsDefaultInterop,
@@ -121,7 +122,7 @@ impl CjsScanState<'_> {
       bindings: FxHashMap::default(),
       annex_b_writes: Vec::new(),
       has_unknown_writes: false,
-      has_opaque_module_ref: false,
+      has_opaque_exports_use: false,
       has_wrapper_receiver: false,
       interop: CjsDefaultInterop::default(),
     }
@@ -602,9 +603,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let marker_written = self.cjs.named_exports_usage["__esModule"].write != 0;
     let has_direct_eval =
       self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval();
-    let opaque_exports = has_direct_eval
-      || self.cjs.has_opaque_module_ref
-      || self.result.ast_usage.contains(EcmaModuleAstUsage::UnknownExportsRead);
+    let opaque_exports = has_direct_eval || self.cjs.has_opaque_exports_use;
     self.result.ast_usage.insert(this_interop);
     if self.cjs.named_exports_usage.contains_key("default") || opaque_exports {
       self.result.ast_usage.insert(EcmaModuleAstUsage::MayHaveCjsDefault);
@@ -647,6 +646,113 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       // Keep the runtime lookup so a same-named export cannot displace the default.
       self.result.ast_usage.insert(EcmaModuleAstUsage::ConditionalCjsDefault);
     }
+  }
+
+  fn is_null_or_global_undefined(&self, expr: &Expression<'_>) -> bool {
+    expr.is_null()
+      || expr.is_void()
+      || matches!(expr, Expression::Identifier(id) if id.name == "undefined" && self.is_global_identifier_reference(id))
+  }
+
+  /// Whether the expression `child` (whose ancestors sit at `visit_path[..end]`) is only
+  /// inspected or discarded without mutating or letting its object value escape.
+  fn is_readonly_cjs_value(&self, mut child: NodeId, end: usize) -> bool {
+    for (idx, parent) in self.visit_path[..end].iter().enumerate().rev() {
+      match parent {
+        AstKind::ParenthesizedExpression(_) | AstKind::ChainExpression(_) => {}
+        AstKind::UnaryExpression(unary)
+          if matches!(
+            unary.operator,
+            ast::UnaryOperator::Typeof | ast::UnaryOperator::LogicalNot | ast::UnaryOperator::Void
+          ) =>
+        {
+          return true;
+        }
+        AstKind::BinaryExpression(binary)
+          if matches!(
+            binary.operator,
+            ast::BinaryOperator::StrictEquality | ast::BinaryOperator::StrictInequality
+          ) || (binary.operator == ast::BinaryOperator::In
+            && binary.right.node_id() == child) =>
+        {
+          return true;
+        }
+        AstKind::BinaryExpression(binary)
+          if matches!(
+            binary.operator,
+            ast::BinaryOperator::Equality | ast::BinaryOperator::Inequality
+          ) && (self.is_null_or_global_undefined(&binary.left)
+            || self.is_null_or_global_undefined(&binary.right)) =>
+        {
+          return true;
+        }
+        AstKind::IfStatement(stmt) => return stmt.test.node_id() == child,
+        AstKind::WhileStatement(stmt) => return stmt.test.node_id() == child,
+        AstKind::DoWhileStatement(stmt) => return stmt.test.node_id() == child,
+        AstKind::ForStatement(stmt) => {
+          return stmt.test.as_ref().is_some_and(|test| test.node_id() == child)
+            || stmt
+              .init
+              .as_ref()
+              .and_then(ast::ForStatementInit::as_expression)
+              .is_some_and(|init| init.node_id() == child)
+            || stmt.update.as_ref().is_some_and(|update| update.node_id() == child);
+        }
+        AstKind::ConditionalExpression(expr) => {
+          if expr.test.node_id() == child {
+            return true;
+          }
+        }
+        AstKind::LogicalExpression(expr) => {
+          // `v && rhs` only tests `v` for truthiness when `v` is an object; if `v` is falsy it
+          // is already a primitive that cannot carry own properties or be mutated.
+          if expr.operator == ast::LogicalOperator::And && expr.left.node_id() == child {
+            return true;
+          }
+        }
+        AstKind::SequenceExpression(seq) => {
+          if seq.expressions.last().is_some_and(|last| last.node_id() != child) {
+            return true;
+          }
+        }
+        AstKind::ExpressionStatement(_) => return true,
+        kind if kind.is_member_expression_kind() => {
+          let member = kind.as_member_expression_kind().unwrap();
+          return member.object().node_id() == child
+            && member.static_property_name().and_then(JSStr::as_str).is_some_and(|name| {
+              name != "__proto__"
+                && !self.member_expr_is_called(idx)
+                && self.member_expr_write_kind(idx).is_none()
+            });
+        }
+        _ => return false,
+      }
+      child = parent.node_id();
+    }
+    false
+  }
+
+  /// Whether a `module` or `exports` reference outside static property writes, namespace
+  /// markers, and `module.exports = require(...)` is a read-only check that cannot mutate or
+  /// expose the exports object.
+  pub(super) fn is_readonly_cjs_ref(
+    &self,
+    ident_ref: &IdentifierReference,
+    ty: CjsGlobalAssignmentType,
+  ) -> bool {
+    let end = self.visit_path.len();
+    if let CjsGlobalAssignmentType::ModuleExportsAssignment = ty
+      && let Some(parent) = self.visit_path.last()
+      && let Some(member) = parent.as_member_expression_kind()
+      && member.object().node_id() == ident_ref.node_id()
+    {
+      return match member.static_property_name().and_then(JSStr::as_str) {
+        Some("exports") => self.is_readonly_cjs_value(parent.node_id(), end - 1),
+        Some(name) if name != "__proto__" => !self.member_expr_is_called(end - 1),
+        _ => false,
+      };
+    }
+    self.is_readonly_cjs_value(ident_ref.node_id(), end)
   }
 
   pub fn commonjs_export_analyzer(

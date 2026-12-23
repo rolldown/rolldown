@@ -327,6 +327,8 @@ pub struct State<'a> {
   /// For each known function, the calls of it that can run: calls in included code, and calls
   /// that an effect check or a value evaluation saw. Keyed by the call.
   pub calls: FxHashMap<NodeKey, FxIndexMap<NodeKey, CallRecord<'a>>>,
+  /// Calls are append-only. A prefix of literal arguments has the same join in every pass.
+  pub literal_arg_joins: FxHashMap<(NodeKey, usize), (usize, Value<'a>)>,
   /// For each function, the demand on the values that its calls return.
   pub return_demands: FxHashMap<NodeKey, PathTree>,
   /// For each function, the write deopts of its parameters: an argument position, the path
@@ -349,8 +351,8 @@ pub struct State<'a> {
   pub caught_fns: FxHashSet<NodeKey>,
   /// For each array literal, the visited writes that put known values in its elements.
   pub element_writes: FxHashMap<NodeKey, Vec<ElementWrite<'a>>>,
-  /// A fact changed since the start of the pass.
-  pub facts_changed: bool,
+  /// Owners of facts changed since the last pass. Used only to prioritize work.
+  changed_modules: FxHashSet<ModuleIdx>,
   /// Counts every fact change, so a caller can see whether an action changed a fact.
   pub generation: u64,
   /// Per-pass caches. Facts can change during a pass, so a cached result can be too
@@ -396,9 +398,9 @@ pub struct State<'a> {
 }
 
 impl<'a> State<'a> {
-  pub fn begin_pass(&mut self) {
-    self.facts_changed = false;
+  pub fn begin_pass(&mut self) -> FxHashSet<ModuleIdx> {
     self.clear_caches();
+    std::mem::take(&mut self.changed_modules)
   }
 
   pub fn clear_caches(&mut self) {
@@ -408,8 +410,8 @@ impl<'a> State<'a> {
     self.param_values.clear();
   }
 
-  fn changed(&mut self) {
-    self.facts_changed = true;
+  fn changed(&mut self, module: ModuleIdx) {
+    self.changed_modules.insert(module);
     self.generation += 1;
   }
 
@@ -421,7 +423,7 @@ impl<'a> State<'a> {
     let facts = self.binding_mut(symbol_ref);
     if !facts.included {
       facts.included = true;
-      self.changed();
+      self.changed(symbol_ref.owner);
     }
   }
 
@@ -429,19 +431,19 @@ impl<'a> State<'a> {
     let facts = self.binding_mut(symbol_ref);
     if !facts.reassigned {
       facts.reassigned = true;
-      self.changed();
+      self.changed(symbol_ref.owner);
     }
   }
 
   pub fn add_demand(&mut self, symbol_ref: SymbolRef, demand: &PathTree) {
     if self.binding_mut(symbol_ref).demand.merge_capped(demand) {
-      self.changed();
+      self.changed(symbol_ref.owner);
     }
   }
 
   pub fn add_caught_fn(&mut self, key: NodeKey) {
     if self.caught_fns.insert(key) {
-      self.changed();
+      self.changed(key.0);
     }
   }
 
@@ -449,13 +451,13 @@ impl<'a> State<'a> {
     let facts = self.entities.entry(key).or_default();
     if !facts.escaped {
       facts.escaped = true;
-      self.changed();
+      self.changed(key.0);
     }
   }
 
   pub fn add_entity_demand(&mut self, key: NodeKey, demand: &PathTree) {
     if self.entities.entry(key).or_default().demand.merge_capped(demand) {
-      self.changed();
+      self.changed(key.0);
     }
   }
 
@@ -470,7 +472,7 @@ impl<'a> State<'a> {
       changed |= facts.deleted_keys.insert(CompactStr::new(prop));
     }
     if changed {
-      self.changed();
+      self.changed(key.0);
     }
   }
 
@@ -478,7 +480,7 @@ impl<'a> State<'a> {
     let facts = self.entities.entry(key).or_default();
     if !facts.new_elements {
       facts.new_elements = true;
-      self.changed();
+      self.changed(key.0);
     }
   }
 
@@ -503,7 +505,7 @@ impl<'a> State<'a> {
       changed = true;
     }
     if changed {
-      self.changed();
+      self.changed(key.0);
     }
   }
 
@@ -511,21 +513,22 @@ impl<'a> State<'a> {
     let facts = self.entities.entry(key).or_default();
     if !facts.frozen {
       facts.frozen = true;
-      self.changed();
+      self.changed(key.0);
     }
   }
 
   pub fn deopt_all_objects(&mut self) {
     if !self.all_objects_deopted {
       self.all_objects_deopted = true;
-      self.changed();
+      // No single owner. The final full pass must see this change.
+      self.generation += 1;
     }
   }
 
   /// Returns whether the module is new.
   pub fn mark_live_eval(&mut self, module: ModuleIdx) -> bool {
     if self.live_evals.insert(module) {
-      self.changed();
+      self.changed(module);
       return true;
     }
     false
@@ -533,12 +536,12 @@ impl<'a> State<'a> {
 
   pub fn mark_local_used(&mut self, key: LocalKey) {
     if self.used_locals.insert(key) {
-      self.changed();
+      self.changed(key.0);
     }
   }
 
-  /// Returns whether the call is new. A new call can change the value of a parameter, so the
-  /// per-pass caches are cleared.
+  /// Invalidate summaries immediately. A write through the next argument can use a cached
+  /// return value to select its target, and we only apply each argument deopt once.
   pub fn record_call(&mut self, func: NodeKey, call: NodeKey, record: CallRecord<'a>) -> bool {
     let calls = self.calls.entry(func).or_default();
     if calls.contains_key(&call) {
@@ -546,13 +549,13 @@ impl<'a> State<'a> {
     }
     calls.insert(call, record);
     self.clear_caches();
-    self.changed();
+    self.changed(func.0);
     true
   }
 
   pub fn add_return_demand(&mut self, func: NodeKey, demand: &PathTree) {
     if self.return_demands.entry(func).or_default().merge_capped(demand) {
-      self.changed();
+      self.changed(func.0);
     }
   }
 
@@ -590,7 +593,7 @@ impl<'a> State<'a> {
     if !deopts.insert(probe) {
       return false;
     }
-    self.changed();
+    self.changed(func.0);
     true
   }
 
@@ -598,7 +601,7 @@ impl<'a> State<'a> {
   pub fn register_local_init(&mut self, key: LocalKey, init: LocalInit<'a>) {
     if let std::collections::hash_map::Entry::Vacant(entry) = self.local_inits.entry(key) {
       entry.insert(init);
-      self.changed();
+      self.changed(key.0);
     }
   }
 
@@ -606,7 +609,7 @@ impl<'a> State<'a> {
   pub fn register_loop_var(&mut self, key: LocalKey, var: LoopVar<'a>) {
     if let std::collections::hash_map::Entry::Vacant(entry) = self.loop_vars.entry(key) {
       entry.insert(var);
-      self.changed();
+      self.changed(key.0);
     }
   }
 

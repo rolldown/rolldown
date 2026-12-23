@@ -714,22 +714,16 @@ impl LinkStage<'_> {
   }
 }
 
-/// Run passes of advanced tree shaking until a pass finds nothing new. Returns whether the passes
-/// included more code.
-pub(super) fn run_advanced_passes(ctx: &mut IncludeContext) -> bool {
-  let mut progress = false;
-  loop {
-    let Some(advanced) = ctx.advanced.as_deref_mut() else {
-      return progress;
-    };
+/// Run advanced tree shaking until a full pass finds nothing new.
+pub(super) fn run_advanced_passes(ctx: &mut IncludeContext) {
+  while let Some(advanced) = ctx.advanced.as_deref_mut() {
     let pass = advanced.run_pass(ctx.is_included_vec);
     if pass.new_stmts.is_empty() && pass.grown.is_empty() {
-      if pass.facts_changed {
+      if pass.needs_another_pass {
         continue;
       }
-      return progress;
+      return;
     }
-    progress = true;
     for (module_idx, stmt_info_idx) in pass.new_stmts {
       ctx.pending.push(WorkItem::Statement(module_idx, stmt_info_idx));
     }

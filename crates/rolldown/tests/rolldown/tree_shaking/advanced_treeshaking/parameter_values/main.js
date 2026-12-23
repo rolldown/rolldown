@@ -22,6 +22,13 @@ function branch(debug) {
 branch(false);
 branch(false);
 
+// Losing object identity still leaves a known truth value when all callers pass objects.
+function required(options) {
+  if (!options) log('DEAD_required');
+}
+required({});
+required({});
+
 // A property of an object argument.
 function readConfig(config) {
   if (config.verbose) log('DEAD_property');

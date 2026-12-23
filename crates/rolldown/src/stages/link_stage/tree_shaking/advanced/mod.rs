@@ -60,8 +60,8 @@ pub struct PassResult {
   /// Included statements that need more of their references, or whose excluded import records
   /// changed, with the indexes in `referenced_symbols` that the output needs now.
   pub grown: Vec<(ModuleIdx, StmtInfoIdx, Vec<usize>)>,
-  /// A fact changed during the pass, so a result of the pass can be too optimistic.
-  pub facts_changed: bool,
+  /// Only a complete pass with no changes can end the analysis.
+  pub needs_another_pass: bool,
 }
 
 /// The final decisions, for the write-back after the inclusion fixpoint.
@@ -76,8 +76,8 @@ pub struct AdvancedOutput {
 
 /// The analysis is an optimistic fixpoint, like rollup's. It assumes that nothing is included,
 /// read, or written, and it gives up an assumption when included code (or code that an effect
-/// check calls free of effects) breaks it. Each pass walks all included statements again with the
-/// facts of the previous passes. A pass that changes no fact and finds no new code ends it.
+/// check calls free of effects) breaks it. A full pass that changes no fact and finds no new
+/// code ends it.
 pub struct AdvancedTreeShaking<'a> {
   env: Env<'a>,
   state: State<'a>,
@@ -160,10 +160,12 @@ impl<'a> AdvancedTreeShaking<'a> {
     false
   }
 
-  /// Check the candidates again, and walk every included statement again. The per-pass caches
-  /// start empty.
+  /// Check all candidates, then prioritize statements in modules whose facts changed.
+  /// A caller can depend on another module indirectly, so we always finish with a full pass.
+  /// See internal-docs/advanced-tree-shaking/implementation.md.
   pub fn run_pass(&mut self, included: &StmtInclusionVec) -> PassResult {
-    self.state.begin_pass();
+    let generation = self.state.generation;
+    let changed = self.state.begin_pass();
     // A gated write statement that is not included runs only if the engine includes the
     // binding that it writes. A fold that depends on the value before the write could remove
     // the last read of that binding, so the write must change the facts first.
@@ -188,10 +190,17 @@ impl<'a> AdvancedTreeShaking<'a> {
       }
     }
     let mut grown = Vec::new();
-    let walked = self.walked.keys().copied().collect::<Vec<_>>();
-    for (module, stmt_idx) in walked {
+    // With no pending changes, visit every statement. A quiet partial pass must always
+    // lead here before we commit the rewrites, even if it found no new references.
+    let mut skipped = false;
+    for i in 0..self.walked.len() {
+      let (&(module, stmt_idx), _) = self.walked.get_index(i).expect("index in walked");
+      if !changed.is_empty() && !changed.contains(&module) {
+        skipped = true;
+        continue;
+      }
       let record = self.walk(module, stmt_idx);
-      let previous = &mut self.walked[&(module, stmt_idx)];
+      let previous = &mut self.walked[i];
       let mut newly_kept = Vec::new();
       for (idx, kept) in record.kept.iter().enumerate() {
         if *kept && !previous.kept[idx] {
@@ -207,7 +216,11 @@ impl<'a> AdvancedTreeShaking<'a> {
         grown.push((module, stmt_idx, newly_kept));
       }
     }
-    PassResult { new_stmts, grown, facts_changed: self.state.facts_changed }
+    PassResult {
+      new_stmts,
+      grown,
+      needs_another_pass: skipped || self.state.generation != generation,
+    }
   }
 
   pub fn excluded_records(&self, module: ModuleIdx, stmt_idx: StmtInfoIdx) -> &[ImportRecordIdx] {

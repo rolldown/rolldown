@@ -103,8 +103,9 @@ keeps the call and treats its arguments and result as escaping. The `wrapped_esm
 only with the binding that they reference.
 
 `State` (`facts.rs`) holds the facts. Each fact only grows, and each change increases
-`generation` and sets `facts_changed`. A "local" is a binding inside a function, keyed by its own
-`SymbolRef`. A top-level binding is keyed by its canonical ref.
+`generation`. For a fact with an owner, `changed_modules` records that module. A "local" is a
+binding inside a function, keyed by its own `SymbolRef`. A top-level binding is keyed by its
+canonical ref.
 
 | Fact                                                  | Key                   | Set by                                                                                                                                    | Used by                                                           |
 | ----------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
@@ -129,6 +130,17 @@ only with the binding that they reference.
 
 `begin_pass` clears the per-pass caches `call_effects`, `construct_effects`, `return_values`, and
 `param_values`, because facts that change during a pass can make a cached result too optimistic.
+`record_call` also clears them immediately. A write through an argument can use a cached return
+value to choose between two targets. Waiting for the next pass can miss the second target
+because `deopt_args` applies each recorded write only once.
+
+`arg_join` takes the call count before evaluating arguments, since evaluation can append calls.
+It stops early only at `Unknown(Truth::Any)`. Both `Unknown(Truthy)` and `Unknown(Falsy)` can
+still lose their truth value. For repeated literal arguments, `literal_arg_joins` stores the
+prefix length and its join per function and parameter index. Appending a call then costs one
+more join. Only direct literals and missing arguments qualify. A spread at or before the
+parameter gives an unknown value before the cache is updated.
+
 `syntax` caches results that only depend on the AST (`uses_this`, `uses_arguments`,
 `class_opaque`, `caught_params`, `local_tdz` for each top-level statement, and `methods` for each
 module), for the whole build.
@@ -470,11 +482,16 @@ top-level statement, and whether the code is in a function body.
 4. `is_dynamic_entry_alive` treats an `import()` in an excluded part as dead, including in
    cycles. A later pass can keep the import, so `include_dynamic_entries` collects unused
    records only after inclusion settles (R15).
-5. After draining pending dynamic entries and CommonJS bailouts, `run_advanced_passes` runs
-   until a pass changes nothing. New statements go into the worklist. For a grown statement,
-   the engine follows the newly kept references and scans its import records again. This queues
-   the targets of newly kept dynamic imports. The driver drains the queues again after a pass
-   includes code or `preserve_reexported_interfaces` changes `generation`.
+5. After draining pending dynamic entries and CommonJS bailouts, `run_advanced_passes` checks
+   all gated writes and candidates on every pass. For included statements, `begin_pass` takes
+   the set of modules whose facts changed since the previous pass. A nonempty set limits the
+   walk to those modules. If the walk skipped anything, it cannot end the analysis. Once the
+   set is empty, a full walk checks indirect dependencies and build-wide facts. For example,
+   a write in one module can become observable when another module keeps a fallback branch
+   (`issues/12385`). Only a full pass with no new facts or code can finish.
+   New statements go into the worklist. For a grown statement, the engine follows the newly
+   kept references and scans its import records again. The driver repeats if there are pending
+   dynamic entries or CommonJS bailouts, or if `preserve_reexported_interfaces` changes `generation`.
 
 A walked statement is a statement of an analyzed module that maps to the AST and is not an import
 or a re-export: `program.body[i]` is statement info `i + 1`. Statement info 0 (the namespace
@@ -520,7 +537,7 @@ references are `__exportAll`, the `symbol_ref` of each export of `canonical_expo
 `add_demand_to` gives the demand at a key of a namespace object to the export
 (`Env::namespace_export`). So a kept export of the module gets `AnalyzedReference` and keeps only
 the paths that code reads below it. A kept export of another module (a re-export) gets no
-`AnalyzedReference` (`analyzed_reason`), so it escapes. Each pass gives the mask again, and
+`AnalyzedReference` (`analyzed_reason`), so it escapes. Each walk recomputes the mask, and
 `grown` has an export when a later read names its key or the namespace object escapes.
 
 Code that the analysis does not see includes the namespace object for another reason: an export

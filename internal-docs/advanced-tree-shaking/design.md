@@ -54,8 +54,9 @@ The machinery is in [implementation.md](./implementation.md).
 3. **An optimistic fixpoint, like rollup.** The analysis first assumes that nothing is included,
    read, written, called, or escaped. It gives up an assumption only when code that it must keep
    breaks the assumption. A pessimistic analysis cannot prove W2: each of the mutually guarded
-   `if` statements keeps the other alive. Facts only grow, so the fixpoint ends. Each pass walks
-   every walked statement again with all facts so far, and the last pass decides.
+   `if` statements keeps the other alive. Facts only grow, so the fixpoint ends. Intermediate
+   passes revisit the modules whose facts changed. An indirect caller can depend on a change
+   in a different module, so only a full pass with no changes can finish the analysis.
 4. **The old verdict AND the new verdict.** The sweep includes a statement only when the existing
    side-effect flags say that it has effects and the analysis agrees. The existing flags carry
    decisions that the analysis must not override: `moduleSideEffects`, pure annotations,
@@ -165,7 +166,9 @@ The machinery is in [implementation.md](./implementation.md).
     call of its function: the function does not escape, does not read `arguments`, and has no
     call that the analysis cannot follow (`call`, `apply`, `bind`, a callback of unknown code).
     Each call that included code or an effect check reaches goes into the facts. Facts only grow,
-    so a call that appears later makes the parameter value smaller, never wrong at the end.
+    so a call that appears later can weaken the parameter value. Two different objects have no
+    shared identity, but both are truthy. A later call can omit the argument, so the join must
+    still check that call before folding a guard on the parameter.
 13. **`try` blocks, like rollup.** oxc treats some code that can throw as pure, for example
     `new WeakSet([1])` and `new ArrayBuffer(-1)`. A _catching `try` block_ is the block of a
     `try` statement that can discard a throw of the block: the statement has a `catch` clause, or
@@ -486,9 +489,11 @@ With the option off, `true` and `'always'` give the same flags, so a build witho
 
 ## Unresolved questions
 
-- The build-time budget. Each pass walks every included statement of every analyzed module again.
-  On an optimized build, the option takes 18 ms for acorn (8 ms off), 93 ms for terser (13 ms
-  off), 97 ms for rollup (30 ms off), and 368 ms for vite (58 ms off), with every export kept
+- The build-time budget. A large module can still require many walks when only one statement
+  changes. Tracking dependencies between statements would need to cover indirect calls, writes
+  through parameters and cached summaries. Before limiting intermediate walks to changed
+  modules, an optimized build with every export kept took 18 ms for acorn (8 ms off), 93 ms
+  for terser (13 ms off), 97 ms for rollup (30 ms off), and 368 ms for vite (58 ms off)
   (median of 3 or more runs, 2026-10-26). Dash needs a new measurement after the widening of
   principle 9.
 - When the default flips, and whether the option stays as a way to bisect.

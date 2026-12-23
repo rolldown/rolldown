@@ -1007,21 +1007,48 @@ impl<'a> Analyzer<'_, 'a> {
     if self.is_fn_escaped(module, node) || self.fn_uses_arguments(&func) {
       return Value::UNKNOWN;
     }
-    let records = self
+    // Evaluating an argument can append calls. Visit the original prefix in insertion order
+    // without copying the whole list. New calls trigger another pass.
+    let key = func.key();
+    let Some(calls) = self.state.calls.get(&key) else {
+      return Value::UNKNOWN;
+    };
+    let count = calls.len();
+    if count == 1 {
+      let record = calls[0];
+      return self.arg_value(&record, index);
+    }
+    // A new call clears the per-pass caches. Joining all preceding literals again for
+    // every call would be quadratic. Only reuse values independent of mutable facts.
+    // See internal-docs/advanced-tree-shaking/implementation.md.
+    let (start, mut acc) = self
       .state
-      .calls
-      .get(&func.key())
-      .map(|calls| calls.values().copied().collect::<Vec<_>>())
-      .unwrap_or_default();
-    let mut acc = None;
-    for record in records {
+      .literal_arg_joins
+      .get(&(key, index))
+      .map_or((0, None), |(len, value)| (*len, Some(value.clone())));
+    let mut all_literals = true;
+    for i in start..count {
+      let record = self.state.calls[&key][i];
       let value = self.arg_value(&record, index);
       join_value(&mut acc, value);
-      if matches!(acc, Some(Value::Unknown(_))) {
-        break;
+      // Different objects join to Unknown(Truthy). A later call can still omit the argument.
+      if matches!(acc, Some(Value::Unknown(Truth::Any))) {
+        return Value::UNKNOWN;
       }
+      // A spread at or before this position already returned UNKNOWN above.
+      all_literals &= match record.args {
+        CallArgs::Ast(args) => args.get(index).is_none_or(|arg| {
+          matches!(arg, Argument::ObjectExpression(_) | Argument::ArrayExpression(_))
+            || arg.as_expression().is_some_and(Expression::is_literal)
+        }),
+        _ => false,
+      };
     }
-    acc.unwrap_or(Value::UNKNOWN)
+    let value = acc.unwrap_or(Value::UNKNOWN);
+    if all_literals && count > start {
+      self.state.literal_arg_joins.insert((key, index), (count, value.clone()));
+    }
+    value
   }
 
   /// The value that a call passes at `index`.

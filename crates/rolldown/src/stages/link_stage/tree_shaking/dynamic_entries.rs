@@ -65,7 +65,10 @@ impl LinkStage<'_> {
       // A later pass can retain a new import in an already included statement. The scan
       // requeues its dynamic entry. Only collect dead records once inclusion has settled.
       // See internal-docs/advanced-tree-shaking/implementation.md.
-      if run_advanced_passes(context) {
+      run_advanced_passes(context);
+      if !context.pending_dynamic_entries.is_empty()
+        || !context.bailout_cjs_tree_shaking_modules.is_empty()
+      {
         continue;
       }
 

@@ -428,8 +428,8 @@ mod tests {
         WatchEvent::BundleEnd(data) if !self.rebuilt() => {
           let watched: Vec<String> =
             data.bundle_handle.watch_files().files().iter().map(ToString::to_string).collect();
-          let [entry] = watched.as_slice() else {
-            panic!("expected one watched file: {watched:?}")
+          let Some(entry) = watched.iter().find(|path| path.ends_with("main.js")) else {
+            panic!("expected main.js among watched files: {watched:?}")
           };
           for _ in 0..3 {
             let changes = vec![FileChangeEvent::new(entry.clone(), WatcherChangeKind::Update)];

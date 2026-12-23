@@ -88,58 +88,87 @@ fn resolve_direct_cjs_reexport_target(
   }
 }
 
-/// Link-pass cache shared across Rayon workers in `resolve_member_expr_refs` so
-/// repeated member reads through long direct or guarded CommonJS re-export chains
-/// resolve each chain once instead of O(M × D).
-struct CjsReexportInteropCache {
-  /// `DIRECT_UNCOMPUTED` = uncomputed, `DIRECT_NONE` = cycle/external/unresolved,
-  /// otherwise the terminal `ModuleIdx::raw()`.
-  direct_targets: Vec<AtomicU32>,
-  /// `0` = uncomputed, `1` = false, `2` = true.
-  conditional_defaults: Vec<AtomicU8>,
+/// Single-target CommonJS re-export that contributes no marker, default, or
+/// property-alias interop facts of its own, so `has_conditional_cjs_default_non_direct`
+/// can safely compress chains through it.
+fn neutral_cjs_reexport_target(module: &NormalModule) -> Option<ModuleIdx> {
+  if !module.exports_kind.is_commonjs()
+    || !module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport)
+    || module.ast_usage.intersects(
+      EcmaModuleAstUsage::SeparateCjsDefault
+        | EcmaModuleAstUsage::ConditionalCjsDefault
+        | EcmaModuleAstUsage::EsModuleFlag
+        | EcmaModuleAstUsage::MayHaveCjsEsModule
+        | EcmaModuleAstUsage::MayHaveCjsDefault,
+    )
+    || module.ecma_view.cjs_prop_alias_usage.is_some()
+  {
+    return None;
+  }
+  let [rec_idx] = module.cjs_reexport_import_record_ids.as_slice() else {
+    return None;
+  };
+  module.import_records[*rec_idx].resolved_module
 }
 
-const DIRECT_UNCOMPUTED: u32 = u32::MAX;
-const DIRECT_NONE: u32 = u32::MAX - 1;
+/// Link-pass cache shared across Rayon workers in `resolve_member_expr_refs` so
+/// repeated member reads and distinct guarded roots sharing a long CommonJS
+/// re-export suffix resolve each hop once instead of O(M × D) or O(R × D).
+struct CjsReexportInteropCache {
+  /// `CHAIN_UNCOMPUTED` = uncomputed, `CHAIN_NONE` = cycle/external/unresolved,
+  /// otherwise the terminal `ModuleIdx::raw()` of a pure `DirectCjsReexport` chain.
+  direct_targets: Vec<AtomicU32>,
+  /// `CHAIN_UNCOMPUTED` = uncomputed, `CHAIN_NONE` = pure neutral cycle,
+  /// otherwise the first non-neutral (or external) `ModuleIdx::raw()` reached
+  /// through single-target neutral `IsCjsReexport` hops.
+  neutral_targets: Vec<AtomicU32>,
+  /// Cached result of `has_conditional_cjs_default_non_direct`:
+  /// `0` = uncomputed, `1` = false, `2` = true.
+  non_direct_conditional_defaults: Vec<AtomicU8>,
+}
+
+const CHAIN_UNCOMPUTED: u32 = u32::MAX;
+const CHAIN_NONE: u32 = u32::MAX - 1;
 const COND_UNCOMPUTED: u8 = 0;
 const COND_FALSE: u8 = 1;
 const COND_TRUE: u8 = 2;
 
 impl CjsReexportInteropCache {
   fn new(module_count: usize) -> Self {
-    debug_assert!(module_count < DIRECT_NONE as usize);
+    debug_assert!(module_count < CHAIN_NONE as usize);
     Self {
-      direct_targets: (0..module_count).map(|_| AtomicU32::new(DIRECT_UNCOMPUTED)).collect(),
-      conditional_defaults: (0..module_count).map(|_| AtomicU8::new(COND_UNCOMPUTED)).collect(),
+      direct_targets: (0..module_count).map(|_| AtomicU32::new(CHAIN_UNCOMPUTED)).collect(),
+      neutral_targets: (0..module_count).map(|_| AtomicU32::new(CHAIN_UNCOMPUTED)).collect(),
+      non_direct_conditional_defaults: (0..module_count)
+        .map(|_| AtomicU8::new(COND_UNCOMPUTED))
+        .collect(),
     }
   }
 
-  fn resolve_direct_target<'a>(
-    &self,
-    modules: &'a IndexModules,
+  fn resolve_chain_target(
+    slots: &[AtomicU32],
+    modules: &IndexModules,
     idx: ModuleIdx,
-  ) -> Option<&'a NormalModule> {
-    let module = modules[idx].as_normal()?;
-    if !module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
-      return Some(module);
-    }
-    match self.direct_targets[idx.index()].load(Ordering::Relaxed) {
-      DIRECT_UNCOMPUTED => {}
-      DIRECT_NONE => return None,
-      raw => return modules[ModuleIdx::from_raw(raw)].as_normal(),
+    keep_external: bool,
+    next_hop: impl Fn(&NormalModule) -> Option<ModuleIdx>,
+  ) -> Option<ModuleIdx> {
+    match slots[idx.index()].load(Ordering::Relaxed) {
+      CHAIN_UNCOMPUTED => {}
+      CHAIN_NONE => return None,
+      raw => return Some(ModuleIdx::from_raw(raw)),
     }
     let mut path = smallvec::SmallVec::<[ModuleIdx; 8]>::new();
     let mut visited: Option<FxHashSet<ModuleIdx>> = None;
     let mut cur = idx;
     let encoded = loop {
-      match self.direct_targets[cur.index()].load(Ordering::Relaxed) {
-        DIRECT_UNCOMPUTED => {}
+      match slots[cur.index()].load(Ordering::Relaxed) {
+        CHAIN_UNCOMPUTED => {}
         cached => break cached,
       }
       let Some(m) = modules[cur].as_normal() else {
-        break DIRECT_NONE;
+        break if keep_external { cur.raw() } else { CHAIN_NONE };
       };
-      let Some(next) = direct_cjs_reexport_target(m) else {
+      let Some(next) = next_hop(m) else {
         break cur.raw();
       };
       let is_cycle = if let Some(set) = &mut visited {
@@ -156,15 +185,50 @@ impl CjsReexportInteropCache {
         false
       };
       if is_cycle {
-        break DIRECT_NONE;
+        break CHAIN_NONE;
       }
       path.push(cur);
       cur = next;
     };
     for node in path {
-      self.direct_targets[node.index()].store(encoded, Ordering::Relaxed);
+      slots[node.index()].store(encoded, Ordering::Relaxed);
     }
-    if encoded == DIRECT_NONE { None } else { modules[ModuleIdx::from_raw(encoded)].as_normal() }
+    (encoded != CHAIN_NONE).then(|| ModuleIdx::from_raw(encoded))
+  }
+
+  fn resolve_direct_target<'a>(
+    &self,
+    modules: &'a IndexModules,
+    idx: ModuleIdx,
+  ) -> Option<&'a NormalModule> {
+    let module = modules[idx].as_normal()?;
+    if !module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+      return Some(module);
+    }
+    let target = Self::resolve_chain_target(
+      &self.direct_targets,
+      modules,
+      idx,
+      false,
+      direct_cjs_reexport_target,
+    )?;
+    modules[target].as_normal()
+  }
+
+  fn resolve_neutral_target(&self, modules: &IndexModules, idx: ModuleIdx) -> Option<ModuleIdx> {
+    let Some(module) = modules[idx].as_normal() else {
+      return Some(idx);
+    };
+    if neutral_cjs_reexport_target(module).is_none() {
+      return Some(idx);
+    }
+    Self::resolve_chain_target(
+      &self.neutral_targets,
+      modules,
+      idx,
+      true,
+      neutral_cjs_reexport_target,
+    )
   }
 }
 
@@ -926,37 +990,12 @@ impl LinkStage<'_> {
     if !module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
       return module.ast_usage.contains(EcmaModuleAstUsage::ConditionalCjsDefault);
     }
-    if let Some(cache) = cache {
-      match cache.conditional_defaults[target.index()].load(Ordering::Relaxed) {
-        COND_FALSE => return false,
-        COND_TRUE => return true,
-        _ => {}
-      }
-    }
     let Some(leaf) = resolve_direct_cjs_reexport_target_cached(&self.module_table, target, cache)
     else {
-      if let Some(cache) = cache {
-        cache.conditional_defaults[target.index()].store(COND_FALSE, Ordering::Relaxed);
-      }
       return false;
     };
-    if leaf.idx != target
-      && let Some(cache) = cache
-    {
-      match cache.conditional_defaults[leaf.idx.index()].load(Ordering::Relaxed) {
-        COND_FALSE => {
-          cache.conditional_defaults[target.index()].store(COND_FALSE, Ordering::Relaxed);
-          return false;
-        }
-        COND_TRUE => {
-          cache.conditional_defaults[target.index()].store(COND_TRUE, Ordering::Relaxed);
-          return true;
-        }
-        _ => {}
-      }
-    }
-    let result = if leaf.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
-      self.has_conditional_cjs_default_non_direct(leaf.idx)
+    if leaf.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
+      self.has_conditional_cjs_default_non_direct(leaf.idx, cache)
     } else if leaf.exports_kind.is_commonjs() {
       leaf.ast_usage.contains(EcmaModuleAstUsage::ConditionalCjsDefault)
     } else {
@@ -964,28 +1003,70 @@ impl LinkStage<'_> {
       // `__toCommonJS`, which sets `__esModule: true` (or returns `mod['module.exports']`).
       leaf.named_exports.contains_key("default")
         || self.metas[leaf.idx].resolved_exports.contains_key("module.exports")
-    };
-    if let Some(cache) = cache {
-      let encoded = if result { COND_TRUE } else { COND_FALSE };
-      cache.conditional_defaults[leaf.idx.index()].store(encoded, Ordering::Relaxed);
-      if leaf.idx != target {
-        cache.conditional_defaults[target.index()].store(encoded, Ordering::Relaxed);
-      }
     }
-    result
   }
 
   /// Walk all reachable re-export targets from a non-direct `IsCjsReexport` module
   /// (e.g. conditional or augmented `module.exports = require(...)`):
   /// `__toESM` unwraps `.default` only when the resulting object can have both
   /// a truthy `__esModule` marker and an own `default` property.
-  fn has_conditional_cjs_default_non_direct(&self, root: ModuleIdx) -> bool {
+  fn has_conditional_cjs_default_non_direct(
+    &self,
+    root: ModuleIdx,
+    cache: Option<&CjsReexportInteropCache>,
+  ) -> bool {
+    if let Some(cache) = cache {
+      match cache.non_direct_conditional_defaults[root.index()].load(Ordering::Relaxed) {
+        COND_FALSE => return false,
+        COND_TRUE => return true,
+        _ => {}
+      }
+    }
+    let Some(start) =
+      cache.map_or(Some(root), |c| c.resolve_neutral_target(&self.module_table, root))
+    else {
+      if let Some(cache) = cache {
+        cache.non_direct_conditional_defaults[root.index()].store(COND_FALSE, Ordering::Relaxed);
+      }
+      return false;
+    };
+    if start != root
+      && let Some(cache) = cache
+    {
+      match cache.non_direct_conditional_defaults[start.index()].load(Ordering::Relaxed) {
+        COND_FALSE => {
+          cache.non_direct_conditional_defaults[root.index()].store(COND_FALSE, Ordering::Relaxed);
+          return false;
+        }
+        COND_TRUE => {
+          cache.non_direct_conditional_defaults[root.index()].store(COND_TRUE, Ordering::Relaxed);
+          return true;
+        }
+        _ => {}
+      }
+    }
+    let result = self.eval_conditional_cjs_default_non_direct(start, cache);
+    if let Some(cache) = cache {
+      let encoded = if result { COND_TRUE } else { COND_FALSE };
+      cache.non_direct_conditional_defaults[start.index()].store(encoded, Ordering::Relaxed);
+      if start != root {
+        cache.non_direct_conditional_defaults[root.index()].store(encoded, Ordering::Relaxed);
+      }
+    }
+    result
+  }
+
+  fn eval_conditional_cjs_default_non_direct(
+    &self,
+    start: ModuleIdx,
+    cache: Option<&CjsReexportInteropCache>,
+  ) -> bool {
     let mut may_have_es_module = false;
     let mut may_have_default = false;
     let mut self_aliased_props: Option<FxHashSet<&str>> = None;
     let mut escaping_prop_reads: Option<FxHashSet<&str>> = None;
     let mut visited = FxHashSet::default();
-    let mut stack = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[root]);
+    let mut stack = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[start]);
     while let Some(idx) = stack.pop() {
       if !visited.insert(idx) {
         continue;
@@ -1042,8 +1123,11 @@ impl LinkStage<'_> {
         }
         if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
           for &rec_idx in &module.cjs_reexport_import_record_ids {
-            if let Some(dep_idx) = module.import_records[rec_idx].resolved_module {
-              stack.push(dep_idx);
+            if let Some(dep_idx) = module.import_records[rec_idx].resolved_module
+              && let Some(next_idx) = cache
+                .map_or(Some(dep_idx), |c| c.resolve_neutral_target(&self.module_table, dep_idx))
+            {
+              stack.push(next_idx);
             }
           }
         }

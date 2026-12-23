@@ -619,9 +619,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     if has_direct_eval {
       self.result.ast_usage.insert(OPAQUE_CJS_INTEROP);
     }
-    if self.cjs.named_exports_usage.contains_key("default") {
-      self.result.ast_usage.insert(EcmaModuleAstUsage::MayHaveCjsDefault);
-    }
     if marker_written {
       self.result.ast_usage.insert(EcmaModuleAstUsage::MayHaveCjsEsModule);
     }
@@ -668,6 +665,24 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       || matches!(expr, Expression::Identifier(id) if id.name == "undefined" && self.is_global_builtin(id))
   }
 
+  fn is_exports_ident_expr(&self, expr: &Expression<'_>) -> bool {
+    matches!(expr.without_parentheses(), Expression::Identifier(id) if id.name == "exports" && self.is_global_builtin(id))
+  }
+
+  fn is_module_exports_expr(&self, expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+      Expression::StaticMemberExpression(member) => {
+        member.property.name == "exports"
+          && matches!(&member.object, Expression::Identifier(id) if id.name == "module" && self.is_global_builtin(id))
+      }
+      Expression::ComputedMemberExpression(member) => {
+        member.static_property_name().is_some_and(|name| name == "exports")
+          && matches!(&member.object, Expression::Identifier(id) if id.name == "module" && self.is_global_builtin(id))
+      }
+      _ => false,
+    }
+  }
+
   fn is_module_exports_assign_target(&self, target: &ast::AssignmentTarget<'_>) -> bool {
     match target {
       ast::AssignmentTarget::StaticMemberExpression(member) => {
@@ -688,6 +703,52 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         id.name == "exports" && self.is_global_builtin(id)
       }
       _ => self.is_module_exports_assign_target(target),
+    }
+  }
+
+  fn is_cjs_exports_prop_assign_target(&self, target: &ast::AssignmentTarget<'_>) -> bool {
+    match target {
+      ast::AssignmentTarget::StaticMemberExpression(member) => {
+        member.property.name != "__proto__"
+          && (self.is_module_exports_expr(&member.object)
+            || self.is_exports_ident_expr(&member.object))
+      }
+      ast::AssignmentTarget::ComputedMemberExpression(member) => {
+        member.static_property_name().is_some_and(|name| name != "__proto__")
+          && (self.is_module_exports_expr(&member.object)
+            || self.is_exports_ident_expr(&member.object))
+      }
+      _ => false,
+    }
+  }
+
+  /// Whether a `default` property write assigns the exact same exports binding back onto itself
+  /// (`module.exports.default = module.exports` or `exports.default = exports`), which cannot
+  /// make `.default` resolve to a different object than the exports object itself.
+  fn is_self_alias_default_write(&self, ty: CjsGlobalAssignmentType, end: usize) -> bool {
+    let (member_idx, assign_idx) = match ty {
+      CjsGlobalAssignmentType::ModuleExportsAssignment if end >= 3 => (end - 2, end - 3),
+      CjsGlobalAssignmentType::ExportsAssignment if end >= 2 => (end - 1, end - 2),
+      _ => return false,
+    };
+    let AstKind::AssignmentExpression(assign) = self.visit_path[assign_idx] else {
+      return false;
+    };
+    if !(assign.operator == ast::AssignmentOperator::Assign || assign.operator.is_logical())
+      || assignment_target_node_id(&assign.left) != Some(self.visit_path[member_idx].node_id())
+    {
+      return false;
+    }
+    let mut rhs = assign.right.without_parentheses();
+    while let Expression::AssignmentExpression(inner) = rhs
+      && inner.operator == ast::AssignmentOperator::Assign
+      && self.is_cjs_exports_prop_assign_target(&inner.left)
+    {
+      rhs = inner.right.without_parentheses();
+    }
+    match ty {
+      CjsGlobalAssignmentType::ModuleExportsAssignment => self.is_module_exports_expr(rhs),
+      CjsGlobalAssignmentType::ExportsAssignment => self.is_exports_ident_expr(rhs),
     }
   }
 
@@ -730,21 +791,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       | Expression::TemplateLiteral(_)
       | Expression::UnaryExpression(_)
       | Expression::BinaryExpression(_) => EcmaModuleAstUsage::empty(),
-      Expression::Identifier(id)
-        if matches!(id.name.as_str(), "undefined" | "exports") && self.is_global_builtin(id) =>
-      {
+      Expression::Identifier(id) if id.name == "undefined" && self.is_global_builtin(id) => {
         EcmaModuleAstUsage::empty()
       }
-      Expression::StaticMemberExpression(member)
-        if member.property.name == "exports"
-          && matches!(&member.object, Expression::Identifier(id) if id.name == "module" && self.is_global_builtin(id)) =>
-      {
-        EcmaModuleAstUsage::empty()
-      }
-      Expression::ComputedMemberExpression(member)
-        if member.static_property_name().is_some_and(|name| name == "exports")
-          && matches!(&member.object, Expression::Identifier(id) if id.name == "module" && self.is_global_builtin(id)) =>
-      {
+      _ if self.is_exports_ident_expr(expr) || self.is_module_exports_expr(expr) => {
         EcmaModuleAstUsage::empty()
       }
       Expression::CallExpression(call)
@@ -795,15 +845,17 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   /// Whether the expression `child` (whose ancestors sit at `visit_path[..end]`) is only
   /// inspected, discarded, or passed into another tracked `exports` / `module.exports`
   /// assignment without mutating or letting its object value escape.
-  fn is_readonly_cjs_value(&self, mut child: NodeId, end: usize) -> bool {
+  fn is_readonly_cjs_value(&self, mut child: NodeId, end: usize, is_exports_value: bool) -> bool {
     for (idx, parent) in self.visit_path[..end].iter().enumerate().rev() {
       match parent {
         AstKind::ParenthesizedExpression(_) | AstKind::ChainExpression(_) => {}
         AstKind::AssignmentExpression(assign)
-          if (assign.operator == ast::AssignmentOperator::Assign
-            || assign.operator.is_logical())
+          if is_exports_value
+            && (assign.operator == ast::AssignmentOperator::Assign
+              || assign.operator.is_logical())
             && assign.right.node_id() == child
-            && self.is_cjs_exports_assign_target(&assign.left) => {}
+            && (self.is_cjs_exports_assign_target(&assign.left)
+              || self.is_cjs_exports_prop_assign_target(&assign.left)) => {}
         AstKind::UnaryExpression(unary)
           if matches!(
             unary.operator,
@@ -862,12 +914,17 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         AstKind::ExpressionStatement(_) => return true,
         kind if kind.is_member_expression_kind() => {
           let member = kind.as_member_expression_kind().unwrap();
-          return member.object().node_id() == child
+          // Keep walking upward: a property such as `module.exports.Lib` can self-alias
+          // `module.exports`, so mutating or aliasing it must still mark the module opaque.
+          if !(member.object().node_id() == child
             && member.static_property_name().and_then(JSStr::as_str).is_some_and(|name| {
               name != "__proto__"
                 && !self.member_expr_is_called(idx)
                 && self.member_expr_write_kind(idx).is_none()
-            });
+            }))
+          {
+            return false;
+          }
         }
         _ => return false,
       }
@@ -894,7 +951,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         // assignment expression's value escapes to an untracked consumer.
         let non_escaping = end >= 2
           && matches!(self.visit_path[end - 2], AstKind::AssignmentExpression(_))
-          && self.is_readonly_cjs_value(self.visit_path[end - 2].node_id(), end - 2);
+          && self.is_readonly_cjs_value(self.visit_path[end - 2].node_id(), end - 2, true);
         return if non_escaping { EcmaModuleAstUsage::empty() } else { OPAQUE_CJS_INTEROP };
       }
       Some(
@@ -908,16 +965,24 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         if matches!(ty, CjsGlobalAssignmentType::ModuleExportsAssignment)
           && end >= 2
           && matches!(self.visit_path[end - 2], AstKind::CallExpression(_))
-          && !self.is_readonly_cjs_value(self.visit_path[end - 2].node_id(), end - 2)
+          && !self.is_readonly_cjs_value(self.visit_path[end - 2].node_id(), end - 2, true)
         {
           return OPAQUE_CJS_INTEROP;
         }
-        return EcmaModuleAstUsage::empty();
+        return if matches!(
+          ast_type,
+          Some(CommonJsAstType::ExportsPropWrite(prop)) if prop == "default"
+        ) && !self.is_self_alias_default_write(ty, end)
+        {
+          EcmaModuleAstUsage::MayHaveCjsDefault
+        } else {
+          EcmaModuleAstUsage::empty()
+        };
       }
       Some(CommonJsAstType::DynamicWrite | CommonJsAstType::ExportsRead) | None => {}
     }
 
-    let (subject_id, subject_end, assignable_exports_target) = match ty {
+    let (subject_id, subject_end, is_exports_value) = match ty {
       CjsGlobalAssignmentType::ModuleExportsAssignment => {
         if let Some(parent) = self.visit_path.last()
           && let Some(member) = parent.as_member_expression_kind()
@@ -943,20 +1008,20 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
     // An assignment to `module.exports` or `exports` whose value does not escape can only
     // introduce whatever interop properties its RHS expression can carry.
-    if assignable_exports_target
+    if is_exports_value
       && subject_end >= 1
       && let AstKind::AssignmentExpression(assign) = self.visit_path[subject_end - 1]
       && (assign.operator == ast::AssignmentOperator::Assign || assign.operator.is_logical())
       && assignment_target_node_id(&assign.left) == Some(subject_id)
     {
-      return if self.is_readonly_cjs_value(assign.node_id(), subject_end - 1) {
+      return if self.is_readonly_cjs_value(assign.node_id(), subject_end - 1, true) {
         self.cjs_assigned_value_interop(&assign.right)
       } else {
         OPAQUE_CJS_INTEROP
       };
     }
 
-    if !is_write && self.is_readonly_cjs_value(subject_id, subject_end) {
+    if !is_write && self.is_readonly_cjs_value(subject_id, subject_end, is_exports_value) {
       EcmaModuleAstUsage::empty()
     } else {
       OPAQUE_CJS_INTEROP

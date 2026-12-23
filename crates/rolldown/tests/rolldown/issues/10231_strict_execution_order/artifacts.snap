@@ -126,6 +126,7 @@ exports.ready = ready;
 ## route.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_runtime = require("./_virtual/_rolldown/runtime.js");
 const require_stack = require("./barrel/stack.js");
 const require_clone_deep = require("./barrel/clone-deep.js");

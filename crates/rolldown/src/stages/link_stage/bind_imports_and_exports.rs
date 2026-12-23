@@ -774,7 +774,7 @@ impl LinkStage<'_> {
         continue;
       }
       if let Some(module) = self.module_table[target].as_normal()
-        && is_audited_react_cjs_export(module, alias.property_name.as_str()).unwrap_or(false)
+        && is_audited_react_cjs_export(module, alias.property_name.as_str())
       {
         binding.flags_mut(&mut self.symbols).insert(SymbolRefFlags::CjsFunctionNeverReadsThis);
         continue;
@@ -852,6 +852,9 @@ impl LinkStage<'_> {
         return true;
       };
       if module.exports_kind.is_commonjs() {
+        if audited_react_cjs_entry(module).is_some() {
+          continue;
+        }
         if module.ast_usage.intersects(
           EcmaModuleAstUsage::SeparateCjsDefault | EcmaModuleAstUsage::ConditionalCjsDefault,
         ) {
@@ -1779,7 +1782,7 @@ impl LinkStage<'_> {
                             is_audited_react_cjs_export(
                               cjs_module,
                               &member_expr_ref.prop_and_span_list[export_idx].name,
-                            ) == Some(true)
+                            )
                           }))
                     };
 
@@ -1825,10 +1828,13 @@ impl LinkStage<'_> {
                           }
                         }
                       }
-                    } else if default_is_module_exports {
+                    } else if default_is_module_exports || (is_default && is_default_import) {
                       // An unresolved CommonJS default access stays at runtime;
                       // include_statements keeps the CommonJS exports alive.
-                      if member_expr_ref.is_write
+                      // For a default import (`lib.default`), `lib` already refers to
+                      // `import_x.default`, so `.default` can never resolve to `exports.default`.
+                      if default_is_module_exports
+                        && member_expr_ref.is_write
                         && is_default_import
                         && let Some(next_prop) = member_expr_ref.prop_and_span_list.get(cursor + 1)
                         && let Some(property) = self.metas[cjs_idx]
@@ -3155,12 +3161,22 @@ fn namespace_member_write_error(
   ))
 }
 
-/// Checks whether a bundled CommonJS target and original imported name match an audited public
-/// React export whose implementation does not observe `this`. Inherited properties (such as
-/// `toString` / `hasOwnProperty`), receiver-sensitive exports (`Component`, `PureComponent`),
-/// and unaudited subpaths (such as `react-dom/test-utils` or `react-dom/lib/*`) fall through to
-/// the general CommonJS checks.
-fn is_audited_react_cjs_export(module: &NormalModule, property_name: &str) -> Option<bool> {
+#[derive(Clone, Copy)]
+enum AuditedReactCjsEntry {
+  Main,
+  JsxRuntime,
+  JsxDevRuntime,
+  CompilerRuntime,
+  DomMain,
+  DomClient,
+  DomProfiling,
+  DomServer,
+  DomStatic,
+}
+
+/// Identifies an audited public React CommonJS entry module. These entries forward to
+/// plain CommonJS builds that never set `__esModule` or a separate `default` export.
+fn audited_react_cjs_entry(module: &NormalModule) -> Option<AuditedReactCjsEntry> {
   if !module.exports_kind.is_commonjs() {
     return None;
   }
@@ -3176,56 +3192,77 @@ fn is_audited_react_cjs_export(module: &NormalModule, property_name: &str) -> Op
     .strip_prefix(package_json.realpath().parent()?)
     .ok()?;
 
-  Some(match pkg_name {
+  match pkg_name {
     "react" => match rel_path.to_str()? {
       "index.js" | "react.react-server.js" | "react.shared-subset.js" => {
-        is_audited_react_main_export(property_name)
+        Some(AuditedReactCjsEntry::Main)
       }
-      "jsx-runtime.js" | "jsx-runtime.react-server.js" => matches!(property_name, "jsx" | "jsxs"),
-      "jsx-dev-runtime.js" | "jsx-dev-runtime.react-server.js" => property_name == "jsxDEV",
-      "compiler-runtime.js" => property_name == "c",
-      _ => false,
+      "jsx-runtime.js" | "jsx-runtime.react-server.js" => Some(AuditedReactCjsEntry::JsxRuntime),
+      "jsx-dev-runtime.js" | "jsx-dev-runtime.react-server.js" => {
+        Some(AuditedReactCjsEntry::JsxDevRuntime)
+      }
+      "compiler-runtime.js" => Some(AuditedReactCjsEntry::CompilerRuntime),
+      _ => None,
     },
     "react-dom" => match rel_path.to_str()? {
-      "index.js" | "react-dom.react-server.js" => is_audited_react_dom_main_export(property_name),
-      "client.js" | "client.react-server.js" => {
-        matches!(property_name, "createRoot" | "hydrateRoot")
-      }
-      "profiling.js" | "profiling.react-server.js" => {
-        matches!(property_name, "createRoot" | "hydrateRoot")
-          || is_audited_react_dom_main_export(property_name)
-      }
+      "index.js" | "react-dom.react-server.js" => Some(AuditedReactCjsEntry::DomMain),
+      "client.js" | "client.react-server.js" => Some(AuditedReactCjsEntry::DomClient),
+      "profiling.js" | "profiling.react-server.js" => Some(AuditedReactCjsEntry::DomProfiling),
       "server.js"
       | "server.node.js"
       | "server.browser.js"
       | "server.edge.js"
       | "server.bun.js"
-      | "server.react-server.js" => matches!(
-        property_name,
-        "renderToNodeStream"
-          | "renderToPipeableStream"
-          | "renderToReadableStream"
-          | "renderToStaticMarkup"
-          | "renderToStaticNodeStream"
-          | "renderToString"
-          | "resume"
-          | "resumeToPipeableStream"
-      ),
+      | "server.react-server.js" => Some(AuditedReactCjsEntry::DomServer),
       "static.js"
       | "static.node.js"
       | "static.browser.js"
       | "static.edge.js"
-      | "static.react-server.js" => matches!(
-        property_name,
-        "prerender"
-          | "prerenderToNodeStream"
-          | "resumeAndPrerender"
-          | "resumeAndPrerenderToNodeStream"
-      ),
-      _ => false,
+      | "static.react-server.js" => Some(AuditedReactCjsEntry::DomStatic),
+      _ => None,
     },
-    "react-compiler-runtime" => rel_path == Path::new("dist/index.js") && property_name == "c",
-    _ => false,
+    "react-compiler-runtime" if rel_path == Path::new("dist/index.js") => {
+      Some(AuditedReactCjsEntry::CompilerRuntime)
+    }
+    _ => None,
+  }
+}
+
+/// Checks whether a bundled CommonJS target and original imported name match an audited public
+/// React export whose implementation does not observe `this`. Inherited properties (such as
+/// `toString` / `hasOwnProperty`), receiver-sensitive exports (`Component`, `PureComponent`),
+/// and unaudited subpaths (such as `react-dom/test-utils` or `react-dom/lib/*`) fall through to
+/// the general CommonJS checks.
+fn is_audited_react_cjs_export(module: &NormalModule, property_name: &str) -> bool {
+  audited_react_cjs_entry(module).is_some_and(|entry| match entry {
+    AuditedReactCjsEntry::Main => is_audited_react_main_export(property_name),
+    AuditedReactCjsEntry::JsxRuntime => matches!(property_name, "jsx" | "jsxs"),
+    AuditedReactCjsEntry::JsxDevRuntime => property_name == "jsxDEV",
+    AuditedReactCjsEntry::CompilerRuntime => property_name == "c",
+    AuditedReactCjsEntry::DomMain => is_audited_react_dom_main_export(property_name),
+    AuditedReactCjsEntry::DomClient => matches!(property_name, "createRoot" | "hydrateRoot"),
+    AuditedReactCjsEntry::DomProfiling => {
+      matches!(property_name, "createRoot" | "hydrateRoot")
+        || is_audited_react_dom_main_export(property_name)
+    }
+    AuditedReactCjsEntry::DomServer => matches!(
+      property_name,
+      "renderToNodeStream"
+        | "renderToPipeableStream"
+        | "renderToReadableStream"
+        | "renderToStaticMarkup"
+        | "renderToStaticNodeStream"
+        | "renderToString"
+        | "resume"
+        | "resumeToPipeableStream"
+    ),
+    AuditedReactCjsEntry::DomStatic => matches!(
+      property_name,
+      "prerender"
+        | "prerenderToNodeStream"
+        | "resumeAndPrerender"
+        | "resumeAndPrerenderToNodeStream"
+    ),
   })
 }
 

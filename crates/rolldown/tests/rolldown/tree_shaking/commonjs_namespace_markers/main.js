@@ -36,6 +36,8 @@ import selfAliasMutated from './reexport_self_alias_mutated.cjs';
 import detachedExportsDefault from './reexport_detached_exports_default.cjs';
 import addsDefault from './reexport_adds_default.cjs';
 import addsMarker from './reexport_adds_marker.cjs';
+import defaultStrReexport from './reexport_default_str.cjs';
+import React from 'react';
 import cycle from './cycle_a.cjs';
 
 assert.equal(babel.value, 42);
@@ -74,6 +76,9 @@ assert.equal(selfAliasMutated.value, 42);
 assert.equal(detachedExportsDefault.value, 42);
 assert.equal(addsDefault.used, 42);
 assert.equal(addsMarker.used, 42);
+assert.equal(typeof defaultStrReexport.default, 'undefined');
+assert.equal(React.createElement('div'), 'div');
+assert.equal(React.Fragment, Symbol.for('react.fragment'));
 assert.deepEqual(cycle, {});
 assert.equal(getter.get(), 'default');
 if (DEBUG) throw new Error('named import');

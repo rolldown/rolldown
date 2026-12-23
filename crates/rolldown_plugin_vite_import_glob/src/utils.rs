@@ -893,7 +893,7 @@ impl<'ast> GlobImportVisit<'_> {
         Some((to_usv_str(key.as_js_str()).into_owned(), StaticValue::new(&property.value)?))
       })
       .ok_or_else(|| {
-        OxcDiagnostic::error("Vite is unable to parse the glob options as the value is not static")
+        OxcDiagnostic::error("Glob options can only use literal keys and values")
           .with_label(property.span())
       })
   }

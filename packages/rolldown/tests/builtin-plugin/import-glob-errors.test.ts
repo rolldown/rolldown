@@ -72,11 +72,11 @@ const errorCases: [code: string, expected: string][] = [
   ['import.meta.glob("./a.js", { inport: "setup" })', 'Unknown glob option "inport"'],
   [
     'import.meta.glob("./a.js", { eager: value })',
-    'Vite is unable to parse the glob options as the value is not static',
+    'Glob options can only use literal keys and values',
   ],
   [
     'import.meta.glob("./a.js", { ...options })',
-    'Vite is unable to parse the glob options as the value is not static',
+    'Glob options can only use literal keys and values',
   ],
   // option types
   [
@@ -121,7 +121,7 @@ const errorCases: [code: string, expected: string][] = [
   ],
   [
     'import.meta.glob("./a.js", { with: { ...attributes } })',
-    'Vite is unable to parse the glob options as the value is not static',
+    'Glob options can only use literal keys and values',
   ],
   // base
   [

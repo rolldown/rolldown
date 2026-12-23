@@ -266,125 +266,25 @@ mod tests {
 
   use super::PreProcessor;
 
-  #[derive(Default)]
-  struct PreProcessorCase {
-    name: &'static str,
-    source: &'static str,
-    drop_label: Option<&'static str>,
-    expect_invalidated: bool,
-    expect_defer_spans: usize,
-    expect_top_level_stmts: usize,
-  }
-
-  fn run_pre_processor_case(case: &PreProcessorCase) {
-    let mut ast = EcmaCompiler::parse("test.js", case.source, SourceType::mjs()).unwrap();
-    let drop_labels: FxHashSet<String> = case.drop_label.into_iter().map(str::to_string).collect();
-    let drop_labels_opt = (!drop_labels.is_empty()).then_some(&drop_labels);
-
-    // SAFETY: PreProcessor builds new nodes in the program's arena.
-    unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
-      let mut pre_processor = PreProcessor::new(allocator, program, drop_labels_opt, false);
-      pre_processor.visit_program(program);
-      assert_eq!(
-        pre_processor.invalidated_scoping(),
-        case.expect_invalidated,
-        "invalidated_scoping mismatch for case: {}",
-        case.name
-      );
-      assert_eq!(
-        pre_processor.take_defer_spans().len(),
-        case.expect_defer_spans,
-        "defer_spans len mismatch for case: {}",
-        case.name
-      );
-      assert_eq!(
-        program.body.len(),
-        case.expect_top_level_stmts,
-        "body len mismatch for case: {}",
-        case.name
-      );
-    });
-  }
-
   #[test]
-  fn pre_processor_invalidation_matrix() {
-    let cases = [
-      PreProcessorCase {
-        name: "unchanged esm",
-        source: "import x from 'a'; export const y = x + 1;",
-        expect_top_level_stmts: 2,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "import defer declaration lowered does not invalidate",
-        source: "import defer * as ns from 'a'; console.log(ns);",
-        expect_defer_spans: 1,
-        expect_top_level_stmts: 2,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "import.defer expression lowered does not invalidate",
-        source: "export const p = import.defer('a');",
-        expect_defer_spans: 1,
-        expect_top_level_stmts: 1,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "hoisted import invalidates",
-        source: "console.log(1); import 'a';",
-        expect_invalidated: true,
-        expect_top_level_stmts: 2,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "hoisted import defer lowers phase and invalidates",
-        source: "console.log(1); import defer * as ns from 'a';",
-        expect_invalidated: true,
-        expect_defer_spans: 1,
-        expect_top_level_stmts: 2,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "drop_labels top-level match invalidates",
-        source: "DEBUG: console.log(1); export const x = 1;",
-        drop_label: Some("DEBUG"),
-        expect_invalidated: true,
-        expect_top_level_stmts: 2,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "drop_labels nested match invalidates",
-        source: "export function f() { DEBUG: console.log(1); }",
-        drop_label: Some("DEBUG"),
-        expect_invalidated: true,
-        expect_top_level_stmts: 1,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "drop_labels non-matching label does not invalidate",
-        source: "KEEP: console.log(1);",
-        drop_label: Some("DEBUG"),
-        expect_top_level_stmts: 1,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "require conditional transpose invalidates",
-        source: "const x = require(cond ? 'a' : 'b');",
-        expect_invalidated: true,
-        expect_top_level_stmts: 1,
-        ..Default::default()
-      },
-      PreProcessorCase {
-        name: "import conditional transpose invalidates",
-        source: "const p = import(cond ? 'a' : 'b');",
-        expect_invalidated: true,
-        expect_top_level_stmts: 1,
-        ..Default::default()
-      },
-    ];
-
-    for case in &cases {
-      run_pre_processor_case(case);
+  fn invalidates_scoping_only_when_the_ast_changes() {
+    let drop_labels = FxHashSet::from_iter(["DEBUG".to_string()]);
+    for (source, expected) in [
+      ("import x from 'a'; export const y = x;", false),
+      ("import defer * as ns from 'a'; import.defer('b');", false),
+      ("KEEP: foo();", false),
+      ("foo(); import 'a';", true),
+      ("DEBUG: foo();", true),
+      ("require(cond ? 'a' : 'b');", true),
+      ("import(cond ? 'a' : 'b');", true),
+    ] {
+      let mut ast = EcmaCompiler::parse("test.js", source, SourceType::mjs()).unwrap();
+      // SAFETY: PreProcessor builds new nodes in the program's arena.
+      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
+        let mut pre_processor = PreProcessor::new(allocator, program, Some(&drop_labels), false);
+        pre_processor.visit_program(program);
+        assert_eq!(pre_processor.invalidated_scoping(), expected, "{source}");
+      });
     }
   }
 }

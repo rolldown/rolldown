@@ -139,15 +139,21 @@ It stops early only at `Unknown(Truth::Any)`. Both `Unknown(Truthy)` and `Unknow
 still lose their truth value. Limiting the number of calls and giving up would keep the guard
 and every argument even for thousands of calls that all pass objects.
 
-Calls are append-only. For each function and parameter index, `literal_arg_joins` keeps the
-length and value of the leading run of direct literals and missing arguments. A write to
-`options.value` changes what a property read sees, but the object passed to `record({ value: i })`
-is still truthy. Reusing this prefix across writes and passes avoids rescanning all earlier
-calls for each new object. A spread at or before the index makes the argument unknown.
+Calls are append-only. `literal_arg_runs` caches the join of a run of literals or missing
+arguments by function, parameter index and first call. A write to `options.value` changes
+what a property read sees, but the object passed to `record({ value: i })` is still truthy.
+Keeping each run separate lets the scan revisit an earlier call like `record(getOptions())`
+without revisiting every literal after it. Calls stay in order. A spread at or before the
+index makes the argument unknown.
 
-For the remaining calls, `arg_joins` can extend the prefix within a pass. Alternating
-references to two objects then cost one more join per new call. A new pass or any fact
-change other than adding a call clears these longer prefixes. After a fact change,
+A binding initialized directly with a literal can be part of a run if `ident_init` proves
+that the read is safe. This keeps alternating `record(shared)` and `record({})` in one run.
+Reassigning such a binding clears the runs. The two calls of `read` in `issues/12385` use
+the same call sites before and after a reassignment. Destructuring and member reads can
+depend on property writes, so they end a run.
+
+For other arguments, `arg_joins` can extend a prefix within a pass. A new pass or any fact
+change other than adding a call clears these prefixes. After a fact change,
 `fresh_summaries` prevents rebuilding them from older per-pass summaries until those
 caches have also been cleared.
 

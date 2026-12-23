@@ -1021,7 +1021,7 @@ impl<'a> Analyzer<'_, 'a> {
       let record = calls[0];
       return self.arg_value(&record, index);
     }
-    let (mut start, mut acc) = self.literal_arg_prefix(key, index, count);
+    let (mut start, mut acc) = self.literal_arg_run(key, index, 0, count);
     if start == count || matches!(acc, Some(Value::Unknown(Truth::Any))) {
       return acc.unwrap_or(Value::UNKNOWN);
     }
@@ -1036,6 +1036,7 @@ impl<'a> Analyzer<'_, 'a> {
       start += 1;
     }
     if let Some(prefix) = self.state.arg_joins.get(&(key, index))
+      && prefix.len <= count
       && prefix.dependency.as_ref().is_none_or(|(param, old)| {
         self.state.param_values.get(param).is_some_and(|value| match (old, value) {
           (Value::Unknown(a), Value::Unknown(b)) | (Value::Prim(a), Value::Prim(b)) => a == b,
@@ -1049,12 +1050,17 @@ impl<'a> Analyzer<'_, 'a> {
       start = prefix.len;
       acc = Some(prefix.value.clone());
     }
-    for i in start..count {
-      let record = self.state.calls[&key][i];
-      join_value(&mut acc, self.arg_value(&record, index));
-      // Different objects join to Unknown(Truthy). A later call can still omit the argument.
-      if matches!(acc, Some(Value::Unknown(Truth::Any))) {
-        break;
+    // Different objects join to Unknown(Truthy). A later call can still omit the argument.
+    let mut cursor = start;
+    while cursor < count && !matches!(acc, Some(Value::Unknown(Truth::Any))) {
+      let (end, run) = self.literal_arg_run(key, index, cursor, count);
+      if let Some(value) = run {
+        join_value(&mut acc, value);
+        cursor = end;
+      } else {
+        let record = self.state.calls[&key][cursor];
+        join_value(&mut acc, self.arg_value(&record, index));
+        cursor += 1;
       }
     }
     let reads = self.state.finish_param_reads(outer);
@@ -1080,44 +1086,64 @@ impl<'a> Analyzer<'_, 'a> {
     value
   }
 
-  /// A write through a parameter can invalidate other summaries on every new call.
-  /// It cannot change the identity or truthiness of a literal passed to the function.
+  /// A property write cannot change the identity or truthiness of a literal. Keep
+  /// each run separate so a preceding argument can change independently of it.
   /// See internal-docs/advanced-tree-shaking/implementation.md.
-  fn literal_arg_prefix(
+  fn literal_arg_run(
     &mut self,
     key: NodeKey,
     index: usize,
+    start: usize,
     count: usize,
   ) -> (usize, Option<Value<'a>>) {
+    let run = (key, index, start);
     let (cached, mut acc) = self
       .state
-      .literal_arg_joins
-      .get(&(key, index))
-      .map_or((0, None), |(len, value)| (*len, Some(value.clone())));
-    let mut len = cached;
-    while len < count {
-      let record = self.state.calls[&key][len];
+      .literal_arg_runs
+      .get(&run)
+      .filter(|(end, _)| *end <= count)
+      .map_or((start, None), |(end, value)| (*end, Some(value.clone())));
+    let mut end = cached;
+    while end < count {
+      let record = self.state.calls[&key][end];
       let CallArgs::Ast(args) = record.args else { break };
       if let Some(arg) = args.get(index)
-        && !matches!(arg, Argument::ObjectExpression(_) | Argument::ArrayExpression(_))
-        && !arg.as_expression().is_some_and(Expression::is_literal)
+        && !arg.as_expression().is_some_and(|expr| self.is_literal_arg(expr, record.site))
       {
         break;
       }
       // arg_value also checks for a spread before a literal or missing argument.
       join_value(&mut acc, self.arg_value(&record, index));
-      len += 1;
+      end += 1;
       if matches!(acc, Some(Value::Unknown(Truth::Any))) {
         // A depth limit can also give UNKNOWN. Do not persist it across passes.
-        return (len, acc);
+        return (end, acc);
       }
     }
-    if len > cached
+    // A general prefix can advance by one call at a time. Avoid a cache entry per call.
+    if end > cached
+      && end - start > 1
       && let Some(value) = &acc
     {
-      self.state.literal_arg_joins.insert((key, index), (len, value.clone()));
+      self.state.literal_arg_runs.insert(run, (end, value.clone()));
     }
-    (len, acc)
+    (end, acc)
+  }
+
+  fn is_literal_arg(&mut self, expr: &'a Expression<'a>, site: Site) -> bool {
+    let literal = |expr: &Expression<'_>| {
+      matches!(expr, Expression::ObjectExpression(_) | Expression::ArrayExpression(_))
+        || expr.is_literal()
+    };
+    let Expression::Identifier(ident) = expr else { return literal(expr) };
+    // mark_reassigned invalidates runs that use a literal's binding. Destructuring
+    // also reads properties that can change without a reassignment.
+    let Some(init) = self.ident_init(ident, site) else { return false };
+    if init.pattern.is_some() || !literal(init.init) {
+      return false;
+    }
+    self.state.binding_mut((init.site.module, init.symbol_id).into()).used_in_literal_run = true;
+    true
   }
 
   /// The value that a call passes at `index`.

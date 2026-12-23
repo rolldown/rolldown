@@ -196,6 +196,8 @@ pub struct BindingFacts {
   pub demand: PathTree,
   /// A write to the binding exists in code that the analysis visited, so its value is unknown.
   pub reassigned: bool,
+  /// A cached run of literal arguments can depend on this binding's initializer.
+  pub used_in_literal_run: bool,
   /// The inclusion engine included the binding.
   pub included: bool,
 }
@@ -354,9 +356,9 @@ pub struct State<'a> {
   /// For each known function, the calls of it that can run: calls in included code, and calls
   /// that an effect check or a value evaluation saw. Keyed by the call.
   pub calls: FxHashMap<NodeKey, FxIndexMap<NodeKey, CallRecord<'a>>>,
-  /// The join of a leading run of literal or missing arguments. Calls are append-only
-  /// and these values stay valid across passes, even when their properties change.
-  pub literal_arg_joins: FxHashMap<(NodeKey, usize), (usize, Value<'a>)>,
+  /// Runs of literal arguments, keyed by function, parameter index and first call.
+  /// Each entry holds the exclusive end and the join of just that run.
+  pub literal_arg_runs: FxHashMap<(NodeKey, usize, usize), (usize, Value<'a>)>,
   /// For each function, the demand on the values that its calls return.
   pub return_demands: FxHashMap<NodeKey, PathTree>,
   /// For each function, the write deopts of its parameters: an argument position, the path
@@ -486,6 +488,9 @@ impl<'a> State<'a> {
     let facts = self.binding_mut(symbol_ref);
     if !facts.reassigned {
       facts.reassigned = true;
+      if facts.used_in_literal_run {
+        self.literal_arg_runs.clear();
+      }
       self.changed(symbol_ref.owner);
     }
   }

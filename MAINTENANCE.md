@@ -53,7 +53,7 @@ The changelog covers the commits since the last tag reachable from the target br
 
 ## workerd
 
-`@rolldown/workerd` is versioned independently (`0.x`) and only released from `main`, whenever a build is worth testing. Its tags are `workerd@x.y.z`. It has no changelog file: GitHub generates the release notes from the pull requests merged since the previous `workerd@` tag.
+`@rolldown/workerd` is versioned independently (`0.x`) and only released from `main`, whenever a build is worth testing. Its tags are `workerd@x.y.z`. It has no changelog file. The release notes are only a link that compares it with the previous `workerd@` tag.
 
 1. Run the [Prepare workerd Release](https://github.com/rolldown/rolldown/actions/workflows/prepare-workerd-release.yml) workflow from `main` with the version to release.
 2. Squash-merge the generated `release: workerd@x.y.z` pull request without changing the title.

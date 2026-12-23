@@ -66,7 +66,7 @@ export default function requireBuiltin(id) {
 
 ## CommonJS path variables in ES module output {#commonjs-path-variables-in-esm-output}
 
-In Node ESM output, `__filename` and `__dirname` inside bundled CommonJS code refer to the emitted chunk. Ship any neighboring data file at the corresponding output location. These bindings use `import.meta.filename` and `import.meta.dirname` and require a Node runtime that provides them.
+In ES module output with [`platform: 'node'`](/reference/InputOptions.platform), `__filename` and `__dirname` inside bundled CommonJS code refer to the emitted chunk. Ship any neighboring data file at the corresponding output location. These bindings use `import.meta.filename` and `import.meta.dirname` and require a Node runtime that provides them.
 
 ## Default imports from compiled CommonJS {#ambiguous-default-import-from-cjs-modules}
 
@@ -109,13 +109,13 @@ An object in a cell is the dependency's whole `module.exports`, shown without th
 | `.cjs`, dynamic                          | Marker, own `default`    | `{ default: 'inner', named: 'named' }` | `'inner'`                              | `'inner'`                              | `'inner'`                              |
 | `.js` with `"type": "commonjs"`, dynamic | Marker, own `default`    | `{ default: 'inner', named: 'named' }` | `'inner'`                              | `'inner'`                              | `'inner'`                              |
 
-Measured in ESM builds with Rolldown 1.4.0, esbuild 0.28.2, webpack 5.113.0, and Rollup 4.70.0 with `@rollup/plugin-commonjs` 29.1.0.
+Measured in ESM builds with Rolldown 1.5.1, esbuild 0.28.2, webpack 5.114.2, and Rollup 5.2.1 with `@rollup/plugin-commonjs` 29.1.2.
 
 For static imports from `.js` files in packages with no `type` field, all four tools agree when the dependency has its own `default` property.
 Where Rolldown differs, it gives the whole `module.exports`.
 Rollup gives `exports.default` for static imports from explicitly ESM files.
 esbuild and webpack give `undefined` in the row with the marker and no own `default` property.
-esbuild, webpack, and Rollup all give `exports.default` for dynamic imports.
+For dynamic imports from `.cjs` files and `"type": "commonjs"` packages, webpack, Rollup, and esbuild without `splitting` give `exports.default`.
 If your code expects `exports.default`, use the adapter in [Consuming a compiled dependency](#recommendations-for-library-users).
 
 The Rollup column uses the plugin's default, `defaultIsModuleExports: 'auto'`.
@@ -187,4 +187,5 @@ Rolldown hides the page’s `define` from code inside the CommonJS wrapper.
 
 ## Legacy CommonJS syntax
 
-If a legacy `.js` file relies on syntax allowed only in sloppy mode, use the `.cjs` extension to identify it as CommonJS.
+If a legacy `.js` file relies on syntax allowed only in sloppy mode, use the `.cjs` extension to identify it as CommonJS and set [`output.format: 'cjs'`](/reference/OutputOptions.format).
+ES modules always run in strict mode, so ES module output with that syntax fails to load.

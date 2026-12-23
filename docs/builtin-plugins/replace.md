@@ -25,10 +25,10 @@ The built app prints `Notes (preview)`. The plugin’s `sourcemap: true` option 
 Keys are tried longest first.
 The default delimiters are `['\\b', '\\b(?!\\.)']`.
 They match word boundaries and skip a key immediately followed by a dot.
-To match a custom placeholder such as `__CHANNEL__`, set the delimiters explicitly.
+To match a placeholder that isn’t a whole word, such as `%CHANNEL%`, use all of it as the key and set both delimiters to an empty string.
 
 ```js
-replacePlugin({ CHANNEL: 'preview' }, { delimiters: ['__', '__'] });
+replacePlugin({ '%CHANNEL%': 'preview' }, { delimiters: ['', ''] });
 ```
 
 `preventAssignment` defaults to `false`.
@@ -42,3 +42,4 @@ When a replacement must respect JavaScript bindings, use [`transform.define`](/r
 Pass values as the first argument and options as the second.
 The plugin converts each replacement value to a string when you create it.
 Compute any dynamic values at that point. Rollup’s per-module replacement functions are unsupported.
+Custom delimiters stay in the output. Rollup’s plugin removes them.

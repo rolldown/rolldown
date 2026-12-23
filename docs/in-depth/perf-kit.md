@@ -58,8 +58,9 @@ npx @rolldown/perf-kit node-scan \
   --entry dist/server.js --ready port:3000
 ```
 
-Use `--exec deno` for Deno.
-For a Worker project using Wrangler and the Cloudflare Vite plugin, install `@rolldown/perf-kit` as a dev dependency and run the following commands.
+For Deno, write an executable script that runs `exec deno run -A "$@"` and pass its absolute path to `--exec`. With `--exec deno`, the server has no network permission.
+
+For a Worker project using Wrangler and version 1 of the Cloudflare Vite plugin, install `@rolldown/perf-kit` as a dev dependency and run the following commands. perf-kit doesn’t support version 2 of the plugin yet.
 
 ```sh
 npx perf-kit worker-config --app .

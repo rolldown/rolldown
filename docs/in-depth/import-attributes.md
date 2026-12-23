@@ -69,5 +69,5 @@ See [Forward and load a variant](/guide/import-attributes-in-plugins#forward-and
 
 ### Compatibility with Rollup 5
 
-Rolldown and the Rollup 5 prerelease use the same composite ID format.
+Rolldown and Rollup 5 use the same composite ID format.
 Check the [API differences](/guide/import-attributes-in-plugins#compatibility-with-rollup-5) when using a plugin across both bundlers.

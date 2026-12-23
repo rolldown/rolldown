@@ -135,7 +135,7 @@ Let the hook mark the file as external. A match in the top-level [`external`](/r
 
 ## Compatibility with Rollup 5
 
-The Rollup 5 prerelease encodes attributes in module IDs the same way Rolldown does.
+Rollup 5 encodes attributes in module IDs the same way Rolldown does.
 Rolldown gives `json`, `text`, and `bytes` built-in meanings.
 In Rollup 5 a plugin must handle the file type.
 Rollup 5 can omit external import attributes with `output.externalImportAttributes` or emit the old `assert` syntax with `output.importAttributesKey`.

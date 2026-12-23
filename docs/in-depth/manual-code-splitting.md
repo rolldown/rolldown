@@ -23,9 +23,9 @@ Check the generated exports before using this in a published library.
 
 Manual groups can introduce a cycle between output files. A separate runtime chunk lets each file import the initialization helpers before it uses them. Keep that file when deploying.
 
-Rolldown puts its runtime code in a `runtime.js` chunk when it can't safely put it into another chunk. When it is safe, Rolldown puts this code into another chunk instead, and the output has no `runtime.js`.
+Rolldown puts its runtime code in another chunk when it can, and otherwise in a `rolldown-runtime.js` chunk. With the default `chunkFileNames`, the file name also has a hash.
 
-With `runtime.js`, every chunk that uses runtime code loads `runtime.js` before it runs. This only covers chunks that use runtime code themselves. When two chunks import each other, one of them runs first. If it calls a function of the other chunk, and that function uses runtime code, the runtime code may not have run yet. This fails with an error like `__require is not a function`. Without `strictExecutionOrder`, Rolldown doesn't promise an execution order between chunks that import each other. Enable [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder) if your chunks import each other.
+With `rolldown-runtime.js`, every chunk that uses runtime code loads that file before it runs. This only covers chunks that use runtime code themselves. When two chunks import each other, one of them runs first. If it calls a function of the other chunk, and that function uses runtime code, the runtime code may not have run yet. This fails with an error like `__require is not a function`. The same can happen when one of the two chunks holds the runtime code. Without `strictExecutionOrder`, Rolldown doesn't promise an execution order between chunks that import each other. Enable [`strictExecutionOrder`](/reference/OutputOptions.strictExecutionOrder) if your chunks import each other.
 
 If grouping moves a module’s top-level work earlier than expected, run the affected entries and compare their output with [strict execution order](./automatic-code-splitting#respecting-execution-order-doesn-t-take-precedence). [Chunk group options](/reference/TypeAlias.CodeSplittingGroup)
 

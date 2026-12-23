@@ -85,8 +85,8 @@ Rolldown splits modules left out of all groups automatically.
 
 ### Set sharing and size thresholds
 
-Besides matching module IDs, a group can check how many entries share a module and how large the matched modules are in total.
-Add this group under [`output.codeSplitting.groups`](/reference/OutputOptions.codeSplitting#groups). It selects dependencies used by at least two entries and needs at least 20,000 bytes of matching modules.
+Besides matching module IDs, a group can check how many entries share a module and how large its modules are in total.
+Add this group under [`output.codeSplitting.groups`](/reference/OutputOptions.codeSplitting#groups). It selects dependencies used by at least two entries and needs at least 20,000 bytes of modules, including the dependencies they pull in.
 
 ```ts
 const sharedDependencies = {
@@ -109,7 +109,7 @@ Check each entry’s chunks in the [build report](/in-depth/build-report).
 
 ### Group only startup dependencies
 
-Add `tags: ['$initial']` to a group to select modules that an [`input`](/reference/InputOptions.input) entry reaches through static imports.
+Add `tags: ['$initial']` to a group to select modules that an [`input`](/reference/InputOptions.input) entry reaches through static imports or bundled `require()` calls.
 Combine it with `test: /[\\/]node_modules[\\/]/` to select startup dependencies.
 A dependency used only by the lazy editor stays out of this group.
 A dependency used by both the list and the editor still qualifies.

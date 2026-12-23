@@ -276,7 +276,8 @@ export default function removeDebugger() {
         const s = new RolldownMagicString(code);
         new Visitor({
           DebuggerStatement(node) {
-            s.remove(node.start, node.end);
+            // Leave a `;`, because `if (x) debugger;` still needs a statement.
+            s.update(node.start, node.end, ';');
           },
         }).visit(ast);
         return { code: s };

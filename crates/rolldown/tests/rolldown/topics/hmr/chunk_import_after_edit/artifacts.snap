@@ -127,14 +127,14 @@ export { value };
 ### Changed Ids
 
 - dep-cjs.cjs
-- leaf.js
 - dep.js
+- leaf.js
 
 ### Stale Ids
 
 - dep-cjs.cjs
-- leaf.js
 - dep.js
+- leaf.js
 
 ## Client
 

@@ -29,7 +29,6 @@ const EMIT_COUNT = 2000;
 const referenceIds: string[] = [];
 
 export default defineTest({
-  sequential: true,
   config: {
     plugins: [
       {

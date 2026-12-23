@@ -33,7 +33,11 @@ impl Bundler {
     // installed above, making the next HMR cycle panic in `get_snapshot()`.
     // See internal-docs/bundler-data-lifecycle/implementation.md ("Cache integrity on a failed build").
     let ret = with_fn(&mut bundle).await;
-    self.cache = bundle.cache;
+    self.cache = mem::take(&mut bundle.cache);
+    // After `with_fn`, because the watcher registers the files of a failed scan in it.
+    if ret.is_err() {
+      bundle.emit_warnings_of_failed_build().await;
+    }
     ret
   }
 

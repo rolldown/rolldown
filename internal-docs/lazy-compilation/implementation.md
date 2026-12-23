@@ -419,7 +419,7 @@ var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ rolldown:exports: 
 
 ```rust
 let computed = !is_validate_identifier_name(exported.as_str());
-self.ast_factory.make_lazy_export_property(exported, expr, computed)
+ObjectPropertyKind::new_lazy_export_property(exported, expr, computed, self)
 ```
 
 This generates valid JavaScript:
@@ -430,6 +430,8 @@ var __rolldown_exports__ = __rolldown_runtime__.__exportAll({
   ['rolldown:exports']: () => lazyExports,
 });
 ```
+
+`new_lazy_export_property` also computes the key `__proto__`, which is a valid identifier: a plain `__proto__:` key sets the object's prototype instead of adding the export.
 
 ### Issue 6: Multiple Code Paths Need Updating
 
@@ -481,7 +483,7 @@ The flow is:
 
 **Problem**: `export * as ns from './dep'` and `export * from './dep'` are the same oxc AST node (`ExportAllDeclaration`), distinguished only by whether `exported` is set. The HMR finalizer ignored that field and rendered both as a star re-export — `__reExport(__rolldown_exports__, import_dep)` — so the re-exporting module's namespace object never carried `ns`, and every consumer read `undefined`. Only the module wrappers were affected (pulled payloads); the scope-hoisted build resolves the same source correctly.
 
-**Solution**: When `exported` is present, bind the importee's `loadExports` result under that single name in the namespace object (`{ ns: () => import_dep }`, computed when the name is not a valid identifier) and emit no `__reExport`. Pinned by `crates/rolldown/tests/rolldown/topics/hmr/export_star_as/`.
+**Solution**: When `exported` is present, bind the importee's `loadExports` result under that single name in the namespace object (`{ ns: () => import_dep }`, computed when the name is not a valid identifier or is `__proto__`) and emit no `__reExport`. Pinned by `crates/rolldown/tests/rolldown/topics/hmr/export_star_as/`.
 
 ### Issue 12: Re-exports From Externals Must Keep a Real Import (#10478)
 

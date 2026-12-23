@@ -1,6 +1,6 @@
 [package]
 name = "rolldown_watcher"
-version = "1.5.0"
+version = "1.5.1"
 edition.workspace = true
 homepage.workspace = true
 license.workspace = true
@@ -24,12 +24,14 @@ oxc_index = { workspace = true }
 rolldown = { workspace = true, features = ["experimental"] }
 rolldown_common = { workspace = true }
 rolldown_error = { workspace = true }
+rolldown_fs = { workspace = true, features = ["os"] }
 rolldown_fs_watcher = { workspace = true }
 rolldown_utils = { workspace = true }
 sugar_path = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+dunce = { workspace = true }
 rolldown_workspace = { workspace = true }
 # examples/watch.rs only; library code must not depend on tokio.
 tokio = { workspace = true, features = [

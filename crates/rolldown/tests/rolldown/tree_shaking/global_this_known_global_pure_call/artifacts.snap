@@ -1,0 +1,18 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// lib.js
+const instanceOf = (ctor, opts) => ({
+	ctor,
+	opts
+});
+const Unknown = /* @__PURE__ */ instanceOf(globalThis.customGetter, { tag: "unknown" });
+const Used = { _tag: "String" };
+
+export { Used };
+```

@@ -22,7 +22,11 @@ pub struct MemberExprRefResolution {
   /// If a symbol is reexport multiple times, we need to store the import record namespace, which
   /// link to the wrapper symbol, unlike es module, we could directly link to exported symbol.
   /// the first element is resolved commonjs export symbol
-  /// the second element is whether the exported symbol binds on `exports.default`
+  /// the second element is whether the access keeps `.default`: the exported symbol binds on
+  /// `exports.default`, or the access writes or calls the export
+  /// the third element is the index of the exported property in `prop_and_related_span_list`.
+  /// It is 1 when a namespace access keeps `default` before it (`ns.default.foo()`), otherwise 0.
+  /// An inlined constant export replaces the object and the properties up to this one.
   /// This is used to optimize interop between ESM and CommonJS.
   /// e.g.
   /// ```js
@@ -30,7 +34,7 @@ pub struct MemberExprRefResolution {
   /// console.log(mod.default) // we will not optimize this member expr to generate same interop
   /// code as esbuild
   /// ```
-  pub target_commonjs_exported_symbol: Option<(SymbolRef, bool)>,
+  pub target_commonjs_exported_symbol: Option<(SymbolRef, bool, usize)>,
   /// Propagated from `MemberExprRef::reference_id`. Used during symbol renaming
   /// to find the scope where the member expression's object is referenced,
   /// enabling detection of potential shadowing by nested scope bindings.

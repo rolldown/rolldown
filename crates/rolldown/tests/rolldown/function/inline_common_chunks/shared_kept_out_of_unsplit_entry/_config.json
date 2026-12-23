@@ -1,0 +1,16 @@
+{
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ],
+    "preserveEntrySignatures": "exports-only",
+    "codeSplitting": {
+      "experimentalInlineCommonChunks": {
+        "maxSize": 512
+      }
+    }
+  }
+}

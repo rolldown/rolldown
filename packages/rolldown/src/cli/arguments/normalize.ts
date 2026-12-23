@@ -9,8 +9,6 @@ import { logger } from '../logger.ts';
 import type { ConfigLoader } from '../../utils/load-config.ts';
 import type { CliOptions } from './alias.ts';
 
-const reservedKeys = new Set(['help', 'version', 'config', 'watch', 'environment', 'configLoader']);
-
 export interface NormalizedCliOptions {
   input: InputOptions;
   output: OutputOptions;
@@ -20,6 +18,7 @@ export interface NormalizedCliOptions {
   watch: boolean;
   environment?: string | string[];
   configLoader?: ConfigLoader;
+  silent: boolean;
 }
 
 export function normalizeCliOptions(
@@ -42,6 +41,7 @@ export function normalizeCliOptions(
     help: options.help ?? false,
     version: options.version ?? false,
     watch: options.watch ?? false,
+    silent: options.silent ?? false,
   } as NormalizedCliOptions;
 
   if (typeof options.config === 'string') {
@@ -66,9 +66,6 @@ export function normalizeCliOptions(
       (result.input as Record<string, unknown>)[key] = value;
     } else if (keysOfOutput.has(key)) {
       (result.output as Record<string, unknown>)[key] = value;
-    } else if (!reservedKeys.has(key)) {
-      logger.error(`Unknown option: ${key}`);
-      process.exit(1);
     }
   }
 

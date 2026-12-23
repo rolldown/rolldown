@@ -1,0 +1,9 @@
+{
+  "expectExecuted": false,
+  "config": {
+    "exports": "auto",
+    "format": "umd",
+    "name": "lib",
+    "external": ["node:path"]
+  }
+}

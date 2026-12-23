@@ -1,0 +1,29 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// specifiers.js
+const url = "./runtime.js";
+// main.js
+const loadMember = () => import(
+	/* @vite-ignore */
+	url
+);
+const loadOptional = () => import(
+	/* @vite-ignore */
+	url
+);
+const loadMeta = () => import(
+	/* @vite-ignore */
+	require("url").pathToFileURL(__filename).href
+);
+exports.loadMember = loadMember;
+exports.loadMeta = loadMeta;
+exports.loadOptional = loadOptional;
+
+```

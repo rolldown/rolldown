@@ -1,0 +1,22 @@
+{
+  "_comment": "With `experimental.importAttributes`, `with { type: 'json' }` JSON modules expose only a `default` export (no named exports), while bare `.json` imports keep legacy named exports and `data.key` default-import tree-shaking still works.",
+  "config": {
+    "experimental": {
+      "importAttributes": true
+    }
+  },
+  "configVariants": [
+    {
+      "codeSplitting": false
+    },
+    {
+      "codeSplitting": false,
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    },
+    {
+      "preserveModules": true,
+      "_snapshot": false
+    }
+  ]
+}

@@ -1778,8 +1778,19 @@ fn create_wrapper(
       let wrapper_ref =
         symbols.create_facade_root_symbol_ref(module.idx, &format!("require_{}", module.repr_name));
 
+      let mut declared_symbols = smallvec![TaggedSymbolRef::normal(wrapper_ref)];
+      // Strict execution order can move the wrapper into a different chunk from its default
+      // export. Lazy exports already declare their own default in `generate_lazy_export`.
+      if options.preserve_modules
+        && options.format.is_esm()
+        && !options.is_strict_execution_order_enabled()
+        && !module.meta.has_lazy_export()
+      {
+        linking_info.preserved_cjs_default_ref = Some(module.default_export_ref);
+        declared_symbols.push(TaggedSymbolRef::normal(module.default_export_ref));
+      }
       let stmt_info = StmtInfo {
-        declared_symbols: smallvec![TaggedSymbolRef::normal(wrapper_ref)],
+        declared_symbols,
         referenced_symbols: vec![
           runtime
             .resolve_symbol(linking_info.commonjs_wrapper_helper(options.profiler_names))

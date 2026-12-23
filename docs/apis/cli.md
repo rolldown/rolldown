@@ -186,6 +186,12 @@ Rebuild the bundle when source files change on disk.
 While in watch mode, the `ROLLDOWN_WATCH` and `ROLLUP_WATCH` environment variable will be set to `true` by Rolldown's command line interface and can be checked by other processes. Plugins should instead check [`this.meta.watchMode`](/reference/Interface.PluginContextMeta#watchmode), which is independent of the command line interface.
 :::
 
+### `--silent`
+
+Don't print warnings, logs or build summaries to the console, including the status messages of watch mode. Errors are still printed, and so is the bundle when it is written to stdout.
+
+If your config file contains an [`onLog`](/reference/InputOptions.onLog) or [`onwarn`](/reference/InputOptions.onwarn) handler, it is still called. The same goes for plugins with an [`onLog`](/reference/Interface.Plugin#onlog) hook. To prevent that as well, also set [`logLevel`](/reference/InputOptions.logLevel) or pass `--logLevel silent`.
+
 ### `--environment <values>`
 
 Pass additional settings to the config file via `process.env`.

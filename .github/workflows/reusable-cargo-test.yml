@@ -40,7 +40,7 @@ jobs:
       # is being used by another process". So Windows runs them one by one.
       - parallel:
           - name: Setup Rust
-            uses: oxc-project/setup-rust@12a52e3caf7bac9d8b9ca550a82c425ed6343aee # v1.0.18
+            uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
             with:
               tools: just
               cache-key: cargo-test
@@ -48,9 +48,9 @@ jobs:
               workspaces: ${{ runner.os == 'Windows' && '. -> ../dev-drive/target' || '' }}
 
           - if: runner.os != 'Windows'
-            uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+            uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
             with:
-              version: '1.10.0'
+              version: '1.11.1'
               cache: true
 
           - name: Cache esbuild snapshots
@@ -61,9 +61,9 @@ jobs:
               key: esbuild-snapshots-${{ hashFiles('scripts/src/esbuild-tests/urls.ts') }}
 
       - if: runner.os == 'Windows'
-        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
-          version: '1.10.0'
+          version: '1.11.1'
           cache: true
 
       - name: Cache esbuild snapshots

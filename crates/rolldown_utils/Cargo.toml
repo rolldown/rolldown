@@ -1,6 +1,6 @@
 [package]
 name = "rolldown_utils"
-version = "1.5.0"
+version = "1.5.1"
 publish = true
 description = "General-purpose utilities for Rolldown"
 readme = "../../README.md"
@@ -43,6 +43,7 @@ nom = { workspace = true }
 oxc = { workspace = true }
 oxc_index = { workspace = true }
 oxc_str = { workspace = true }
+petgraph = { workspace = true }
 regex = { workspace = true }
 regress = { workspace = true }
 rolldown_error = { workspace = true }

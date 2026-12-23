@@ -258,9 +258,9 @@ To achieve optimal performance, Rolldown runs the internal transform which trans
 
 [`this.parse`](/reference/Interface.PluginContext#parse) supports parsing TypeScript and JSX by passing the `lang` option. This should allow the plugin to process TypeScript and JSX easily.
 
-Rolldown doesn't print a changed AST back to code. Instead, edit the source at the `start` and `end` of the nodes, and return the [`RolldownMagicString`](/in-depth/native-magic-string). Rolldown then generates the source map from the edits.
+Rolldown doesn't print a changed AST back to code. Instead, edit the source at the `start` and `end` of the nodes, and return the [`RolldownMagicString`](/in-depth/native-magic-string) as `code`. Rolldown then generates the source map from the edits.
 
-For example, this plugin removes `debugger` statements:
+For example, this plugin removes `debugger` statements from `.ts` and `.tsx` files:
 
 ```js
 import { RolldownMagicString } from 'rolldown';

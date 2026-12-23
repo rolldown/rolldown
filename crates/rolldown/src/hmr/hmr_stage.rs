@@ -1101,6 +1101,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         ast_builder: AstBuilder::from_program(fields.allocator, fields.program),
         import_bindings: FxHashMap::default(),
         namespace_import_bindings: FxHashMap::default(),
+        reachable_namespace_bindings: FxHashSet::default(),
         exposed_namespace_importees: FxHashSet::default(),
         module,
         exports: oxc::allocator::Vec::new_in(&fields.allocator),

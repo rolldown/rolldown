@@ -2,6 +2,7 @@ import { getDevWatchOptionsForCi } from '@rolldown/test-dev-server';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import type { InputOptions, OutputOptions, Plugin } from 'rolldown';
 import type { DevEngine, DevOptions } from 'rolldown/experimental';
@@ -1753,7 +1754,7 @@ test(
 );
 
 test(
-  'lazy dev payloads tag __toESM only when a namespace binding is read or exported',
+  'dev builds tag __toESM only when a namespace binding is reachably read, exported, or visible to eval',
   { timeout: TEST_TIMEOUT },
   async ({ onTestFinished }) => {
     const uniqueId = crypto.randomUUID().slice(0, 8);
@@ -1785,16 +1786,56 @@ test(
     );
     fs.writeFileSync(path.join(dir, 'lazy-star-as.js'), `export * as ns from './dep.cjs';\n`);
     fs.writeFileSync(
+      path.join(dir, 'lazy-eval-shadowed.js'),
+      [
+        `import d, * as ns from './dep.cjs';`,
+        `function check(ns) { return eval('6 * 7'); }`,
+        `export const evalResult = check(41);`,
+        `export const readDefault = () => d;`,
+      ].join('\n'),
+    );
+    fs.writeFileSync(
+      path.join(dir, 'lazy-eval-live.js'),
+      [
+        `import d, * as ns from './dep.cjs';`,
+        `export const evalResult = eval('40 + 2');`,
+        `export const readDefault = () => d;`,
+      ].join('\n'),
+    );
+    fs.writeFileSync(
+      path.join(dir, 'lazy-dead-branch.js'),
+      [
+        `import d, * as ns from './dep.cjs';`,
+        `if (false) globalThis.__never?.(ns.value);`,
+        `false && globalThis.__never?.(ns.value);`,
+        `function unused() { return ns.value; }`,
+        `export const readDefault = () => d;`,
+      ].join('\n'),
+    );
+    fs.writeFileSync(
+      path.join(dir, 'lazy-live-branch.js'),
+      [
+        `import d, * as ns from './dep.cjs';`,
+        `let tag;`,
+        `if (false) {} else { tag = Object.prototype.toString.call(ns); }`,
+        `export const read = () => ({ tag, d });`,
+      ].join('\n'),
+    );
+    fs.writeFileSync(
       path.join(dir, 'main.js'),
       [
         `export const loadUnused = () => import('./lazy-unused.js');`,
         `export const loadLive = () => import('./lazy-live.js');`,
         `export const loadExport = () => import('./lazy-export.js');`,
         `export const loadStarAs = () => import('./lazy-star-as.js');`,
+        `export const loadEvalShadowed = () => import('./lazy-eval-shadowed.js');`,
+        `export const loadEvalLive = () => import('./lazy-eval-live.js');`,
+        `export const loadDeadBranch = () => import('./lazy-dead-branch.js');`,
+        `export const loadLiveBranch = () => import('./lazy-live-branch.js');`,
       ].join('\n'),
     );
 
-    const engine = await dev(
+    const lazyEngine = await dev(
       {
         input: path.join(dir, 'main.js'),
         experimental: { devMode: { lazy: true, implement: '' } },
@@ -1802,19 +1843,35 @@ test(
       { dir: path.join(dir, 'dist'), format: 'esm', generatedCode: { symbols: true } },
       {},
     );
+    const eagerOutDir = path.join(dir, 'dist-eager');
+    const eagerEngine = await dev(
+      {
+        input: path.join(dir, 'main.js'),
+        experimental: { devMode: { lazy: false, implement: '' } },
+      },
+      {
+        dir: eagerOutDir,
+        format: 'esm',
+        entryFileNames: '[name].mjs',
+        chunkFileNames: '[name].mjs',
+        generatedCode: { symbols: true },
+      },
+      {},
+    );
 
     onTestFinished(async () => {
-      await engine.close();
+      await lazyEngine.close();
+      await eagerEngine.close();
       if (!process.env.CI) {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     });
 
-    await engine.run();
+    await lazyEngine.run();
     const mainCode = readBuild(dir);
 
     const runLazy = async (file: string) => {
-      const chunk = await compileChunk(engine, await lazyQuery(mainCode, file));
+      const chunk = await compileChunk(lazyEngine, await lazyQuery(mainCode, file));
       const runtime = await createDevRuntime();
       runInRuntime(chunk.code, runtime);
       const realId = new RegExp(`registerFactory\\("([^"]*${file.replace('.', '\\.')})"`).exec(
@@ -1848,6 +1905,73 @@ test(
     const starAs = await runLazy('lazy-star-as.js');
     expect(Object.prototype.toString.call(starAs.ns.ns)).toBe('[object Module]');
     expect(starAs.ns.ns.value).toBe(42);
+
+    const evalShadowed = await runLazy('lazy-eval-shadowed.js');
+    expect(evalShadowed.ns.evalResult).toBe(42);
+    expect(evalShadowed.ns.readDefault()).toBe('[object Object]');
+    expect(evalShadowed.code).not.toMatch(/__toESM\([^)]*dep\.cjs[^)]*,\s*[23]\)/);
+
+    const evalLive = await runLazy('lazy-eval-live.js');
+    expect(evalLive.ns.evalResult).toBe(42);
+    expect(evalLive.ns.readDefault()).toBe('[object Module]');
+    expect(evalLive.code).toMatch(
+      /__rolldown_runtime__\.__toESM\(__rolldown_runtime__\.loadExports\("[^"]*dep\.cjs"\),\s*2\)/,
+    );
+
+    const deadBranch = await runLazy('lazy-dead-branch.js');
+    expect(deadBranch.ns.readDefault()).toBe('[object Object]');
+    expect(deadBranch.code).not.toMatch(/__toESM\([^)]*dep\.cjs[^)]*,\s*[23]\)/);
+
+    const liveBranch = await runLazy('lazy-live-branch.js');
+    expect(liveBranch.ns.read()).toEqual({
+      tag: '[object Module]',
+      d: '[object Module]',
+    });
+    expect(liveBranch.code).toMatch(
+      /__rolldown_runtime__\.__toESM\(__rolldown_runtime__\.loadExports\("[^"]*dep\.cjs"\),\s*2\)/,
+    );
+
+    // Eager dev (`lazy: false`): verify the same shadowed-eval and unreachable-branch cases.
+    await eagerEngine.run();
+    const prevRuntime = (globalThis as any).__rolldown_runtime__;
+    (globalThis as any).__rolldown_runtime__ = await createDevRuntime();
+    try {
+      const eagerMain = await import(pathToFileURL(path.join(eagerOutDir, 'main.mjs')).href);
+
+      const eagerUnused = await eagerMain.loadUnused();
+      expect(eagerUnused.readDefault()).toBe('[object Object]');
+      expect(fs.readFileSync(path.join(eagerOutDir, 'lazy-unused.mjs'), 'utf8')).not.toMatch(
+        /__toESM\(require_dep\(\),\s*[23]\)/,
+      );
+
+      const eagerEvalShadowed = await eagerMain.loadEvalShadowed();
+      expect(eagerEvalShadowed.evalResult).toBe(42);
+      expect(eagerEvalShadowed.readDefault()).toBe('[object Object]');
+      expect(fs.readFileSync(path.join(eagerOutDir, 'lazy-eval-shadowed.mjs'), 'utf8')).not.toMatch(
+        /__toESM\(require_dep\(\),\s*[23]\)/,
+      );
+
+      const eagerEvalLive = await eagerMain.loadEvalLive();
+      expect(eagerEvalLive.evalResult).toBe(42);
+      expect(eagerEvalLive.readDefault()).toBe('[object Module]');
+      expect(fs.readFileSync(path.join(eagerOutDir, 'lazy-eval-live.mjs'), 'utf8')).toMatch(
+        /__toESM\(require_dep\(\),\s*2\)/,
+      );
+
+      const eagerDeadBranch = await eagerMain.loadDeadBranch();
+      expect(eagerDeadBranch.readDefault()).toBe('[object Object]');
+      expect(fs.readFileSync(path.join(eagerOutDir, 'lazy-dead-branch.mjs'), 'utf8')).not.toMatch(
+        /__toESM\(require_dep\(\),\s*[23]\)/,
+      );
+
+      const eagerLiveBranch = await eagerMain.loadLiveBranch();
+      expect(eagerLiveBranch.read()).toEqual({
+        tag: '[object Module]',
+        d: '[object Module]',
+      });
+    } finally {
+      (globalThis as any).__rolldown_runtime__ = prevRuntime;
+    }
   },
 );
 

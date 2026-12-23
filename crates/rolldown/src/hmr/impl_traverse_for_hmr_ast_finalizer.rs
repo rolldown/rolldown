@@ -1,6 +1,7 @@
 use oxc::{
-  allocator::TakeIn,
+  allocator::{GetAllocator, TakeIn},
   ast::ast::{self, Expression},
+  semantic::SymbolId,
   span::SPAN,
 };
 use oxc_traverse::Traverse;
@@ -12,9 +13,12 @@ use rolldown_ecmascript::{
 use rolldown_ecmascript_utils::{ExpressionFactoryExt as _, StatementFactoryExt as _};
 use rustc_hash::FxHashSet;
 
-use crate::hmr::{
-  hmr_ast_finalizer::HmrAstFinalizer,
-  utils::{HmrAstBuilder, MODULE_ID_PARAM_FOR_HMR},
+use crate::{
+  hmr::{
+    hmr_ast_finalizer::HmrAstFinalizer,
+    utils::{HmrAstBuilder, MODULE_ID_PARAM_FOR_HMR},
+  },
+  utils::reachable_namespace_bindings::analyze_module_reachable_exposure,
 };
 
 impl<'ast> Traverse<'ast, ()> for HmrAstFinalizer<'_, 'ast> {
@@ -23,6 +27,33 @@ impl<'ast> Traverse<'ast, ()> for HmrAstFinalizer<'_, 'ast> {
     node: &mut ast::Program<'ast>,
     ctx: &mut oxc_traverse::TraverseCtx<'ast, ()>,
   ) {
+    if self.generated_code_symbols {
+      let mut candidate_ns_symbols: FxHashSet<SymbolId> = FxHashSet::default();
+      for stmt in &node.body {
+        if let ast::Statement::ImportDeclaration(import_decl) = stmt
+          && let Some(specifiers) = &import_decl.specifiers
+        {
+          for spec in specifiers {
+            if let ast::ImportDeclarationSpecifier::ImportNamespaceSpecifier(ns) = spec {
+              candidate_ns_symbols.insert(ns.local.symbol_id());
+            }
+          }
+        }
+      }
+      if !candidate_ns_symbols.is_empty() {
+        let exposure = analyze_module_reachable_exposure(
+          self.ast_builder.allocator(),
+          node,
+          ctx.scoping(),
+          &candidate_ns_symbols,
+          &candidate_ns_symbols,
+          None,
+        );
+        self.reachable_namespace_bindings = exposure.reachable_reads;
+        self.reachable_namespace_bindings.extend(exposure.reachable_eval_visible);
+      }
+    }
+
     let taken_body = node.body.take_in(self);
     node.body.reserve_exact(taken_body.len());
     taken_body.into_iter().for_each(|top_level_stmt| {
@@ -82,16 +113,18 @@ impl<'ast> Traverse<'ast, ()> for HmrAstFinalizer<'_, 'ast> {
     //
     // An external needs no `initModule`. Its `import * as` binding is hoisted, so it is always
     // ready to copy.
-    // Mark namespace bindings exposed via `export { ns }` or direct `eval` before materializing
-    // `loadExports` calls so `__toESM` gets bit 2 only when the namespace object is actually read
-    // or exported.
+    // Mark namespace bindings exposed via reachable body reads, reachable unshadowed direct
+    // `eval`, or `export { ns }` before materializing `loadExports` calls so `__toESM` gets bit 2
+    // only when the namespace object can actually be observed at runtime.
+    for (symbol_id, &importee_idx) in &self.namespace_import_bindings {
+      if self.reachable_namespace_bindings.contains(symbol_id) {
+        self.exposed_namespace_importees.insert(importee_idx);
+      }
+    }
     for named_export in self.named_exports.values() {
       if let Some(&importee_idx) = self.namespace_import_bindings.get(&named_export.local_binding) {
         self.exposed_namespace_importees.insert(importee_idx);
       }
-    }
-    if self.module.meta.has_eval() {
-      self.exposed_namespace_importees.extend(self.namespace_import_bindings.values().copied());
     }
 
     let mut load_exports_bindings = std::mem::take(&mut self.load_exports_bindings);
@@ -350,7 +383,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
   /// name (`__rolldown_exports__` / `__rolldown_module__`), or an import-binding
   /// identifier to its generated binding name.
   fn rewrite_identifier_reference(
-    &mut self,
+    &self,
     ident: &mut ast::IdentifierReference<'ast>,
     ctx: &oxc_traverse::TraverseCtx<'ast, ()>,
   ) {
@@ -360,9 +393,6 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
     let reference = ctx.scoping().get_reference(reference_id);
     if let Some(symbol_id) = reference.symbol_id() {
       if let Some(binding_name) = self.import_bindings.get(&symbol_id) {
-        if let Some(&importee_idx) = self.namespace_import_bindings.get(&symbol_id) {
-          self.exposed_namespace_importees.insert(importee_idx);
-        }
         ident.name = oxc::ast::ast::Str::from_str_in(binding_name.as_str(), self).into();
       }
     } else if ident.name == CJS_EXPORTS_REF_STR {

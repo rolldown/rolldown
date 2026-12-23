@@ -107,11 +107,12 @@ impl LinkStage<'_> {
     let meta = &self.metas[entry.idx];
     meta.referenced_symbols_by_entry_point_chunk.iter().for_each(|(symbol_ref, _came_from_cjs)| {
       if let Module::Normal(_) = &context.modules[symbol_ref.owner] {
-        super::include_statements::note_external_interop_use(
+        super::include_statements::note_symbol_observation(
           context,
           *symbol_ref,
           entry.idx,
           super::include_statements::ExternalInteropReadSite::ChunkExport,
+          true,
         );
         include_declaring_statements(context, symbol_ref);
         include_symbol_and_check_cjs_bailout(

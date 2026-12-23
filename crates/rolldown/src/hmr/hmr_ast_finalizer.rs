@@ -56,9 +56,12 @@ pub struct HmrAstFinalizer<'me, 'ast> {
   /// ```
   pub import_bindings: FxHashMap<SymbolId, String>,
   /// Local `SymbolId` of each `import * as ns from '...'` mapped to its resolved importee, so
-  /// traversal and `named_exports` can record which importees actually have their namespace read
-  /// or exported before emitting `var import_x = __toESM(loadExports(...), flags)`.
+  /// `exit_program` can map reachable namespace reads, unshadowed `eval` sites, and `export { ns }`
+  /// back to the importee before emitting `var import_x = __toESM(loadExports(...), flags)`.
   pub namespace_import_bindings: FxHashMap<SymbolId, ModuleIdx>,
+  /// Namespace import `SymbolId`s that are reachably read in the module body or lexically visible
+  /// at a reachable direct `eval` site (computed on the unmutated AST in `enter_program`).
+  pub reachable_namespace_bindings: FxHashSet<SymbolId>,
   pub exposed_namespace_importees: FxHashSet<ModuleIdx>,
   pub exports: oxc::allocator::Vec<'ast, ObjectPropertyKind<'ast>>,
   pub re_export_all_dependencies: FxIndexSet<ModuleIdx>,

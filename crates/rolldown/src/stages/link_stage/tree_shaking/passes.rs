@@ -21,7 +21,7 @@ use crate::types::linking_metadata::LinkingMetadataVec;
 use super::include_statements::{
   ExternalInteropReadSite, IncludeContext, ModuleInclusionVec, SymbolIncludeReason, include_module,
   include_statement, include_symbol, include_symbol_and_check_cjs_bailout,
-  note_external_interop_use,
+  note_external_interop_use, note_symbol_observation,
 };
 
 pub(super) fn include_cjs_bailout_exports(
@@ -32,11 +32,12 @@ pub(super) fn include_cjs_bailout_exports(
   for idx in bailout_modules {
     metas[idx].resolved_exports.values().filter(|local| local.came_from_commonjs).for_each(
       |local| {
-        note_external_interop_use(
+        note_symbol_observation(
           context,
           local.symbol_ref,
           idx,
           ExternalInteropReadSite::ModuleBody,
+          true,
         );
         include_symbol_and_check_cjs_bailout(
           context,
@@ -139,7 +140,13 @@ pub(super) fn preserve_reexported_interfaces(ctx: &mut IncludeContext) {
     for stmt_info_id in declaring_stmts {
       include_statement(ctx, module, stmt_info_id);
     }
-    note_external_interop_use(ctx, symbol_ref, module_idx, ExternalInteropReadSite::ChunkExport);
+    note_symbol_observation(
+      ctx,
+      symbol_ref,
+      module_idx,
+      ExternalInteropReadSite::ChunkExport,
+      true,
+    );
     include_symbol_and_check_cjs_bailout(ctx, symbol_ref, SymbolIncludeReason::EntryExport);
   }
   if !ctx.options.format.keep_esm_import_export_syntax() {
@@ -163,6 +170,7 @@ pub(super) fn preserve_reexported_interfaces(ctx: &mut IncludeContext) {
             export.symbol_ref,
             module_idx,
             ExternalInteropReadSite::ChunkExport,
+            true,
           );
         }
       }

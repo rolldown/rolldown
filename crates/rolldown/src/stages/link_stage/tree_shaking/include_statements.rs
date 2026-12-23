@@ -1,11 +1,11 @@
 use itertools::Itertools;
-use oxc::semantic::NodeId;
+use oxc::semantic::{NodeId, ReferenceId, SymbolId};
 use oxc_index::IndexVec;
 use rolldown_common::{
-  ConstExportMeta, EcmaViewMeta, ExportsKind, ExternalInteropUse, ImportKind, ImportRecordIdx,
-  ImportRecordMeta, IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason,
-  ModuleTable, ModuleType, NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID,
-  RuntimeHelper, StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos,
+  ConstExportMeta, EcmaViewMeta, ExportsKind, ExternalInteropUse, GetLocalDb, ImportKind,
+  ImportRecordIdx, ImportRecordMeta, IndexModules, MemberExprRef, Module, ModuleIdx,
+  ModuleNamespaceIncludedReason, ModuleTable, ModuleType, NormalModule, NormalizedBundlerOptions,
+  RUNTIME_MODULE_ID, RuntimeHelper, StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos,
   SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, UsedExternalSymbols, UsedSymbolRefsBuilder,
   WrapKind, is_lazy_proxy, side_effects::DeterminedSideEffects,
 };
@@ -20,9 +20,13 @@ use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-  stages::link_stage::LinkStage, type_alias::IndexStmtInfos,
+  stages::link_stage::LinkStage,
+  type_alias::{IndexEcmaAst, IndexStmtInfos},
   types::linking_metadata::LinkingMetadataVec,
-  utils::external_import_interop::import_record_needs_interop,
+  utils::{
+    external_import_interop::import_record_needs_interop,
+    reachable_namespace_bindings::{ModuleReachableExposure, analyze_module_reachable_exposure},
+  },
 };
 
 use super::{
@@ -129,6 +133,7 @@ pub struct IncludeContext<'a> {
   /// Per-module statement-info table, detached from `EcmaView` and held on
   /// `LinkStage` for the duration of the link/generate stages.
   pub stmt_infos: &'a IndexStmtInfos,
+  pub ast_table: Option<&'a mut IndexEcmaAst>,
   pub symbols: &'a SymbolRefDb,
   pub is_included_vec: &'a mut StmtInclusionVec,
   pub is_module_included_vec: &'a mut ModuleInclusionVec,
@@ -152,6 +157,10 @@ pub struct IncludeContext<'a> {
   /// inside `wrapped_by_import_defer` modules in CommonJS output, built once per owner module so
   /// checking live locals stays O(1) instead of rescanning `import_records`.
   pub deferred_external_namespace_refs: FxHashMap<ModuleIdx, FxHashSet<SymbolRef>>,
+  /// Lazily computed per-module reachable body reads and unshadowed direct `eval` visibility,
+  /// populated only for modules that have direct `eval` or a body reference to a namespace-exposing
+  /// binding.
+  pub module_reachable_exposure: FxHashMap<ModuleIdx, Option<ModuleReachableExposure>>,
   /// Cache for whether the module that declares an inlined constant, or one of its dependencies,
   /// has side effects (see [`handle_include_symbol`]), keyed by that module.
   pub inlined_constant_owner_side_effects: FxHashMap<ModuleIdx, bool>,
@@ -199,6 +208,7 @@ impl<'a> IncludeContext<'a> {
   pub fn new(
     modules: &'a IndexModules,
     stmt_infos: &'a IndexStmtInfos,
+    ast_table: Option<&'a mut IndexEcmaAst>,
     symbols: &'a SymbolRefDb,
     is_included_vec: &'a mut StmtInclusionVec,
     is_module_included_vec: &'a mut ModuleInclusionVec,
@@ -220,6 +230,7 @@ impl<'a> IncludeContext<'a> {
     Self {
       modules,
       stmt_infos,
+      ast_table,
       symbols,
       is_included_vec,
       is_module_included_vec,
@@ -237,6 +248,7 @@ impl<'a> IncludeContext<'a> {
       bailout_cjs_tree_shaking_modules: FxHashSet::default(),
       external_importer_modes: FxHashMap::default(),
       deferred_external_namespace_refs: FxHashMap::default(),
+      module_reachable_exposure: FxHashMap::default(),
       inlined_constant_owner_side_effects: FxHashMap::default(),
       kept_inlined_constant_reads: FxHashSet::default(),
       inlined_constant_folded_owners: FxHashMap::default(),
@@ -412,9 +424,11 @@ impl LinkStage<'_> {
       self.options.treeshake.is_some(),
       &entry_module_idxs,
     );
+    let mut ast_table = std::mem::take(&mut self.ast_table);
     let context = &mut IncludeContext::new(
       &self.module_table.modules,
       &self.stmt_infos,
+      Some(&mut ast_table),
       &self.symbols,
       &mut is_stmt_info_included_vec,
       &mut is_module_included_vec,
@@ -451,11 +465,12 @@ impl LinkStage<'_> {
       meta.referenced_symbols_by_entry_point_chunk.iter().for_each(
         |(symbol_ref, _came_from_cjs)| {
           if let Module::Normal(_) = &context.modules[symbol_ref.owner] {
-            note_external_interop_use(
+            note_symbol_observation(
               context,
               *symbol_ref,
               entry.idx,
               ExternalInteropReadSite::ChunkExport,
+              true,
             );
             include_declaring_statements(context, symbol_ref);
             include_symbol_and_check_cjs_bailout(
@@ -582,9 +597,11 @@ impl LinkStage<'_> {
     if used_external_symbols.has_interop_use() {
       depended_runtime_helper |= RuntimeHelper::ToEsm;
     }
+    self.ast_table = ast_table;
     let context = &mut IncludeContext::new(
       &self.module_table.modules,
       &self.stmt_infos,
+      None,
       &self.symbols,
       &mut is_stmt_info_included_vec,
       &mut is_module_included_vec,
@@ -780,16 +797,26 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
     }
   });
 
-  if module.meta.has_eval() && matches!(module.module_type, ModuleType::Js | ModuleType::Jsx) {
-    // `eval` can observe any module-level binding, so every import must survive.
-    module.named_imports.keys().for_each(|symbol| {
-      note_external_interop_use(ctx, *symbol, module.idx, ExternalInteropReadSite::ModuleBody);
-      push_symbol_and_check_cjs_bailout(ctx, *symbol, SymbolIncludeReason::Normal);
-    });
+  if module.meta.has_eval()
+    && !module.named_imports.is_empty()
+    && matches!(module.module_type, ModuleType::Js | ModuleType::Jsx)
+  {
+    // Only imports lexically visible (not shadowed) at a reachable direct `eval` site can be
+    // observed by `eval`.
+    for symbol in reachable_eval_visible_imports(ctx, module) {
+      note_symbol_observation(ctx, symbol, module.idx, ExternalInteropReadSite::ModuleBody, true);
+      push_symbol_and_check_cjs_bailout(ctx, symbol, SymbolIncludeReason::Normal);
+    }
   }
 
   ctx.metas[module.idx].included_commonjs_export_symbol.iter().for_each(|symbol_ref| {
-    note_external_interop_use(ctx, *symbol_ref, module.idx, ExternalInteropReadSite::ModuleBody);
+    note_symbol_observation(
+      ctx,
+      *symbol_ref,
+      module.idx,
+      ExternalInteropReadSite::ModuleBody,
+      true,
+    );
     push_symbol_and_check_cjs_bailout(ctx, *symbol_ref, SymbolIncludeReason::Normal);
   });
 
@@ -942,14 +969,7 @@ fn handle_include_symbol(
   // CJS bailout checks are handled by `include_symbol_and_check_cjs_bailout`
   // at most call sites. This keeps `include_symbol` focused on inclusion only.
 
-  let alias_holder_ref = canonical_ref;
   follow_cjs_namespace_alias(ctx, &mut canonical_ref);
-  if ctx.options.generated_code.symbols
-    && alias_holder_ref == canonical_ref
-    && is_import_record_namespace_ref(ctx, canonical_ref)
-  {
-    ctx.exposed_import_record_namespaces.insert(canonical_ref);
-  }
 
   let is_simulated_facade_chunk =
     note_namespace_inclusion_reason(ctx, symbol_ref, canonical_ref, include_reason);
@@ -1180,11 +1200,12 @@ fn follow_cjs_namespace_alias(ctx: &mut IncludeContext, canonical_ref: &mut Symb
           return;
         };
         if namespace_alias.property_name.as_str() != "default" {
-          note_external_interop_use(
+          note_symbol_observation(
             ctx,
             export_symbol.symbol_ref,
             *idx,
             ExternalInteropReadSite::ModuleBody,
+            true,
           );
           push_symbol_work_item(ctx, export_symbol.symbol_ref, SymbolIncludeReason::Normal);
         }
@@ -1204,6 +1225,31 @@ pub(super) enum ExternalInteropReadSite {
   /// Rendered by `render_chunk_exports` (`finalized_string_pattern_for_symbol_ref`), which always
   /// emits the chunk's plain external namespace binding even for `.mjs` entry modules.
   ChunkExport,
+}
+
+/// Record both bundled/deferred import-record namespace exposure (`exposed_import_record_namespaces`)
+/// and external interop/tag observations (`used_external_symbols`) at a symbol reference or
+/// entry-export site, before `symbol_cache` deduplication.
+///
+/// When `expose_namespace` is `false` (an unreachable body reference under `treeshake: false` or
+/// dev mode), the binding itself is still retained for valid output when `minify: false`, while
+/// bit `2` (`Symbol.toStringTag: 'Module'`) is omitted.
+pub(super) fn note_symbol_observation(
+  ctx: &mut IncludeContext,
+  symbol_ref: SymbolRef,
+  observer: ModuleIdx,
+  read_site: ExternalInteropReadSite,
+  expose_namespace: bool,
+) {
+  if expose_namespace && ctx.options.generated_code.symbols {
+    let alias_holder_ref = ctx.symbols.canonical_ref_for(symbol_ref);
+    if ctx.symbols.get(alias_holder_ref).namespace_alias.is_none()
+      && is_import_record_namespace_ref(ctx, alias_holder_ref)
+    {
+      ctx.exposed_import_record_namespaces.insert(alias_holder_ref);
+    }
+  }
+  note_external_interop_use(ctx, symbol_ref, observer, read_site, expose_namespace);
 }
 
 /// Record whether `observer`'s reference to `symbol_ref` makes an external module observable *as
@@ -1227,12 +1273,14 @@ pub(super) enum ExternalInteropReadSite {
 ///   wrapper, a named import reads the CommonJS object directly.
 /// - Reached without one, the reference *is* the namespace object (`import * as ns`), which always
 ///   needs the wrapper and sets `NODE_ESM_NAMESPACE` or `NON_NODE_ESM_NAMESPACE` matching the view
-///   that `read_site` / `observer` actually reads in a mixed-mode chunk.
+///   that `read_site` / `observer` actually reads in a mixed-mode chunk (when `expose_namespace`
+///   is `true`).
 pub(super) fn note_external_interop_use(
   ctx: &mut IncludeContext,
   symbol_ref: SymbolRef,
   observer: ModuleIdx,
   read_site: ExternalInteropReadSite,
+  expose_namespace: bool,
 ) {
   if ctx.options.format.keep_esm_import_export_syntax() {
     return;
@@ -1287,7 +1335,7 @@ pub(super) fn note_external_interop_use(
       ExternalInteropUse::NON_NODE_ESM_NAMESPACE
     }
   };
-  let mut use_ = tag_flag;
+  let mut use_ = if expose_namespace { tag_flag } else { ExternalInteropUse::default() };
   // Writers disagreeing is genuinely mixed mode; the chunk renders whichever it needs.
   if modes.contains(ExternalInteropUse::NODE_ESM) {
     use_.insert(ExternalInteropUse::NODE_ESM);
@@ -1500,6 +1548,7 @@ fn handle_include_statement(
   } else {
     &stmt_info.referenced_symbols
   };
+  let is_body_stmt = stmt_info_idx != StmtInfos::NAMESPACE_STMT_IDX;
   referenced_symbols.iter().for_each(|reference_ref| {
     if let Some(member_expr_resolution) = match reference_ref {
       SymbolOrMemberExprRef::Symbol(_) => None,
@@ -1510,11 +1559,14 @@ fn handle_include_statement(
       // Caveat: If we can get the `MemberExprRefResolution` from the `resolved_member_expr_refs`,
       // it means this member expr definitely contains module namespace ref.
       if let Some(resolved_ref) = member_expr_resolution.resolved {
-        note_external_interop_use(
+        let expose_namespace =
+          !is_body_stmt || is_body_ref_reachable(ctx, module, reference_ref, resolved_ref);
+        note_symbol_observation(
           ctx,
           resolved_ref,
           module_idx,
           ExternalInteropReadSite::ModuleBody,
+          expose_namespace,
         );
         member_expr_resolution.depended_refs.iter().for_each(|sym_ref| {
           retain_forwarding_declaration(ctx, *sym_ref);
@@ -1541,11 +1593,133 @@ fn handle_include_statement(
         return;
       }
       let original_ref = *reference_ref.symbol_ref();
-      note_external_interop_use(ctx, original_ref, module_idx, ExternalInteropReadSite::ModuleBody);
+      let expose_namespace =
+        !is_body_stmt || is_body_ref_reachable(ctx, module, reference_ref, original_ref);
+      note_symbol_observation(
+        ctx,
+        original_ref,
+        module_idx,
+        ExternalInteropReadSite::ModuleBody,
+        expose_namespace,
+      );
       retain_forwarding_declarations(ctx, original_ref);
       push_symbol_and_check_cjs_bailout(ctx, original_ref, include_kind);
     }
   });
+}
+
+fn would_expose_namespace(ctx: &mut IncludeContext, target_ref: SymbolRef) -> bool {
+  let alias_holder_ref = ctx.symbols.canonical_ref_for(target_ref);
+  if ctx.symbols.get(alias_holder_ref).namespace_alias.is_some() {
+    return false;
+  }
+  if is_import_record_namespace_ref(ctx, alias_holder_ref) {
+    return true;
+  }
+  if !ctx.options.format.keep_esm_import_export_syntax()
+    && let Some(external) = ctx.modules[alias_holder_ref.owner].as_external()
+    && ctx.symbols.canonical_ref_for(external.namespace_ref) == alias_holder_ref
+  {
+    return true;
+  }
+  false
+}
+
+fn compute_module_reachable_exposure(
+  ast_table: Option<&mut IndexEcmaAst>,
+  symbols: &SymbolRefDb,
+  constant_symbol_map: &FxHashMap<SymbolRef, ConstExportMeta>,
+  module: &NormalModule,
+) -> Option<ModuleReachableExposure> {
+  let module_idx = module.idx;
+  let ast = ast_table?.get_mut(module_idx)?.as_mut()?;
+  let candidate_read_symbols: FxHashSet<SymbolId> =
+    module.named_imports.keys().map(|sym| sym.symbol).collect();
+  let candidate_eval_symbols: FxHashSet<SymbolId> =
+    if module.meta.has_eval() { candidate_read_symbols.clone() } else { FxHashSet::default() };
+  if candidate_read_symbols.is_empty() && candidate_eval_symbols.is_empty() {
+    return Some(ModuleReachableExposure::default());
+  }
+  let scope = symbols.local_db(module_idx).scoping();
+  let get_constant = |reference_id: ReferenceId| {
+    let symbol = scope.get_reference(reference_id).symbol_id()?;
+    let symbol_ref: SymbolRef = (module_idx, symbol).into();
+    let canonical_ref = symbols.canonical_ref_for(symbol_ref);
+    let constant = constant_symbol_map.get(&canonical_ref)?;
+    (!constant.commonjs_export && canonical_ref.is_not_reassigned(symbols))
+      .then_some(&constant.value)
+  };
+  let has_constants = !constant_symbol_map.is_empty();
+  Some(ast.program_cell().with_dependent(|owner, dep| {
+    analyze_module_reachable_exposure(
+      &owner.allocator,
+      &dep.program,
+      scope,
+      &candidate_read_symbols,
+      &candidate_eval_symbols,
+      if has_constants { Some(&get_constant) } else { None },
+    )
+  }))
+}
+
+fn get_or_compute_module_reachable_exposure<'a>(
+  ctx: &'a mut IncludeContext,
+  module: &NormalModule,
+) -> Option<&'a ModuleReachableExposure> {
+  let module_idx = module.idx;
+  if !ctx.module_reachable_exposure.contains_key(&module_idx) {
+    let computed = compute_module_reachable_exposure(
+      ctx.ast_table.as_deref_mut(),
+      ctx.symbols,
+      ctx.constant_symbol_map,
+      module,
+    );
+    ctx.module_reachable_exposure.insert(module_idx, computed);
+  }
+  ctx.module_reachable_exposure.get(&module_idx).and_then(Option::as_ref)
+}
+
+fn reachable_eval_visible_imports(
+  ctx: &mut IncludeContext,
+  module: &NormalModule,
+) -> Vec<SymbolRef> {
+  let Some(exposure) = get_or_compute_module_reachable_exposure(ctx, module) else {
+    return module.named_imports.keys().copied().collect();
+  };
+  module
+    .named_imports
+    .keys()
+    .copied()
+    .filter(|sym| exposure.reachable_eval_visible.contains(&sym.symbol))
+    .collect()
+}
+
+fn is_body_ref_reachable(
+  ctx: &mut IncludeContext,
+  module: &NormalModule,
+  reference_ref: &SymbolOrMemberExprRef,
+  target_ref: SymbolRef,
+) -> bool {
+  if !ctx.options.generated_code.symbols || !would_expose_namespace(ctx, target_ref) {
+    return true;
+  }
+  let local_ref = *reference_ref.symbol_ref();
+  if local_ref.owner != module.idx || !module.named_imports.contains_key(&local_ref) {
+    return true;
+  }
+  let Some(exposure) = get_or_compute_module_reachable_exposure(ctx, module) else {
+    return true;
+  };
+  match reference_ref {
+    SymbolOrMemberExprRef::MemberExpr(member) => {
+      if let Some(ref_id) = member.reference_id {
+        exposure.reachable_references.contains(&ref_id)
+      } else {
+        exposure.reachable_reads.contains(&local_ref.symbol)
+      }
+    }
+    SymbolOrMemberExprRef::Symbol(_) => exposure.reachable_reads.contains(&local_ref.symbol),
+  }
 }
 
 /// FIXME: bailout for require() import for now

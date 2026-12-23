@@ -15,6 +15,7 @@ pub mod parse_to_ecma_ast;
 pub mod pre_process_ecma_ast;
 pub mod prepare_build_context;
 pub mod process_code_and_sourcemap;
+pub mod reachable_namespace_bindings;
 pub mod renamer;
 pub mod render_chunks;
 pub mod render_ecma_module;

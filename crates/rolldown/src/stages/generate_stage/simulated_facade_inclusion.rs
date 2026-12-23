@@ -87,6 +87,7 @@ impl GenerateStage<'_> {
     let context = &mut IncludeContext::new(
       &self.link_output.module_table.modules,
       &self.link_output.stmt_infos,
+      None,
       &self.link_output.symbol_db,
       &mut stmt_info_included_vec,
       &mut module_included_vec,

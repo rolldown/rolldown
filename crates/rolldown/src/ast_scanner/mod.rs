@@ -473,6 +473,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
     if exports_kind.is_commonjs() {
       self.record_cjs_function_exports(program);
+      if !self.cjs.has_unknown_writes
+        && !self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval()
+        && self.cjs.has_unconditional_es_module_flag
+        && !self.cjs.es_module_flag_mutated
+        && self.cjs.has_unconditional_default_export
+        && !self.cjs.default_deleted
+      {
+        self.result.ast_usage.insert(EcmaModuleAstUsage::UnconditionalEsModuleDefault);
+      }
     }
 
     // If some commonjs module facade exports was used locally, we need to explicitly mark them as

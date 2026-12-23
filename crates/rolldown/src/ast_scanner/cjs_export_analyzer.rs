@@ -5,7 +5,9 @@ use oxc::ast::{
 use oxc::semantic::{NodeId, Scoping, SymbolId};
 use oxc::span::Span;
 use oxc_str::{CompactStr, JSStr};
-use rolldown_common::{AstScopes, EcmaModuleAstUsage, StmtInfoIdx, SymbolRef, SymbolRefFlags};
+use rolldown_common::{
+  AstScopes, EcmaModuleAstUsage, MemberExprWriteKind, StmtInfoIdx, SymbolRef, SymbolRefFlags,
+};
 use rolldown_ecmascript_utils::ExpressionExt;
 use rustc_hash::FxHashMap;
 
@@ -67,6 +69,7 @@ enum CjsThisUsage<'ast> {
 }
 
 /// CommonJS analysis state used only while scanning one module.
+#[expect(clippy::struct_excessive_bools)]
 pub(super) struct CjsScanState<'ast> {
   /// First uses of `exports` and `module` in assignment targets for `commonjs_variable_in_esm`.
   pub(super) exports_ident: Option<Span>,
@@ -80,10 +83,21 @@ pub(super) struct CjsScanState<'ast> {
   pub(super) global_exports_ref_count: usize,
   /// Stable top-level bindings used to resolve `exports.f = f` after scanning.
   bindings: FxHashMap<SymbolId, CjsBinding>,
+  /// Static method calls on `exports` or `module.exports` (`exports.foo()`), checked alongside
+  /// `this.foo()` calls once all exported symbols and writers are known.
+  exports_calls: Vec<(StmtInfoIdx, &'ast str)>,
   /// Root bindings that a block function can overwrite in a non-strict CommonJS wrapper.
   pub(super) annex_b_writes: Vec<SymbolId>,
-  /// The exports object can be replaced or its properties written through `this`.
+  /// The exports object can be replaced, escaped, or have unknown properties written.
   pub(super) has_unknown_writes: bool,
+  /// Unconditional top-level `__esModule = true` before any `require()`.
+  pub(super) has_unconditional_es_module_flag: bool,
+  /// Any non-`true` write or deletion of `__esModule`.
+  pub(super) es_module_flag_mutated: bool,
+  /// Unconditional top-level `default` export before any `require()`.
+  pub(super) has_unconditional_default_export: bool,
+  /// Any deletion (or `this.default` write) that could remove the own `default` property.
+  pub(super) default_deleted: bool,
 }
 
 impl CjsScanState<'_> {
@@ -101,8 +115,13 @@ impl CjsScanState<'_> {
       this_usage: FxHashMap::default(),
       global_exports_ref_count,
       bindings: FxHashMap::default(),
+      exports_calls: Vec::new(),
       annex_b_writes: Vec::new(),
       has_unknown_writes: false,
+      has_unconditional_es_module_flag: false,
+      es_module_flag_mutated: false,
+      has_unconditional_default_export: false,
+      default_deleted: false,
     }
   }
 }
@@ -181,7 +200,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Unknown));
         return;
       };
-      if key != "get" && key != "set" {
+      if key != "get" && key != "set" && key != "value" {
+        continue;
+      }
+      if key == "value"
+        && let ast::ObjectPropertyKind::ObjectProperty(p) = prop
+        && self.is_non_callable_cjs_value(&p.value)
+      {
         continue;
       }
       let target = match prop {
@@ -281,6 +306,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let scope = self.result.symbol_ref_db.scoping();
     let has_direct_eval = scope.root_scope_flags().contains_direct_eval();
     let may_have_setters = self.result.commonjs_exports.contains_key("__proto__");
+    if may_have_setters {
+      self.cjs.has_unknown_writes = true;
+    }
     // Local uses of the object can supply it as a receiver even without an importer.
     let only_static_writes = !self.result.ast_usage.contains(EcmaModuleAstUsage::ModuleRef)
       && self.top_level_this_expr_set.is_empty()
@@ -345,7 +373,16 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             calls.push((stmt, name));
             continue;
           }
-          CjsThisUsage::Read(name) | CjsThisUsage::Write(name) => name,
+          CjsThisUsage::Read(name) | CjsThisUsage::Write(name) => {
+            if matches!(access, CjsThisUsage::Write(_)) {
+              if name == "__esModule" {
+                self.cjs.es_module_flag_mutated = true;
+              } else if name == "default" {
+                self.cjs.default_deleted = true;
+              }
+            }
+            name
+          }
         };
         let Some(exports) = self.result.commonjs_exports.get(name) else { continue };
         for export in exports {
@@ -365,6 +402,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
 
     // All writers must be known before we follow calls to sibling methods.
+    calls.extend(self.cjs.exports_calls.iter().copied());
     for (stmt, name) in calls {
       let target = if let Some([export]) = self.result.commonjs_exports.get(name).map(Vec::as_slice)
         && !export
@@ -399,18 +437,43 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         // 2. Object.defineProperty(module.exports, "__esModule", { value: true });
         CjsGlobalAssignmentType::ModuleExportsAssignment => {
           let member_expr = kind.as_member_expression_kind().unwrap();
-          let property_name = member_expr.static_property_name()?;
-          if property_name != "exports" {
+          if member_expr.object().node_id() != ident_ref.node_id() {
+            self.cjs.has_unknown_writes = true;
             return None;
           }
-          let parent_parent_kind = self.visit_path.get(cursor - 1)?;
+          let Some(property_name) = member_expr.static_property_name() else {
+            // `module[key]` can read or write `module['exports']`.
+            self.cjs.has_unknown_writes = true;
+            return None;
+          };
+          if property_name != "exports" {
+            if self.member_expr_is_called(cursor) {
+              self.cjs.has_unknown_writes = true;
+            }
+            return None;
+          }
+          if self.member_expr_write_kind(cursor).is_some() {
+            self.cjs.has_unknown_writes = true;
+            if let Some(AstKind::AssignmentExpression(assignment_expr)) =
+              cursor.checked_sub(1).and_then(|idx| self.visit_path.get(idx))
+            {
+              return self.check_assignment_is_cjs_reexport(assignment_expr);
+            }
+            return None;
+          }
+          let Some(parent_parent_idx) = cursor.checked_sub(1) else {
+            self.cjs.has_unknown_writes = true;
+            return None;
+          };
+          let parent_parent_kind = self.visit_path.get(parent_parent_idx)?;
           match parent_parent_kind {
             parent_parent_kind if parent_parent_kind.is_member_expression_kind() => {
               let parent_parent = parent_parent_kind.as_member_expression_kind().unwrap();
-              Self::check_assignment_target_property(
-                &parent_parent,
-                self.visit_path.get(cursor - 2)?,
-              )
+              if parent_parent.object().node_id() != parent.node_id() {
+                self.cjs.has_unknown_writes = true;
+                return None;
+              }
+              self.check_assignment_target_property(&parent_parent, parent_parent_idx)
             }
             AstKind::CallExpression(call_expr)
               if call_expr
@@ -418,19 +481,25 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 .first()
                 .is_some_and(|arg| arg.node_id() == parent.node_id()) =>
             {
-              self.check_object_define_property(call_expr)
+              self.check_object_define_property(call_expr, parent_parent_idx)
             }
-            AstKind::AssignmentExpression(assignment_expr) => {
-              self.check_assignment_is_cjs_reexport(assignment_expr)
+            _ => {
+              if !self.is_value_non_escaping(cursor, parent.node_id()) {
+                self.cjs.has_unknown_writes = true;
+              }
+              None
             }
-            _ => None,
           }
         }
         CjsGlobalAssignmentType::ExportsAssignment => {
           // one scenario:
           // 1. exports.__esModule = true;
           let member_expr = kind.as_member_expression_kind().unwrap();
-          Self::check_assignment_target_property(&member_expr, self.visit_path.get(cursor - 1)?)
+          if member_expr.object().node_id() != ident_ref.node_id() {
+            self.cjs.has_unknown_writes = true;
+            return None;
+          }
+          self.check_assignment_target_property(&member_expr, cursor)
         }
       },
       AstKind::CallExpression(call_expr)
@@ -438,9 +507,14 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       {
         // one scenario:
         // 1. Object.defineProperty(exports, "__esModule", { value: true });
-        self.check_object_define_property(call_expr)
+        self.check_object_define_property(call_expr, cursor)
       }
-      _ => None,
+      _ => {
+        if !self.is_value_non_escaping(self.visit_path.len(), ident_ref.node_id()) {
+          self.cjs.has_unknown_writes = true;
+        }
+        None
+      }
     }
   }
 
@@ -467,41 +541,120 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   fn check_object_define_property(
     &mut self,
     call_expr: &ast::CallExpression<'_>,
+    call_idx: usize,
   ) -> Option<CommonJsAstType> {
     let usage =
-      is_object_define_property_es_module(&self.result.symbol_ref_db.ast_scopes, call_expr)?;
-    if matches!(usage, CommonJsAstType::ExportsPropWrite(_)) {
-      self.record_cjs_accessors(call_expr);
+      is_object_define_property_es_module(&self.result.symbol_ref_db.ast_scopes, call_expr);
+    match &usage {
+      Some(CommonJsAstType::EsModuleFlag) => {
+        if !self.expr_result_is_unused(call_idx, call_expr.node_id()) {
+          self.cjs.has_unknown_writes = true;
+        }
+        if self.is_unconditional_module_level_path(call_idx)
+          && self.result.import_records.is_empty()
+        {
+          self.cjs.has_unconditional_es_module_flag = true;
+        }
+      }
+      Some(CommonJsAstType::ExportsPropWrite(prop)) => {
+        if !self.expr_result_is_unused(call_idx, call_expr.node_id())
+          || prop == "*"
+          || prop == "__proto__"
+        {
+          self.cjs.has_unknown_writes = true;
+        }
+        if prop == "__esModule" {
+          self.cjs.es_module_flag_mutated = true;
+        } else if prop == "default"
+          && self.is_unconditional_module_level_path(call_idx)
+          && self.result.import_records.is_empty()
+        {
+          self.cjs.has_unconditional_default_export = true;
+        }
+        self.record_cjs_accessors(call_expr);
+      }
+      // `Object.assign(exports, ...)`, `foo.bar(exports)`, `bump(exports)`, or shadowed `Object`:
+      // the exports object is passed as an argument and escapes.
+      Some(CommonJsAstType::ExportsRead | CommonJsAstType::Reexport(_)) | None => {
+        self.cjs.has_unknown_writes = true;
+      }
     }
-    Some(usage)
+    usage
   }
 
   /// Check if the member expression is a valid assignment target for `__esModule` flag.
   fn check_assignment_target_property(
-    member_expr: &MemberExpressionKind,
-    parent: &AstKind<'ast>,
+    &mut self,
+    member_expr: &MemberExpressionKind<'ast>,
+    member_idx: usize,
   ) -> Option<CommonJsAstType> {
     let static_property_name = member_expr.static_property_name();
-
-    if !member_expr.is_assigned_to_in_parent(parent) {
+    let Some(write_kind) = self.member_expr_write_kind(member_idx) else {
+      if self.member_expr_is_called(member_idx) {
+        if let Some(name) =
+          static_property_name.and_then(JSStr::as_str).filter(|name| *name != "__proto__")
+        {
+          self.cjs.exports_calls.push((self.current_stmt_idx, name));
+        } else {
+          self.cjs.has_unknown_writes = true;
+        }
+      }
       return Some(CommonJsAstType::ExportsRead);
-    }
+    };
 
     // Rolldown stores export names as UTF-8, so a name with a lone surrogate is treated like a
     // computed one.
     let Some(static_property_name) = static_property_name.and_then(JSStr::as_str) else {
+      self.cjs.has_unknown_writes = true;
       return Some(CommonJsAstType::ExportsPropWrite(CompactStr::from("*")));
     };
+    if static_property_name == "__proto__" {
+      self.cjs.has_unknown_writes = true;
+      return Some(CommonJsAstType::ExportsPropWrite(CompactStr::from("__proto__")));
+    }
+    if static_property_name == "default" {
+      match write_kind {
+        MemberExprWriteKind::Delete => {
+          self.cjs.default_deleted = true;
+        }
+        MemberExprWriteKind::Assign => {
+          if let Some(AstKind::AssignmentExpression(assign)) =
+            member_idx.checked_sub(1).and_then(|idx| self.visit_path.get(idx))
+            && assign.operator == ast::AssignmentOperator::Assign
+            && self.is_unconditional_module_level_path(member_idx)
+            && self.result.import_records.is_empty()
+          {
+            self.cjs.has_unconditional_default_export = true;
+          }
+        }
+      }
+      return Some(CommonJsAstType::ExportsPropWrite(CompactStr::from("default")));
+    }
     if static_property_name != "__esModule" {
       return Some(CommonJsAstType::ExportsPropWrite(CompactStr::from(static_property_name)));
     }
 
-    let assignment_expr = parent.as_assignment_expression()?;
-
-    let Expression::BooleanLiteral(bool_lit) = &assignment_expr.right else {
+    let parent = member_idx.checked_sub(1).and_then(|idx| self.visit_path.get(idx))?;
+    let Some(assignment_expr) = parent.as_assignment_expression() else {
+      self.cjs.es_module_flag_mutated = true;
       return Some(CommonJsAstType::ExportsPropWrite("__esModule".into()));
     };
-    bool_lit.value.then_some(CommonJsAstType::EsModuleFlag)
+
+    let Expression::BooleanLiteral(bool_lit) = &assignment_expr.right else {
+      self.cjs.es_module_flag_mutated = true;
+      return Some(CommonJsAstType::ExportsPropWrite("__esModule".into()));
+    };
+    if bool_lit.value && assignment_expr.operator == ast::AssignmentOperator::Assign {
+      if self.is_unconditional_module_level_path(member_idx)
+        && self.result.import_records.is_empty()
+      {
+        self.cjs.has_unconditional_es_module_flag = true;
+      }
+      Some(CommonJsAstType::EsModuleFlag)
+    } else {
+      self.cjs.es_module_flag_mutated = true;
+      None
+    }
   }
 
   /// check if the `module` is used as : module.exports = require('mod');

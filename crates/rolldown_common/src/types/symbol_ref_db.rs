@@ -81,6 +81,9 @@ bitflags::bitflags! {
     const CjsWrittenViaThis = 1 << 12;
     /// A call to `this.method()` can invoke a replacement supplied by an importer.
     const CjsCalledViaThis = 1 << 13;
+    /// This imported binding is referenced outside a static member chain, `'k' in ns`,
+    /// `export { sym }`, or a non-escaping test/discard, so its value can escape.
+    const HasEscapingReference = 1 << 14;
   }
 }
 

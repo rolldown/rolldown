@@ -12,8 +12,10 @@ const WASI_THREADS_TARGET = 'wasm32-wasip1-threads';
 const WASI_BINARY_NAME = 'rolldown-binding.wasm32-wasi';
 const EMSCRIPTEN_TARGET = 'wasm32-unknown-emscripten';
 
+const args = process.argv.slice(2);
+
 const napiCli = new NapiCli();
-const buildCommand = createBuildCommand(process.argv.slice(2));
+const buildCommand = createBuildCommand(args);
 
 const argsOptions = buildCommand.getOptions();
 configureWasiRustc(argsOptions.target);

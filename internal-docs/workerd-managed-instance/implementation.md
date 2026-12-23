@@ -76,7 +76,8 @@ an emnapi context and a linear memory.
   not define itself, each forwarding to the instance of the call.
   `src/binding-magic-string.ts` (which patches a binding prototype at
   evaluation) is aliased to `src/workerd/magic-string-stub.ts`, so hooks get no
-  `meta.magicString` and fall back as on Rollup. `src/utils/notify.ts`, the file
+  `meta.magicString` and fall back as on Rollup, and `new RolldownMagicString()`
+  throws. `src/utils/notify.ts`, the file
   watcher of `rolldown/utils`, imports `node:fs` and `node:events`; it is
   aliased to `src/workerd/notify-stub.ts`, whose exports throw. `signal-exit`
   reads `process` at module evaluation, so it is marked side-effect free, as in
@@ -184,7 +185,7 @@ hosted Tokio loop never woke the build again, and in workerd the request hung.
   (`crates/rolldown_binding/build.rs` links at `-O1`, which keeps them), or
   `createInstance()` fails.
 - **Guard.** A depth counter. An exception out of a guarded call latches the
-  trap and calls the listeners. A nested guarded call rethrows it; the
+  trap and calls `onTrap`. A nested guarded call rethrows it; the
   outermost one returns `undefined` to its caller (an emnapi turn, an
   immediate, a plugin), so nothing reaches the host as an uncaught exception.
   After the latch, or after `close()`, no guarded call enters wasm. A trap during the loader's
@@ -197,7 +198,7 @@ hosted Tokio loop never woke the build again, and in workerd the request hung.
   own `grow()` that throws past the cap. Emscripten treats a throwing `grow()`
   as a full heap, so `malloc` fails and Rust aborts, as at the module's own
   maximum. A cap below the memory the module starts with fails `createInstance()`.
-- **Instance.** The listener sets `broken` and ends the instance with an error
+- **Instance.** `onTrap` sets `broken` and ends the instance with an error
   naming the memory in use and the cap, with the trap as `cause`. Ending
   rejects every running operation and pending binding promise with it, and
   releases the binding, as `dispose()` does: workerd never runs the `finally`

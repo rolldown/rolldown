@@ -6,6 +6,8 @@ import {
   createInstance,
   getDefaultInstance,
   rolldown,
+  RolldownMagicString,
+  watch,
   withInstance,
 } from '@rolldown/workerd';
 import { parseAst } from '@rolldown/workerd/parseAst';
@@ -94,6 +96,11 @@ async function run(op, options) {
       await buildOutput({ input: '/src/util.js', cwd: '/', plugins: [...plugins, plugin] });
       return seen;
     }
+    case 'unsupported':
+      return {
+        watch: await message(Promise.resolve().then(() => watch(options))),
+        magicString: await message(Promise.resolve().then(() => new RolldownMagicString('a'))),
+      };
     case 'binary-asset': {
       const plugin = {
         name: 'binary-asset',

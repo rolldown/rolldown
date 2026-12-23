@@ -5,6 +5,10 @@
 import type { RolldownMagicString as RealRolldownMagicString } from '../binding-magic-string';
 
 export const RolldownMagicString = class {
+  constructor() {
+    throw new Error('@rolldown/workerd has no native MagicString; use the `magic-string` package');
+  }
+
   static [Symbol.hasInstance](): boolean {
     return false;
   }

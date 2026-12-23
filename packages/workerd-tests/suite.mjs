@@ -114,6 +114,13 @@ test('this.parse() and meta.magicString in a plugin', async (t) => {
   });
 });
 
+test('watch() and RolldownMagicString throw', async (t) => {
+  const call = startWorker(t);
+  const result = ok(await call('unsupported', buildOptions));
+  assert.match(result.watch, /no watch mode/);
+  assert.match(result.magicString, /no native MagicString/);
+});
+
 // Without `nodejs_compat` there is no `Buffer`.
 test('a binary asset without compatibility flags', async (t) => {
   const call = startWorker(t);

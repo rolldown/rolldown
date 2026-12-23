@@ -56,6 +56,8 @@ Outside workerd there is no default instance. Create one from `await WebAssembly
 
 ## Limits
 
-There is no file system, dev server or watch mode. Modules come from plugins, output stays in memory (use `generate()`, or `build()` with `write: false`), and no tsconfig file is found (pass TypeScript options through `transform`).
+There is no file system, dev server or watch mode, and `watch()` throws. Modules come from plugins, output stays in memory (use `generate()`, or `build()` with `write: false`), and no tsconfig file is found (pass TypeScript options through `transform`).
+
+There is no native MagicString: hooks get no `meta.magicString`, and `new RolldownMagicString()` throws. Use the [`magic-string`](https://www.npmjs.com/package/magic-string) package instead.
 
 A build whose plugin waits on a request that has ended never finishes, because workerd stops that request's work. It keeps its memory until its instance is disposed.

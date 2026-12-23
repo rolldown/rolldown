@@ -242,10 +242,7 @@ function trapError(trap: WasmTrap, maximumBytes: number | undefined, isDefault: 
   );
 }
 
-/**
- * Create one independent instance with its own linear memory, for `withInstance()`. Disposal is
- * asynchronous and idempotent once it has completed.
- */
+/** Create one independent instance with its own linear memory, for `withInstance()`. */
 export function createInstance(
   wasmModule: WebAssembly.Module,
   options?: WorkerdInstanceOptions,

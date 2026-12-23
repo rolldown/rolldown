@@ -81,6 +81,12 @@ assert.equal(barrelMjs.barrel.ext.v, 'd');
 assert.equal(barrelMjs.d.v, 'd');
 assertModuleTag(barrelMjs.barrel.ext, expectSymbols);
 
+if (configName === 'preserve-modules' || configName === 'preserve-modules-live') {
+  const liveShimD = entry('live-shim-d');
+  assert.equal(liveShimD.ext.v, 'd');
+  assertModuleTag(liveShimD.ext, expectSymbols);
+}
+
 const namedD = entry('named-d');
 assert.equal(namedD.v, 'd');
 if (configName === 'default') {

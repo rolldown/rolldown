@@ -1,12 +1,15 @@
 {
-  "_comment": "In a mixed-mode chunk where an .mjs module exposes an external namespace and a .js module only default-imports the same external, only the exposed Node-mode view carries bit 2 so a reused non-configurable default getter on the plain view still observes [object Object].",
+  "_comment": "External namespace tags come strictly from rendered reads per view: direct mixed-mode, unused `* as unused` specifiers (single-mode and mixed-mode), and live `.js` re-export shims read through the Node-mode view all keep unexposed default-only wrappers untagged so reused non-configurable getters still observe [object Object].",
   "snapshot": false,
   "config": {
     "input": [{ "name": "main", "import": "./main.mjs" }],
     "format": "cjs",
-    "external": ["ext"],
+    "external": ["ext", "ext-dead-single", "ext-dead-mixed", "ext-live-shim"],
     "globals": {
-      "ext": "providedExternal"
+      "ext": "providedExternal",
+      "ext-dead-single": "providedDeadSingle",
+      "ext-dead-mixed": "providedDeadMixed",
+      "ext-live-shim": "providedLiveShim"
     }
   },
   "configVariants": [

@@ -142,4 +142,30 @@ pub(super) fn preserve_reexported_interfaces(ctx: &mut IncludeContext) {
     note_external_interop_use(ctx, symbol_ref, module_idx, ExternalInteropReadSite::ChunkExport);
     include_symbol_and_check_cjs_bailout(ctx, symbol_ref, SymbolIncludeReason::EntryExport);
   }
+  if !ctx.options.format.keep_esm_import_export_syntax() {
+    // Under `preserveModules`, every included user module is emitted as its own entry-style chunk
+    // whose live canonical exports are rendered via `render_chunk_exports` (see
+    // `compute_cross_chunk_links`). Record `ChunkExport` interop uses for those exports so a
+    // preserved module that only re-exports an external namespace still tags the plain binding its
+    // emitted `exports.<name>` getter returns.
+    let metas = ctx.metas;
+    for (module_idx, meta) in metas.iter_enumerated() {
+      if module_idx == ctx.runtime_idx
+        || !ctx.is_module_included_vec.has_bit(module_idx)
+        || ctx.modules[module_idx].as_normal().is_none()
+      {
+        continue;
+      }
+      for (_, export) in meta.canonical_exports(false) {
+        if ctx.used_symbol_refs_builder.contains(&export.symbol_ref) {
+          note_external_interop_use(
+            ctx,
+            export.symbol_ref,
+            module_idx,
+            ExternalInteropReadSite::ChunkExport,
+          );
+        }
+      }
+    }
+  }
 }

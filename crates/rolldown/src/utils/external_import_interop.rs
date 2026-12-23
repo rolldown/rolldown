@@ -131,22 +131,20 @@ pub fn chunk_external_interop_modes(
       continue;
     }
     any = true;
-    let is_node_esm = link_output.module_table[*importer_idx]
+    // Only interop modes (`NODE_ESM` / `NON_NODE_ESM`) come from static `named_imports` so dead
+    // default/namespace imports keep their wrap decision; `NODE_ESM_NAMESPACE` /
+    // `NON_NODE_ESM_NAMESPACE` come strictly from rendered reads (`chunk_recorded_external_interop`)
+    // so an unused `* as unused` specifier or a live shim whose re-export is read via the sibling
+    // view does not brand an unexposed default-only wrapper.
+    if link_output.module_table[*importer_idx]
       .as_normal()
-      .is_some_and(NormalModule::should_consider_node_esm_spec_for_static_import);
-    if is_node_esm {
+      .is_some_and(NormalModule::should_consider_node_esm_spec_for_static_import)
+    {
       modes.insert(ExternalInteropUse::NODE_ESM);
     } else {
       modes.insert(ExternalInteropUse::NON_NODE_ESM);
     }
-    if matches!(import.imported, Specifier::Star) {
-      modes.insert(if is_node_esm {
-        ExternalInteropUse::NODE_ESM_NAMESPACE
-      } else {
-        ExternalInteropUse::NON_NODE_ESM_NAMESPACE
-      });
-    }
-    if modes.is_all() {
+    if modes.contains(ExternalInteropUse::NODE_ESM | ExternalInteropUse::NON_NODE_ESM) {
       break;
     }
   }

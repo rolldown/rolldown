@@ -39,7 +39,9 @@ pub struct ModuleReachableExposure {
 /// are lexically visible at a reachable, code-executing direct `eval(...)` site in `program`.
 ///
 /// Ignores statically unreachable branches (`if (false)`, `false && ...`, `false ? ... : ...`,
-/// `while (false)`, `for (; false; )`, nonmatching constant `switch` cases, statements after
+/// `while (false)`, `for (; false; )`, loop updates/tests unreachable after abrupt loop-body
+/// completion, bypassed optional-chaining steps on statically nullish bases, `catch` handlers of
+/// proven non-throwing `try` blocks, nonmatching constant `switch` cases, statements after
 /// unconditional control-flow exits including labeled `return`/`throw` while preserving hoisted
 /// `FunctionDeclaration`s) and unexported, unreferenced pure local declarations (`function`, pure
 /// `class`, pure function/arrow/class/namespace-alias declarators) both at top level and inside
@@ -107,30 +109,23 @@ pub fn analyze_module_reachable_exposure<'a, 'c, 'ast>(
     }
   }
 
-  let candidate_eval_names: FxHashSet<&str> =
-    candidate_eval_symbols.iter().map(|&sym| scoping.symbol_name(sym)).collect();
-  let remaining_eval_candidates: Vec<SymbolId> = candidate_eval_symbols.iter().copied().collect();
+  let visible_eval_candidates_by_name: FxHashMap<&str, SymbolId> =
+    candidate_eval_symbols.iter().map(|&sym| (scoping.symbol_name(sym), sym)).collect();
 
   let mut analyzer = ReachableExposureAnalyzer {
     allocator,
     scoping,
     candidate_read_symbols,
-    candidate_eval_names,
-    remaining_eval_candidates,
-    canonical_eval_scope_cache: FxHashMap::default(),
-    checked_candidate_eval_scopes: FxHashSet::default(),
+    visible_eval_candidates_by_name,
+    visible_deferred_by_name: FxHashMap::default(),
+    shadow_frames: Vec::new(),
     exported_root_symbols,
     namespace_import_symbols,
     local_constants,
     override_constant_value,
     scope_stack: vec![Some(scoping.root_scope_id())],
-    param_scopes: Vec::new(),
     activated_symbols: FxHashSet::default(),
     deferred_sym_scope: FxHashMap::default(),
-    deferred_syms_by_scope: FxHashMap::default(),
-    deferred_scope_version: FxHashMap::default(),
-    canonical_ancestor_shadow_cache: FxHashMap::default(),
-    checked_deferred_eval_scopes: FxHashMap::default(),
     pending_activations_by_scope: FxHashMap::default(),
     result: ModuleReachableExposure::default(),
   };
@@ -179,14 +174,14 @@ fn collect_const_literals<'a, 'ast>(
   }
 }
 
-#[derive(Clone)]
-struct ParamScope {
-  scope_id: ScopeId,
-  /// Bindings declared in the parameter list (and a named function expression's own id),
-  /// which shadow outer bindings inside parameter initializers; body `var`/`let`/`const`
-  /// declarations share `scope_id` in oxc's scope tree but are not visible during parameter
-  /// initialization per ECMA-262.
-  param_symbols: SmallVec<[SymbolId; 4]>,
+#[derive(Default)]
+struct ScopeShadowFrame<'a> {
+  /// Root candidate eval bindings hidden when entering this scope (restored on exit if still
+  /// unexposed).
+  eval_candidates: SmallVec<[(&'a str, SymbolId); 2]>,
+  /// Currently-deferred outer bindings hidden when entering this scope (restored on exit if still
+  /// deferred).
+  deferred_symbols: SmallVec<[(&'a str, SymbolId); 2]>,
 }
 
 enum DeferredDecl<'b, 'ast> {
@@ -271,37 +266,26 @@ struct ReachableExposureAnalyzer<'a, 'c, 'ast> {
   allocator: &'ast Allocator,
   scoping: &'a Scoping,
   candidate_read_symbols: &'a FxHashSet<SymbolId>,
-  /// Binding names of `candidate_eval_symbols`, used to collapse equivalent eval scopes in O(1).
-  candidate_eval_names: FxHashSet<&'a str>,
-  /// Candidate eval symbols not yet proven visible; shrunk as symbols become exposed so repeated
-  /// eval calls never re-check already-exposed symbols.
-  remaining_eval_candidates: Vec<SymbolId>,
-  /// Memoized nearest ancestor scope that actually shadows at least one candidate eval name (or
-  /// root scope when none do), sharing visibility checks across equivalent lexical scopes.
-  canonical_eval_scope_cache: FxHashMap<ScopeId, ScopeId>,
-  checked_candidate_eval_scopes: FxHashSet<ScopeId>,
+  /// Root candidate eval symbols not yet exposed and not shadowed in the current lexical scope,
+  /// keyed by identifier name. Maintained incrementally on scope enter/leave so `eval(...)`
+  /// drains visible symbols in O(|visible|) and skips shadowed ones in O(1).
+  visible_eval_candidates_by_name: FxHashMap<&'a str, SymbolId>,
+  /// Currently-deferred symbols not yet activated and not shadowed in the current lexical scope,
+  /// keyed by identifier name. Maintained incrementally on scope enter/leave so `eval(...)`
+  /// drains visible deferred helpers in O(|visible|) and skips shadowed ones in O(1).
+  visible_deferred_by_name: FxHashMap<&'a str, SymbolId>,
+  /// Per-scope undo frames recording outer symbols hidden upon entering each scope or parameter
+  /// list so leaving restores visibility in O(|hidden|).
+  shadow_frames: Vec<ScopeShadowFrame<'a>>,
   exported_root_symbols: FxHashSet<SymbolId>,
   /// Root `SymbolId`s bound by `import * as ns` (always objects, never strings).
   namespace_import_symbols: FxHashSet<SymbolId>,
   local_constants: FxHashMap<SymbolId, ConstExportMeta>,
   override_constant_value: Option<&'c dyn Fn(ReferenceId) -> Option<&'c ConstantValue>>,
   scope_stack: Vec<Option<ScopeId>>,
-  param_scopes: Vec<ParamScope>,
   activated_symbols: FxHashSet<SymbolId>,
   /// Maps each currently deferred symbol to the `ScopeId` whose stack frame owns its AST nodes.
   deferred_sym_scope: FxHashMap<SymbolId, ScopeId>,
-  /// Currently deferred symbols indexed by declaring `ScopeId`, so direct `eval` only inspects
-  /// ancestor scopes instead of scanning every deferred declaration in the module.
-  deferred_syms_by_scope: FxHashMap<ScopeId, Vec<SymbolId>>,
-  /// Per-scope monotonic counter incremented whenever a new deferred declaration is registered in
-  /// that scope, used to invalidate cached deferred-eval scans when the deferred set grows.
-  deferred_scope_version: FxHashMap<ScopeId, u64>,
-  /// Memoized nearest scope between `eval_scope` and `ancestor_scope` (inclusive of `ancestor_scope`)
-  /// that binds any name declared in `ancestor_scope`. Depends only on immutable `scoping`.
-  canonical_ancestor_shadow_cache: FxHashMap<(ScopeId, ScopeId), ScopeId>,
-  /// Last `deferred_scope_version[ancestor]` checked for `(canonical_shadow_scope, ancestor)` so
-  /// repeated evals in equivalent lexical environments skip re-scanning shadowed deferred helpers.
-  checked_deferred_eval_scopes: FxHashMap<(ScopeId, ScopeId), u64>,
   /// Activated deferred symbols waiting to be drained by their owning `visit_statement_list` frame.
   pending_activations_by_scope: FxHashMap<ScopeId, Vec<SymbolId>>,
   result: ModuleReachableExposure,
@@ -443,163 +427,119 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     }
   }
 
-  fn canonical_eval_scope(&mut self, scope_id: ScopeId) -> ScopeId {
-    if let Some(&cached) = self.canonical_eval_scope_cache.get(&scope_id) {
-      return cached;
-    }
-    let mut chain: SmallVec<[ScopeId; 8]> = SmallVec::new();
-    let mut cur = scope_id;
-    let resolved = loop {
-      if let Some(&cached) = self.canonical_eval_scope_cache.get(&cur) {
-        break cached;
+  fn push_shadow_frame_for_scope(&mut self, scope_id: Option<ScopeId>) {
+    let mut frame = ScopeShadowFrame::default();
+    if let Some(sid) = scope_id
+      && (!self.visible_eval_candidates_by_name.is_empty()
+        || !self.visible_deferred_by_name.is_empty())
+    {
+      let bindings = self.scoping.get_bindings(sid);
+      if !bindings.is_empty() {
+        let visible_eval_len = self.visible_eval_candidates_by_name.len();
+        if visible_eval_len > 0 {
+          if bindings.len() <= visible_eval_len {
+            for name in bindings.keys() {
+              if let Some((k, sym)) =
+                self.visible_eval_candidates_by_name.remove_entry(name.as_str())
+              {
+                frame.eval_candidates.push((k, sym));
+              }
+            }
+          } else {
+            let scoping = self.scoping;
+            self.visible_eval_candidates_by_name.retain(|&name, &mut sym| {
+              if scoping.get_binding(sid, name.into()).is_some() {
+                frame.eval_candidates.push((name, sym));
+                false
+              } else {
+                true
+              }
+            });
+          }
+        }
+        let visible_def_len = self.visible_deferred_by_name.len();
+        if visible_def_len > 0 {
+          if bindings.len() <= visible_def_len {
+            for name in bindings.keys() {
+              if let Some((k, sym)) = self.visible_deferred_by_name.remove_entry(name.as_str()) {
+                frame.deferred_symbols.push((k, sym));
+              }
+            }
+          } else {
+            let scoping = self.scoping;
+            self.visible_deferred_by_name.retain(|&name, &mut sym| {
+              if scoping.get_binding(sid, name.into()).is_some() {
+                frame.deferred_symbols.push((name, sym));
+                false
+              } else {
+                true
+              }
+            });
+          }
+        }
       }
-      let Some(parent) = self.scoping.scope_parent_id(cur) else {
-        break cur;
-      };
-      let shadows_candidate = self
-        .scoping
-        .get_bindings(cur)
-        .keys()
-        .any(|name| self.candidate_eval_names.contains(name.as_str()));
-      if shadows_candidate {
-        break cur;
-      }
-      chain.push(cur);
-      cur = parent;
-    };
-    self.canonical_eval_scope_cache.insert(cur, resolved);
-    for id in chain {
-      self.canonical_eval_scope_cache.insert(id, resolved);
     }
-    resolved
+    self.shadow_frames.push(frame);
+  }
+
+  fn push_shadow_frame_for_symbols(&mut self, symbols: &[SymbolId]) {
+    let mut frame = ScopeShadowFrame::default();
+    if !symbols.is_empty()
+      && (!self.visible_eval_candidates_by_name.is_empty()
+        || !self.visible_deferred_by_name.is_empty())
+    {
+      for &sym in symbols {
+        let name = self.scoping.symbol_name(sym);
+        if let Some((k, hidden)) = self.visible_eval_candidates_by_name.remove_entry(name) {
+          frame.eval_candidates.push((k, hidden));
+        }
+        if let Some((k, hidden)) = self.visible_deferred_by_name.remove_entry(name) {
+          frame.deferred_symbols.push((k, hidden));
+        }
+      }
+    }
+    self.shadow_frames.push(frame);
+  }
+
+  fn pop_shadow_frame(&mut self) {
+    if let Some(frame) = self.shadow_frames.pop() {
+      for (name, sym) in frame.eval_candidates {
+        if !self.result.reachable_eval_visible.contains(&sym) {
+          self.visible_eval_candidates_by_name.insert(name, sym);
+        }
+      }
+      for (name, sym) in frame.deferred_symbols {
+        if self.deferred_sym_scope.contains_key(&sym) {
+          self.visible_deferred_by_name.insert(name, sym);
+        }
+      }
+    }
   }
 
   fn activate_symbol(&mut self, sym: SymbolId) {
     if self.activated_symbols.insert(sym)
       && let Some(owner_scope) = self.deferred_sym_scope.remove(&sym)
     {
+      let name = self.scoping.symbol_name(sym);
+      if self.visible_deferred_by_name.get(name) == Some(&sym) {
+        self.visible_deferred_by_name.remove(name);
+      }
       self.pending_activations_by_scope.entry(owner_scope).or_default().push(sym);
     }
   }
 
-  fn canonical_shadow_scope_for_ancestor(
-    &mut self,
-    scope_id: ScopeId,
-    ancestor: ScopeId,
-  ) -> ScopeId {
-    if scope_id == ancestor {
-      return ancestor;
-    }
-    if let Some(&cached) = self.canonical_ancestor_shadow_cache.get(&(scope_id, ancestor)) {
-      return cached;
-    }
-    let mut chain: SmallVec<[ScopeId; 8]> = SmallVec::new();
-    let mut cur = scope_id;
-    let resolved = loop {
-      if cur == ancestor {
-        break ancestor;
-      }
-      if let Some(&cached) = self.canonical_ancestor_shadow_cache.get(&(cur, ancestor)) {
-        break cached;
-      }
-      let shadows_ancestor = self
-        .scoping
-        .get_bindings(cur)
-        .keys()
-        .any(|name| self.scoping.get_binding(ancestor, *name).is_some());
-      if shadows_ancestor {
-        break cur;
-      }
-      let Some(parent) = self.scoping.scope_parent_id(cur) else {
-        break ancestor;
-      };
-      chain.push(cur);
-      cur = parent;
-    };
-    self.canonical_ancestor_shadow_cache.insert((cur, ancestor), resolved);
-    for id in chain {
-      self.canonical_ancestor_shadow_cache.insert((id, ancestor), resolved);
-    }
-    resolved
-  }
-
   fn record_reachable_eval(&mut self) {
-    let scope_id = self.current_scope_id();
-    if !self.remaining_eval_candidates.is_empty() {
-      if self.param_scopes.is_empty() {
-        let canon = self.canonical_eval_scope(scope_id);
-        if self.checked_candidate_eval_scopes.insert(canon) {
-          let scoping = self.scoping;
-          let result = &mut self.result.reachable_eval_visible;
-          self.remaining_eval_candidates.retain(|&sym| {
-            if is_binding_visible_at_scope(scoping, canon, &[], sym) {
-              result.insert(sym);
-              false
-            } else {
-              true
-            }
-          });
-        }
-      } else {
-        let scoping = self.scoping;
-        let param_scopes = &self.param_scopes;
-        let result = &mut self.result.reachable_eval_visible;
-        self.remaining_eval_candidates.retain(|&sym| {
-          if is_binding_visible_at_scope(scoping, scope_id, param_scopes, sym) {
-            result.insert(sym);
-            false
-          } else {
-            true
-          }
-        });
+    if !self.visible_eval_candidates_by_name.is_empty() {
+      for (_, sym) in self.visible_eval_candidates_by_name.drain() {
+        self.result.reachable_eval_visible.insert(sym);
       }
     }
-
-    // Activate deferred declarations in ancestor scopes of `scope_id`, reusing prior scans for
-    // equivalent lexical environments while the ancestor's deferred set is unchanged.
-    let mut to_activate: SmallVec<[SymbolId; 4]> = SmallVec::new();
-    let mut cur = Some(scope_id);
-    while let Some(s) = cur {
-      let has_deferred = self.deferred_syms_by_scope.get(&s).is_some_and(|syms| !syms.is_empty());
-      if has_deferred {
-        if self.param_scopes.is_empty() {
-          let eff = self.canonical_shadow_scope_for_ancestor(scope_id, s);
-          let version = self.deferred_scope_version.get(&s).copied().unwrap_or(0);
-          if self.checked_deferred_eval_scopes.get(&(eff, s)).copied() != Some(version) {
-            if let Some(syms) = self.deferred_syms_by_scope.get_mut(&s) {
-              if eff == s {
-                to_activate.extend(syms.drain(..));
-              } else {
-                let scoping = self.scoping;
-                syms.retain(|&sym| {
-                  if is_binding_visible_at_scope(scoping, eff, &[], sym) {
-                    to_activate.push(sym);
-                    false
-                  } else {
-                    true
-                  }
-                });
-              }
-            }
-            self.checked_deferred_eval_scopes.insert((eff, s), version);
-          }
-        } else if let Some(syms) = self.deferred_syms_by_scope.get_mut(&s) {
-          let scoping = self.scoping;
-          let param_scopes = &self.param_scopes;
-          syms.retain(|&sym| {
-            if is_binding_visible_at_scope(scoping, scope_id, param_scopes, sym) {
-              to_activate.push(sym);
-              false
-            } else {
-              true
-            }
-          });
-        }
+    if !self.visible_deferred_by_name.is_empty() {
+      let to_activate: SmallVec<[SymbolId; 4]> =
+        self.visible_deferred_by_name.drain().map(|(_, sym)| sym).collect();
+      for sym in to_activate {
+        self.activate_symbol(sym);
       }
-      cur = self.scoping.scope_parent_id(s);
-    }
-    for sym in to_activate {
-      self.activate_symbol(sym);
     }
   }
 
@@ -618,8 +558,8 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
       }
     } else if first_for_sym {
       self.deferred_sym_scope.insert(sym, scope);
-      self.deferred_syms_by_scope.entry(scope).or_default().push(sym);
-      *self.deferred_scope_version.entry(scope).or_insert(0) += 1;
+      let name = self.scoping.symbol_name(sym);
+      self.visible_deferred_by_name.insert(name, sym);
     }
   }
 
@@ -641,16 +581,323 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     }
     for &sym in local_deferred.keys() {
       self.deferred_sym_scope.remove(&sym);
+      let name = self.scoping.symbol_name(sym);
+      if self.visible_deferred_by_name.get(name) == Some(&sym) {
+        self.visible_deferred_by_name.remove(name);
+      }
     }
-    self.deferred_syms_by_scope.remove(&scope);
-    self.deferred_scope_version.remove(&scope);
     self.pending_activations_by_scope.remove(&scope);
   }
 
   fn can_defer_in_scope(&self, sym: SymbolId, scope: ScopeId, is_program_body: bool) -> bool {
-    self.param_scopes.is_empty()
-      && self.scoping.symbol_scope_id(sym) == scope
+    self.scoping.symbol_scope_id(sym) == scope
       && !(is_program_body && self.exported_root_symbols.contains(&sym))
+  }
+
+  /// Returns whether `expr` is statically guaranteed to evaluate to `null` or `undefined`.
+  fn expr_is_const_nullish(&self, expr: &Expression<'ast>) -> bool {
+    match expr.without_parentheses() {
+      Expression::UnaryExpression(u) if u.operator == ast::UnaryOperator::Void => true,
+      Expression::SequenceExpression(seq) => {
+        seq.expressions.last().is_some_and(|last| self.expr_is_const_nullish(last))
+      }
+      Expression::ConditionalExpression(cond) => match self.const_truthiness(&cond.test) {
+        Some(true) => self.expr_is_const_nullish(&cond.consequent),
+        Some(false) => self.expr_is_const_nullish(&cond.alternate),
+        None => {
+          self.expr_is_const_nullish(&cond.consequent)
+            && self.expr_is_const_nullish(&cond.alternate)
+        }
+      },
+      _ => matches!(
+        self.eval_constant_value(expr),
+        Some(ConstantValue::Null | ConstantValue::Undefined)
+      ),
+    }
+  }
+
+  /// Visit a `ChainElement` inside a `ChainExpression`.
+  /// Returns `true` iff this element (or an inner element of the same chain) statically
+  /// short-circuited on a nullish optional base, bypassing all remaining steps in the chain.
+  fn visit_chain_element(&mut self, elem: &ast::ChainElement<'ast>) -> bool {
+    match elem {
+      ast::ChainElement::CallExpression(call) => {
+        let (short_circuited, callee_nullish) = self.visit_chain_expr_part(&call.callee);
+        if short_circuited || (call.optional && callee_nullish) {
+          return true;
+        }
+        if is_direct_eval_call(call, self.scoping)
+          && self.can_eval_args_supply_code(&call.arguments)
+        {
+          self.record_reachable_eval();
+        }
+        for arg in &call.arguments {
+          self.visit_argument(arg);
+        }
+        false
+      }
+      ast::ChainElement::ComputedMemberExpression(mem) => {
+        let (short_circuited, obj_nullish) = self.visit_chain_expr_part(&mem.object);
+        if short_circuited || (mem.optional && obj_nullish) {
+          return true;
+        }
+        self.visit_expression(&mem.expression);
+        false
+      }
+      ast::ChainElement::StaticMemberExpression(mem) => {
+        let (short_circuited, obj_nullish) = self.visit_chain_expr_part(&mem.object);
+        short_circuited || (mem.optional && obj_nullish)
+      }
+      ast::ChainElement::PrivateFieldExpression(mem) => {
+        let (short_circuited, obj_nullish) = self.visit_chain_expr_part(&mem.object);
+        short_circuited || (mem.optional && obj_nullish)
+      }
+      ast::ChainElement::TSNonNullExpression(non_null) => {
+        let (short_circuited, _) = self.visit_chain_expr_part(&non_null.expression);
+        short_circuited
+      }
+    }
+  }
+
+  /// Visit the base/callee expression of a `ChainElement`.
+  /// Returns `(short_circuited_in_this_chain, evaluates_to_nullish)`.
+  fn visit_chain_expr_part(&mut self, expr: &Expression<'ast>) -> (bool, bool) {
+    if let Expression::ChainExpression(inner) = expr.without_parentheses() {
+      let inner_short = self.visit_chain_element(&inner.expression);
+      return (false, inner_short);
+    }
+    match expr {
+      Expression::CallExpression(call) => {
+        let (short_circuited, callee_nullish) = self.visit_chain_expr_part(&call.callee);
+        if short_circuited || (call.optional && callee_nullish) {
+          return (true, true);
+        }
+        if is_direct_eval_call(call, self.scoping)
+          && self.can_eval_args_supply_code(&call.arguments)
+        {
+          self.record_reachable_eval();
+        }
+        for arg in &call.arguments {
+          self.visit_argument(arg);
+        }
+        (false, false)
+      }
+      Expression::ComputedMemberExpression(mem) => {
+        let (short_circuited, obj_nullish) = self.visit_chain_expr_part(&mem.object);
+        if short_circuited || (mem.optional && obj_nullish) {
+          return (true, true);
+        }
+        self.visit_expression(&mem.expression);
+        (false, false)
+      }
+      Expression::StaticMemberExpression(mem) => {
+        let (short_circuited, obj_nullish) = self.visit_chain_expr_part(&mem.object);
+        if short_circuited || (mem.optional && obj_nullish) {
+          return (true, true);
+        }
+        (false, false)
+      }
+      Expression::PrivateFieldExpression(mem) => {
+        let (short_circuited, obj_nullish) = self.visit_chain_expr_part(&mem.object);
+        if short_circuited || (mem.optional && obj_nullish) {
+          return (true, true);
+        }
+        (false, false)
+      }
+      Expression::TSNonNullExpression(non_null) => self.visit_chain_expr_part(&non_null.expression),
+      _ => {
+        self.visit_expression(expr);
+        (false, self.expr_is_const_nullish(expr))
+      }
+    }
+  }
+
+  /// Sound whitelist returning `(may_throw, falls_through)` for a statement list: only explicitly
+  /// proven non-throwing constructs return `may_throw == false`.
+  fn stmt_list_throw_info(&self, stmts: &[Statement<'ast>]) -> (bool, bool) {
+    let mut falls_through = true;
+    for stmt in stmts {
+      if !falls_through {
+        break;
+      }
+      let (stmt_throws, stmt_falls_through) = self.stmt_throw_info(stmt);
+      if stmt_throws {
+        return (true, true);
+      }
+      falls_through = stmt_falls_through;
+    }
+    (false, falls_through)
+  }
+
+  fn stmt_throw_info(&self, stmt: &Statement<'ast>) -> (bool, bool) {
+    match stmt {
+      Statement::EmptyStatement(_)
+      | Statement::DebuggerStatement(_)
+      | Statement::FunctionDeclaration(_) => (false, true),
+      Statement::BreakStatement(_) | Statement::ContinueStatement(_) => (false, false),
+      Statement::ReturnStatement(ret) => {
+        (ret.argument.as_ref().is_some_and(|arg| self.expr_may_throw(arg)), false)
+      }
+      Statement::BlockStatement(block) => self.stmt_list_throw_info(&block.body),
+      Statement::LabeledStatement(labeled) => {
+        let (throws, _) = self.stmt_throw_info(&labeled.body);
+        (throws, true)
+      }
+      Statement::ExpressionStatement(expr_stmt) => {
+        (self.expr_may_throw(&expr_stmt.expression), true)
+      }
+      Statement::VariableDeclaration(var_decl) => {
+        let may_throw = var_decl.declarations.iter().any(|decl| {
+          !matches!(decl.id, ast::BindingPattern::BindingIdentifier(_))
+            || decl.init.as_ref().is_some_and(|init| self.expr_may_throw(init))
+        });
+        (may_throw, true)
+      }
+      Statement::IfStatement(if_stmt) => {
+        if self.expr_may_throw(&if_stmt.test) {
+          return (true, true);
+        }
+        match self.const_truthiness(&if_stmt.test) {
+          Some(true) => self.stmt_throw_info(&if_stmt.consequent),
+          Some(false) => {
+            if_stmt.alternate.as_ref().map_or((false, true), |alt| self.stmt_throw_info(alt))
+          }
+          None => {
+            let (c_throws, c_falls) = self.stmt_throw_info(&if_stmt.consequent);
+            if c_throws {
+              return (true, true);
+            }
+            let (a_throws, a_falls) =
+              if_stmt.alternate.as_ref().map_or((false, true), |alt| self.stmt_throw_info(alt));
+            (a_throws, c_falls || a_falls)
+          }
+        }
+      }
+      Statement::TryStatement(inner) => {
+        if inner.finalizer.as_ref().is_some_and(|fin| self.stmt_list_throw_info(&fin.body).0) {
+          return (true, true);
+        }
+        let (block_throws, block_falls) = self.stmt_list_throw_info(&inner.block.body);
+        if !block_throws {
+          return (false, block_falls);
+        }
+        match &inner.handler {
+          Some(handler) => {
+            let param_throws = handler
+              .param
+              .as_ref()
+              .is_some_and(|p| !matches!(p.pattern, ast::BindingPattern::BindingIdentifier(_)));
+            if param_throws {
+              return (true, true);
+            }
+            let (h_throws, h_falls) = self.stmt_list_throw_info(&handler.body.body);
+            (h_throws, block_falls || h_falls)
+          }
+          None => (true, true),
+        }
+      }
+      _ => (true, true),
+    }
+  }
+
+  /// Sound whitelist returning `false` only for expressions guaranteed not to throw under ECMA-262
+  /// (excluding general identifier reads to avoid unsoundly skipping TDZ/undeclared `ReferenceError`).
+  fn expr_may_throw(&self, expr: &Expression<'ast>) -> bool {
+    match expr.without_parentheses() {
+      Expression::NumericLiteral(_)
+      | Expression::StringLiteral(_)
+      | Expression::BooleanLiteral(_)
+      | Expression::NullLiteral(_)
+      | Expression::BigIntLiteral(_)
+      | Expression::RegExpLiteral(_)
+      | Expression::FunctionExpression(_)
+      | Expression::ArrowFunctionExpression(_) => false,
+      Expression::Identifier(ident) => {
+        !(ident.name == "undefined" && ident.is_global_reference(self.scoping))
+      }
+      Expression::TemplateLiteral(template) => !template.expressions.is_empty(),
+      Expression::SequenceExpression(seq) => seq.expressions.iter().any(|e| self.expr_may_throw(e)),
+      Expression::UnaryExpression(unary) => {
+        !matches!(
+          unary.operator,
+          ast::UnaryOperator::Void | ast::UnaryOperator::LogicalNot | ast::UnaryOperator::Typeof
+        ) || self.expr_may_throw(&unary.argument)
+      }
+      Expression::BinaryExpression(bin) => {
+        !matches!(
+          bin.operator,
+          ast::BinaryOperator::StrictEquality | ast::BinaryOperator::StrictInequality
+        ) || self.expr_may_throw(&bin.left)
+          || self.expr_may_throw(&bin.right)
+      }
+      Expression::LogicalExpression(logical) => {
+        self.expr_may_throw(&logical.left)
+          || (self.logical_executes_rhs(logical) != Some(false)
+            && self.expr_may_throw(&logical.right))
+      }
+      Expression::ConditionalExpression(cond) => {
+        if self.expr_may_throw(&cond.test) {
+          return true;
+        }
+        match self.const_truthiness(&cond.test) {
+          Some(true) => self.expr_may_throw(&cond.consequent),
+          Some(false) => self.expr_may_throw(&cond.alternate),
+          None => self.expr_may_throw(&cond.consequent) || self.expr_may_throw(&cond.alternate),
+        }
+      }
+      Expression::ChainExpression(chain) => {
+        !self.chain_element_short_circuits_without_throwing(&chain.expression)
+      }
+      _ => true,
+    }
+  }
+
+  fn chain_element_short_circuits_without_throwing(&self, elem: &ast::ChainElement<'ast>) -> bool {
+    match elem {
+      ast::ChainElement::CallExpression(call) => {
+        self.chain_expr_short_circuits_without_throwing(&call.callee, call.optional)
+      }
+      ast::ChainElement::ComputedMemberExpression(mem) => {
+        self.chain_expr_short_circuits_without_throwing(&mem.object, mem.optional)
+      }
+      ast::ChainElement::StaticMemberExpression(mem) => {
+        self.chain_expr_short_circuits_without_throwing(&mem.object, mem.optional)
+      }
+      ast::ChainElement::PrivateFieldExpression(mem) => {
+        self.chain_expr_short_circuits_without_throwing(&mem.object, mem.optional)
+      }
+      ast::ChainElement::TSNonNullExpression(non_null) => {
+        self.chain_expr_short_circuits_without_throwing(&non_null.expression, false)
+      }
+    }
+  }
+
+  fn chain_expr_short_circuits_without_throwing(
+    &self,
+    expr: &Expression<'ast>,
+    parent_optional: bool,
+  ) -> bool {
+    match expr.without_parentheses() {
+      Expression::ChainExpression(inner) => {
+        parent_optional && self.chain_element_short_circuits_without_throwing(&inner.expression)
+      }
+      Expression::CallExpression(call) => {
+        self.chain_expr_short_circuits_without_throwing(&call.callee, call.optional)
+      }
+      Expression::ComputedMemberExpression(mem) => {
+        self.chain_expr_short_circuits_without_throwing(&mem.object, mem.optional)
+      }
+      Expression::StaticMemberExpression(mem) => {
+        self.chain_expr_short_circuits_without_throwing(&mem.object, mem.optional)
+      }
+      Expression::PrivateFieldExpression(mem) => {
+        self.chain_expr_short_circuits_without_throwing(&mem.object, mem.optional)
+      }
+      Expression::TSNonNullExpression(non_null) => {
+        self.chain_expr_short_circuits_without_throwing(&non_null.expression, parent_optional)
+      }
+      other => parent_optional && !self.expr_may_throw(other) && self.expr_is_const_nullish(other),
+    }
   }
 
   /// Visit a statement list owned by `current_scope_id()`, deferring pure local declarations
@@ -806,40 +1053,7 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
           }
         }
       }
-      Statement::TryStatement(try_stmt) => {
-        self.enter_scope(ScopeFlags::empty(), &try_stmt.block.scope_id);
-        let block_out = self.visit_statement_list(&try_stmt.block.body, false);
-        self.leave_scope();
-
-        let try_or_catch = if let Some(handler) = &try_stmt.handler {
-          self.enter_scope(ScopeFlags::CatchClause, &handler.scope_id);
-          if let Some(param) = &handler.param {
-            self.visit_catch_parameter(param);
-          }
-          self.enter_scope(ScopeFlags::empty(), &handler.body.scope_id);
-          let handler_out = self.visit_statement_list(&handler.body.body, false);
-          self.leave_scope();
-          self.leave_scope();
-          block_out.join(handler_out)
-        } else {
-          block_out
-        };
-
-        if let Some(finalizer) = &try_stmt.finalizer {
-          self.enter_scope(ScopeFlags::empty(), &finalizer.scope_id);
-          let fin_out = self.visit_statement_list(&finalizer.body, false);
-          self.leave_scope();
-          if fin_out.falls_through {
-            let mut combined = try_or_catch;
-            combined.merge_abrupt_exits(fin_out);
-            combined
-          } else {
-            fin_out
-          }
-        } else {
-          try_or_catch
-        }
-      }
+      Statement::TryStatement(try_stmt) => self.visit_try_for_flow(try_stmt),
       Statement::LabeledStatement(labeled) => self.visit_labeled_for_flow(labeled),
       Statement::WhileStatement(while_stmt) => self.visit_while_for_flow(while_stmt, &[]),
       Statement::DoWhileStatement(do_while) => self.visit_do_while_for_flow(do_while, &[]),
@@ -867,6 +1081,43 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
         self.visit_statement(stmt);
         FlowOutcome::normal()
       }
+    }
+  }
+
+  fn visit_try_for_flow(&mut self, try_stmt: &ast::TryStatement<'ast>) -> FlowOutcome<'ast> {
+    self.enter_scope(ScopeFlags::empty(), &try_stmt.block.scope_id);
+    let block_out = self.visit_statement_list(&try_stmt.block.body, false);
+    self.leave_scope();
+
+    let try_or_catch = if let Some(handler) = &try_stmt.handler
+      && self.stmt_list_throw_info(&try_stmt.block.body).0
+    {
+      self.enter_scope(ScopeFlags::CatchClause, &handler.scope_id);
+      if let Some(param) = &handler.param {
+        self.visit_catch_parameter(param);
+      }
+      self.enter_scope(ScopeFlags::empty(), &handler.body.scope_id);
+      let handler_out = self.visit_statement_list(&handler.body.body, false);
+      self.leave_scope();
+      self.leave_scope();
+      block_out.join(handler_out)
+    } else {
+      block_out
+    };
+
+    if let Some(finalizer) = &try_stmt.finalizer {
+      self.enter_scope(ScopeFlags::empty(), &finalizer.scope_id);
+      let fin_out = self.visit_statement_list(&finalizer.body, false);
+      self.leave_scope();
+      if fin_out.falls_through {
+        let mut combined = try_or_catch;
+        combined.merge_abrupt_exits(fin_out);
+        combined
+      } else {
+        fin_out
+      }
+    } else {
+      try_or_catch
     }
   }
 
@@ -1227,10 +1478,13 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
 
 impl<'ast> VisitJs<'ast> for ReachableExposureAnalyzer<'_, '_, 'ast> {
   fn enter_scope(&mut self, _flags: ScopeFlags, scope_id: &Cell<Option<ScopeId>>) {
-    self.scope_stack.push(scope_id.get());
+    let sid = scope_id.get();
+    self.scope_stack.push(sid);
+    self.push_shadow_frame_for_scope(sid);
   }
 
   fn leave_scope(&mut self) {
+    self.pop_shadow_frame();
     self.scope_stack.pop();
   }
 
@@ -1248,6 +1502,10 @@ impl<'ast> VisitJs<'ast> for ReachableExposureAnalyzer<'_, '_, 'ast> {
     self.activate_symbol(sym);
   }
 
+  fn visit_chain_expression(&mut self, it: &ast::ChainExpression<'ast>) {
+    self.visit_chain_element(&it.expression);
+  }
+
   fn visit_call_expression(&mut self, it: &ast::CallExpression<'ast>) {
     if is_direct_eval_call(it, self.scoping) && self.can_eval_args_supply_code(&it.arguments) {
       self.record_reachable_eval();
@@ -1255,12 +1513,13 @@ impl<'ast> VisitJs<'ast> for ReachableExposureAnalyzer<'_, '_, 'ast> {
     walk_js::walk_call_expression(self, it);
   }
 
-  fn visit_function(&mut self, it: &ast::Function<'ast>, flags: ScopeFlags) {
-    self.enter_scope(flags, &it.scope_id);
+  fn visit_function(&mut self, it: &ast::Function<'ast>, _flags: ScopeFlags) {
+    let scope_id = it.scope_id.get();
+    self.scope_stack.push(scope_id);
     if let Some(id) = &it.id {
       self.visit_binding_identifier(id);
     }
-    if let Some(scope_id) = it.scope_id.get() {
+    if let Some(sid) = scope_id {
       let mut param_symbols = collect_param_symbols(&it.params);
       if it.is_expression()
         && let Some(id) = &it.id
@@ -1268,30 +1527,39 @@ impl<'ast> VisitJs<'ast> for ReachableExposureAnalyzer<'_, '_, 'ast> {
       {
         param_symbols.push(sym);
       }
-      self.param_scopes.push(ParamScope { scope_id, param_symbols });
+      self.push_shadow_frame_for_symbols(&param_symbols);
       self.visit_formal_parameters(&it.params);
-      self.param_scopes.pop();
+      if let Some(body) = &it.body {
+        self.push_shadow_frame_for_scope(Some(sid));
+        self.visit_function_body(body);
+        self.pop_shadow_frame();
+      }
+      self.pop_shadow_frame();
     } else {
       self.visit_formal_parameters(&it.params);
+      if let Some(body) = &it.body {
+        self.visit_function_body(body);
+      }
     }
-    if let Some(body) = &it.body {
-      self.visit_function_body(body);
-    }
-    self.leave_scope();
+    self.scope_stack.pop();
   }
 
   fn visit_arrow_function_expression(&mut self, it: &ast::ArrowFunctionExpression<'ast>) {
-    self.enter_scope(ScopeFlags::Function | ScopeFlags::Arrow, &it.scope_id);
-    if let Some(scope_id) = it.scope_id.get() {
+    let scope_id = it.scope_id.get();
+    self.scope_stack.push(scope_id);
+    if let Some(sid) = scope_id {
       let param_symbols = collect_param_symbols(&it.params);
-      self.param_scopes.push(ParamScope { scope_id, param_symbols });
+      self.push_shadow_frame_for_symbols(&param_symbols);
       self.visit_formal_parameters(&it.params);
-      self.param_scopes.pop();
+      self.push_shadow_frame_for_scope(Some(sid));
+      self.visit_arrow_function_body(&it.body);
+      self.pop_shadow_frame();
+      self.pop_shadow_frame();
     } else {
       self.visit_formal_parameters(&it.params);
+      self.visit_arrow_function_body(&it.body);
     }
-    self.visit_arrow_function_body(&it.body);
-    self.leave_scope();
+    self.scope_stack.pop();
   }
 
   fn visit_function_body(&mut self, it: &ast::FunctionBody<'ast>) {
@@ -1308,6 +1576,10 @@ impl<'ast> VisitJs<'ast> for ReachableExposureAnalyzer<'_, '_, 'ast> {
     self.enter_scope(ScopeFlags::ClassStaticBlock, &it.scope_id);
     self.visit_statement_list(&it.body, false);
     self.leave_scope();
+  }
+
+  fn visit_try_statement(&mut self, it: &ast::TryStatement<'ast>) {
+    self.visit_try_for_flow(it);
   }
 
   fn visit_switch_statement(&mut self, it: &ast::SwitchStatement<'ast>) {
@@ -1419,33 +1691,6 @@ fn collect_param_symbols(params: &ast::FormalParameters<'_>) -> SmallVec<[Symbol
   symbols
 }
 
-/// Returns whether `target_sym` is lexically visible (not shadowed by any closer binding of the
-/// same name) from `scope_id`, accounting for `param_scopes` whose body declarations share
-/// `ScopeId` with formal parameters in oxc's scope tree.
-fn is_binding_visible_at_scope(
-  scoping: &Scoping,
-  mut scope_id: ScopeId,
-  param_scopes: &[ParamScope],
-  target_sym: SymbolId,
-) -> bool {
-  let name = scoping.symbol_name(target_sym);
-  loop {
-    if let Some(bound_sym) = scoping.get_binding(scope_id, name.into()) {
-      let hidden_body_binding = param_scopes
-        .iter()
-        .find(|ps| ps.scope_id == scope_id)
-        .is_some_and(|ps| !ps.param_symbols.contains(&bound_sym));
-      if !hidden_body_binding {
-        return bound_sym == target_sym;
-      }
-    }
-    let Some(parent) = scoping.scope_parent_id(scope_id) else {
-      return false;
-    };
-    scope_id = parent;
-  }
-}
-
 fn is_pure_class(cls: &ast::Class<'_>) -> bool {
   if !cls.decorators.is_empty() || cls.heritage.is_some() {
     return false;
@@ -1522,7 +1767,7 @@ mod tests {
     let code = r"
       import d, * as ns from './dep.cjs';
       export function a() { { const ns = 1; eval('1'); } }
-      export function b() { try {} catch (ns) { eval('2'); } }
+      export function b() { try { globalThis.mayThrow(); } catch (ns) { eval('2'); } }
       export function c() { eval('3'); var ns = 1; }
       export const f = function ns() { return eval('4'); };
       export const C = class ns { m() { return eval('5'); } };
@@ -1692,6 +1937,19 @@ mod tests {
         }
         return d;
       }
+      export function optionalAndTry() {
+        const sink = null;
+        sink?.(console.log(ns.value));
+        sink?.a.b(console.log(ns.value));
+        sink?.[console.log(ns.value)];
+        (sink?.a)?.(console.log(ns.value));
+        undefined?.(console.log(ns.value));
+        (void 0)?.(console.log(ns.value));
+        try {} catch { console.log(ns.value); }
+        try { const x = 1; } catch { console.log(ns.value); }
+        try { if (false) throw 1; } catch { console.log(ns.value); }
+        try { return 1; } catch { console.log(ns.value); }
+      }
     ";
     let (reads, evals) = analyze(code, &["ns"], &["ns"]);
     assert_eq!(reads, Vec::<String>::new());
@@ -1762,10 +2020,38 @@ mod tests {
       "import d, * as ns from './dep.cjs'; do { if (globalThis.c) continue; break; } while (console.log(ns.value));",
       "import d, * as ns from './dep.cjs'; outer: for (; true; console.log(ns.value)) { while (true) { continue outer; } }",
       "import d, * as ns from './dep.cjs'; outer: do { if (globalThis.c) continue outer; break; } while (console.log(ns.value));",
+      "import d, * as ns from './dep.cjs'; const sink = globalThis.fn; sink?.(console.log(ns.value));",
+      "import d, * as ns from './dep.cjs'; const sink = 0; sink?.(console.log(ns.value));",
+      "import d, * as ns from './dep.cjs'; const sink = null; (sink?.a)(console.log(ns.value));",
+      "import d, * as ns from './dep.cjs'; const sink = null; sink[console.log(ns.value)]?.a;",
+      "import d, * as ns from './dep.cjs'; try { globalThis.mayThrow(); } catch { console.log(ns.value); }",
+      "import d, * as ns from './dep.cjs'; try { return unknownId; } catch { console.log(ns.value); }",
+      "import d, * as ns from './dep.cjs'; export function f() { try { return d; } catch { console.log(ns.value); } }",
+      "import d, * as ns from './dep.cjs'; try {} catch {} finally { console.log(ns.value); }",
+      "import d, * as ns from './dep.cjs'; export function f(a = (() => { function h() { return ns.value; } return eval('h()'); })()) { let h = 1; return a; }",
     ];
     for code in cases {
       let (reads, _) = analyze(code, &["ns"], &["ns"]);
       assert_eq!(reads, vec!["ns"], "expected ns reachable in: {code}");
     }
+
+    let eval_chain = "import d, * as ns from './dep.cjs'; eval('ns')?.foo;";
+    let (_, evals) = analyze(eval_chain, &["ns"], &["ns"]);
+    assert_eq!(evals, vec!["ns"]);
+
+    let reshadowed = r"
+      import d, * as ns from './dep.cjs';
+      function h0() { return ns.value; }
+      function h1() { return ns.value; }
+      export function run() {
+        let ns, h0, h1;
+        { let h0 = 1; eval('1 + 1'); }
+        { let h0 = 2; eval('1 + 1'); }
+        return d;
+      }
+    ";
+    let (reads, evals) = analyze(reshadowed, &["ns"], &["ns"]);
+    assert_eq!(reads, Vec::<String>::new());
+    assert_eq!(evals, Vec::<String>::new());
   }
 }

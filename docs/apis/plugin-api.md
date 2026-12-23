@@ -121,7 +121,7 @@ async: color="#ff7e17", dark$color="#cc5f1a", penwidth=1
 watchChange(/reference/Interface.Plugin#watchchange): parallel, async
 closeWatcher(/reference/Interface.Plugin#closewatcher): parallel, async
 options(/reference/Interface.Plugin#options): sequential, async
-outputOptions(/reference/Interface.Plugin#outputoptions): sequential, async
+outputOptions(/reference/Interface.Plugin#outputoptions): sequential, sync
 buildStart(/reference/Interface.Plugin#buildstart): parallel, async
 resolveId(/reference/Interface.Plugin#resolveid): first, async
 load(/reference/Interface.Plugin#load): first, async
@@ -185,22 +185,22 @@ async: color="#ff7e17", dark$color="#cc5f1a", penwidth=1
 !invisible: label="", shape=circle, fixedsize=true, width=0.2, height=0.2, style=filled, fillcolor="#ffffff"
 
 # nodes
-renderStart(/reference/Interface.Plugin#renderstart): parallel, sync
+renderStart(/reference/Interface.Plugin#renderstart): parallel, async
 resolveFileUrl(/reference/Interface.Plugin#resolvefileurl): first, sync
-banner(/reference/Interface.Plugin#banner): sequential, sync
-footer(/reference/Interface.Plugin#footer): sequential, sync
-intro(/reference/Interface.Plugin#intro): sequential, sync
-outro(/reference/Interface.Plugin#outro): sequential, sync
+banner(/reference/Interface.Plugin#banner): sequential, async
+footer(/reference/Interface.Plugin#footer): sequential, async
+intro(/reference/Interface.Plugin#intro): sequential, async
+outro(/reference/Interface.Plugin#outro): sequential, async
 renderChunk(/reference/Interface.Plugin#renderchunk): sequential, async
 renderBundle(/reference/Interface.Plugin#renderbundle): sequential, async
 minify: internal
-postBanner: option, sync
-postFooter: option, sync
-augmentChunkHash(/reference/Interface.Plugin#augmentchunkhash): sequential, async
-generateBundle(/reference/Interface.Plugin#generatebundle): sequential, sync
-writeBundle(/reference/Interface.Plugin#writebundle): parallel, sync
+postBanner: option, async
+postFooter: option, async
+augmentChunkHash(/reference/Interface.Plugin#augmentchunkhash): sequential, sync
+generateBundle(/reference/Interface.Plugin#generatebundle): sequential, async
+writeBundle(/reference/Interface.Plugin#writebundle): parallel, async
 renderError(/reference/Interface.Plugin#rendererror): parallel, async
-closeBundle(/reference/Interface.Plugin#closebundle): parallel, sync
+closeBundle(/reference/Interface.Plugin#closebundle): parallel, async
 beforeImportMeta: invisible
 beforeAddons: invisible
 afterAddons: invisible

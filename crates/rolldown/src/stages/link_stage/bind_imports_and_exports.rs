@@ -839,6 +839,8 @@ impl LinkStage<'_> {
     // a truthy `__esModule` marker and an own `default` property.
     let mut may_have_es_module = false;
     let mut may_have_default = false;
+    let mut prop_aliased_module: Option<ModuleIdx> = None;
+    let mut prop_escaped_module: Option<ModuleIdx> = None;
     let mut visited = FxHashSet::default();
     let mut stack = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[leaf.idx]);
     while let Some(idx) = stack.pop() {
@@ -859,6 +861,21 @@ impl LinkStage<'_> {
           .ast_usage
           .intersects(EcmaModuleAstUsage::EsModuleFlag | EcmaModuleAstUsage::MayHaveCjsEsModule);
         may_have_default |= module.ast_usage.contains(EcmaModuleAstUsage::MayHaveCjsDefault);
+        // Same-module self-alias + escaping read is already checked by exact property name
+        // during scanning; across different modules in the chain, bail out conservatively.
+        let aliased = module.ast_usage.contains(EcmaModuleAstUsage::CjsExportsPropAliased);
+        let escaped = module.ast_usage.contains(EcmaModuleAstUsage::CjsExportsPropEscapes);
+        if (aliased && prop_escaped_module.is_some_and(|other| other != idx))
+          || (escaped && prop_aliased_module.is_some_and(|other| other != idx))
+        {
+          return true;
+        }
+        if aliased {
+          prop_aliased_module.get_or_insert(idx);
+        }
+        if escaped {
+          prop_escaped_module.get_or_insert(idx);
+        }
         if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
           for &rec_idx in &module.cjs_reexport_import_record_ids {
             if let Some(dep_idx) = module.import_records[rec_idx].resolved_module {

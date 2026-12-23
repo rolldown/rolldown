@@ -331,6 +331,10 @@ bitflags! {
         const MayHaveCjsDefault = 1 << 12;
         /// The module may set `__esModule` via a non-static or opaque exports write.
         const MayHaveCjsEsModule = 1 << 13;
+        /// The module stores `exports` / `module.exports` onto a static property of itself.
+        const CjsExportsPropAliased = 1 << 14;
+        /// The module reads a static property of `exports` / `module.exports` in a non-read-only context.
+        const CjsExportsPropEscapes = 1 << 15;
         const ModuleOrExports = Self::ModuleRef.bits() | Self::ExportsRef.bits();
     }
 }

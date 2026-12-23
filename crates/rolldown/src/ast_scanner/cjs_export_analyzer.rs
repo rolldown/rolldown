@@ -8,7 +8,8 @@ use oxc::span::Span;
 use oxc_str::{CompactStr, JSStr};
 use rolldown_common::{AstScopes, EcmaModuleAstUsage, StmtInfoIdx, SymbolRef, SymbolRefFlags};
 use rolldown_ecmascript_utils::ExpressionExt;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use crate::ast_scanner::IdentifierReferenceKind;
 
@@ -52,7 +53,9 @@ pub(super) enum CjsFunction {
   Inline(NodeId),
   Wrapper(NodeId),
   Local(SymbolId),
+  AccessorLocal(SymbolId),
   Unknown,
+  AccessorUnknown,
 }
 
 #[derive(Clone, Copy)]
@@ -91,6 +94,17 @@ fn assignment_target_node_id(target: &ast::AssignmentTarget<'_>) -> Option<NodeI
   }
 }
 
+enum CjsValueUse {
+  /// Read-only inspection or discarded expression; cannot mutate or leak the object.
+  ReadOnly,
+  /// Assigned onto static properties of `exports` / `module.exports` without escaping.
+  SelfAliasProps(SmallVec<[CompactStr; 2]>),
+  /// Static property read whose value escapes or is mutated on a nested property.
+  EscapingPropRead(CompactStr),
+  /// Arbitrary mutation or escape of `module` / `exports` / `module.exports`.
+  Opaque,
+}
+
 /// CommonJS analysis state used only while scanning one module.
 pub(super) struct CjsScanState<'ast> {
   /// First uses of `exports` and `module` in assignment targets for `commonjs_variable_in_esm`.
@@ -112,6 +126,10 @@ pub(super) struct CjsScanState<'ast> {
   /// Interop flags (`MayHaveCjsDefault`, `MayHaveCjsEsModule`) introduced by `module` / `exports`
   /// uses beyond static property writes, namespace markers, and tracked `require(...)` re-exports.
   pub(super) interop_usage: EcmaModuleAstUsage,
+  /// Static properties assigned `exports` / `module.exports` without escaping.
+  self_aliased_props: FxHashSet<CompactStr>,
+  /// Static properties read off `exports` / `module.exports` in a non-read-only context.
+  escaping_prop_reads: FxHashSet<CompactStr>,
   /// The wrapper uses the object as a receiver or lets it escape.
   has_wrapper_receiver: bool,
   pub(super) interop: CjsDefaultInterop,
@@ -135,6 +153,8 @@ impl CjsScanState<'_> {
       annex_b_writes: Vec::new(),
       has_unknown_writes: false,
       interop_usage: EcmaModuleAstUsage::empty(),
+      self_aliased_props: FxHashSet::default(),
+      escaping_prop_reads: FxHashSet::default(),
       has_wrapper_receiver: false,
       interop: CjsDefaultInterop::default(),
     }
@@ -224,7 +244,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   /// even when a named import only reads the property.
   fn record_cjs_descriptor(&mut self, call: &ast::CallExpression<'_>) -> bool {
     let Some(ast::Argument::ObjectExpression(descriptor)) = call.arguments.get(2) else {
-      self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Unknown));
+      self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::AccessorUnknown));
       return false;
     };
     let mut has_value = false;
@@ -236,26 +256,36 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         .and_then(PropertyKey::static_name)
         .filter(|key| key != "__proto__" || prop.as_property().is_some_and(|p| p.value.is_null()))
       else {
-        self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Unknown));
+        self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::AccessorUnknown));
         return false;
       };
       // A descriptor can also replace an existing method with a data property.
-      if key == "value" {
+      let is_accessor = if key == "value" {
         has_value = true;
         if prop.as_property().is_some_and(|p| self.is_non_callable_cjs_value(&p.value)) {
           continue;
         }
+        false
       } else if key == "get" || key == "set" {
         has_accessor = true;
+        true
       } else {
         continue;
-      }
+      };
       let target = match prop {
         ast::ObjectPropertyKind::MethodProperty(m) if m.kind == ast::ObjectMethodKind::Method => {
-          CjsFunction::Inline(m.value.node_id())
+          if is_accessor {
+            CjsFunction::Wrapper(m.value.node_id())
+          } else {
+            CjsFunction::Inline(m.value.node_id())
+          }
         }
         ast::ObjectPropertyKind::ObjectProperty(p) if p.value.is_function() => {
-          CjsFunction::Inline(p.value.node_id())
+          if is_accessor {
+            CjsFunction::Wrapper(p.value.node_id())
+          } else {
+            CjsFunction::Inline(p.value.node_id())
+          }
         }
         ast::ObjectPropertyKind::ObjectProperty(p)
           if p.value.is_void()
@@ -263,11 +293,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         {
           continue;
         }
-        ast::ObjectPropertyKind::ObjectProperty(p) => p
-          .value
-          .as_identifier()
-          .and_then(|id| self.resolve_symbol_from_reference(id))
-          .map_or(CjsFunction::Unknown, CjsFunction::Local),
+        ast::ObjectPropertyKind::ObjectProperty(p) => {
+          p.value.as_identifier().and_then(|id| self.resolve_symbol_from_reference(id)).map_or(
+            if is_accessor { CjsFunction::AccessorUnknown } else { CjsFunction::Unknown },
+            if is_accessor { CjsFunction::AccessorLocal } else { CjsFunction::Local },
+          )
+        }
+        _ if is_accessor => CjsFunction::AccessorUnknown,
         _ => CjsFunction::Unknown,
       };
       self.cjs.function_exports.push((None, self.current_stmt_idx, target));
@@ -499,8 +531,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     for &(export, stmt, target) in &self.cjs.function_exports {
       let binding = match target {
         CjsFunction::Inline(id) | CjsFunction::Wrapper(id) => Some(CjsBinding::Function(id)),
-        CjsFunction::Local(id) => self.cjs.bindings.get(&id).copied(),
-        CjsFunction::Unknown => None,
+        CjsFunction::Local(id) | CjsFunction::AccessorLocal(id) => {
+          self.cjs.bindings.get(&id).copied()
+        }
+        CjsFunction::Unknown | CjsFunction::AccessorUnknown => None,
       };
       let accesses: &[CjsThisUsage] = match binding {
         _ if has_direct_eval || may_have_setters => &[CjsThisUsage::Unknown],
@@ -516,7 +550,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         }
         continue;
       }
-      let is_wrapper = matches!(target, CjsFunction::Wrapper(_));
+      let is_wrapper = matches!(
+        target,
+        CjsFunction::Wrapper(_) | CjsFunction::AccessorLocal(_) | CjsFunction::AccessorUnknown
+      );
       let defer = only_static_writes && !is_wrapper;
       let mut keep_all = false;
       for &access in accesses {
@@ -616,8 +653,16 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let has_direct_eval =
       self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval();
     self.result.ast_usage.insert(this_interop | self.cjs.interop_usage);
-    if has_direct_eval {
+    if has_direct_eval
+      || self.cjs.self_aliased_props.iter().any(|prop| self.cjs.escaping_prop_reads.contains(prop))
+    {
       self.result.ast_usage.insert(OPAQUE_CJS_INTEROP);
+    }
+    if !self.cjs.self_aliased_props.is_empty() {
+      self.result.ast_usage.insert(EcmaModuleAstUsage::CjsExportsPropAliased);
+    }
+    if !self.cjs.escaping_prop_reads.is_empty() {
+      self.result.ast_usage.insert(EcmaModuleAstUsage::CjsExportsPropEscapes);
     }
     if marker_written {
       self.result.ast_usage.insert(EcmaModuleAstUsage::MayHaveCjsEsModule);
@@ -706,19 +751,29 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
-  fn is_cjs_exports_prop_assign_target(&self, target: &ast::AssignmentTarget<'_>) -> bool {
+  fn cjs_exports_prop_assign_target_name(
+    &self,
+    target: &ast::AssignmentTarget<'_>,
+  ) -> Option<CompactStr> {
     match target {
-      ast::AssignmentTarget::StaticMemberExpression(member) => {
-        member.property.name != "__proto__"
+      ast::AssignmentTarget::StaticMemberExpression(member)
+        if member.property.name != "__proto__"
           && (self.is_module_exports_expr(&member.object)
-            || self.is_exports_ident_expr(&member.object))
+            || self.is_exports_ident_expr(&member.object)) =>
+      {
+        Some(CompactStr::from(member.property.name.as_str()))
       }
-      ast::AssignmentTarget::ComputedMemberExpression(member) => {
-        member.static_property_name().is_some_and(|name| name != "__proto__")
-          && (self.is_module_exports_expr(&member.object)
-            || self.is_exports_ident_expr(&member.object))
+      ast::AssignmentTarget::ComputedMemberExpression(member)
+        if self.is_module_exports_expr(&member.object)
+          || self.is_exports_ident_expr(&member.object) =>
+      {
+        member
+          .static_property_name()
+          .and_then(JSStr::as_str)
+          .filter(|&name| name != "__proto__")
+          .map(CompactStr::from)
       }
-      _ => false,
+      _ => None,
     }
   }
 
@@ -742,7 +797,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let mut rhs = assign.right.without_parentheses();
     while let Expression::AssignmentExpression(inner) = rhs
       && inner.operator == ast::AssignmentOperator::Assign
-      && self.is_cjs_exports_prop_assign_target(&inner.left)
+      && self.cjs_exports_prop_assign_target_name(&inner.left).is_some()
     {
       rhs = inner.right.without_parentheses();
     }
@@ -842,27 +897,46 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     }
   }
 
-  /// Whether the expression `child` (whose ancestors sit at `visit_path[..end]`) is only
-  /// inspected, discarded, or passed into another tracked `exports` / `module.exports`
-  /// assignment without mutating or letting its object value escape.
-  fn is_readonly_cjs_value(&self, mut child: NodeId, end: usize, is_exports_value: bool) -> bool {
+  /// Classifies how `child` (whose ancestors sit at `visit_path[..end]`) is used:
+  /// read-only, stored as a non-escaping self-alias property, read through a static property
+  /// whose value escapes, or used opaquely.
+  fn classify_cjs_value_use(
+    &self,
+    mut child: NodeId,
+    end: usize,
+    is_exports_value: bool,
+  ) -> CjsValueUse {
+    let mut self_alias_props = SmallVec::<[CompactStr; 2]>::new();
+    let mut read_prop: Option<CompactStr> = None;
+    let finish_readonly = |props: SmallVec<[CompactStr; 2]>| {
+      if props.is_empty() { CjsValueUse::ReadOnly } else { CjsValueUse::SelfAliasProps(props) }
+    };
+
     for (idx, parent) in self.visit_path[..end].iter().enumerate().rev() {
       match parent {
         AstKind::ParenthesizedExpression(_) | AstKind::ChainExpression(_) => {}
         AstKind::AssignmentExpression(assign)
           if is_exports_value
+            && read_prop.is_none()
             && (assign.operator == ast::AssignmentOperator::Assign
               || assign.operator.is_logical())
-            && assign.right.node_id() == child
-            && (self.is_cjs_exports_assign_target(&assign.left)
-              || self.is_cjs_exports_prop_assign_target(&assign.left)) => {}
+            && assign.right.node_id() == child =>
+        {
+          if self.is_cjs_exports_assign_target(&assign.left) {
+            // Chained rebind (`exports = module.exports = ...`); keep walking upward.
+          } else if let Some(prop) = self.cjs_exports_prop_assign_target_name(&assign.left) {
+            self_alias_props.push(prop);
+          } else {
+            break;
+          }
+        }
         AstKind::UnaryExpression(unary)
           if matches!(
             unary.operator,
             ast::UnaryOperator::Typeof | ast::UnaryOperator::LogicalNot | ast::UnaryOperator::Void
           ) =>
         {
-          return true;
+          return finish_readonly(self_alias_props);
         }
         AstKind::BinaryExpression(binary)
           if matches!(
@@ -871,7 +945,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           ) || (binary.operator == ast::BinaryOperator::In
             && binary.right.node_id() == child) =>
         {
-          return true;
+          return finish_readonly(self_alias_props);
         }
         AstKind::BinaryExpression(binary)
           if matches!(
@@ -880,104 +954,148 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           ) && (self.is_null_or_global_undefined(&binary.left)
             || self.is_null_or_global_undefined(&binary.right)) =>
         {
-          return true;
+          return finish_readonly(self_alias_props);
         }
-        AstKind::IfStatement(stmt) => return stmt.test.node_id() == child,
-        AstKind::WhileStatement(stmt) => return stmt.test.node_id() == child,
-        AstKind::DoWhileStatement(stmt) => return stmt.test.node_id() == child,
+        AstKind::IfStatement(stmt) => {
+          if stmt.test.node_id() == child {
+            return finish_readonly(self_alias_props);
+          }
+          break;
+        }
+        AstKind::WhileStatement(stmt) => {
+          if stmt.test.node_id() == child {
+            return finish_readonly(self_alias_props);
+          }
+          break;
+        }
+        AstKind::DoWhileStatement(stmt) => {
+          if stmt.test.node_id() == child {
+            return finish_readonly(self_alias_props);
+          }
+          break;
+        }
         AstKind::ForStatement(stmt) => {
-          return stmt.test.as_ref().is_some_and(|test| test.node_id() == child)
+          if stmt.test.as_ref().is_some_and(|test| test.node_id() == child)
             || stmt
               .init
               .as_ref()
               .and_then(ast::ForStatementInit::as_expression)
               .is_some_and(|init| init.node_id() == child)
-            || stmt.update.as_ref().is_some_and(|update| update.node_id() == child);
+            || stmt.update.as_ref().is_some_and(|update| update.node_id() == child)
+          {
+            return finish_readonly(self_alias_props);
+          }
+          break;
         }
         AstKind::ConditionalExpression(expr) => {
           if expr.test.node_id() == child {
-            return true;
+            return finish_readonly(self_alias_props);
           }
         }
         AstKind::LogicalExpression(expr) => {
           // `v && rhs` only tests `v` for truthiness when `v` is an object; if `v` is falsy it
           // is already a primitive that cannot carry own properties or be mutated.
           if expr.operator == ast::LogicalOperator::And && expr.left.node_id() == child {
-            return true;
+            return finish_readonly(self_alias_props);
           }
         }
         AstKind::SequenceExpression(seq) => {
           if seq.expressions.last().is_some_and(|last| last.node_id() != child) {
-            return true;
+            return finish_readonly(self_alias_props);
           }
         }
-        AstKind::ExpressionStatement(_) => return true,
+        AstKind::ExpressionStatement(_) => return finish_readonly(self_alias_props),
         kind if kind.is_member_expression_kind() => {
           let member = kind.as_member_expression_kind().unwrap();
-          // Keep walking upward: a property such as `module.exports.Lib` can self-alias
-          // `module.exports`, so mutating or aliasing it must still mark the module opaque.
-          if !(member.object().node_id() == child
-            && member.static_property_name().and_then(JSStr::as_str).is_some_and(|name| {
+          let prop_name = (member.object().node_id() == child)
+            .then(|| member.static_property_name().and_then(JSStr::as_str))
+            .flatten()
+            .filter(|&name| {
               name != "__proto__"
                 && !self.member_expr_is_called(idx)
                 && self.member_expr_write_kind(idx).is_none()
-            }))
-          {
-            return false;
+            });
+          let Some(prop_name) = prop_name else {
+            break;
+          };
+          if is_exports_value && read_prop.is_none() && self_alias_props.is_empty() {
+            read_prop = Some(CompactStr::from(prop_name));
           }
         }
-        _ => return false,
+        _ => break,
       }
       child = parent.node_id();
     }
-    false
+
+    if let Some(prop) = read_prop {
+      CjsValueUse::EscapingPropRead(prop)
+    } else {
+      CjsValueUse::Opaque
+    }
   }
 
-  /// Interop flags (`MayHaveCjsDefault`, `MayHaveCjsEsModule`) that a global `module` or
-  /// `exports` reference can introduce beyond static property writes, namespace markers,
-  /// and tracked `module.exports = require(...)` re-export targets.
-  pub(super) fn cjs_ref_interop_usage(
-    &self,
+  fn record_cjs_value_use(&mut self, value_use: CjsValueUse) {
+    match value_use {
+      CjsValueUse::ReadOnly => {}
+      CjsValueUse::SelfAliasProps(props) => {
+        self.cjs.self_aliased_props.extend(props);
+      }
+      CjsValueUse::EscapingPropRead(prop) => {
+        self.cjs.escaping_prop_reads.insert(prop);
+      }
+      CjsValueUse::Opaque => {
+        self.cjs.interop_usage |= OPAQUE_CJS_INTEROP;
+      }
+    }
+  }
+
+  /// Records interop flags (`MayHaveCjsDefault`, `MayHaveCjsEsModule`) and self-alias /
+  /// property-read escape tracking for a global `module` or `exports` reference.
+  pub(super) fn record_cjs_ref_interop_usage(
+    &mut self,
     ident_ref: &IdentifierReference,
     ty: CjsGlobalAssignmentType,
     ast_type: Option<&CommonJsAstType>,
     is_write: bool,
-  ) -> EcmaModuleAstUsage {
+  ) {
     let end = self.visit_path.len();
     match ast_type {
       Some(CommonJsAstType::Reexport(_)) => {
         // `module.exports = require(...)` already tracks its target in
-        // `cjs_reexport_require_node_ids`, so it only becomes opaque if the
-        // assignment expression's value escapes to an untracked consumer.
-        let non_escaping = end >= 2
-          && matches!(self.visit_path[end - 2], AstKind::AssignmentExpression(_))
-          && self.is_readonly_cjs_value(self.visit_path[end - 2].node_id(), end - 2, true);
-        return if non_escaping { EcmaModuleAstUsage::empty() } else { OPAQUE_CJS_INTEROP };
+        // `cjs_reexport_require_node_ids`, so inspect how the assignment result is used.
+        let value_use =
+          if end >= 2 && matches!(self.visit_path[end - 2], AstKind::AssignmentExpression(_)) {
+            self.classify_cjs_value_use(self.visit_path[end - 2].node_id(), end - 2, true)
+          } else {
+            CjsValueUse::Opaque
+          };
+        self.record_cjs_value_use(value_use);
+        return;
       }
       Some(
         CommonJsAstType::ExportsPropWrite(_)
         | CommonJsAstType::EsModuleFlag
         | CommonJsAstType::ToStringTag,
       ) => {
-        // `Object.defineProperty(module.exports, ...)` returns `module.exports`, so check
+        // `Object.defineProperty(module.exports, ...)` returns `module.exports`, so inspect
         // whether that return value escapes. `exports` calls already return `DynamicWrite`
         // when non-discarded, and plain property assignments return the RHS value.
         if matches!(ty, CjsGlobalAssignmentType::ModuleExportsAssignment)
           && end >= 2
           && matches!(self.visit_path[end - 2], AstKind::CallExpression(_))
-          && !self.is_readonly_cjs_value(self.visit_path[end - 2].node_id(), end - 2, true)
         {
-          return OPAQUE_CJS_INTEROP;
+          let value_use =
+            self.classify_cjs_value_use(self.visit_path[end - 2].node_id(), end - 2, true);
+          self.record_cjs_value_use(value_use);
         }
-        return if matches!(
+        if matches!(
           ast_type,
           Some(CommonJsAstType::ExportsPropWrite(prop)) if prop == "default"
         ) && !self.is_self_alias_default_write(ty, end)
         {
-          EcmaModuleAstUsage::MayHaveCjsDefault
-        } else {
-          EcmaModuleAstUsage::empty()
-        };
+          self.cjs.interop_usage |= EcmaModuleAstUsage::MayHaveCjsDefault;
+        }
+        return;
       }
       Some(CommonJsAstType::DynamicWrite | CommonJsAstType::ExportsRead) | None => {}
     }
@@ -991,13 +1109,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           match member.static_property_name().and_then(JSStr::as_str) {
             Some("exports") => (parent.node_id(), end - 1, true),
             Some(name) if name != "__proto__" => {
-              return if self.member_expr_is_called(end - 1) {
-                OPAQUE_CJS_INTEROP
-              } else {
-                EcmaModuleAstUsage::empty()
-              };
+              if self.member_expr_is_called(end - 1) {
+                self.cjs.interop_usage |= OPAQUE_CJS_INTEROP;
+              }
+              return;
             }
-            _ => return OPAQUE_CJS_INTEROP,
+            _ => {
+              self.cjs.interop_usage |= OPAQUE_CJS_INTEROP;
+              return;
+            }
           }
         } else {
           (ident_ref.node_id(), end, false)
@@ -1014,17 +1134,18 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       && (assign.operator == ast::AssignmentOperator::Assign || assign.operator.is_logical())
       && assignment_target_node_id(&assign.left) == Some(subject_id)
     {
-      return if self.is_readonly_cjs_value(assign.node_id(), subject_end - 1, true) {
-        self.cjs_assigned_value_interop(&assign.right)
-      } else {
-        OPAQUE_CJS_INTEROP
-      };
+      let value_use = self.classify_cjs_value_use(assign.node_id(), subject_end - 1, true);
+      let rhs_usage = self.cjs_assigned_value_interop(&assign.right);
+      self.cjs.interop_usage |= rhs_usage;
+      self.record_cjs_value_use(value_use);
+      return;
     }
 
-    if !is_write && self.is_readonly_cjs_value(subject_id, subject_end, is_exports_value) {
-      EcmaModuleAstUsage::empty()
+    if is_write {
+      self.cjs.interop_usage |= OPAQUE_CJS_INTEROP;
     } else {
-      OPAQUE_CJS_INTEROP
+      let value_use = self.classify_cjs_value_use(subject_id, subject_end, is_exports_value);
+      self.record_cjs_value_use(value_use);
     }
   }
 

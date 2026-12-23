@@ -762,7 +762,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               CjsGlobalAssignmentType::ModuleExportsAssignment,
             );
             self.update_ast_usage_for_commonjs_export(v.as_ref());
-            self.cjs.interop_usage |= self.cjs_ref_interop_usage(
+            self.record_cjs_ref_interop_usage(
               ident_ref,
               CjsGlobalAssignmentType::ModuleExportsAssignment,
               v.as_ref(),
@@ -789,7 +789,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             let v =
               self.commonjs_export_analyzer(ident_ref, CjsGlobalAssignmentType::ExportsAssignment);
             self.update_ast_usage_for_commonjs_export(v.as_ref());
-            self.cjs.interop_usage |= self.cjs_ref_interop_usage(
+            self.record_cjs_ref_interop_usage(
               ident_ref,
               CjsGlobalAssignmentType::ExportsAssignment,
               v.as_ref(),

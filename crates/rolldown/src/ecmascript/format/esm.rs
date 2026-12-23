@@ -10,6 +10,7 @@ use rolldown_utils::{
   ecmascript::{escape_non_ascii, to_ecma_string_literal, to_module_import_export_name_with_ascii},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+use sugar_path::SugarPath as _;
 
 use super::{
   share_factory::render_inline_records,
@@ -101,6 +102,10 @@ pub fn render_esm<'code>(
   // chunk content
   render_chunk_content(ctx, module_sources, &mut source_joiner);
 
+  if let Some(source) = render_preserved_import_meta(ctx) {
+    source_joiner.append_source(source);
+  }
+
   if let Some(source) = render_wrapped_entry_chunk(ctx, None) {
     source_joiner.append_source(source);
   }
@@ -122,6 +127,53 @@ pub fn render_esm<'code>(
   }
 
   source_joiner
+}
+
+/// Static initializers and lazy require() can bypass the public facade. Importing
+/// it here would run the module too early. Instead the first caller supplies the
+/// facade metadata or derives its paths from the wrapper's final output location.
+/// See internal-docs/code-splitting/implementation.md.
+fn render_preserved_import_meta(ctx: &GenerateContext<'_>) -> Option<String> {
+  let &[module] = ctx.chunk.modules.as_slice() else { return None };
+  let wrapper = *ctx.chunk_graph.preserved_import_meta.get(&module)?;
+  let name =
+    ctx.finalized_string_pattern_for_symbol_ref(wrapper, ctx.chunk_idx, &ctx.chunk.canonical_names);
+  let name = escape_non_ascii(&name, ctx.options.charset.is_ascii());
+  let facade = &ctx.chunk_graph.chunk_table[ctx.chunk_graph.entry_module_to_entry_chunk[&module]];
+  let quote = |s: &str| to_ecma_string_literal(s, ctx.options.charset.is_ascii());
+  let path = quote(&ctx.chunk.import_path_for(facade));
+  let from = ctx.chunk.preliminary_filename.as_deref()?;
+  let to = facade.preliminary_filename.as_deref()?;
+  // The usual sibling layout changes only the basename. Custom entryFileNames
+  // can also change directories. Use the separator of the machine running the file.
+  let filename = if from.as_path().parent() == to.as_path().parent() {
+    let basename = quote(to.as_path().file_name()?.to_str()?);
+    let len = from.as_path().file_name()?.to_str()?.encode_utf16().count();
+    format!("meta.filename = meta.filename.slice(0, -{len}) + {basename};")
+  } else {
+    let len = from.encode_utf16().count();
+    let to = quote(to);
+    format!(
+      r#"{{
+			const root = meta.filename.slice(0, -{len});
+			const sep = root.slice(-1);
+			meta.filename = root + {to}.split("/").join(sep);
+			meta.dirname = meta.filename.slice(0, meta.filename.lastIndexOf(sep));
+		}}"#
+    )
+  };
+  Some(format!(
+    r"{name}.__importMeta = meta => {{
+	if (!meta) {{
+		meta = Object.assign(Object.create(null), import.meta);
+		if (meta.url) meta.url = new globalThis.URL({path}, meta.url).href;
+		if (meta.filename) {filename}
+	}}
+	{name}.__importMeta = () => meta;
+	return meta;
+}};
+"
+  ))
 }
 
 fn render_chunk_content(

@@ -89,22 +89,30 @@ impl GenerateStage<'_> {
     );
     let mut cyclic_modules = FxHashSet::default();
     if self.options.preserve_modules {
-      for component in
+      let mut unsplit_cycles = FxHashSet::default();
+      for mut component in
         crate::utils::synchronous_cycles(&self.link_output.module_table.modules, |_, _| true)
       {
+        // A multi-file source cycle gives each public import its own position in
+        // the importer, even if tree shaking drops a lazy require of another member.
+        cyclic_modules.extend(component.iter().copied());
+        if !self.options.format.is_esm() || component.len() == 1 {
+          continue;
+        }
+        // Only surviving members need a wrapper. A removed member must not prevent
+        // an observer from waiting for the earlier imports of its caller.
+        component.retain(|&idx| self.link_output.metas[idx].is_included);
         // A require can reach an ESM initializer as well as a CommonJS wrapper. Only split
         // synchronous interop wrappers, before strict execution order adds its own wrappers.
-        if self.options.format.is_esm()
-          && component.len() > 1
-          && component.iter().all(|&idx| self.can_split_preserved_wrapper(idx))
-        {
-          chunk_graph.preserved_cycle_wrappers.extend(component.iter().copied());
+        if component.iter().all(|&idx| self.can_split_preserved_wrapper(idx)) {
+          chunk_graph.preserved_cycle_wrappers.extend(component);
+        } else {
+          unsplit_cycles.extend(component);
         }
-        cyclic_modules.extend(component);
       }
       self.include_preserved_wrapper_imports(
         &mut chunk_graph.preserved_cycle_wrappers,
-        &cyclic_modules,
+        &unsplit_cycles,
       );
       let modules_len = self
         .link_output
@@ -194,6 +202,9 @@ impl GenerateStage<'_> {
         // See internal-docs/code-splitting/implementation.md.
         if chunk_graph.preserved_cycle_wrappers.contains(&idx) {
           self.create_entry_facade(&mut chunk_graph, chunk_idx);
+          if let Some(wrapper) = self.preserved_import_meta_wrapper(idx) {
+            chunk_graph.preserved_import_meta.insert(idx, wrapper);
+          }
         }
       }
     } else {
@@ -222,6 +233,21 @@ impl GenerateStage<'_> {
     Ok((chunk_graph, cyclic_modules))
   }
 
+  /// Plan the metadata accessor once so the wrapper, public entry and module
+  /// finalizer agree about which references need it. The Node CJS shim also
+  /// reads import.meta.filename even when the source never spells import.meta.
+  fn preserved_import_meta_wrapper(&self, idx: ModuleIdx) -> Option<SymbolRef> {
+    let meta = &self.link_output.metas[idx];
+    let wrapper = meta.wrapper_ref?;
+    let reads_filename = meta.wrap_kind() == WrapKind::Cjs
+      && self.options.is_esm_format_with_node_platform()
+      && self.link_output.symbol_db[idx].as_ref().is_some_and(|db| {
+        db.ast_scopes.scoping().root_unresolved_references().contains_key("__filename")
+      });
+    (reads_filename || meta.has_included_import_meta(&self.link_output.stmt_infos[idx]))
+      .then_some(wrapper)
+  }
+
   fn can_split_preserved_wrapper(&self, idx: ModuleIdx) -> bool {
     let meta = &self.link_output.metas[idx];
     match meta.wrap_kind() {
@@ -242,7 +268,7 @@ impl GenerateStage<'_> {
   fn include_preserved_wrapper_imports(
     &self,
     wrappers: &mut FxHashSet<ModuleIdx>,
-    cyclic_modules: &FxHashSet<ModuleIdx>,
+    unsplit_cycles: &FxHashSet<ModuleIdx>,
   ) {
     let mut pending = wrappers.iter().copied().collect_vec();
     while let Some(idx) = pending.pop() {
@@ -251,18 +277,13 @@ impl GenerateStage<'_> {
           continue;
         }
         let Some(target) = rec.resolved_module else { continue };
-        // A cycle is selected as a unit above. Never split just one member here.
-        if cyclic_modules.contains(&target) || wrappers.contains(&target) {
-          continue;
-        }
-        let meta = &self.link_output.metas[target];
-        // A dependency called directly from a wrapper has no public entry call
-        // to supply its original import.meta. Keep that file in place.
-        if meta.is_included
+        // Multi-file cycles are selected as a unit. A self-import needs no split
+        // by itself, but it must wait for earlier imports like any other dependency.
+        if !unsplit_cycles.contains(&target)
+          && self.link_output.metas[target].is_included
           && self.can_split_preserved_wrapper(target)
-          && !meta.has_included_import_meta(&self.link_output.stmt_infos[target])
+          && wrappers.insert(target)
         {
-          wrappers.insert(target);
           pending.push(target);
         }
       }

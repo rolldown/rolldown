@@ -133,15 +133,10 @@ pub fn render_wrapped_entry_chunk(
         let wrapper_ref_name = escape_non_ascii(&wrapper_ref_name, ctx.options.charset.is_ascii());
         let own_init_call = if target.tla_tainted {
           concat_string!("await ", wrapper_ref_name, "();")
-        } else if ctx.chunk_graph.preserved_cycle_wrappers.contains(&entry_id)
-          && entry_meta.has_included_import_meta(&ctx.link_output.stmt_infos[entry_id])
-        {
-          // The public file owns import.meta.main and import.meta.url. Pass its
-          // metadata to the wrapper without an import back into the facade.
+        } else if ctx.chunk_graph.preserved_import_meta.contains_key(&entry_id) {
+          // A CLI entry gets its real import.meta.main and URL before init runs.
           // See internal-docs/code-splitting/implementation.md.
-          format!(
-            "{wrapper_ref_name}.__importMeta || ({wrapper_ref_name}.__importMeta = import.meta);\n{wrapper_ref_name}();"
-          )
+          format!("{wrapper_ref_name}.__importMeta(import.meta);\n{wrapper_ref_name}();")
         } else {
           concat_string!(wrapper_ref_name, "();")
         };

@@ -13,5 +13,6 @@ const b = a.b();
 assert.equal(b.a(), a);
 const dir = join(import.meta.dirname, 'lib');
 assert.equal(b.dir, dir);
+assert.equal(b.file, join(dir, 'b.js'));
 writeFileSync(join(dir, 'data.json'), '42');
 assert.equal(b.read('data.json'), 42);

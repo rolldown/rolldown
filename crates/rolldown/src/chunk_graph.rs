@@ -24,6 +24,8 @@ pub struct ChunkGraph {
   pub entry_module_to_entry_chunk: FxHashMap<ModuleIdx, ChunkIdx>,
   /// Preserved cycle members and their static imports with separate loading facades.
   pub preserved_cycle_wrappers: FxHashSet<ModuleIdx>,
+  /// Wrapper symbols that share the public file's metadata across all load paths.
+  pub preserved_import_meta: FxHashMap<ModuleIdx, SymbolRef>,
   /// If the namespace is not merged, `Key` == `Value`.
   /// If the namespace is merged, `Key` is the original namespace symbol, and `Value` is the first symbol of the group by
   /// execution order, whose import statement declares the namespace. It is not always the canonical symbol (see
@@ -175,6 +177,7 @@ impl ChunkGraph {
       sorted_chunk_idx_vec: Vec::new(),
       entry_module_to_entry_chunk: FxHashMap::default(),
       preserved_cycle_wrappers: FxHashSet::default(),
+      preserved_import_meta: FxHashMap::default(),
       finalized_cjs_ns_map_idx_vec: index_vec![],
       merged_deferred_cjs_namespace_refs: FxHashSet::default(),
       chunk_idx_to_reference_ids: FxHashMap::default(),

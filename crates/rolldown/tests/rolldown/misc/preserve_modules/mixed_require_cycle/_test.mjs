@@ -13,4 +13,8 @@ assert.equal(execFileSync(process.execPath, [cli], { encoding: 'utf8' }).trim(),
 // Loading the other side first must leave the CLI lazy and callable.
 const { default: c } = await import('./dist/c.js');
 assert.equal(globalThis.cliLoaded, undefined);
-assert.equal(c.read(), 'c xy');
+const { result, meta } = c.read();
+assert.equal(result, 'c xy');
+// require() initialized the module without loading its facade.
+assert.equal(meta.filename, cli);
+assert.equal(meta, (await import('./dist/cli.js')).getMeta());

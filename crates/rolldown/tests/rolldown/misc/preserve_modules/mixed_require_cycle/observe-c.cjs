@@ -1,1 +1,2 @@
-module.exports = globalThis.loadedC;
+exports.loaded = globalThis.loadedC;
+exports.self = () => require('./observe-c.cjs');

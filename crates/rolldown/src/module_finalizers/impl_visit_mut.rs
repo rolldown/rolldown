@@ -116,6 +116,15 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
       && self.ctx.module.exports_kind.is_commonjs()
   }
 
+  /// The public entry, static initializers and require() share one metadata object.
+  /// See internal-docs/code-splitting/implementation.md.
+  fn preserved_import_meta(&self, span: Span) -> Option<Expression<'ast>> {
+    let wrapper = *self.ctx.chunk_graph.preserved_import_meta.get(&self.ctx.idx)?;
+    let name = self.canonical_name_for(wrapper);
+    let callee = Expression::new_member_access_expr(name, "__importMeta", self);
+    Some(Expression::new_call_expression(span, callee, None, [], false, self))
+  }
+
   fn prepend_cjs_ambient_path_bindings(
     &self,
     statements: &mut allocator::Vec<'ast, Statement<'ast>>,
@@ -133,7 +142,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
 
       let init = ast::Expression::new_static_member_expression(
         SPAN,
-        ast::Expression::new_import_meta(SPAN, self),
+        self.preserved_import_meta(SPAN).unwrap_or_else(|| Expression::new_import_meta(SPAN, self)),
         ast::IdentifierName::new(SPAN, property, self),
         false,
         self,
@@ -1530,36 +1539,8 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
         if !self.ctx.options.format.keep_esm_import_export_syntax() {
           self.record_surviving_import_meta(import_meta.span, EmptyImportMetaKind::Plain);
           *expr = ast::Expression::new_object_expression(SPAN, [], self);
-        } else if self.ctx.chunk_graph.preserved_cycle_wrappers.contains(&self.ctx.idx)
-          && let ModuleWrapperMode::InteropEsm(target) = self.ctx.wrapper_mode()
-        {
-          // A require can run the wrapper before its public file ever loads. Keep
-          // the first metadata object in that case too, so later reads stay stable.
-          // See internal-docs/code-splitting/implementation.md.
-          let name = self.canonical_name_for(target.wrapper_ref);
-          let meta = || {
-            Expression::new_static_member_expression(
-              SPAN,
-              Expression::new_id_ref_expr(SPAN, name, self),
-              ast::IdentifierName::new(SPAN, "__importMeta", self),
-              false,
-              self,
-            )
-          };
-          let fallback = Expression::new_assignment_expression(
-            SPAN,
-            ast::AssignmentOperator::Assign,
-            AssignmentTarget::from(meta().into_member_expression()),
-            Expression::new_import_meta(import_meta.span, self),
-            self,
-          );
-          *expr = Expression::new_logical_expression(
-            SPAN,
-            meta(),
-            ast::LogicalOperator::Or,
-            fallback,
-            self,
-          );
+        } else if let Some(meta) = self.preserved_import_meta(import_meta.span) {
+          *expr = meta;
           return;
         }
       }

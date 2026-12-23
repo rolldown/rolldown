@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::{borrow::Cow, cell::Cell};
 
 use oxc::{
   allocator::Allocator,
@@ -209,6 +209,17 @@ impl ExprOutcome {
   fn join(self, other: Self) -> Self {
     if self == other { self } else { Self::Normal }
   }
+}
+
+/// Known value flowing into a destructuring assignment target or binding pattern.
+#[derive(Clone, Copy)]
+enum KnownInput<'b, 'ast> {
+  /// Value is unknown or may be `undefined`.
+  Unknown,
+  /// Value is provably defined (`!== undefined`), with no further literal structure.
+  Defined,
+  /// Value comes from a fresh, unescaped expression `expr` (already visited when RHS ran).
+  Expr(&'b Expression<'ast>),
 }
 
 /// Outcome of visiting an element inside an optional `ChainExpression`.
@@ -951,7 +962,7 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
           if matches!(rhs_out, ExprOutcome::Throws | ExprOutcome::Nullish) {
             return ExprOutcome::Throws;
           }
-          if self.visit_assignment_target_for_throw(&assign.left) {
+          if self.visit_assignment_target_for_throw(&assign.left, KnownInput::Expr(&assign.right)) {
             ExprOutcome::Throws
           } else {
             rhs_out
@@ -1010,9 +1021,165 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     }
   }
 
+  /// Returns whether `expr` is provably defined (guaranteed not to evaluate to `undefined`,
+  /// including `null` since destructuring defaults only trigger on `=== undefined`).
+  fn expr_is_provably_defined(&self, expr: &Expression<'ast>) -> bool {
+    match expr.without_parentheses() {
+      Expression::NumericLiteral(_)
+      | Expression::StringLiteral(_)
+      | Expression::BooleanLiteral(_)
+      | Expression::NullLiteral(_)
+      | Expression::BigIntLiteral(_)
+      | Expression::RegExpLiteral(_)
+      | Expression::TemplateLiteral(_)
+      | Expression::ObjectExpression(_)
+      | Expression::ArrayExpression(_)
+      | Expression::FunctionExpression(_)
+      | Expression::ArrowFunctionExpression(_)
+      | Expression::ClassExpression(_)
+      | Expression::BinaryExpression(_)
+      | Expression::UpdateExpression(_) => true,
+      Expression::UnaryExpression(unary) => unary.operator != ast::UnaryOperator::Void,
+      Expression::SequenceExpression(seq) => {
+        seq.expressions.last().is_some_and(|last| self.expr_is_provably_defined(last))
+      }
+      Expression::ConditionalExpression(cond) => match self.const_truthiness(&cond.test) {
+        Some(true) => self.expr_is_provably_defined(&cond.consequent),
+        Some(false) => self.expr_is_provably_defined(&cond.alternate),
+        None => {
+          self.expr_is_provably_defined(&cond.consequent)
+            && self.expr_is_provably_defined(&cond.alternate)
+        }
+      },
+      Expression::Identifier(ident) => {
+        if let Some(ref_id) = ident.reference_id.get()
+          && let Some(sym) = self.scoping.get_reference(ref_id).symbol_id()
+          && self.namespace_import_symbols.contains(&sym)
+        {
+          return true;
+        }
+        self.eval_constant_value(expr).is_some_and(|v| !matches!(v, ConstantValue::Undefined))
+      }
+      _ => self.eval_constant_value(expr).is_some_and(|v| !matches!(v, ConstantValue::Undefined)),
+    }
+  }
+
+  fn known_input_is_provably_defined(&self, input: KnownInput<'_, 'ast>) -> bool {
+    match input {
+      KnownInput::Unknown => false,
+      KnownInput::Defined => true,
+      KnownInput::Expr(expr) => self.expr_is_provably_defined(expr),
+    }
+  }
+
+  fn known_input_is_const_nullish(&self, input: KnownInput<'_, 'ast>) -> bool {
+    match input {
+      KnownInput::Expr(expr) => self.expr_is_const_nullish(expr),
+      KnownInput::Unknown | KnownInput::Defined => false,
+    }
+  }
+
+  /// Look up own property `target_name` on a fresh, unescaped object literal in `input`.
+  /// Returns `KnownInput::Unknown` when `input` is not a fresh object literal, defines any own
+  /// getter (which could mutate properties during earlier destructuring reads), or when a later
+  /// spread or dynamic computed key may overwrite `target_name`.
+  fn lookup_known_object_prop_by_name<'b>(
+    input: KnownInput<'b, 'ast>,
+    target_name: &str,
+  ) -> KnownInput<'b, 'ast> {
+    if target_name == "__proto__" {
+      return KnownInput::Unknown;
+    }
+    let KnownInput::Expr(expr) = input else {
+      return KnownInput::Unknown;
+    };
+    let Some(Expression::ObjectExpression(obj)) = unwrap_fresh_literal(expr) else {
+      return KnownInput::Unknown;
+    };
+    if obj.properties.iter().any(|prop| {
+      matches!(
+        prop,
+        ast::ObjectPropertyKind::MethodProperty(m) if m.kind == ast::ObjectMethodKind::Get
+      )
+    }) {
+      return KnownInput::Unknown;
+    }
+    let mut found: Option<KnownInput<'b, 'ast>> = None;
+    for prop in &obj.properties {
+      match prop {
+        ast::ObjectPropertyKind::ObjectProperty(p) => {
+          if let Some(name) = static_property_name(&p.key) {
+            if name == target_name {
+              found = Some(KnownInput::Expr(&p.value));
+            }
+          } else {
+            // Dynamic computed key could overwrite `target_name` with `undefined`.
+            found = None;
+          }
+        }
+        ast::ObjectPropertyKind::MethodProperty(m) => {
+          if let Some(name) = static_property_name(&m.key) {
+            if name == target_name {
+              found = if m.kind == ast::ObjectMethodKind::Method {
+                Some(KnownInput::Defined)
+              } else {
+                None
+              };
+            }
+          } else {
+            found = None;
+          }
+        }
+        ast::ObjectPropertyKind::SpreadProperty(_) => {
+          found = None;
+        }
+      }
+    }
+    found.unwrap_or(KnownInput::Unknown)
+  }
+
+  fn lookup_known_object_prop<'b>(
+    input: KnownInput<'b, 'ast>,
+    key: &ast::PropertyKey<'ast>,
+  ) -> KnownInput<'b, 'ast> {
+    let Some(name) = static_property_name(key) else {
+      return KnownInput::Unknown;
+    };
+    Self::lookup_known_object_prop_by_name(input, &name)
+  }
+
+  /// Look up element `index` on a fresh, unescaped array literal in `input`.
+  fn lookup_known_array_elem<'b>(
+    input: KnownInput<'b, 'ast>,
+    index: usize,
+  ) -> KnownInput<'b, 'ast> {
+    let KnownInput::Expr(expr) = input else {
+      return KnownInput::Unknown;
+    };
+    let Some(Expression::ArrayExpression(arr)) = unwrap_fresh_literal(expr) else {
+      return KnownInput::Unknown;
+    };
+    if index >= arr.elements.len() {
+      return KnownInput::Unknown;
+    }
+    for (i, elem) in arr.elements.iter().enumerate() {
+      if matches!(elem, ast::ArrayExpressionElement::SpreadElement(_)) {
+        return KnownInput::Unknown;
+      }
+      if i == index {
+        return elem.as_expression().map_or(KnownInput::Unknown, KnownInput::Expr);
+      }
+    }
+    KnownInput::Unknown
+  }
+
   /// Visit an `AssignmentTarget` inside a destructuring assignment. Returns `true` if evaluating
   /// or writing to the target is guaranteed to throw, stopping before subsequent targets.
-  fn visit_assignment_target_for_throw(&mut self, target: &ast::AssignmentTarget<'ast>) -> bool {
+  fn visit_assignment_target_for_throw(
+    &mut self,
+    target: &ast::AssignmentTarget<'ast>,
+    input: KnownInput<'_, 'ast>,
+  ) -> bool {
     if let Some(simple) = target.as_simple_assignment_target() {
       let (throws_now, throws_write) =
         self.visit_simple_assignment_target_for_outcome(simple, false);
@@ -1020,11 +1187,18 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
     }
     match target {
       ast::AssignmentTarget::ObjectAssignmentTarget(obj) => {
+        if self.known_input_is_const_nullish(input) {
+          return true;
+        }
         for prop in &obj.properties {
           match prop {
             ast::AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
+              let prop_input =
+                Self::lookup_known_object_prop_by_name(input, p.binding.name.as_str());
               self.visit_identifier_reference(&p.binding);
-              if let Some(init) = &p.init {
+              if let Some(init) = &p.init
+                && !self.known_input_is_provably_defined(prop_input)
+              {
                 self.visit_expression(init);
               }
             }
@@ -1034,23 +1208,32 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
               {
                 return true;
               }
-              if self.visit_assignment_target_maybe_default_for_throw(&p.binding) {
+              let prop_input = Self::lookup_known_object_prop(input, &p.name);
+              if self.visit_assignment_target_maybe_default_for_throw(&p.binding, prop_input) {
                 return true;
               }
             }
           }
         }
-        obj.rest.as_ref().is_some_and(|rest| self.visit_assignment_target_for_throw(&rest.target))
+        obj.rest.as_ref().is_some_and(|rest| {
+          self.visit_assignment_target_for_throw(&rest.target, KnownInput::Unknown)
+        })
       }
       ast::AssignmentTarget::ArrayAssignmentTarget(arr) => {
-        for elem in &arr.elements {
-          if let Some(target_elem) = elem.as_assignment_target_maybe_default()
-            && self.visit_assignment_target_maybe_default_for_throw(target_elem)
-          {
-            return true;
+        if self.known_input_is_const_nullish(input) {
+          return true;
+        }
+        for (idx, elem) in arr.elements.iter().enumerate() {
+          if let Some(target_elem) = elem.as_assignment_target_maybe_default() {
+            let elem_input = Self::lookup_known_array_elem(input, idx);
+            if self.visit_assignment_target_maybe_default_for_throw(target_elem, elem_input) {
+              return true;
+            }
           }
         }
-        arr.rest.as_ref().is_some_and(|rest| self.visit_assignment_target_for_throw(&rest.target))
+        arr.rest.as_ref().is_some_and(|rest| {
+          self.visit_assignment_target_for_throw(&rest.target, KnownInput::Unknown)
+        })
       }
       _ => {
         self.visit_assignment_target(target);
@@ -1062,70 +1245,93 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
   fn visit_assignment_target_maybe_default_for_throw(
     &mut self,
     target: &ast::AssignmentTargetMaybeDefault<'ast>,
+    input: KnownInput<'_, 'ast>,
   ) -> bool {
     match target {
       ast::AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(with_default) => {
+        let defined = self.known_input_is_provably_defined(input);
         if let Some(simple) = with_default.binding.as_simple_assignment_target() {
           let (throws_now, throws_write) =
             self.visit_simple_assignment_target_for_outcome(simple, false);
           if throws_now {
             return true;
           }
-          // Default runs only when the property/element is `undefined`, so visit it without
-          // propagating throws from `init` alone.
-          self.visit_expression(&with_default.init);
+          // Default runs only when the property/element is `undefined`, so skip it when `input`
+          // is provably defined and otherwise visit without propagating throws from `init` alone.
+          if !defined {
+            self.visit_expression(&with_default.init);
+          }
           throws_write
+        } else if defined {
+          self.visit_assignment_target_for_throw(&with_default.binding, input)
         } else {
           // For nested destructuring with a default, `init` evaluates before destructuring when
           // the slot is `undefined`.
           self.visit_expression(&with_default.init);
-          self.visit_assignment_target_for_throw(&with_default.binding)
+          self.visit_assignment_target_for_throw(&with_default.binding, KnownInput::Unknown)
         }
       }
-      _ => target.as_assignment_target().is_some_and(|t| self.visit_assignment_target_for_throw(t)),
+      _ => target
+        .as_assignment_target()
+        .is_some_and(|t| self.visit_assignment_target_for_throw(t, input)),
     }
   }
 
-  /// Visit a `BindingPattern` in evaluation order, returning `true` if evaluating a computed
-  /// property key is guaranteed to throw before later pattern elements.
-  fn visit_binding_pattern_for_throw(&mut self, pattern: &ast::BindingPattern<'ast>) -> bool {
+  /// Visit a `BindingPattern` in evaluation order, skipping defaults whose input is provably
+  /// defined and returning `true` if evaluating a computed key, nested nullish destructuring, or
+  /// rest pattern is guaranteed to throw before later pattern elements or declarators.
+  fn visit_binding_pattern_for_throw(
+    &mut self,
+    pattern: &ast::BindingPattern<'ast>,
+    input: KnownInput<'_, 'ast>,
+  ) -> bool {
     match pattern {
       ast::BindingPattern::BindingIdentifier(id) => {
         self.visit_binding_identifier(id);
         false
       }
       ast::BindingPattern::ObjectPattern(obj) => {
+        if self.known_input_is_const_nullish(input) {
+          return true;
+        }
         for prop in &obj.properties {
           if let Some(key_expr) = prop.key.as_expression()
             && self.visit_expr_for_outcome(key_expr) == ExprOutcome::Throws
           {
             return true;
           }
-          if self.visit_binding_pattern_for_throw(&prop.value) {
+          let prop_input = Self::lookup_known_object_prop(input, &prop.key);
+          if self.visit_binding_pattern_for_throw(&prop.value, prop_input) {
             return true;
           }
         }
-        if let Some(rest) = &obj.rest {
-          self.visit_binding_rest_element(rest);
-        }
-        false
+        obj.rest.as_ref().is_some_and(|rest| {
+          self.visit_binding_pattern_for_throw(&rest.argument, KnownInput::Unknown)
+        })
       }
       ast::BindingPattern::ArrayPattern(arr) => {
-        for elem in &arr.elements {
-          if let Some(pat) = elem.as_binding_pattern()
-            && self.visit_binding_pattern_for_throw(pat)
-          {
-            return true;
+        if self.known_input_is_const_nullish(input) {
+          return true;
+        }
+        for (idx, elem) in arr.elements.iter().enumerate() {
+          if let Some(pat) = elem.as_binding_pattern() {
+            let elem_input = Self::lookup_known_array_elem(input, idx);
+            if self.visit_binding_pattern_for_throw(pat, elem_input) {
+              return true;
+            }
           }
         }
-        if let Some(rest) = &arr.rest {
-          self.visit_binding_rest_element(rest);
-        }
-        false
+        arr.rest.as_ref().is_some_and(|rest| {
+          self.visit_binding_pattern_for_throw(&rest.argument, KnownInput::Unknown)
+        })
       }
       ast::BindingPattern::AssignmentPattern(assign) => {
-        self.visit_expression(&assign.right);
-        self.visit_binding_pattern_for_throw(&assign.left)
+        if self.known_input_is_provably_defined(input) {
+          self.visit_binding_pattern_for_throw(&assign.left, input)
+        } else {
+          self.visit_expression(&assign.right);
+          self.visit_binding_pattern_for_throw(&assign.left, KnownInput::Unknown)
+        }
       }
     }
   }
@@ -1470,7 +1676,12 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
           | Statement::ExportNamedDeclaration(_) => continue,
           Statement::ExportDeclaration(export_decl) => {
             if outcome.falls_through {
-              self.visit_declaration(&export_decl.declaration);
+              if let ast::Declaration::VariableDeclaration(var_decl) = &export_decl.declaration {
+                let decl_out = self.visit_non_deferred_var_decl(var_decl, false);
+                outcome.falls_through = decl_out.falls_through;
+              } else {
+                self.visit_declaration(&export_decl.declaration);
+              }
             } else if let ast::Declaration::FunctionDeclaration(func) = &export_decl.declaration {
               self.visit_function(func, ScopeFlags::Function);
             }
@@ -1857,7 +2068,8 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
           return FlowOutcome::abrupt();
         }
       }
-      if self.visit_binding_pattern_for_throw(&declarator.id) {
+      let pattern_input = declarator.init.as_ref().map_or(KnownInput::Unknown, KnownInput::Expr);
+      if self.visit_binding_pattern_for_throw(&declarator.id, pattern_input) {
         return FlowOutcome::abrupt();
       }
       if record_const
@@ -2067,7 +2279,8 @@ impl<'ast> ReachableExposureAnalyzer<'_, '_, 'ast> {
           return FlowOutcome::abrupt();
         }
       }
-      if self.visit_binding_pattern_for_throw(&declarator.id) {
+      let pattern_input = declarator.init.as_ref().map_or(KnownInput::Unknown, KnownInput::Expr);
+      if self.visit_binding_pattern_for_throw(&declarator.id, pattern_input) {
         return FlowOutcome::abrupt();
       }
       if !is_program_body
@@ -2303,6 +2516,38 @@ fn collect_param_symbols(params: &ast::FormalParameters<'_>) -> SmallVec<[Symbol
     }
   }
   symbols
+}
+
+fn unwrap_fresh_literal<'b, 'ast>(mut expr: &'b Expression<'ast>) -> Option<&'b Expression<'ast>> {
+  loop {
+    match expr {
+      Expression::ParenthesizedExpression(p) => expr = &p.expression,
+      Expression::SequenceExpression(seq) => expr = seq.expressions.last()?,
+      _ => return Some(expr),
+    }
+  }
+}
+
+fn static_property_name<'a>(key: &'a ast::PropertyKey<'_>) -> Option<Cow<'a, str>> {
+  match key {
+    ast::PropertyKey::StaticIdentifier(id) if id.name != "__proto__" => {
+      Some(Cow::Borrowed(id.name.as_str()))
+    }
+    ast::PropertyKey::StaticStringLiteral(s) | ast::PropertyKey::StringLiteral(s) => {
+      s.value.as_str().filter(|&v| v != "__proto__").map(Cow::Borrowed)
+    }
+    ast::PropertyKey::StaticNumericLiteral(n) | ast::PropertyKey::NumericLiteral(n)
+      if n.value.is_finite() && n.value.fract() == 0.0 && n.value.abs() < 1e15 =>
+    {
+      #[expect(clippy::cast_possible_truncation)]
+      let int_val = if n.value == 0.0 { 0_i64 } else { n.value as i64 };
+      Some(Cow::Owned(int_val.to_string()))
+    }
+    ast::PropertyKey::StaticBigIntLiteral(b) | ast::PropertyKey::BigIntLiteral(b) => {
+      Some(Cow::Borrowed(b.value.as_str()))
+    }
+    _ => None,
+  }
 }
 
 fn is_pure_class(cls: &ast::Class<'_>) -> bool {
@@ -2586,6 +2831,15 @@ mod tests {
         (assigned = null) && console.log(ns.value);
         if (assigned = null) { console.log(ns.value); }
         try { (assigned = 0)?.(1)[console.log(ns.value)]; } catch {}
+        try { const [...{ [null.slot]: first, [console.log(ns.value)]: second }] = []; } catch {}
+        try { const [...{ [null.slot]: first }] = [], later = console.log(ns.value); } catch {}
+        ({ item: assigned = console.log(ns.value) } = { item: 0 });
+        ({ assigned = console.log(ns.value) } = { assigned: null });
+        const { item: boundDefined = console.log(ns.value) } = { item: 0 };
+        const { a: { b = console.log(ns.value) } = console.log(ns.value) } = { a: { b: 0 } };
+        const [arrDefined = console.log(ns.value)] = [0];
+        ([assigned = console.log(ns.value)] = [0]);
+        try { const { a: { [console.log(ns.value)]: nestedNull } = {} } = { a: null }; } catch {}
         return d;
       }
     ";
@@ -2672,6 +2926,14 @@ mod tests {
       "import d, * as ns from './dep.cjs'; const obj = {}; obj[console.log(ns.value)] = null;",
       "import d, * as ns from './dep.cjs'; let s; (s = globalThis.fn)?.(console.log(ns.value));",
       "import d, * as ns from './dep.cjs'; let x; try { ({ [console.log(ns.value)]: x } = {}); } catch {}",
+      "import d, * as ns from './dep.cjs'; let t; ({ item: t = console.log(ns.value) } = { item: undefined });",
+      "import d, * as ns from './dep.cjs'; const { item: t = console.log(ns.value) } = {};",
+      "import d, * as ns from './dep.cjs'; const { item: t = console.log(ns.value) } = { item: 0, ...globalThis.ext };",
+      "import d, * as ns from './dep.cjs'; const { a, item: t = console.log(ns.value) } = { get a() { delete this.item; return 1; }, item: 0 };",
+      "import d, * as ns from './dep.cjs'; const [a = console.log(ns.value)] = [undefined];",
+      "import d, * as ns from './dep.cjs'; const [a = console.log(ns.value)] = [];",
+      "import d, * as ns from './dep.cjs'; const [...{ [console.log(ns.value)]: first }] = [];",
+      "import d, * as ns from './dep.cjs'; let saved; let a, item; ({ [(delete saved.item, 'a')]: a, item = console.log(ns.value) } = (saved = { a: 1, item: 0 }));",
       "import d, * as ns from './dep.cjs'; try { globalThis.mayThrow(); } catch { console.log(ns.value); }",
       "import d, * as ns from './dep.cjs'; try { return unknownId; } catch { console.log(ns.value); }",
       "import d, * as ns from './dep.cjs'; export function f() { try { return d; } catch { console.log(ns.value); } }",

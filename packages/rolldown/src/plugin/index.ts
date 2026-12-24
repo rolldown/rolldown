@@ -833,6 +833,9 @@ export interface FunctionPluginHooks {
    * {@linkcode PluginContextMeta.watchMode | this.meta.watchMode} in this hook and perform
    * the necessary cleanup for watch mode in closeWatcher.
    *
+   * An error thrown in this hook does not replace the error of a failed build. After a successful
+   * build, {@linkcode RolldownBuild.close | bundle.close()} throws the error of this hook.
+   *
    * @kind async parallel
    * @group Output Generation Hooks
    */

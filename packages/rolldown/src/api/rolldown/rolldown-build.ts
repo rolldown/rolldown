@@ -30,6 +30,7 @@ Symbol.asyncDispose ??= Symbol('Symbol.asyncDispose');
 export class RolldownBuild {
   #inputOptions: InputOptions;
   #bundler: BindingBundler;
+  #buildFailed = false;
   #closing?: Promise<void>;
 
   /** @hidden should not be used directly */
@@ -83,6 +84,9 @@ export class RolldownBuild {
   /**
    * Close the bundle and free resources.
    *
+   * If building an output with `generate()` or `write()` fails, `close()` suppresses cleanup
+   * errors so that the original error can propagate through the caller's `finally` block.
+   *
    * This method should be called even if the {@linkcode generate} method
    * or the {@linkcode write} method threw an error. It should be called
    * even if neither of the methods are called.
@@ -102,9 +106,8 @@ export class RolldownBuild {
    * ```
    */
   async close(): Promise<void> {
-    // Every cleanup step (`BindingBundler.close`, release the async runtime) runs exactly once,
-    // even when the native close fails, and a repeated `close` never re-runs any of them. The first
-    // caller gets any error; a repeat only waits.
+    // The first call runs native cleanup and releases the async runtime. It suppresses native
+    // cleanup errors after a failed build. Repeated calls wait for it and resolve.
     // See internal-docs/rust-classic-bundler/implementation.md ("Close Mechanism").
     if (this.#closing) {
       await this.#closing.catch(noop);
@@ -118,6 +121,8 @@ export class RolldownBuild {
     try {
       // `BindingBundler.close` spawns onto the runtime, so release only after it settles.
       await this.#bundler.close();
+    } catch (error) {
+      if (!this.#buildFailed) throw error;
     } finally {
       shutdownAsyncRuntime();
     }
@@ -140,19 +145,28 @@ export class RolldownBuild {
   }
 
   async #build(isWrite: boolean, outputOptions: OutputOptions): Promise<RolldownOutput> {
-    await logOptionWarnings(this.#inputOptions, validateOption('output', outputOptions));
-    const bundlerOptions = await createBundlerOptions(
-      this.#inputOptions,
-      outputOptions,
-      /* watchMode */ false,
-      /* measureTimings */ true,
-    );
-    const output = isWrite
-      ? await this.#bundler.write(bundlerOptions)
-      : await this.#bundler.generate(bundlerOptions);
-    const bindingOutputs = unwrapBindingResult(output);
-    trackOutputExternalMemory(bindingOutputs.chunks, bindingOutputs.assets);
-    return new RolldownOutputImpl(bindingOutputs);
+    // A call that `close()` refuses must not suppress an error of that `close()`. `close()` can also
+    // run while the options are prepared, so this is read again right before the native call.
+    let closed = this.closed;
+    try {
+      await logOptionWarnings(this.#inputOptions, validateOption('output', outputOptions));
+      const bundlerOptions = await createBundlerOptions(
+        this.#inputOptions,
+        outputOptions,
+        /* watchMode */ false,
+        /* measureTimings */ true,
+      );
+      closed = this.closed;
+      const output = isWrite
+        ? await this.#bundler.write(bundlerOptions)
+        : await this.#bundler.generate(bundlerOptions);
+      const bindingOutputs = unwrapBindingResult(output);
+      trackOutputExternalMemory(bindingOutputs.chunks, bindingOutputs.assets);
+      return new RolldownOutputImpl(bindingOutputs);
+    } catch (error) {
+      if (!closed) this.#buildFailed = true;
+      throw error;
+    }
   }
 }
 

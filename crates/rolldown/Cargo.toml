@@ -15,6 +15,9 @@ workspace = true
 [features]
 testing = []
 experimental = []
+# Temporary flag to skip `debug_assert_runtime_host_keeps_evaluation_order` while
+# https://github.com/rolldown/zarara/issues/61 is being investigated.
+skip_runtime_host_order_assert = []
 
 [dependencies]
 anyhow = { workspace = true }

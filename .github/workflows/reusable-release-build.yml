@@ -90,7 +90,7 @@ jobs:
         id: vp-setup
         background: true
         with:
-          version: '1.11.1'
+          version: '1.12.0'
           cache: true
 
       - name: Setup Rust
@@ -257,7 +257,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
-          version: '1.11.1'
+          version: '1.12.0'
           cache: true
 
       - name: Build Node binding
@@ -303,7 +303,7 @@ jobs:
         id: vp-setup
         background: true
         with:
-          version: '1.11.1'
+          version: '1.12.0'
           cache: true
 
       - name: Setup Rust
@@ -366,7 +366,7 @@ jobs:
 
           - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
             with:
-              version: '1.11.1'
+              version: '1.12.0'
               cache: true
 
       - name: Build `@rolldown/debug`

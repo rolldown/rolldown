@@ -2,7 +2,7 @@
 
 ## `__commonJS` and `__commonJSMin`: release `cb` after initialization
 
-After the first call in either helper, `mod` is set and `cb` is never accessed again. Without an explicit `cb = null`, the factory is permanently retained in the closure — a memory leak in long-lived processes (e.g. SSR servers loading bundles via `vm.createContext`).
+Both helpers set `mod` before calling the factory so that circular requires can read the current exports. If the factory throws, they clear `mod` and keep the factory for the next call. After successful initialization, `cb = null` releases the factory so that long-lived processes such as SSR servers do not retain it through the wrapper closure.
 
 Reference: https://github.com/rolldown/rolldown/issues/9063
 

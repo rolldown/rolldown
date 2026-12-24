@@ -7,7 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-import { n as init_read, r as read } from "./main2.js";
+import { n as read, t as init_read } from "./main.js";
 // dynamic.js
 function init_dynamic() {
 	return (init_dynamic = __esmMin((() => {
@@ -20,14 +20,6 @@ init_dynamic();
 ```
 
 ## main.js
-
-```js
-import { t as init_main } from "./main2.js";
-init_main();
-
-```
-
-## main2.js
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
@@ -63,7 +55,8 @@ function init_main() {
 		nodeAssert.strictEqual(globalThis.foo, "foo");
 	})))();
 }
-export { init_read as n, read as r, init_main as t };
+init_main();
+export { read as n, init_read as t };
 
 ```
 
@@ -83,7 +76,7 @@ export { __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-import { n as init_read, r as read } from "./main2.js";
+import { n as read, t as init_read } from "./main.js";
 // dynamic.js
 function init_dynamic() {
 	return (init_dynamic = __esmMin((() => {
@@ -96,14 +89,6 @@ init_dynamic();
 ```
 
 ### main.js
-
-```js
-import { t as init_main } from "./main2.js";
-init_main();
-
-```
-
-### main2.js
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
@@ -139,7 +124,8 @@ function init_main() {
 		nodeAssert.strictEqual(globalThis.foo, "foo");
 	})))();
 }
-export { init_read as n, read as r, init_main as t };
+init_main();
+export { read as n, init_read as t };
 
 ```
 

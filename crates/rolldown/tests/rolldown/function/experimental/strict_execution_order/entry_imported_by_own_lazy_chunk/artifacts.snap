@@ -1,0 +1,110 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## lazy.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { r as shared, t as init_main } from "./main2.js";
+// lazy.js
+var run;
+function init_lazy() {
+	return (init_lazy = __esmMin((() => {
+		init_main();
+		globalThis.__events.push("lazy");
+		run = () => shared();
+	})))();
+}
+init_lazy();
+export { run };
+
+```
+
+## main.js
+
+```js
+import { n as loaded, r as shared, t as init_main } from "./main2.js";
+init_main();
+export { loaded, shared };
+
+```
+
+## main2.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// main.js
+function shared() {
+	return "shared";
+}
+var loaded;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		globalThis.__events = [...globalThis.__events ?? [], "main"];
+		loaded = import("./lazy.js").then((m) => m.run());
+	})))();
+}
+export { loaded as n, shared as r, init_main as t };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as t };
+
+```
+
+# Variant: allow-extension: [preserve_entry_signatures: AllowExtension]
+
+## Assets
+
+### lazy.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { shared, t as init_main } from "./main.js";
+// lazy.js
+var run;
+function init_lazy() {
+	return (init_lazy = __esmMin((() => {
+		init_main();
+		globalThis.__events.push("lazy");
+		run = () => shared();
+	})))();
+}
+init_lazy();
+export { run };
+
+```
+
+### main.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// main.js
+function shared() {
+	return "shared";
+}
+var loaded;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		globalThis.__events = [...globalThis.__events ?? [], "main"];
+		loaded = import("./lazy.js").then((m) => m.run());
+	})))();
+}
+init_main();
+export { loaded, shared, init_main as t };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as t };
+
+```

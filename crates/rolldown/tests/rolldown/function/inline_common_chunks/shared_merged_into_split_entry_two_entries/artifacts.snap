@@ -42,14 +42,6 @@ export { lib2 as n, init_big2 as t };
 ## main.js
 
 ```js
-import { t as init_main } from "./main2.js";
-init_main();
-
-```
-
-## main2.js
-
-```js
 import { t as __esmMin } from "./rolldown-runtime.js";
 import { n as lib2, t as init_big2 } from "./big2.js";
 // big.js
@@ -104,7 +96,8 @@ function init_main() {
 		globalThis.loadRoute = () => import("./route.js");
 	})))();
 }
-export { init_simple as a, lib as c, lib3 as i, init_editor as n, simple as o, init_big3 as r, init_big as s, init_main as t };
+init_main();
+export { init_big as a, simple as i, lib3 as n, lib as o, init_simple as r, init_big3 as t };
 
 ```
 
@@ -112,7 +105,7 @@ export { init_simple as a, lib as c, lib3 as i, init_editor as n, simple as o, i
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-import { a as init_simple, c as lib, o as simple, s as init_big } from "./main2.js";
+import { a as init_big, i as simple, o as lib, r as init_simple } from "./main.js";
 // mode-a.js
 function init_mode_a() {
 	return (init_mode_a = __esmMin((() => {
@@ -129,7 +122,7 @@ init_mode_a();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-import { c as lib, s as init_big } from "./main2.js";
+import { a as init_big, o as lib } from "./main.js";
 // mode-b.js
 function init_mode_b() {
 	return (init_mode_b = __esmMin((() => {
@@ -153,7 +146,7 @@ export { __esmMin as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-import { i as lib3, r as init_big3 } from "./main2.js";
+import { n as lib3, t as init_big3 } from "./main.js";
 import { n as lib2, t as init_big2 } from "./big2.js";
 // route.js
 function init_route() {

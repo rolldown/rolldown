@@ -1104,7 +1104,10 @@ impl GenerateStage<'_> {
           _ => 0,
         };
         previous = Some((after, offset + 1));
-        let init_idx = if let Some(&init_idx) = init_chunk_by_head.get(&head) {
+        let init_idx = if matches!(self.link_output.metas[head].wrap_kind(), WrapKind::Cjs) {
+          // The eager facade is already an initializer for this factory.
+          chunk_graph.entry_module_to_entry_chunk[&head]
+        } else if let Some(&init_idx) = init_chunk_by_head.get(&head) {
           init_idx
         } else {
           let modules: Vec<ModuleIdx> = run.iter().map(|init| init.module).collect();
@@ -2331,8 +2334,32 @@ impl LazyHostInitPlanner<'_> {
   /// imports statically (`collapse_carries_trigger`), into a common chunk that does not run it at
   /// load, also without `import defer`. Its importers then keep the order of that build.
   fn init_host(&self, module_idx: ModuleIdx) -> Option<ChunkIdx> {
-    let host_idx =
-      self.chunk_graph.deferred_init_host(module_idx, &self.link_output.metas[module_idx])?;
+    let meta = &self.link_output.metas[module_idx];
+    if meta.wrapped_by_import_defer && matches!(meta.wrap_kind(), WrapKind::Cjs) {
+      let host_idx = self.chunk_graph.module_to_chunk[module_idx]?;
+      return match self.options.format {
+        OutputFormat::Esm => {
+          // In ESM output, reuse the eager facade (`export default require_x();`) as the
+          // initializer when the factory was split behind one (preserved CJS files and CJS
+          // entry facades).
+          self
+            .chunk_graph
+            .entry_module_to_entry_chunk
+            .get(&module_idx)
+            .is_some_and(|&entry_chunk| entry_chunk != host_idx)
+            .then_some(host_idx)
+        }
+        OutputFormat::Cjs => {
+          // In CJS output, `cjs.rs` calls `require_host.require_x();` right after requiring the
+          // host whenever the host does not evaluate `module_idx` at load.
+          (matches!(self.chunk_graph.chunk_table[host_idx].kind, ChunkKind::Common)
+            || self.chunk_graph.lazy_dynamic_defer_host(module_idx, meta) == Some(host_idx))
+          .then_some(host_idx)
+        }
+        OutputFormat::Iife | OutputFormat::Umd => None,
+      };
+    }
+    let host_idx = self.chunk_graph.deferred_init_host(module_idx, meta)?;
     let collapsed_entry = self.options.is_strict_execution_order_enabled()
       && matches!(self.chunk_graph.chunk_table[host_idx].kind, ChunkKind::Common)
       // Public preserved entries have a facade specifically for deferral. Their
@@ -2347,7 +2374,22 @@ impl LazyHostInitPlanner<'_> {
   /// `add_declined_inits` only hoists modules that did, so it never moves an entry facade under
   /// `strictExecutionOrder` or an already-wrapped `require()` target ahead of earlier body code.
   fn ran_at_load_without_defer(&self, module_idx: ModuleIdx, host_idx: ChunkIdx) -> bool {
+    let meta = &self.link_output.metas[module_idx];
     let host_is_common = matches!(self.chunk_graph.chunk_table[host_idx].kind, ChunkKind::Common);
+    if matches!(meta.wrap_kind(), WrapKind::Cjs) {
+      if self.options.is_strict_execution_order_enabled() {
+        return false;
+      }
+      return match self.options.format {
+        OutputFormat::Esm => self.options.preserve_modules,
+        OutputFormat::Cjs => self
+          .link_output
+          .entries
+          .get(&module_idx)
+          .is_some_and(|entries| entries.iter().any(|entry| entry.kind.is_user_defined())),
+        OutputFormat::Iife | OutputFormat::Umd => false,
+      };
+    }
     if self.options.is_strict_execution_order_enabled() {
       return !host_is_common || !self.link_output.entries.contains_key(&module_idx);
     }
@@ -2371,6 +2413,16 @@ impl LazyHostInitPlanner<'_> {
     let target_meta = &link_output.metas[target_idx];
     let host_idx = self.init_host(target_idx)?;
     if host_idx == chunk_idx || !summary.chunk_positions.contains_key(&host_idx) {
+      return None;
+    }
+    // A default binding read by a cycle can already import the eager CommonJS facade directly.
+    if self.options.format.is_esm()
+      && matches!(target_meta.wrap_kind(), WrapKind::Cjs)
+      && chunk_graph
+        .entry_module_to_entry_chunk
+        .get(&target_idx)
+        .is_some_and(|facade| chunk.imports_from_other_chunks.contains_key(facade))
+    {
       return None;
     }
     let symbol_db = &link_output.symbol_db;

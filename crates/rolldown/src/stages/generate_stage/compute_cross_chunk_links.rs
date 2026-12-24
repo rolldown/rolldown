@@ -617,6 +617,14 @@ impl GenerateStage<'_> {
       match chunk_graph.module_to_chunk[module_idx] {
         Some(importee) if importee != chunk_idx => {
           ranks.entry(importee).or_insert_with(&mut take_rank);
+          if self.options.preserve_modules
+            && self.link_output.metas[module_idx].wrapped_by_import_defer
+            && self.link_output.metas[module_idx].preserved_cjs_default_ref.is_some()
+            && let Some(&facade) = chunk_graph.entry_module_to_entry_chunk.get(&module_idx)
+            && imports[chunk_idx].contains(&facade)
+          {
+            ranks.entry(facade).or_insert_with(&mut take_rank);
+          }
         }
         Some(_) => {
           walked += 1;
@@ -1890,6 +1898,7 @@ impl GenerateStage<'_> {
             if self.entry_can_export_bindings(entry.idx) {
               self.register_entry_export_depended_symbols(
                 chunk_graph,
+                chunk_id,
                 order_state,
                 depended_symbols,
                 entry.idx,
@@ -1904,6 +1913,12 @@ impl GenerateStage<'_> {
             }
 
             if matches!(entry_meta.wrap_kind(), WrapKind::Cjs) {
+              if let Some(default) = entry_meta.preserved_cjs_default_ref
+                && chunk_graph.module_to_chunk[entry.idx] != Some(chunk_id)
+              {
+                // `export default require_x()` is declared on the eager facade.
+                cross_owner_declared.push((default, chunk_id));
+              }
               depended_symbols
                 .insert(entry_meta.wrapper_ref.expect("CJS entry should have a wrapper"));
             } else if let Some(targets) = order_state.consumer_local_namespace_targets(entry.idx) {
@@ -2139,9 +2154,29 @@ impl GenerateStage<'_> {
   /// names exist — it is what makes a wrapper reachable. The entry's own wrapper is not part of
   /// the walk; the caller registers it separately. `entry_export_needs_service` drops
   /// the owners that an entry without a preserved signature does not need to run.
+  /// Whether `canonical_ref` is an internal CommonJS property alias (`namespace_alias`) on an
+  /// ESM lazy defer host. Such a host does not run its entry wrapper at load, so emitting
+  /// `var v = import_y.v;` at the top level of the chunk would read a property of `undefined`.
+  /// In-bundle consumers read the aliased namespace binding directly after initializing the host.
+  fn is_uninitialized_lazy_esm_namespace_alias(
+    &self,
+    chunk_graph: &ChunkGraph,
+    chunk_id: ChunkIdx,
+    module_idx: ModuleIdx,
+    canonical_ref: SymbolRef,
+  ) -> bool {
+    matches!(self.options.format, OutputFormat::Esm)
+      && chunk_graph.lazy_dynamic_defer_host(module_idx, &self.link_output.metas[module_idx])
+        == Some(chunk_id)
+      && self.link_output.symbol_db.get(canonical_ref).namespace_alias.as_ref().is_some_and(
+        |alias| !self.link_output.module_table[alias.namespace_ref.owner].is_external(),
+      )
+  }
+
   fn register_entry_export_depended_symbols(
     &self,
     chunk_graph: &ChunkGraph,
+    chunk_id: ChunkIdx,
     order_state: &super::order_wrap_state::OrderWrapState,
     depended_symbols: &mut FxIndexSet<SymbolRef>,
     entry_idx: ModuleIdx,
@@ -2154,7 +2189,12 @@ impl GenerateStage<'_> {
       .sorted_unstable_by_key(|(name, _)| *name)
       .map(|(_, export)| export)
       .filter(|export| {
-        self.entry_export_needs_service(
+        !self.is_uninitialized_lazy_esm_namespace_alias(
+          chunk_graph,
+          chunk_id,
+          entry_idx,
+          symbols.canonical_ref_for(export.symbol_ref),
+        ) && self.entry_export_needs_service(
           entry_idx,
           canonical_ref_resolving_namespace_before_external_merge(
             symbols,
@@ -2693,6 +2733,12 @@ impl GenerateStage<'_> {
               // (#10020). An unused export of a dynamic entry can also have no binding.
               let canonical_ref = self.link_output.symbol_db.canonical_ref_for(symbol);
               if self.is_inlined_json_key(canonical_ref)
+                || self.is_uninitialized_lazy_esm_namespace_alias(
+                  chunk_graph,
+                  chunk_id,
+                  module_idx,
+                  canonical_ref,
+                )
                 || !self.cross_chunk_symbol_is_live(
                   used_symbol_refs_view,
                   order_live_symbols,

@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -645,6 +646,32 @@ test('the config shim puts the report on every environment and keeps the attribu
   assert.ok(shim.includes('preserveModules: true'));
   assert.ok(shim.includes('dist-attrib/${name}'));
   assert.ok(shim.includes('ROLLDOWN_PERF_KIT_WORKER_ONLY'));
+});
+
+test('the attribution build empties only its own folder', async (t) => {
+  const app = tmp();
+  write(app, 'node_modules/vite/package.json', '{"name":"vite","main":"index.mjs"}');
+  write(
+    app,
+    'node_modules/vite/index.mjs',
+    'export const mergeConfig = (base, config) => ({ ...base, ...config });',
+  );
+  write(app, 'node_modules/rolldown/package.json', '{"name":"rolldown","version":"1.2.16"}');
+  write(app, 'node_modules/rolldown/dist/index.d.ts', "type M = { mode?: 'full' | 'report' };");
+  write(app, 'vite.config.mjs', 'export default {};');
+  const shim = viteConfigShim('vite.config.mjs').replace("'./vite.config'", "'./vite.config.mjs'");
+  const file = write(app, 'shim.mjs', stripTypeScriptTypes(shim));
+  const { default: load } = await import(pathToFileURL(file).href);
+  t.after(() => delete process.env.ROLLDOWN_PERF_KIT_ATTRIB);
+
+  process.env.ROLLDOWN_PERF_KIT_ATTRIB = '1';
+  const attrib = await load({});
+  assert.equal(attrib.build.emptyOutDir, false);
+  const { outDir, emptyOutDir } = attrib.plugins.at(-1).configEnvironment('ssr').build;
+  assert.deepEqual({ outDir, emptyOutDir }, { outDir: 'dist-attrib/ssr', emptyOutDir: true });
+
+  delete process.env.ROLLDOWN_PERF_KIT_ATTRIB;
+  assert.equal((await load({})).build, undefined);
 });
 
 test('the worker-only rebuild puts back the assets field the Cloudflare plugin drops', () => {

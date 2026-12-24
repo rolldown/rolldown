@@ -102,6 +102,15 @@ pub fn deconflict_chunk_symbols(
     }
   }
   reserve_fixed_names(&mut renamer, modules, link_output, format, generated_code_symbols);
+  if let Some(helper) = chunk.local_runtime_helpers.first() {
+    reserve_fixed_names(
+      &mut renamer,
+      &[helper.symbol.owner],
+      link_output,
+      format,
+      generated_code_symbols,
+    );
+  }
 
   if matches!(format, OutputFormat::Iife | OutputFormat::Umd | OutputFormat::Cjs) {
     // deconflict iife introduce symbols by external
@@ -259,8 +268,12 @@ pub fn deconflict_chunk_symbols(
       });
     });
   }
+  for helper in &chunk.local_runtime_helpers {
+    renamer.add_symbol_in_root_scope(helper.symbol, RootBindingKind::Synthesized);
+  }
   let imports_node_require =
-    name_cross_chunk_imports(chunk, link_output, node_require_ref, &mut renamer);
+    name_cross_chunk_imports(chunk, link_output, node_require_ref, &mut renamer)
+      || node_require_ref.is_some_and(|require| chunk.has_local_runtime_helper(require));
 
   chunk.require_binding_names_for_other_chunks = chunk
     .imports_from_other_chunks

@@ -3,10 +3,11 @@ export var __defProp = Object.defineProperty;
 // A third argument `1` keeps a `name` member that the class defines with a computed static key,
 // such as `static [key]() {}` when `key` is 'name'. Such a member replaces the default name, which
 // is a string. `desc` is only a local variable.
-export var __name = (target, value, onlyDefault, desc) =>
-  onlyDefault && (desc = __getOwnPropDesc(target, 'name')) && typeof desc.value != 'string'
+export function __name(target, value, onlyDefault, desc) {
+  return onlyDefault && (desc = Object.getOwnPropertyDescriptor(target, 'name')) && typeof desc.value != 'string'
     ? target
-    : __defProp(target, 'name', { value, configurable: true });
+    : Object.defineProperty(target, 'name', { value, configurable: true });
+}
 export var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 export var __getOwnPropNames = Object.getOwnPropertyNames;
 export var __getProtoOf = Object.getPrototypeOf;
@@ -20,14 +21,16 @@ export var __esm = (fn, res, err) =>
       throw ((err = [e]), e);
     }
   };
-export var __esmMin = (fn, res, err) => () => {
-  if (err) throw err[0];
-  try {
-    return (fn && (res = fn((fn = 0))), res);
-  } catch (e) {
-    throw ((err = [e]), e);
-  }
-};
+export function __esmMin(fn, res, err) {
+  return () => {
+    if (err) throw err[0];
+    try {
+      return (fn && (res = fn((fn = 0))), res);
+    } catch (e) {
+      throw ((err = [e]), e);
+    }
+  };
+}
 // Evaluates `fn` using ECMAScript's `InnerModuleEvaluation`, `AsyncModuleExecutionFulfilled`, and `AsyncModuleExecutionRejected`.
 // The optional `deps` callback starts the generated dependency calls synchronously in source order.
 // Per module record `m`:
@@ -208,13 +211,15 @@ export var __commonJS = (cb, mod) => () => {
   } finally { if (cb) mod = void 0; }
   return mod.exports;
 };
-export var __commonJSMin = (cb, mod) => () => {
-  if (!mod) try {
-    cb((mod = { exports: {} }).exports, mod, mod.exports);
-    cb = null;
-  } finally { if (cb) mod = void 0; }
-  return mod.exports;
-};
+export function __commonJSMin(cb, mod) {
+  return () => {
+    if (!mod) try {
+      cb((mod = { exports: {} }).exports, mod, mod.exports);
+      cb = null;
+    } finally { if (cb) mod = void 0; }
+    return mod.exports;
+  };
+}
 // `__exportAll` creates a module namespace object with the shape of a native one. The object has
 // a null prototype, and it accepts no new properties. If `flags & 1` is set, the object has no
 // `Symbol.toStringTag`. If `flags & 2` is set, the object stays open (it accepts new properties),
@@ -222,23 +227,23 @@ export var __commonJSMin = (cb, mod) => () => {
 // `__exportAll` creates the object with `Object.setPrototypeOf({}, null)`. V8 keeps the properties
 // of an object from `{ __proto__: null }` in a hash table (dictionary mode), which is slow to read.
 // See internal-docs/runtime-helpers/implementation.md
-export var __exportAll = (all, flags) => {
+export function __exportAll(all, flags) {
   let target = Object.setPrototypeOf({}, null);
   for (var name in all) {
-    __defProp(target, name, { get: all[name], enumerable: true });
+    Object.defineProperty(target, name, { get: all[name], enumerable: true });
   }
   if (!(flags & 1)) {
-    __defProp(target, Symbol.toStringTag, { value: 'Module' });
+    Object.defineProperty(target, Symbol.toStringTag, { value: 'Module' });
   }
   return flags & 2 ? target : Object.preventExtensions(target);
-};
+}
 // See internal-docs/runtime-helpers/implementation.md
-export var __copyProps = (to, from, except, desc) => {
+export function __copyProps(to, from, except, desc) {
   if ((from && typeof from === 'object') || typeof from === 'function') {
-    for (let key of __getOwnPropNames(from)) {
-      if (!__hasOwnProp.call(to, key) && key !== except) {
-        desc = __getOwnPropDesc(from, key);
-        __defProp(to, key, {
+    for (let key of Object.getOwnPropertyNames(from)) {
+      if (!Object.prototype.hasOwnProperty.call(to, key) && key !== except) {
+        desc = Object.getOwnPropertyDescriptor(from, key);
+        Object.defineProperty(to, key, {
           get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
           enumerable: !desc || desc.enumerable,
         });
@@ -246,31 +251,32 @@ export var __copyProps = (to, from, except, desc) => {
     }
   }
   return to;
-};
-export var __reExport = (target, mod, secondTarget) => (
-  __copyProps(target, mod, 'default'), secondTarget && __copyProps(secondTarget, mod, 'default')
-);
-export var __toESM = (mod, isNodeMode, target) => (
-  (target = mod != null ? __create(__getProtoOf(mod)) : {}),
-  __copyProps(
+}
+export function __reExport(target, mod, secondTarget) {
+  return __copyProps(target, mod, 'default'), secondTarget && __copyProps(secondTarget, mod, 'default');
+}
+export function __toESM(mod, isNodeMode, target) {
+  target = mod != null ? Object.create(Object.getPrototypeOf(mod)) : {};
+  return __copyProps(
     // `__esModule` alone is not enough: the module must own a `default` (#10360).
-    isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, 'default')
-      ? __defProp(target, 'default', { value: mod, enumerable: true })
+    isNodeMode || !mod || !mod.__esModule || !Object.prototype.hasOwnProperty.call(mod, 'default')
+      ? Object.defineProperty(target, 'default', { value: mod, enumerable: true })
       : target,
     mod,
-  )
-);
-export var __toCommonJS = (mod) =>
-  __hasOwnProp.call(mod, 'module.exports')
+  );
+}
+export function __toCommonJS(mod) {
+  return Object.prototype.hasOwnProperty.call(mod, 'module.exports')
     ? mod['module.exports']
-    : __copyProps(__defProp({}, '__esModule', { value: true }), mod);
+    : __copyProps(Object.defineProperty({}, '__esModule', { value: true }), mod);
+}
 // Reads a named export of a CommonJS module as Node does for `import`: only an own property, and `undefined` when its getter throws.
-export var __cjsExport = (mod, key) => {
-  if (__hasOwnProp.call(mod, key))
+export function __cjsExport(mod, key) {
+  if (Object.prototype.hasOwnProperty.call(mod, key))
     try {
       return mod[key];
     } catch (e) {}
-};
+}
 // `__share*`: the registry behind `codeSplitting.experimentalInlineCommonChunks`. A chunk factory
 // is registered under its record id by every file that carries it; the first registration wins,
 // `__share_require` runs the winning factory once and hands every reader the same exports object.
@@ -325,13 +331,12 @@ export var __toBinary = /* @__PURE__ */ (() => {
   };
 })();
 // See internal-docs/runtime-helpers/implementation.md.
-export var __requireESM = /* @__PURE__ */ (() => {
-  var cache = new WeakMap();
-  return (mod) => {
-    var value = cache.get(mod);
-    if (value) return value;
-    value = __toCommonJS(mod);
-    cache.set(mod, value);
-    return value;
-  };
-})();
+var __requireESMCache;
+export function __requireESM(mod) {
+  __requireESMCache ||= new WeakMap();
+  var value = __requireESMCache.get(mod);
+  if (value) return value;
+  value = __toCommonJS(mod);
+  __requireESMCache.set(mod, value);
+  return value;
+}

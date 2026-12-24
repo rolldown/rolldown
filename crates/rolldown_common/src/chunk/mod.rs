@@ -132,9 +132,52 @@ pub struct Chunk {
     FxHashMap<ModuleIdx, RenderedConcatenatedModuleParts>,
   /// Pre-computed export mode for the chunk
   pub output_exports: OutputExports,
+  /// Private copies of runtime helper functions, printed at the top of this file.
+  pub local_runtime_helpers: Vec<LocalRuntimeHelper>,
+}
+
+/// One runtime statement that a file prints itself instead of importing it.
+#[derive(Debug, Clone)]
+pub struct LocalRuntimeHelper {
+  pub symbol: SymbolRef,
+  pub name: CompactStr,
+  pub source: CompactStr,
 }
 
 impl Chunk {
+  pub fn has_local_runtime_helper(&self, symbol: SymbolRef) -> bool {
+    self.local_runtime_helpers.iter().any(|helper| helper.symbol == symbol)
+  }
+
+  /// The local helper declarations with the names that this chunk gives them.
+  pub fn render_local_runtime_helpers(&self) -> Option<String> {
+    if self.local_runtime_helpers.is_empty() {
+      return None;
+    }
+    let mut out = String::new();
+    let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    for helper in &self.local_runtime_helpers {
+      let mut rest = helper.source.as_str();
+      while let Some(start) = rest.find(is_ident) {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find(|c| !is_ident(c)).unwrap_or(rest.len());
+        let word = &rest[..end];
+        let name = self
+          .local_runtime_helpers
+          .iter()
+          .find(|h| h.name == word)
+          .and_then(|h| self.canonical_names.get(&h.symbol))
+          .map_or(word, |name| name.as_str());
+        out.push_str(name);
+        rest = &rest[end..];
+      }
+      out.push_str(rest);
+      out.push('\n');
+    }
+    Some(out)
+  }
+
   pub fn node_require_import(&self) -> Option<(ModuleIdx, &str)> {
     let (name, module) = self.node_require_factory.as_ref()?;
     Some((module.get().copied().flatten()?, name.as_str()))

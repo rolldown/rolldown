@@ -2086,7 +2086,8 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
           });
           let cur_chunk_idx = self.ctx.chunk_graph.module_to_chunk[self.ctx.idx]
             .expect("This module should be in a chunk");
-          let is_symbol_in_other_chunk = cur_chunk_idx != chunk_idx_of_canonical_symbol;
+          let is_symbol_in_other_chunk = cur_chunk_idx != chunk_idx_of_canonical_symbol
+            && !self.ctx.chunk.has_local_runtime_helper(canonical_ref);
           if is_symbol_in_other_chunk {
             let (expr, extra_hint) = self.finalized_expr_for_cross_chunk_symbol(
               cur_chunk_idx,

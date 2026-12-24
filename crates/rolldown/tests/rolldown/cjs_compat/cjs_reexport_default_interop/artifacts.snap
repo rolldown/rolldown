@@ -1,0 +1,69 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// lib.cjs
+var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
+	Object.defineProperty(exports, "__esModule", { value: true });
+	exports.default = { x: 42 };
+}));
+// reexport.cjs
+var require_reexport = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_lib();
+}));
+// reexport2.cjs
+var require_reexport2 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_reexport();
+}));
+// babel_lib.cjs
+var require_babel_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
+	Object.defineProperty(exports, "__esModule", { value: true });
+	exports.default = void 0;
+	exports.x = 1;
+	exports.default = { x: 42 };
+}));
+// babel_reexport.cjs
+var require_babel_reexport = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_babel_lib();
+}));
+// cond_lib.cjs
+var require_cond_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
+	if (globalThis.useCondDefault !== false) Object.defineProperty(exports, "__esModule", { value: true });
+	exports.x = 1;
+	exports.default = { x: 42 };
+}));
+// cond_reexport.cjs
+var require_cond_reexport = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_cond_lib();
+}));
+// cycle_b.cjs
+var require_cycle_b = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_cycle_a();
+}));
+// cycle_a.cjs
+var require_cycle_a = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_cycle_b();
+}));
+// main.js
+var import_reexport = /* @__PURE__ */ __toESM(require_reexport());
+var import_reexport2 = /* @__PURE__ */ __toESM(require_reexport2());
+var import_babel_reexport = /* @__PURE__ */ __toESM(require_babel_reexport());
+var import_cond_reexport = /* @__PURE__ */ __toESM(require_cond_reexport());
+var import_cycle_a = /* @__PURE__ */ __toESM(require_cycle_a());
+const libX = import_reexport.default.x;
+const libNsX = import_reexport.default.x;
+const multiLibX = import_reexport2.default.x;
+const multiLibNsX = import_reexport2.default.x;
+const babelLibX = import_babel_reexport.default.x;
+const babelLibNsX = import_babel_reexport.default.x;
+const condLibX = import_cond_reexport.default.x;
+const condLibNsX = import_cond_reexport.default.x;
+const cycleX = import_cycle_a.default.x;
+export { babelLibNsX, babelLibX, condLibNsX, condLibX, cycleX, libNsX, libX, multiLibNsX, multiLibX };
+
+```

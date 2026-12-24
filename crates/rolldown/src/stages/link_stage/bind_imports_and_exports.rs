@@ -48,14 +48,38 @@ use crate::{
 
 use super::{LinkStage, refine_stmt_side_effects::ImportCycles};
 
+/// Follow a chain of direct `module.exports = require(...)` forwarders to the
+/// underlying module whose exports object is returned unchanged.
+fn resolve_direct_cjs_reexport_target(
+  modules: &IndexModules,
+  mut idx: ModuleIdx,
+) -> Option<&NormalModule> {
+  let mut visited = FxHashSet::default();
+  loop {
+    let module = modules[idx].as_normal()?;
+    if !module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+      return Some(module);
+    }
+    let [record] = module.cjs_reexport_import_record_ids.as_slice() else {
+      return Some(module);
+    };
+    let Some(target) = module.import_records[*record].resolved_module else {
+      return Some(module);
+    };
+    if !visited.insert(idx) {
+      return None;
+    }
+    idx = target;
+  }
+}
+
 /// The import record owns the interop mode, even when a barrel renames the default.
 pub(super) fn has_separate_cjs_default(
   modules: &IndexModules,
   ns: SymbolRef,
   target: ModuleIdx,
 ) -> bool {
-  modules[target]
-    .as_normal()
+  resolve_direct_cjs_reexport_target(modules, target)
     .is_some_and(|m| m.ast_usage.contains(EcmaModuleAstUsage::SeparateCjsDefault))
     && modules[ns.owner]
       .as_normal()
@@ -1700,15 +1724,15 @@ impl LinkStage<'_> {
                       && self.module_table[ns.owner].as_normal().is_some_and(
                         NormalModule::should_consider_node_esm_spec_for_static_import,
                       ));
+                  let cjs_target = (uses_default && !is_node_esm)
+                    .then_some(cjs_module_idx)
+                    .flatten()
+                    .and_then(|idx| resolve_direct_cjs_reexport_target(&self.module_table, idx));
                   // Keep a conditional default at runtime. Still match calls
                   // and writes below in case it is the whole exports object.
-                  let conditional_default = uses_default
-                    && !is_node_esm
-                    && cjs_module_idx
-                      .and_then(|idx| self.module_table[idx].as_normal())
-                      .is_some_and(|target| {
-                        target.ast_usage.contains(EcmaModuleAstUsage::ConditionalCjsDefault)
-                      });
+                  let conditional_default = cjs_target.is_some_and(|target| {
+                    target.ast_usage.contains(EcmaModuleAstUsage::ConditionalCjsDefault)
+                  });
                   if let Some(cjs_idx) = cjs_module_idx
                     && !conditional_default
                     && let Some(m) = self.metas[cjs_idx].resolved_exports.get(prop)
@@ -1720,10 +1744,9 @@ impl LinkStage<'_> {
                     // - Non-node mode without __esModule: __toESM sets .default = module.exports
                     // In these cases, skip resolving `.default` to a specific CJS export.
                     let default_is_module_exports = is_default && {
-                      let importee_has_es_module_flag =
-                        self.module_table[cjs_idx].as_normal().is_some_and(|importee| {
-                          importee.ecma_view.ast_usage.contains(EcmaModuleAstUsage::EsModuleFlag)
-                        });
+                      let importee_has_es_module_flag = cjs_target.is_some_and(|importee| {
+                        importee.ecma_view.ast_usage.contains(EcmaModuleAstUsage::EsModuleFlag)
+                      });
                       is_node_esm || !importee_has_es_module_flag
                     };
 

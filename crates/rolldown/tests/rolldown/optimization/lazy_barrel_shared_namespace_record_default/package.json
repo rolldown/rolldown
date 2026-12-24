@@ -1,0 +1,6 @@
+{
+  "type": "module",
+  "sideEffects": [
+    "main.js"
+  ]
+}

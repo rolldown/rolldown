@@ -1,0 +1,7 @@
+{
+  "_comment": "`empty.js` has no code and is shared by two lazy chunks. It gets no order wrapper, so its chunk has no exports and no runtime import, and both importers keep `import \"./empty.js\"` (https://github.com/rolldown/rolldown/issues/12576). `treeshake: false` keeps the empty module the way Vite's `moduleSideEffects: 'no-treeshake'` CSS modules are kept.",
+  "config": {
+    "strictExecutionOrder": true,
+    "treeshake": false
+  }
+}

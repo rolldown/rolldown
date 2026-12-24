@@ -532,6 +532,7 @@ impl GenerateStage<'_> {
       }
       if order_state.esm_init_target(module_idx, meta).is_none()
         && !matches!(meta.wrap_kind(), WrapKind::Cjs)
+        && !self.is_codeless_module(module_idx)
       {
         return Some("member has no wrapper");
       }

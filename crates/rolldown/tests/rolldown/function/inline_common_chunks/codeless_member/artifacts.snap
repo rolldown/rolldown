@@ -1,0 +1,66 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+import { i as __share_require, n as __share, t as __esmMin } from "./rolldown-runtime.js";
+__share("empty-ZuMHukZp", ((exports) => {}));
+__share_require("empty-ZuMHukZp");
+// a.js
+var a;
+function init_a() {
+	return (init_a = __esmMin((() => {
+		globalThis.__events.push("a");
+		a = () => "a";
+	})))();
+}
+init_a();
+export { a };
+
+```
+
+## b.js
+
+```js
+import { i as __share_require, n as __share, t as __esmMin } from "./rolldown-runtime.js";
+__share("empty-ZuMHukZp", ((exports) => {}));
+__share_require("empty-ZuMHukZp");
+// b.js
+var b;
+function init_b() {
+	return (init_b = __esmMin((() => {
+		globalThis.__events.push("b");
+		b = () => "b";
+	})))();
+}
+init_b();
+export { b };
+
+```
+
+## main.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// main.js
+var load;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		load = (name) => name === "a" ? import("./a.js") : import("./b.js");
+	})))();
+}
+init_main();
+export { load };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __share_require as i, __share as n, __share_export as r, __esmMin as t };
+
+```

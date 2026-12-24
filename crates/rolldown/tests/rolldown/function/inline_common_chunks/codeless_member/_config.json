@@ -1,0 +1,13 @@
+{
+  "_comment": "`empty.js` has no code, so it has no order wrapper, and `inlineChunks` still accepts its common chunk (https://github.com/rolldown/rolldown/issues/12576).",
+  "config": {
+    "preserveEntrySignatures": "exports-only",
+    "strictExecutionOrder": true,
+    "treeshake": false,
+    "codeSplitting": {
+      "experimentalInlineCommonChunks": {
+        "maxSize": 512
+      }
+    }
+  }
+}

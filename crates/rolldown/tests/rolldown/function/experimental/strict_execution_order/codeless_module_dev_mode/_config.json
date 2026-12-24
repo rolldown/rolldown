@@ -1,0 +1,10 @@
+{
+  "_comment": "Like `codeless_module_shared_chunk`, in dev mode. Every module keeps its order wrapper there, because the wrapper holds the HMR header (https://github.com/rolldown/rolldown/issues/12576).",
+  "config": {
+    "strictExecutionOrder": true,
+    "treeshake": false,
+    "experimental": {
+      "devMode": {}
+    }
+  }
+}

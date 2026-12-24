@@ -1,0 +1,11 @@
+{
+  "_comment": "Like `codeless_module_shared_chunk`, but `empty.js` is also an entry. An entry keeps its order wrapper even without code (https://github.com/rolldown/rolldown/issues/12576).",
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "empty", "import": "./empty.js" }
+    ],
+    "strictExecutionOrder": true,
+    "treeshake": false
+  }
+}

@@ -1283,6 +1283,25 @@ impl GenerateStage<'_> {
     };
     matches!(module.exports_kind, ExportsKind::Esm | ExportsKind::None)
       && matches!(self.link_output.metas[module_idx].wrap_kind(), WrapKind::None)
+      && !self.is_codeless_module(module_idx)
+  }
+
+  /// A module with no statements has nothing to defer, so it never gets an order wrapper: its
+  /// chunk then has no `init_*` export and no runtime import, like it would without strict
+  /// execution order (https://github.com/rolldown/rolldown/issues/12576). Vite's CSS modules are
+  /// such modules. An entry keeps its wrapper, and so does every module in dev mode, where the
+  /// wrapper holds the HMR header.
+  pub(super) fn is_codeless_module(&self, module_idx: ModuleIdx) -> bool {
+    if self.options.is_dev_mode_enabled() || self.link_output.entries.contains_key(&module_idx) {
+      return false;
+    }
+    let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+      return false;
+    };
+    // Statement infos outlive the AST table, which is moved out before `inlineChunks` asks. One
+    // info per top-level statement plus the namespace one; shimmed missing exports add theirs.
+    module.import_records.is_empty()
+      && self.link_output.stmt_infos[module_idx].iter_enumerated_without_namespace_stmt().len() == 0
   }
 }
 

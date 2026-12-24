@@ -25,6 +25,5 @@ assert.deepStrictEqual(files.filter((file) => file.endsWith('.js')).sort(), [
   'main2.js',
   'mode-a.js',
   'mode-b.js',
-  'rolldown-runtime.js',
   'route.js',
 ]);

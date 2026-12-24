@@ -9,14 +9,21 @@ use oxc::{
 };
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkIdx, ChunkKind, ChunkReasonType, OutputFormat, PathsOutputOption,
-  PostChunkOptimizationOperation, StaticImport, WrapKind,
+  Chunk, ChunkIdx, ChunkKind, ChunkReasonType, ModuleIdx, OutputFormat, PathsOutputOption,
+  PostChunkOptimizationOperation, PreserveEntrySignatures, StaticImport, WrapKind,
 };
 use rustc_hash::FxHashSet;
 
 use crate::chunk_graph::{ChunkGraph, InlineRuntimeFactory};
 
 use super::{GenerateStage, dynamic_entry_namespace::is_pure_dynamic_entry_chunk};
+
+/// What remains to evaluate at the start of a split build.
+enum RuntimeStart {
+  Helpers,
+  BareBuiltin(ModuleIdx),
+  Observable,
+}
 
 impl GenerateStage<'_> {
   pub(super) fn place_runtime_module(&mut self, graph: &mut ChunkGraph) {
@@ -44,9 +51,15 @@ impl GenerateStage<'_> {
       graph.chunk_table.indices().filter(|&idx| idx != source && graph.chunk_is_live(idx));
     let Some(first) = others.next() else { return };
     let single = others.next().is_none();
-    if !single && !self.runtime_start_is_invisible() {
-      return;
-    }
+    let bare_builtin = if single {
+      None
+    } else {
+      match self.runtime_start(chunk) {
+        RuntimeStart::Helpers => None,
+        RuntimeStart::BareBuiltin(module) => Some(module),
+        RuntimeStart::Observable => return,
+      }
+    };
     let mut consumers = vec![];
     for (idx, chunk) in graph.chunk_table.iter_enumerated() {
       if !graph.chunk_is_live(idx) {
@@ -55,7 +68,14 @@ impl GenerateStage<'_> {
       if chunk.cross_chunk_dynamic_imports.contains(&source) {
         return;
       }
-      if chunk.imports_from_other_chunks.contains_key(&source) {
+      if let Some(items) = chunk.imports_from_other_chunks.get(&source) {
+        if let Some(builtin) = bare_builtin
+          && (!items.is_empty()
+            || !chunk.static_imports.starts_with(&[StaticImport::Chunk(source)])
+            || chunk.static_imports.contains(&StaticImport::External(builtin)))
+        {
+          return;
+        }
         consumers.push(idx);
       }
     }
@@ -63,6 +83,9 @@ impl GenerateStage<'_> {
     // A single output file (including output.file and single-chunk HMR) must keep its runtime.
     let (host, local_factory) = if single {
       (first, None)
+    } else if bare_builtin.is_some() {
+      let Some(&host) = consumers.first() else { return };
+      (host, None)
     } else if let Some(host) = self
       .runtime_host(graph, source, &consumers)
       .or_else(|| self.late_runtime_host(graph, source, &consumers))
@@ -83,12 +106,17 @@ impl GenerateStage<'_> {
     for consumer in consumers {
       let chunk = &mut graph.chunk_table[consumer];
       let items = chunk.imports_from_other_chunks.shift_remove(&source).expect("runtime consumer");
-      if consumer != host && local_factory.is_none() {
+      if let Some(builtin) = bare_builtin
+        && consumer != host
+      {
+        chunk.direct_imports_from_external_modules.insert(0, (builtin, vec![]));
+        chunk.static_imports[0] = StaticImport::External(builtin);
+      } else if consumer != host && local_factory.is_none() {
         exports.extend(items.iter().map(|item| item.import_ref));
         if let Some(existing) = chunk.imports_from_other_chunks.get_mut(&host) {
           existing.extend(items);
         } else {
-          // The host is already loaded. Redirect the runtime import in place.
+          // The host is already loaded or is the first dependency of the next chunk.
           chunk.imports_from_other_chunks.insert(host, items);
           for idx in &mut chunk.cross_chunk_imports {
             if *idx == source {
@@ -152,7 +180,7 @@ impl GenerateStage<'_> {
             || (self.has_no_implicit_imports(graph, chunk)
               && self.after_runtime(chunk, runtime).is_some_and(|imports| {
                 imports.iter().all(|item| match item {
-                  StaticImport::Chunk(dep) => self.inert_dependency(&graph.chunk_table[*dep], host),
+                  StaticImport::Chunk(dep) => self.inert_dependency(graph, *dep, host),
                   StaticImport::External(_) => false,
                 })
               }))
@@ -167,17 +195,11 @@ impl GenerateStage<'_> {
     if !matches!(self.options.format, OutputFormat::Esm | OutputFormat::Cjs) {
       return None;
     }
-    let next_chunk =
-      |idx: ChunkIdx| match self.after_runtime(&graph.chunk_table[idx], runtime)?.first()? {
-        StaticImport::Chunk(next) => Some(*next),
-        StaticImport::External(_) => None,
-      };
-    let host = consumers.iter().find_map(|&idx| next_chunk(idx))?;
-    if !consumers.contains(&host)
-      || !matches!(self.after_runtime(&graph.chunk_table[host], runtime), Some([]))
-      || !self.has_no_implicit_imports(graph, &graph.chunk_table[host])
-      || !self.is_eligible_shared_leaf_common_host(graph, host)
-    {
+    let host = consumers
+      .iter()
+      .copied()
+      .find(|&idx| matches!(self.after_runtime(&graph.chunk_table[idx], runtime), Some([])))?;
+    if !self.has_no_implicit_imports(graph, &graph.chunk_table[host]) {
       return None;
     }
     // A CommonJS module publishes its bindings at the end of the file. A reentrant
@@ -191,14 +213,42 @@ impl GenerateStage<'_> {
     {
       return None;
     }
-    consumers
-      .iter()
-      .all(|&idx| {
-        let chunk = &graph.chunk_table[idx];
-        idx == host
-          || (next_chunk(idx) == Some(host) && chunk.imports_from_other_chunks.contains_key(&host))
-      })
-      .then_some(host)
+    let mut checked_intermediates = FxHashSet::default();
+    for &idx in consumers {
+      if idx == host {
+        continue;
+      }
+      let chunk = &graph.chunk_table[idx];
+      let [StaticImport::Chunk(next), ..] = self.after_runtime(chunk, runtime)? else {
+        return None;
+      };
+      if *next == host {
+        continue;
+      }
+      // In ESM, [runtime, middle] followed by [runtime, host] evaluates host first.
+      // Only shortcut a private, synchronous middle chunk with exactly these imports.
+      // CommonJS require calls can be intercepted, so keep their original edges.
+      if !matches!(self.options.format, OutputFormat::Esm)
+        || !chunk.static_imports.starts_with(&[runtime, StaticImport::Chunk(*next)])
+      {
+        return None;
+      }
+      if !checked_intermediates.insert(*next) {
+        continue;
+      }
+      let middle = &graph.chunk_table[*next];
+      if !matches!(middle.kind, ChunkKind::Common)
+        || middle.static_imports != [runtime, StaticImport::Chunk(host)]
+        || !self.has_no_implicit_imports(graph, middle)
+        || middle
+          .modules
+          .iter()
+          .any(|&m| self.link_output.metas[m].is_tla_or_contains_tla_dependency)
+      {
+        return None;
+      }
+    }
+    self.can_export_helpers(graph, host).then_some(host)
   }
 
   /// Keep #12334's late consumer fold when one entry loads the host first and only
@@ -229,7 +279,7 @@ impl GenerateStage<'_> {
         || !consumer.static_imports.starts_with(&[runtime])
         || consumer.imports_from_other_chunks.contains_key(&host)
         || !self.has_no_implicit_imports(graph, leaf)
-        || !self.is_eligible_shared_leaf_common_host(graph, host)
+        || !self.can_export_helpers(graph, host)
       {
         return None;
       }
@@ -373,14 +423,35 @@ impl GenerateStage<'_> {
     ))
   }
 
-  /// A bare import back to the evaluating host runs no additional code. The dependency's
-  /// own body must still be inert, since it could otherwise call a hoisted host function.
-  fn inert_dependency(&mut self, chunk: &Chunk, host: ChunkIdx) -> bool {
-    matches!(chunk.kind, ChunkKind::Common)
+  /// The dependency must not run code before the consumer initializes its helpers.
+  /// ESM skips a bare import back to the evaluating host. A dynamic facade can also
+  /// forward its entry's bindings without reading them, provided no init call is needed.
+  fn inert_dependency(&mut self, graph: &ChunkGraph, dep: ChunkIdx, host: ChunkIdx) -> bool {
+    let chunk = &graph.chunk_table[dep];
+    let inert_imports = match chunk.kind {
+      ChunkKind::Common => {
+        chunk.static_imports.is_empty()
+          || (chunk.static_imports == [StaticImport::Chunk(host)]
+            && chunk.imports_from_other_chunks[&host].is_empty())
+      }
+      ChunkKind::EntryPoint { module, .. } => {
+        let meta = &self.link_output.metas[module];
+        is_pure_dynamic_entry_chunk(chunk)
+          && graph.module_to_chunk[module] == Some(host)
+          && !self.options.is_strict_execution_order_enabled()
+          && !self.options.experimental.is_import_defer_enabled()
+          && meta.wrap_kind().is_none()
+          && !meta.has_dynamic_exports
+          && chunk.static_imports == [StaticImport::Chunk(host)]
+          && chunk.imports_from_other_chunks[&host].iter().all(|item| {
+            !item.import_chunk_namespace
+              && item.import_ref.owner == module
+              && chunk.exports_to_other_chunks.contains_key(&item.import_ref)
+          })
+      }
+    };
+    inert_imports
       && !chunk.modules.is_empty()
-      && (chunk.static_imports.is_empty()
-        || (chunk.static_imports == [StaticImport::Chunk(host)]
-          && chunk.imports_from_other_chunks[&host].is_empty()))
       && chunk.import_symbol_from_external_modules.is_empty()
       && chunk.modules.iter().all(|&idx| {
         let meta = &self.link_output.metas[idx];
@@ -413,61 +484,91 @@ impl GenerateStage<'_> {
       })
   }
 
-  /// Whether `host` is an automatically generated private common chunk without TLA, public entry
-  /// signature, dynamic import target, or declaration module.
-  fn is_eligible_shared_leaf_common_host(&self, chunk_graph: &ChunkGraph, host: ChunkIdx) -> bool {
+  /// Preserve public signatures and every namespace a caller can observe. A removed
+  /// dynamic facade reads its own namespace object, independent of the host's exports.
+  fn can_export_helpers(&self, chunk_graph: &ChunkGraph, host: ChunkIdx) -> bool {
     let chunk = &chunk_graph.chunk_table[host];
-    matches!(chunk.kind, ChunkKind::Common)
+    let esm = matches!(self.options.format, OutputFormat::Esm);
+    let extensible = match chunk.kind {
+      ChunkKind::Common => chunk.preserve_entry_signature.is_none(),
+      ChunkKind::EntryPoint { meta, module } => {
+        esm
+          && meta.is_pure_user_defined_entry()
+          && chunk_graph.module_to_chunk[module] == Some(host)
+          && matches!(
+            chunk.preserve_entry_signature,
+            Some(PreserveEntrySignatures::AllowExtension | PreserveEntrySignatures::False)
+          )
+      }
+    };
+    extensible
       && !chunk.modules.is_empty()
       && !matches!(chunk.chunk_reason_type.as_ref(), ChunkReasonType::ManualCodeSplitting { .. })
-      && chunk.preserve_entry_signature.is_none()
       && chunk.file_name.is_none()
       && !chunk_graph.chunk_idx_to_reference_ids.contains_key(&host)
-      && !chunk_graph.common_chunk_exported_facade_chunk_namespace.contains_key(&host)
-      && !chunk_graph.entry_module_to_entry_chunk.values().any(|&chunk_idx| chunk_idx == host)
+      && !chunk_graph.merged_emitted_entries().any(|(_, idx)| idx == host)
+      && chunk_graph.entry_module_to_entry_chunk.iter().all(|(&module, &idx)| {
+        idx != host
+          || chunk.entry_module_idx() == Some(module)
+          || (esm
+            && chunk_graph
+              .common_chunk_exported_facade_chunk_namespace
+              .get(&host)
+              .is_some_and(|modules| modules.contains(&module)))
+      })
       && chunk_graph.chunk_table.iter().all(|c| !c.cross_chunk_dynamic_imports.contains(&host))
       && !chunk_graph.split_async_group_chunks.contains(&host)
       && !chunk_graph.async_consumer_layers.contains_key(&host)
-      && chunk
-        .modules
-        .iter()
-        .all(|&module_idx| !self.link_output.metas[module_idx].is_tla_or_contains_tla_dependency)
+      && chunk.modules.iter().all(|&idx| {
+        let meta = &self.link_output.metas[idx];
+        !meta.native_chunk_namespace && !meta.is_tla_or_contains_tla_dependency
+      })
   }
 
-  /// Whether moving the runtime into a host in split output cannot be observed by user code.
-  /// Only Rolldown's unmodified, side-effect-free, non-TLA, non-explicitly-imported runtime with
-  /// at most an unredirected `node:module` import passes.
-  fn runtime_start_is_invisible(&self) -> bool {
-    let runtime_idx = self.link_output.runtime.id();
-    let module_table = &self.link_output.module_table;
-    let Some(runtime) = module_table[runtime_idx].as_normal() else {
-      return false;
-    };
+  fn runtime_start(&self, chunk: &Chunk) -> RuntimeStart {
+    let idx = self.link_output.runtime.id();
+    let modules = &self.link_output.module_table;
+    let Some(runtime) = modules[idx].as_normal() else { return RuntimeStart::Observable };
     if !runtime.importers.is_empty()
-      || self.link_output.metas[runtime_idx].is_tla_or_contains_tla_dependency
+      || self.link_output.metas[idx].is_tla_or_contains_tla_dependency
       || !self.link_output.runtime.modified_by_plugins().is_empty()
-      || runtime.side_effects.has_side_effects()
     {
-      return false;
+      return RuntimeStart::Observable;
     }
-    let mut records = runtime.import_records.iter();
-    let generated_imports = match (records.next(), records.next()) {
-      (None, _) => true,
-      (Some(record), None) => {
-        record
-          .resolved_module
-          .and_then(|module_idx| module_table[module_idx].as_external())
-          .is_some_and(|module| module.id.as_str() == "node:module")
-          && !self.external_path_can_change("node:module")
-      }
-      (Some(_), Some(_)) => false,
+
+    let mut imports = runtime.import_records.iter();
+    let Some(record) = imports.next() else {
+      return if runtime.side_effects.has_side_effects() {
+        RuntimeStart::Observable
+      } else {
+        RuntimeStart::Helpers
+      };
     };
-    generated_imports
-      && runtime
-        .import_records
-        .iter()
-        .filter_map(|record| record.resolved_module)
-        .all(|module_idx| !module_table[module_idx].side_effects().has_side_effects())
+    let Some(builtin) = record.resolved_module else { return RuntimeStart::Observable };
+    if imports.next().is_some()
+      || modules[builtin].as_external().is_none_or(|m| m.id.as_str() != "node:module")
+      || self.external_path_can_change("node:module")
+    {
+      return RuntimeStart::Observable;
+    }
+    if !runtime.side_effects.has_side_effects()
+      && !modules[builtin].side_effects().has_side_effects()
+    {
+      return RuntimeStart::Helpers;
+    }
+
+    // With tree shaking off, the generated runtime can survive solely for node:module.
+    // Preserve the bare import in every consumer. Native ESM loads the builtin once.
+    if self.options.is_esm_format_with_node_platform()
+      && self.options.treeshake.is_none()
+      && !self.options.is_dev_mode_enabled()
+      && chunk.exports_to_other_chunks.is_empty()
+      && chunk.static_imports == [StaticImport::External(builtin)]
+    {
+      RuntimeStart::BareBuiltin(builtin)
+    } else {
+      RuntimeStart::Observable
+    }
   }
 
   /// `output.paths` can redirect an external module id after this step. A `paths` function is only

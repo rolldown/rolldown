@@ -9,9 +9,8 @@ import assert from 'node:assert';
 // import to another chunk that also needed helpers, the new helper
 // back-edge closed a cycle (entry-2 ↔ node1 here).
 //
-// Under the simplified runtime placement policy, entry chunks do not host the
-// runtime for other consumers, so `rolldown-runtime.js` stays standalone and
-// `entry-2.js` and `node1.js` stay acyclic.
+// entry-2 allows extra exports and node1 already imports it first. The helper
+// can follow that edge without introducing a static import back to node1.
 
 const distDir = path.join(import.meta.dirname, 'dist');
 const read = (name) => fs.readFileSync(path.join(distDir, name), 'utf8');
@@ -20,11 +19,11 @@ const entry0 = read('entry-0.js');
 const entry2 = read('entry-2.js');
 const node1 = read('node1.js');
 
+assert(entry2.includes('rolldown/runtime.js'), 'entry-2.js should host the runtime module');
 assert(
-  fs.existsSync(path.join(distDir, 'rolldown-runtime.js')),
-  'rolldown-runtime.js should stay standalone when the only shared consumer is an entry chunk',
+  !fs.existsSync(path.join(distDir, 'rolldown-runtime.js')),
+  'no dedicated rolldown-runtime.js chunk should be emitted',
 );
-assert(!entry2.includes('rolldown/runtime.js'), 'entry-2.js should not host the runtime module');
 
 // No static cycle between entry-2 and node1: node1 may forward-import from
 // entry-2, but entry-2 must not statically import from node1.

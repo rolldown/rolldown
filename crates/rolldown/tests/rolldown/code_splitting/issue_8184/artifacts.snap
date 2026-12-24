@@ -20,6 +20,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 Promise.resolve().then(() => a_exports);
 // a.js
 var a_exports = /* @__PURE__ */ __exportAll({});
+export { __commonJSMin as t };
 
 ```
 
@@ -33,16 +34,8 @@ import "./a.js";
 ## dbp-2.js
 
 ```js
-import "./a.js";
-(/* @__PURE__ */ ((cb, mod) => () => {
-	if (!mod) try {
-		cb((mod = { exports: {} }).exports, mod, mod.exports);
-		cb = null;
-	} finally {
-		if (cb) mod = void 0;
-	}
-	return mod.exports;
-})(((exports, module) => {
+import { t as __commonJSMin } from "./a.js";
+(/* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = 42;
 })))();
 

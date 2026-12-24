@@ -74,8 +74,7 @@ export { log, result };
 ### d.js
 
 ```js
-import { a as __exportAll, i as __esmState, n as __esmDefer, t as __deferNs } from "./rolldown-runtime.js";
-import { n as log, t as init_log } from "./log.js";
+import { i as __esmDefer, n as log, o as __esmState, r as __deferNs, s as __exportAll, t as init_log } from "./log.js";
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({});
 var d_deferred = /* @__PURE__ */ __deferNs(() => (__esmDefer(init_d), d_exports), d_exports);
@@ -93,7 +92,7 @@ export { d_exports as n, init_d as r, d_deferred as t };
 ### importer.js
 
 ```js
-import { r as __esmMin } from "./rolldown-runtime.js";
+import { a as __esmMin } from "./log.js";
 export { t as ns } from "./d.js";
 // importer.js
 function init_importer() {
@@ -106,7 +105,7 @@ init_importer();
 ### log.js
 
 ```js
-import { i as __esmState } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // log.js
 var log;
 function init_log() {
@@ -114,15 +113,14 @@ function init_log() {
 		log = [];
 	}), () => []))(arguments[0]);
 }
-export { log as n, init_log as t };
+export { __esmMin as a, __esmDefer as i, log as n, __esmState as o, __deferNs as r, __exportAll as s, init_log as t };
 
 ```
 
 ### main.js
 
 ```js
-import { r as __esmMin } from "./rolldown-runtime.js";
-import { n as log, t as init_log } from "./log.js";
+import { a as __esmMin, n as log, t as init_log } from "./log.js";
 // main.js
 var result;
 function init_main() {
@@ -146,13 +144,5 @@ function init_main() {
 }
 init_main();
 export { log, result };
-
-```
-
-### rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as a, __esmState as i, __esmDefer as n, __esmMin as r, __deferNs as t };
 
 ```

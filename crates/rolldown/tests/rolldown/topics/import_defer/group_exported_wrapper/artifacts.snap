@@ -22,7 +22,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## barrel.js
 
 ```js
-import { a as __requireESM, i as __exportAll, n as __esmMin, r as __esmState } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // bridge.js
 var bridge_exports = /* @__PURE__ */ __exportAll({ load: () => load });
 function load() {
@@ -40,15 +40,14 @@ var barrel_exports = /* @__PURE__ */ __exportAll({ f: () => f });
 function init_barrel() {
 	return (init_barrel = __esmState((() => {}), () => []))(arguments[0]);
 }
-export { f as n, init_leaf as r, init_barrel as t };
+export { __esmState as a, __esmDefer as i, f as n, __exportAll as o, init_leaf as r, init_barrel as t };
 
 ```
 
 ## main.js
 
 ```js
-import { i as __exportAll, r as __esmState, t as __esmDefer } from "./rolldown-runtime.js";
-import { n as f, t as init_barrel } from "./barrel.js";
+import { a as __esmState, i as __esmDefer, n as f, o as __exportAll, t as init_barrel } from "./barrel.js";
 // d.js
 var d_exports = /* @__PURE__ */ __exportAll({ f: () => f });
 function init_d() {
@@ -64,13 +63,5 @@ function dynamic() {
 	return Promise.resolve().then(() => (init_d(), d_exports));
 }
 export { dynamic, run };
-
-```
-
-## rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __requireESM as a, __exportAll as i, __esmMin as n, __esmState as r, __esmDefer as t };
 
 ```

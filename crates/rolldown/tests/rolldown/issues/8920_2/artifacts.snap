@@ -20,22 +20,21 @@ export { node_0, use_0_1 };
 ## entry-2.js
 
 ```js
-import { __exportAll } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // node2.js
 var node2_exports = /* @__PURE__ */ __exportAll({ node_2: () => node_2 });
 globalThis.__acyclic_output_fuzz_2 = 2;
 import("./node1.js").then((n) => n.node1_exports);
 var node_2 = {};
 node_2.value = 2;
-export { node2_exports, node_2 };
+export { __exportAll, node2_exports, node_2 };
 
 ```
 
 ## node1.js
 
 ```js
-import { __exportAll } from "./rolldown-runtime.js";
-import { node2_exports } from "./entry-2.js";
+import { __exportAll, node2_exports } from "./entry-2.js";
 // node1.js
 var node1_exports = /* @__PURE__ */ __exportAll({
 	node_1: () => node_1,
@@ -47,13 +46,5 @@ use_1_2.ref = 1;
 var node_1 = {};
 node_1.value = 1;
 export { node1_exports };
-
-```
-
-## rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __exportAll };
 
 ```

@@ -20,24 +20,16 @@ var require_e1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = (init_leaf(), __requireESM(leaf_exports));
 }));
 export default require_e1();
-export { require_e1 as t };
+export { __commonJSMin as n, require_e1 as t };
 
 ```
 
 ## e2.js
 
 ```js
-import { t as require_e1 } from "./e1.js";
+import { n as __commonJSMin, t as require_e1 } from "./e1.js";
 // e2.cjs
-var require_e2 = /* @__PURE__ */ ((cb, mod) => () => {
-	if (!mod) try {
-		cb((mod = { exports: {} }).exports, mod, mod.exports);
-		cb = null;
-	} finally {
-		if (cb) mod = void 0;
-	}
-	return mod.exports;
-})(((exports, module) => {
+var require_e2 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = require_e1();
 }));
 export default require_e2();

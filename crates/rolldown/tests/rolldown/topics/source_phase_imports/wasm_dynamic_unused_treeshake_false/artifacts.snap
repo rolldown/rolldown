@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## add.js
 
 ```js
-import "./rolldown-runtime.js";
+import "node:module";
 import { readFileSync } from "node:fs";
 // add.wasm?phase=source
 var add_default = new WebAssembly.Module(readFileSync(new URL(new URL("assets/add-DkMAU0Nf.wasm", import.meta.url).href)), {
@@ -22,19 +22,11 @@ export { add_default as default };
 ## main.js
 
 ```js
-import "./rolldown-runtime.js";
+import "node:module";
+// HIDDEN [\0rolldown/runtime.js]
 // main.js
 import("./add.js").then((m) => m.default);
 console.log("main");
-export {};
-
-```
-
-## rolldown-runtime.js
-
-```js
-import "node:module";
-// HIDDEN [\0rolldown/runtime.js]
 export {};
 
 ```

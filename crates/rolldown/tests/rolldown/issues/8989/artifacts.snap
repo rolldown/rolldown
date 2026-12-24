@@ -41,8 +41,7 @@ export { node_1, node_3 as reexport_1_3, use_1_2 };
 ## entry2.js
 
 ```js
-import { t as __exportAll } from "./rolldown-runtime.js";
-import { node_3 } from "./entry3.js";
+import { node_3, t as __exportAll } from "./entry3.js";
 
 // node2.js
 var node2_exports = /* @__PURE__ */ __exportAll({
@@ -59,8 +58,7 @@ export { node_2, node_3 as reexport_2_3, node2_exports as t };
 ## entry3.js
 
 ```js
-import { t as __exportAll } from "./rolldown-runtime.js";
-
+// HIDDEN [\0rolldown/runtime.js]
 // node4.js
 var node4_exports = /* @__PURE__ */ __exportAll({});
 globalThis.__acyclic_output_fuzz_4 = 4;
@@ -73,12 +71,5 @@ Promise.resolve().then(() => node4_exports);
 var node_3 = {};
 node_3.value = 3;
 
-export { node_3, node_4 as reexport_3_4 };
-```
-
-## rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as t };
+export { node_3, node_4 as reexport_3_4, __exportAll as t };
 ```

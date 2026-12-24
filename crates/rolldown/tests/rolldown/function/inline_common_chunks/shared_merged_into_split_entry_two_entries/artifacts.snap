@@ -6,8 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## admin.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
-import { n as lib2, t as init_big2 } from "./big2.js";
+import { n as lib2, r as __esmMin, t as init_big2 } from "./big2.js";
 // admin.js
 function init_admin() {
 	return (init_admin = __esmMin((() => {
@@ -22,7 +21,7 @@ init_admin();
 ## big2.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // big2.js
 function lib2() {
 	let total = 0;
@@ -35,7 +34,7 @@ function init_big2() {
 		words = "orchid pepper quartz raven saffron thistle umber violet willow zephyr acorn birch cedar dogwood elm fir ginkgo hazel ironwood juniper larch maple nutmeg oak pine quince redwood spruce teak walnut arctic boreal coastal desert estuary forest glacier highland inland jungle karst lowland mesa nival oasis prairie quagmire ravine savanna tundra atoll bayou canyon esker fen gorge heath inlet jetty knoll ledge marsh notch outcrop plateau quarry reef shoal tor upland".split(" ");
 	})))();
 }
-export { lib2 as n, init_big2 as t };
+export { lib2 as n, __esmMin as r, init_big2 as t };
 
 ```
 
@@ -50,8 +49,7 @@ init_main();
 ## main2.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
-import { n as lib2, t as init_big2 } from "./big2.js";
+import { n as lib2, r as __esmMin, t as init_big2 } from "./big2.js";
 // big.js
 function lib() {
 	let total = 0;
@@ -111,7 +109,7 @@ export { init_simple as a, lib as c, lib3 as i, init_editor as n, simple as o, i
 ## mode-a.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
+import { r as __esmMin } from "./big2.js";
 import { a as init_simple, c as lib, o as simple, s as init_big } from "./main2.js";
 // mode-a.js
 function init_mode_a() {
@@ -128,7 +126,7 @@ init_mode_a();
 ## mode-b.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
+import { r as __esmMin } from "./big2.js";
 import { c as lib, s as init_big } from "./main2.js";
 // mode-b.js
 function init_mode_b() {
@@ -141,20 +139,11 @@ init_mode_b();
 
 ```
 
-## rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __esmMin as t };
-
-```
-
 ## route.js
 
 ```js
-import { t as __esmMin } from "./rolldown-runtime.js";
 import { i as lib3, r as init_big3 } from "./main2.js";
-import { n as lib2, t as init_big2 } from "./big2.js";
+import { n as lib2, r as __esmMin, t as init_big2 } from "./big2.js";
 // route.js
 function init_route() {
 	return (init_route = __esmMin((() => {

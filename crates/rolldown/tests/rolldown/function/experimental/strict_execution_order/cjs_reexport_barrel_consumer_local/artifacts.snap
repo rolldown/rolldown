@@ -15,7 +15,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## clone-deep.js
 
 ```js
-import { i as __toESM, n as __esmMin, t as __commonJSMin } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // node_modules/pure-barrel/stack.js
 var Stack;
 function init_stack() {
@@ -42,7 +42,7 @@ function init_pure_barrel_cjs_0() {
 		import_clone_deep = /* @__PURE__ */ __toESM(require_clone_deep(), 1);
 	})))();
 }
-export { init_stack as i, init_pure_barrel_cjs_0 as n, Stack as r, import_clone_deep as t };
+export { __esmMin as a, init_stack as i, init_pure_barrel_cjs_0 as n, __exportAll as o, Stack as r, __toESM as s, import_clone_deep as t };
 
 ```
 
@@ -58,8 +58,7 @@ export { loadNamespace, loadRoute };
 ## main2.js
 
 ```js
-import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
-import { i as init_stack, n as init_pure_barrel_cjs_0, r as Stack, t as import_clone_deep } from "./clone-deep.js";
+import { a as __esmMin, i as init_stack, n as init_pure_barrel_cjs_0, o as __exportAll, r as Stack, t as import_clone_deep } from "./clone-deep.js";
 // node_modules/pure-barrel/cn.js
 function cn(...values) {
 	return values.filter(Boolean).join(" ");
@@ -95,20 +94,11 @@ export { init_pure_barrel as i, loadNamespace as n, loadRoute as r, init_main as
 
 ```
 
-## rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __toESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
-
-```
-
 ## route.js
 
 ```js
-import { n as __esmMin } from "./rolldown-runtime.js";
 import "./main2.js";
-import { i as init_stack, n as init_pure_barrel_cjs_0, r as Stack, t as import_clone_deep } from "./clone-deep.js";
+import { a as __esmMin, i as init_stack, n as init_pure_barrel_cjs_0, r as Stack, t as import_clone_deep } from "./clone-deep.js";
 // route.js
 var stack, value;
 function init_route() {
@@ -141,7 +131,7 @@ export { value };
 ### clone-deep.js
 
 ```js
-import { i as __toESM, n as __esmMin, t as __commonJSMin } from "./rolldown-runtime.js";
+// HIDDEN [\0rolldown/runtime.js]
 // node_modules/pure-barrel/stack.js
 var Stack;
 function init_stack() {
@@ -168,7 +158,7 @@ function init_pure_barrel_cjs_0() {
 		import_clone_deep = /* @__PURE__ */ __toESM(require_clone_deep(), 1);
 	})))();
 }
-export { init_stack as i, init_pure_barrel_cjs_0 as n, Stack as r, import_clone_deep as t };
+export { __esmMin as a, init_stack as i, init_pure_barrel_cjs_0 as n, __exportAll as o, Stack as r, __toESM as s, import_clone_deep as t };
 
 ```
 
@@ -184,8 +174,7 @@ export { loadNamespace, loadRoute };
 ### main2.js
 
 ```js
-import { n as __esmMin, r as __exportAll } from "./rolldown-runtime.js";
-import { i as init_stack, n as init_pure_barrel_cjs_0, r as Stack, t as import_clone_deep } from "./clone-deep.js";
+import { a as __esmMin, i as init_stack, n as init_pure_barrel_cjs_0, o as __exportAll, r as Stack, t as import_clone_deep } from "./clone-deep.js";
 // node_modules/pure-barrel/cn.js
 globalThis.__events.push("cn");
 function cn(...values) {
@@ -216,20 +205,11 @@ export { init_pure_barrel as i, loadNamespace as n, loadRoute as r, init_main as
 
 ```
 
-### rolldown-runtime.js
-
-```js
-// HIDDEN [\0rolldown/runtime.js]
-export { __toESM as i, __esmMin as n, __exportAll as r, __commonJSMin as t };
-
-```
-
 ### route.js
 
 ```js
-import { n as __esmMin } from "./rolldown-runtime.js";
 import "./main2.js";
-import { i as init_stack, n as init_pure_barrel_cjs_0, r as Stack, t as import_clone_deep } from "./clone-deep.js";
+import { a as __esmMin, i as init_stack, n as init_pure_barrel_cjs_0, r as Stack, t as import_clone_deep } from "./clone-deep.js";
 // route.js
 var stack, value;
 function init_route() {
@@ -659,25 +639,18 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
-export { init_pure_barrel as a, import_clone_deep as i, loadNamespace as n, Stack as o, loadRoute as r, init_stack as s, init_main as t };
+export { init_pure_barrel as a, __esmMin as c, import_clone_deep as i, loadNamespace as n, Stack as o, loadRoute as r, init_stack as s, init_main as t };
 
 ```
 
 ### route.js
 
 ```js
-import { a as init_pure_barrel, i as import_clone_deep, o as Stack } from "./main2.js";
+import { a as init_pure_barrel, c as __esmMin, i as import_clone_deep, o as Stack } from "./main2.js";
 // route.js
 var stack, value;
 function init_route() {
-	return (init_route = ((fn, res, err) => () => {
-		if (err) throw err[0];
-		try {
-			return fn && (res = fn(fn = 0)), res;
-		} catch (e) {
-			throw err = [e], e;
-		}
-	})((() => {
+	return (init_route = __esmMin((() => {
 		init_pure_barrel();
 		stack = new Stack();
 		stack.push((0, import_clone_deep.default)(1));

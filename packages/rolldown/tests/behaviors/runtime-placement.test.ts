@@ -361,6 +361,64 @@ describe('runtime placement policy', () => {
     },
   );
 
+  test.each(['native', 'redirected', 'modified'] as const)(
+    'a runtime containing only the bare Node builtin import (%s)',
+    async (kind) => {
+      const built = await buildProject(
+        {
+          'main.js': "export const run = async () => (await import('./lazy.js')).value;",
+          'lazy.js': 'export const value = 42;',
+        },
+        { main: './main.js' },
+        {
+          input: {
+            platform: 'node',
+            treeshake: false,
+            plugins: kind === 'modified' ? [forceStandaloneRuntimePlugin] : [],
+          },
+          output: { paths: kind === 'redirected' ? { 'node:module': 'module' } : undefined },
+        },
+      );
+      expect(built.isStandaloneRuntime).toBe(kind !== 'native');
+      expect(built.chunks).toHaveLength(kind === 'native' ? 2 : 3);
+      if (kind === 'native') {
+        for (const chunk of built.chunks) expect(chunk.imports).toEqual(['node:module']);
+      }
+      expect(runEntries(built.dir, ['main.mjs'])).toEqual([
+        { ok: true, keys: ['run'], value: 42, log: [] },
+      ]);
+    },
+  );
+
+  test.each(['allow-extension', 'strict', 'exports-only'] as const)(
+    'a shared ESM entry respects %s when a user export collides with a helper',
+    async (signature) => {
+      const built = await buildProject(
+        {
+          'host.js':
+            "import * as ns from './host-ns.js'; export const __exportAll = Object.keys(ns).join('');",
+          'host-ns.js': 'export const a = 1;',
+          'peer.js':
+            "import { __exportAll } from './host.js'; import * as ns from './peer-ns.js'; export const run = () => __exportAll + Object.keys(ns).join('');",
+          'peer-ns.js': 'export const b = 2;',
+        },
+        { host: './host.js', peer: './peer.js' },
+        { input: { preserveEntrySignatures: signature }, output: { minifyInternalExports: false } },
+      );
+      const host = built.chunks.find((chunk) => chunk.fileName === 'host.mjs')!;
+      if (signature === 'allow-extension') {
+        expect(built.chunks).toHaveLength(2);
+        expect(built.runtimeChunk).toBe(host);
+        expect(host.exports).toEqual(['__exportAll', '__exportAll$1']);
+      } else {
+        expect(host.exports).toEqual(['__exportAll']);
+      }
+      expect(runEntries(built.dir, ['peer.mjs'])).toEqual([
+        { ok: true, keys: ['run'], value: 'ab', log: [] },
+      ]);
+    },
+  );
+
   test('a shared file containing only CJS wrappers can export helpers in CJS output', async () => {
     const built = await buildProject(
       {

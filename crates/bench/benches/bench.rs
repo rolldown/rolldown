@@ -1,10 +1,12 @@
-#[cfg(not(feature = "tracking_allocator"))]
+// `--features system_allocator` sets no global allocator, so the benches use the system one:
+// Seabed's memory tool (Valgrind DHAT) sees only `malloc`, not a statically linked mimalloc.
+#[cfg(not(any(feature = "tracking_allocator", feature = "system_allocator")))]
 #[global_allocator]
 static ALLOC: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
 // `--features tracking_allocator` benches the counting wrapper that
 // `rolldown_binding` installs behind its own `tracking_allocator` feature.
-#[cfg(feature = "tracking_allocator")]
+#[cfg(all(feature = "tracking_allocator", not(feature = "system_allocator")))]
 #[global_allocator]
 static ALLOC: rolldown_tracking_allocator::TrackingAllocator =
   rolldown_tracking_allocator::TrackingAllocator;

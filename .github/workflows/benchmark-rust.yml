@@ -27,10 +27,11 @@ concurrency:
   cancel-in-progress: ${{ github.ref_name != 'main' }}
 
 jobs:
-  # Instruction counts and estimated cycles from Seabed (https://github.com/oxc-project/seabed), which
-  # compares each pull request with its base on main and comments on the pull request. Pull requests
-  # from forks are measured too: they get no OIDC token, so the action saves their counts as an
-  # artifact that Seabed reads from GitHub, and never uses them as a baseline.
+  # Instruction counts, estimated cycles, peak memory and allocations from Seabed
+  # (https://github.com/oxc-project/seabed), which compares each pull request with its base on main and
+  # comments on the pull request. Pull requests from forks are measured too: they get no OIDC token, so
+  # the action saves their counts as an artifact that Seabed reads from GitHub, and never uses them as
+  # a baseline.
   seabed:
     name: Seabed
     if: >
@@ -79,20 +80,42 @@ jobs:
           [[ -x $bench ]]
           echo "bench=$bench" >> "$GITHUB_OUTPUT"
 
+      # Seabed's memory tool sees only `malloc`, not the statically linked mimalloc, so it measures a
+      # second build with the system allocator.
+      - name: Build benchmark with the system allocator
+        id: build-memory
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+        run: |
+          bench=$(cargo build --release -p bench --bench bench --features criterion2/callgrind,system_allocator --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.kind == ["bench"]) | .executable')
+          [[ -x $bench ]]
+          echo "bench=$bench" >> "$GITHUB_OUTPUT"
+
       - wait: benchmark-input
 
       # seabed-inscount counts only the thread that runs the routine. The bundle benchmarks hand their
       # work to tokio and rayon threads, so they're counted only by seabed-valgrind below, which counts
       # every thread.
       - name: Count instructions
-        uses: oxc-project/seabed/actions/criterion@1b60bad543c6e7d7444fe32c72e3a0d5240662ae
+        uses: oxc-project/seabed/actions/criterion@0fb5488d51688cfe1090c1d382d333301a053edc
         with:
           benchmarks: ${{ steps.build.outputs.bench }}
-          tools: inscount
+          # size uploads the bench executable's size; it runs nothing.
+          tools: inscount size
           exclude: '^bundle/'
 
       - name: Estimate cycles
-        uses: oxc-project/seabed/actions/criterion@1b60bad543c6e7d7444fe32c72e3a0d5240662ae
+        uses: oxc-project/seabed/actions/criterion@0fb5488d51688cfe1090c1d382d333301a053edc
         with:
           benchmarks: ${{ steps.build.outputs.bench }}
           tools: valgrind
+
+      # Peak heap bytes and heap allocations of each routine, counted on every thread.
+      - name: Measure memory
+        uses: oxc-project/seabed/actions/criterion@0fb5488d51688cfe1090c1d382d333301a053edc
+        with:
+          benchmarks: ${{ steps.build-memory.outputs.bench }}
+          tools: memory
+          repeat: 2

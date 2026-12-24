@@ -54,8 +54,8 @@ export default require_consumer();
 ## lib.js
 
 ```js
-export { t as App, a as Base, r as Child } from "./app.js";
 import { t as init_lib } from "./lib2.js";
+export { t as App, a as Base, r as Child } from "./app.js";
 init_lib();
 
 ```

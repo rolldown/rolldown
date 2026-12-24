@@ -99,8 +99,13 @@ bitflags! {
     /// `module.exports = ...` assignment visited so far.
     const UnconditionalSelfDefaultOverwrite = 1 << 3;
     /// A non-self callable value was written onto `module.exports.<prop>` (or via
-    /// `Object.defineProperty(module.exports, ...)`), whose method call could mutate `this.default`.
+    /// `Object.defineProperty(module.exports, ...)`), or a property was deleted / `__proto__` was written,
+    /// so a method call could mutate `this.default`.
     const HasModuleExportsCallableProp = 1 << 4;
+    /// At least one unconditional top-level `module.exports = require(...)` ran in this module.
+    const HasUnconditionalCjsReexport = 1 << 5;
+    /// A non-reexport assignment replaced `module.exports` or rebound `exports`.
+    const HasNonReexportExportsAssign = 1 << 6;
   }
 }
 
@@ -757,11 +762,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       interop_usage: EcmaModuleAstUsage::empty(),
       self_aliased_props: FxHashSet::default(),
       escaping_prop_reads: FxHashSet::default(),
+      has_callable_prop_or_delete: false,
     };
     walk_js::walk_program(&mut analyzer, program);
     self.cjs.interop_usage |= analyzer.interop_usage;
     self.cjs.self_aliased_props.extend(analyzer.self_aliased_props);
     self.cjs.escaping_prop_reads.extend(analyzer.escaping_prop_reads);
+    if analyzer.has_callable_prop_or_delete {
+      self.cjs.default_write_flags.insert(CjsDefaultWriteFlags::HasModuleExportsCallableProp);
+    }
   }
 
   // __toESM needs both a truthy marker and an own default (#10360).
@@ -789,18 +798,30 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         escaping_prop_reads: std::mem::take(&mut self.cjs.escaping_prop_reads),
       }));
     }
-    if self.result.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport)
-      && self
+    if self.result.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
+      if self
         .cjs
         .default_write_flags
         .contains(CjsDefaultWriteFlags::UnconditionalSelfDefaultOverwrite)
-      && !self.cjs.default_write_flags.intersects(
-        CjsDefaultWriteFlags::HasNestedModuleExportsAssign
-          | CjsDefaultWriteFlags::HasModuleExportsCallableProp,
-      )
-      && !self.result.ast_usage.contains(EcmaModuleAstUsage::MayHaveCjsDefault)
-    {
-      self.result.ast_usage.insert(EcmaModuleAstUsage::CjsDefaultOverwrittenWithSelf);
+        && !self.cjs.default_write_flags.intersects(
+          CjsDefaultWriteFlags::HasNestedModuleExportsAssign
+            | CjsDefaultWriteFlags::HasModuleExportsCallableProp,
+        )
+        && !self.result.ast_usage.contains(EcmaModuleAstUsage::MayHaveCjsDefault)
+      {
+        self.result.ast_usage.insert(EcmaModuleAstUsage::CjsDefaultOverwrittenWithSelf);
+      }
+      if self.cjs.default_write_flags.intersects(
+        CjsDefaultWriteFlags::HasModuleExportsCallableProp
+          | CjsDefaultWriteFlags::HasNonReexportExportsAssign
+          | CjsDefaultWriteFlags::HasNestedModuleExportsAssign,
+      ) || !self
+        .cjs
+        .default_write_flags
+        .contains(CjsDefaultWriteFlags::HasUnconditionalCjsReexport)
+      {
+        self.result.ast_usage.insert(EcmaModuleAstUsage::CjsReexportMayAlterCallables);
+      }
     }
     if only_static_non_default_writes
       && !self.cjs.has_unknown_writes
@@ -1078,16 +1099,22 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       Some(CommonJsAstType::Reexport(_)) => {
         // `module.exports = require(...)` already tracks its target in
         // `cjs_reexport_require_node_ids`, so inspect how the assignment result is used.
-        let value_use =
-          if end >= 2 && matches!(self.visit_path[end - 2], AstKind::AssignmentExpression(_)) {
-            self.classify_cjs_value_use(
-              self.visit_path[end - 2].node_id(),
-              end - 2,
-              CjsValueBinding::ModuleExports,
-            )
-          } else {
-            CjsValueUse::Opaque
-          };
+        let value_use = if end >= 2
+          && let AstKind::AssignmentExpression(assign) = self.visit_path[end - 2]
+        {
+          if assign.operator == ast::AssignmentOperator::Assign
+            && self.is_unconditional_module_level_expr(&self.visit_path[..end - 2])
+          {
+            self.cjs.default_write_flags.insert(CjsDefaultWriteFlags::HasUnconditionalCjsReexport);
+          }
+          self.classify_cjs_value_use(
+            self.visit_path[end - 2].node_id(),
+            end - 2,
+            CjsValueBinding::ModuleExports,
+          )
+        } else {
+          CjsValueUse::Opaque
+        };
         self.record_cjs_value_use(value_use);
         return;
       }
@@ -1110,19 +1137,21 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           );
           self.record_cjs_value_use(value_use);
         }
-        if matches!(
-          ast_type,
-          Some(CommonJsAstType::ExportsPropWrite(prop)) if prop == "default"
-        ) {
-          if matches!(ty, CjsGlobalAssignmentType::ModuleExportsAssignment)
-            && self.is_unconditional_self_default_overwrite(end)
-          {
-            self
-              .cjs
-              .default_write_flags
-              .insert(CjsDefaultWriteFlags::UnconditionalSelfDefaultOverwrite);
-          } else if !self.is_self_alias_default_write(ty, end) {
-            self.cjs.interop_usage |= EcmaModuleAstUsage::MayHaveCjsDefault;
+        if let Some(CommonJsAstType::ExportsPropWrite(prop)) = ast_type {
+          if prop == "default" {
+            if matches!(ty, CjsGlobalAssignmentType::ModuleExportsAssignment)
+              && self.is_unconditional_self_default_overwrite(end)
+            {
+              self
+                .cjs
+                .default_write_flags
+                .insert(CjsDefaultWriteFlags::UnconditionalSelfDefaultOverwrite);
+            } else if !self.is_self_alias_default_write(ty, end) {
+              self.cjs.interop_usage |= EcmaModuleAstUsage::MayHaveCjsDefault;
+            }
+          } else if prop == "__proto__" {
+            self.cjs.interop_usage |= OPAQUE_CJS_INTEROP;
+            self.cjs.default_write_flags.insert(CjsDefaultWriteFlags::HasModuleExportsCallableProp);
           }
         }
         return;
@@ -1163,6 +1192,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       && (assign.operator == ast::AssignmentOperator::Assign || assign.operator.is_logical())
       && assignment_target_node_id(&assign.left) == Some(subject_id)
     {
+      self.cjs.default_write_flags.insert(CjsDefaultWriteFlags::HasNonReexportExportsAssign);
       let value_use = self.classify_cjs_value_use(assign.node_id(), subject_end - 1, binding);
       let rhs_usage = self.cjs_assigned_value_interop(&assign.right);
       self.cjs.interop_usage |= rhs_usage;
@@ -1204,14 +1234,26 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             parent_parent_kind if parent_parent_kind.is_member_expression_kind() => {
               let parent_parent = parent_parent_kind.as_member_expression_kind().unwrap();
               let parent = self.visit_path.get(cursor - 2)?;
-              // `module.exports.hook = fn` can replace `exports.hook`.
-              // This form has no facade symbol to carry receiver dependencies.
-              if let AstKind::AssignmentExpression(assign) = parent
-                && parent_parent.is_assigned_to_in_parent(parent)
-                && !self.is_non_callable_cjs_value(&assign.right)
-              {
-                self.cjs.has_unknown_writes = true;
-                if !self.is_module_exports_self_alias_rhs(&assign.right) {
+              // `module.exports.hook = fn` or `delete module.exports.hook` can replace or remove
+              // `exports.hook`. This form has no facade symbol to carry receiver dependencies.
+              if let Some(write_kind) = self.member_expr_write_kind(cursor - 1) {
+                let is_proto =
+                  parent_parent.static_property_name().is_some_and(|name| name == "__proto__");
+                if matches!(write_kind, MemberExprWriteKind::Assign)
+                  && let AstKind::AssignmentExpression(assign) = parent
+                  && parent_parent.is_assigned_to_in_parent(parent)
+                {
+                  if is_proto || !self.is_non_callable_cjs_value(&assign.right) {
+                    self.cjs.has_unknown_writes = true;
+                    if is_proto || !self.is_module_exports_self_alias_rhs(&assign.right) {
+                      self
+                        .cjs
+                        .default_write_flags
+                        .insert(CjsDefaultWriteFlags::HasModuleExportsCallableProp);
+                    }
+                  }
+                } else {
+                  self.cjs.has_unknown_writes = true;
                   self
                     .cjs
                     .default_write_flags
@@ -1801,6 +1843,7 @@ struct CjsAliasRefAnalyzer<'a, 'ast> {
   interop_usage: EcmaModuleAstUsage,
   self_aliased_props: FxHashSet<CompactStr>,
   escaping_prop_reads: FxHashSet<CompactStr>,
+  has_callable_prop_or_delete: bool,
 }
 
 impl<'ast> VisitJs<'ast> for CjsAliasRefAnalyzer<'_, 'ast> {
@@ -1849,8 +1892,28 @@ impl<'ast> VisitJs<'ast> for CjsAliasRefAnalyzer<'_, 'ast> {
             {
               self.interop_usage |= EcmaModuleAstUsage::MayHaveCjsDefault;
             }
+            let is_safe_assign = if end >= 2
+              && let AstKind::AssignmentExpression(assign) = self.visit_path[end - 2]
+            {
+              assign.operator == ast::AssignmentOperator::Assign
+                && assignment_target_node_id(&assign.left)
+                  == Some(self.visit_path[end - 1].node_id())
+                && (assign.right.is_literal()
+                  || is_cjs_binding_expr(self.ast_scopes, &self.visit_path, &assign.right, binding)
+                  || is_module_exports_expr_in_path(
+                    self.ast_scopes,
+                    &self.visit_path,
+                    &assign.right,
+                  ))
+            } else {
+              false
+            };
+            if !is_safe_assign {
+              self.has_callable_prop_or_delete = true;
+            }
           }
           MemberExprWriteKind::Delete => {
+            self.has_callable_prop_or_delete = true;
             if matches!(name, "__esModule" | "default") {
               self.interop_usage |= OPAQUE_CJS_INTEROP;
             }
@@ -1858,6 +1921,7 @@ impl<'ast> VisitJs<'ast> for CjsAliasRefAnalyzer<'_, 'ast> {
         },
         _ => {
           self.interop_usage |= OPAQUE_CJS_INTEROP;
+          self.has_callable_prop_or_delete = true;
         }
       }
       return;

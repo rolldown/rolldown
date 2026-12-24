@@ -319,7 +319,7 @@ impl EcmaView {
 
 bitflags! {
     #[derive(Debug, Clone, Copy)]
-    pub struct EcmaModuleAstUsage: u16 {
+    pub struct EcmaModuleAstUsage: u32 {
         const ModuleRef = 1;
         const ExportsRef = 1 << 1;
         /// If the module has `Object.defineProperty(module.exports, "__esModule", { value: true })` or it's variant
@@ -349,6 +349,10 @@ bitflags! {
         /// All `default` writes in this CommonJS module are top-level static `exports.default = ...`
         /// writes on the initial exports object, so a downstream wrapper can overwrite `default`.
         const CjsWritableDefault = 1 << 15;
+        /// A CommonJS re-export cannot guarantee that receiver calls on its exports object hit its
+        /// re-exported target unchanged (e.g. it wrote/deleted a callable property, replaced
+        /// `module.exports`/`exports`, or only re-exported conditionally).
+        const CjsReexportMayAlterCallables = 1 << 16;
         const ModuleOrExports = Self::ModuleRef.bits() | Self::ExportsRef.bits();
     }
 }

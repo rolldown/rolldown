@@ -116,6 +116,14 @@ struct CjsSelfAliasComponents<'a> {
   cjs_reexport_adj: FxHashMap<ModuleIdx, smallvec::SmallVec<[ModuleIdx; 2]>>,
   module_component: FxHashMap<ModuleIdx, usize>,
   component_self_aliased_props: Vec<FxHashSet<&'a str>>,
+  /// For each component, `Some(leaf)` when every module in the component is CommonJS,
+  /// `leaf` is the unique `CjsWritableDefault` non-reexport leaf, and every re-exporter in the
+  /// component unconditionally forwards without altering callables or escaping properties.
+  component_safe_receiver_leaf: Vec<Option<ModuleIdx>>,
+  has_non_default_self_alias: bool,
+  has_cjs_reexport_to_esm: bool,
+  barrel_self_aliased_props: FxHashMap<ModuleIdx, FxHashSet<&'a str>>,
+  cjs_esm_bridge_self_aliased_props: FxHashMap<ModuleIdx, FxHashSet<&'a str>>,
 }
 
 /// Link-pass cache shared across Rayon workers in `resolve_member_expr_refs` so
@@ -2536,35 +2544,34 @@ impl LinkStage<'_> {
     None
   }
 
-  /// Returns whether `prop` is `"default"` or a self-aliased property on `target`'s connected
-  /// CommonJS re-export component (following `export *` barrels for dynamic-export ESM targets).
-  fn is_component_self_alias_prop(
-    &self,
-    components: &CjsSelfAliasComponents<'_>,
-    target: ModuleIdx,
+  /// Lazily collects and caches all non-`"default"` self-aliased property names reachable from an
+  /// ESM barrel through its `export *` graph. Only completed sets are inserted, so cycles stay
+  /// exact while repeated reads from the same barrel become O(1).
+  fn esm_barrel_has_self_alias_prop<'a>(
+    &'a self,
+    components: &mut CjsSelfAliasComponents<'a>,
+    start: ModuleIdx,
     prop: &str,
   ) -> bool {
-    if prop == "default" {
-      return true;
-    }
-    if let Some(&comp_id) = components.module_component.get(&target) {
-      return components.component_self_aliased_props[comp_id].contains(prop);
-    }
-    if self.metas[target].has_dynamic_exports
-      && self.module_table[target]
-        .as_normal()
-        .is_some_and(|module| !module.exports_kind.is_commonjs())
-    {
+    if !components.barrel_self_aliased_props.contains_key(&start) {
+      let mut props = FxHashSet::default();
       let mut seen = FxHashSet::default();
-      let mut stack = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[target]);
+      let mut stack = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[start]);
       while let Some(idx) = stack.pop() {
         if !seen.insert(idx) {
           continue;
         }
-        if let Some(&comp_id) = components.module_component.get(&idx)
-          && components.component_self_aliased_props[comp_id].contains(prop)
-        {
-          return true;
+        if let Some(cached) = components.barrel_self_aliased_props.get(&idx) {
+          props.extend(cached.iter().copied());
+          continue;
+        }
+        if let Some(&comp_id) = components.module_component.get(&idx) {
+          props.extend(
+            components.component_self_aliased_props[comp_id]
+              .iter()
+              .copied()
+              .filter(|&name| name != "default"),
+          );
         }
         if let Some(module) = self.module_table[idx].as_normal()
           && !module.exports_kind.is_commonjs()
@@ -2572,16 +2579,176 @@ impl LinkStage<'_> {
           stack.extend(module.star_export_module_ids());
         }
       }
+      components.barrel_self_aliased_props.insert(start, props);
+    }
+    components.barrel_self_aliased_props[&start].contains(prop)
+  }
+
+  /// Lazily collects and caches non-`"default"` self-aliased property names forwarded by a
+  /// CommonJS re-exporter that can reach an ESM module (via `export *` or renamed ESM re-exports).
+  fn cjs_reexport_esm_has_self_alias_prop<'a>(
+    &'a self,
+    components: &mut CjsSelfAliasComponents<'a>,
+    start: ModuleIdx,
+    prop: &str,
+  ) -> bool {
+    if !components.cjs_esm_bridge_self_aliased_props.contains_key(&start) {
+      let mut props = FxHashSet::default();
+      let mut seen = FxHashSet::default();
+      let mut stack = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[start]);
+      while let Some(idx) = stack.pop() {
+        if !seen.insert(idx) {
+          continue;
+        }
+        if let Some(cached) = components.cjs_esm_bridge_self_aliased_props.get(&idx) {
+          props.extend(cached.iter().copied());
+          continue;
+        }
+        if let Some(&comp_id) = components.module_component.get(&idx) {
+          props.extend(
+            components.component_self_aliased_props[comp_id]
+              .iter()
+              .copied()
+              .filter(|&name| name != "default"),
+          );
+        }
+        let Some(module) = self.module_table[idx].as_normal() else { continue };
+        if module.exports_kind.is_commonjs() {
+          if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
+            for &rec_idx in &module.cjs_reexport_import_record_ids {
+              if let Some(dep) = module.import_records[rec_idx].resolved_module {
+                stack.push(dep);
+              }
+            }
+          }
+        } else {
+          stack.extend(module.star_export_module_ids());
+          for (export_name, local_export) in &module.named_exports {
+            if local_export.came_from_commonjs {
+              continue;
+            }
+            let canonical = self.symbols.canonical_ref_for(local_export.referenced);
+            if let Some((target, alias_prop)) = self.resolve_cjs_target_of_canonical(canonical) {
+              let exposes_cjs_obj = match alias_prop {
+                None | Some("default") => true,
+                Some(alias_name) => {
+                  components.module_component.get(&target).is_some_and(|&c| {
+                    components.component_self_aliased_props[c].contains(alias_name)
+                  }) || (components.has_non_default_self_alias
+                    && self.metas[target].has_dynamic_exports
+                    && self.module_table[target]
+                      .as_normal()
+                      .is_some_and(|m| !m.exports_kind.is_commonjs())
+                    && self.esm_barrel_has_self_alias_prop(components, target, alias_name))
+                }
+              };
+              if exposes_cjs_obj {
+                props.insert(export_name.as_str());
+              }
+            } else if self.module_table[canonical.owner].as_normal().is_some_and(|owner| {
+              !owner.exports_kind.is_commonjs() && owner.namespace_object_ref == canonical
+            }) {
+              props.insert(export_name.as_str());
+            }
+          }
+        }
+      }
+      components.cjs_esm_bridge_self_aliased_props.insert(start, props);
+    }
+    components.cjs_esm_bridge_self_aliased_props[&start].contains(prop)
+  }
+
+  /// Returns whether `prop` is `"default"` or a self-aliased property on `target`'s connected
+  /// CommonJS re-export component (following `export *` barrels for dynamic-export ESM targets
+  /// even if the barrel also sits in another component, and CJS-to-ESM bridges).
+  fn is_component_self_alias_prop<'a>(
+    &'a self,
+    components: &mut CjsSelfAliasComponents<'a>,
+    target: ModuleIdx,
+    prop: &str,
+  ) -> bool {
+    if prop == "default" {
+      return true;
+    }
+    let Some(module) = self.module_table[target].as_normal() else {
+      return false;
+    };
+    if !module.exports_kind.is_commonjs() {
+      if !components.has_non_default_self_alias {
+        return false;
+      }
+      if let Some(&comp_id) = components.module_component.get(&target)
+        && components.component_self_aliased_props[comp_id].contains(prop)
+      {
+        return true;
+      }
+      if self.metas[target].has_dynamic_exports {
+        return self.esm_barrel_has_self_alias_prop(components, target, prop);
+      }
+      return false;
+    }
+    if let Some(&comp_id) = components.module_component.get(&target)
+      && components.component_self_aliased_props[comp_id].contains(prop)
+    {
+      return true;
+    }
+    if components.has_cjs_reexport_to_esm
+      && module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport)
+    {
+      return self.cjs_reexport_esm_has_self_alias_prop(components, target, prop);
     }
     false
   }
 
-  /// Builds the undirected CommonJS re-export adjacency graph and collects per-component
-  /// self-aliased property names for components participating in `CjsDefaultOverwrittenWithSelf`.
+  /// Returns whether calling `target.<prop>(...)` (with `target`'s exports object as `this`) is
+  /// proven to invoke an unmodified, receiver-insensitive CommonJS export on the component's unique
+  /// leaf, so it cannot mutate `this` or alter `default`.
+  fn is_safe_cjs_receiver_call(
+    &self,
+    components: &CjsSelfAliasComponents<'_>,
+    target: ModuleIdx,
+    prop: &str,
+  ) -> bool {
+    let Some(&comp_id) = components.module_component.get(&target) else {
+      return false;
+    };
+    let Some(safe_leaf) = components.component_safe_receiver_leaf[comp_id] else {
+      return false;
+    };
+    if !self.module_table[target]
+      .as_normal()
+      .is_some_and(|module| module.exports_kind.is_commonjs())
+    {
+      return false;
+    }
+    let Some(resolved) = self.metas[target].resolved_exports.get(prop) else {
+      return false;
+    };
+    resolved.came_from_commonjs
+      && resolved.cjs_conflicting_symbol_refs.is_none()
+      && resolved.potentially_ambiguous_symbol_refs.is_none()
+      && resolved.symbol_ref.owner == safe_leaf
+      && resolved.symbol_ref.flags(&self.symbols).is_some_and(|flags| {
+        flags.contains(SymbolRefFlags::CjsFunctionNeverReadsThis)
+          && !flags.contains(SymbolRefFlags::CjsWrittenViaThis)
+      })
+  }
+
+  /// Builds the CommonJS re-export adjacency graph and collects per-component self-aliased
+  /// property names and receiver-call stability for components participating in
+  /// `CjsDefaultOverwrittenWithSelf`.
   fn collect_cjs_self_alias_components(&self) -> CjsSelfAliasComponents<'_> {
+    let shares_cjs_exports_object = |idx: ModuleIdx| {
+      self.module_table[idx].as_normal().is_some_and(|module| {
+        module.exports_kind.is_commonjs()
+          || self.metas[idx].resolved_exports.contains_key("module.exports")
+      })
+    };
+
     let mut cjs_reexport_adj: FxHashMap<ModuleIdx, smallvec::SmallVec<[ModuleIdx; 2]>> =
       FxHashMap::default();
     let mut self_override_seeds = Vec::new();
+    let mut has_cjs_reexport_to_esm = false;
     for module in self.module_table.modules.iter().filter_map(|module| module.as_normal()) {
       if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
         if module.ast_usage.contains(EcmaModuleAstUsage::CjsDefaultOverwrittenWithSelf) {
@@ -2590,7 +2757,15 @@ impl LinkStage<'_> {
         for &rec_idx in &module.cjs_reexport_import_record_ids {
           if let Some(target) = module.import_records[rec_idx].resolved_module {
             cjs_reexport_adj.entry(module.idx).or_default().push(target);
-            cjs_reexport_adj.entry(target).or_default().push(module.idx);
+            if shares_cjs_exports_object(target) {
+              cjs_reexport_adj.entry(target).or_default().push(module.idx);
+            }
+            if self.module_table[target]
+              .as_normal()
+              .is_some_and(|dep| !dep.exports_kind.is_commonjs())
+            {
+              has_cjs_reexport_to_esm = true;
+            }
           }
         }
       }
@@ -2598,42 +2773,85 @@ impl LinkStage<'_> {
 
     let mut module_component: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
     let mut component_self_aliased_props: Vec<FxHashSet<&str>> = Vec::new();
+    let mut component_safe_receiver_leaf: Vec<Option<ModuleIdx>> = Vec::new();
+    let mut has_non_default_self_alias = false;
     for seed in self_override_seeds {
       if module_component.contains_key(&seed) {
         continue;
       }
       let comp_id = component_self_aliased_props.len();
       let mut props: FxHashSet<&str> = FxHashSet::default();
+      let mut allows_safe_calls = true;
+      let mut safe_leaf = None;
       let mut stack = vec![seed];
       while let Some(idx) = stack.pop() {
         if module_component.insert(idx, comp_id).is_some() {
           continue;
         }
-        if let Some(module) = self.module_table[idx].as_normal()
-          && let Some(usage) = module.ecma_view.cjs_prop_alias_usage.as_deref()
-        {
-          props.extend(usage.self_aliased_props.iter().map(CompactStr::as_str));
+        if let Some(module) = self.module_table[idx].as_normal() {
+          if let Some(usage) = module.ecma_view.cjs_prop_alias_usage.as_deref() {
+            props.extend(usage.self_aliased_props.iter().map(CompactStr::as_str));
+          }
+          if !module.exports_kind.is_commonjs() {
+            allows_safe_calls = false;
+          } else if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
+            let reexporter_preserves_callables = !module.ast_usage.intersects(
+              EcmaModuleAstUsage::MayHaveCjsDefault
+                | EcmaModuleAstUsage::CjsReexportMayAlterCallables,
+            ) && module
+              .ecma_view
+              .cjs_prop_alias_usage
+              .as_deref()
+              .is_none_or(|usage| usage.escaping_prop_reads.is_empty())
+              && !module.cjs_reexport_import_record_ids.is_empty()
+              && module.cjs_reexport_import_record_ids.iter().all(|&rec_idx| {
+                module.import_records[rec_idx].resolved_module.is_some_and(|dep| {
+                  self.module_table[dep]
+                    .as_normal()
+                    .is_some_and(|dep_mod| dep_mod.exports_kind.is_commonjs())
+                })
+              });
+            if !reexporter_preserves_callables {
+              allows_safe_calls = false;
+            }
+          } else if module.ast_usage.contains(EcmaModuleAstUsage::CjsWritableDefault)
+            && safe_leaf.is_none()
+          {
+            safe_leaf = Some(idx);
+          } else {
+            allows_safe_calls = false;
+          }
+        } else {
+          allows_safe_calls = false;
         }
         if let Some(neighbors) = cjs_reexport_adj.get(&idx) {
-          stack.extend(neighbors.iter().copied());
+          stack.extend(neighbors.iter().copied().filter(|&next| shares_cjs_exports_object(next)));
         }
       }
+      has_non_default_self_alias |= props.iter().any(|&prop| prop != "default");
       component_self_aliased_props.push(props);
+      component_safe_receiver_leaf.push(allows_safe_calls.then_some(safe_leaf).flatten());
     }
 
-    CjsSelfAliasComponents { cjs_reexport_adj, module_component, component_self_aliased_props }
+    CjsSelfAliasComponents {
+      cjs_reexport_adj,
+      module_component,
+      component_self_aliased_props,
+      component_safe_receiver_leaf,
+      has_non_default_self_alias,
+      has_cjs_reexport_to_esm,
+      barrel_self_aliased_props: FxHashMap::default(),
+      cjs_esm_bridge_self_aliased_props: FxHashMap::default(),
+    }
   }
 
   /// Collects modules whose shared CommonJS exports object can be mutated or have its
   /// `default` descriptor altered by any consumer outside safe re-export forwarding chains
   /// (e.g. sibling `require()`, dynamic `import()`, entries, ESM writes/escapes/receiver calls,
-  /// or re-exporters that write/leak `default`). Propagates undirected across
-  /// `cjs_reexport_import_record_ids` so mutations to a leaf or any wrapper sharing that object
-  /// invalidate every alias.
+  /// or re-exporters that write/leak `default`). Propagates across `cjs_reexport_import_record_ids`
+  /// so mutations to a leaf or any wrapper sharing that object invalidate every alias.
   fn collect_externally_mutable_cjs_exports(&self) -> IndexBitSet<ModuleIdx> {
-    let components = self.collect_cjs_self_alias_components();
-    let is_self_alias_prop =
-      |target: ModuleIdx, prop: &str| self.is_component_self_alias_prop(&components, target, prop);
+    let mut components = self.collect_cjs_self_alias_components();
 
     let mut externally_mutable = IndexBitSet::new(self.module_table.modules.len());
     let mut pending = Vec::new();
@@ -2685,7 +2903,9 @@ impl LinkStage<'_> {
               }
               let canonical = self.symbols.canonical_ref_for(*symbol_ref);
               if let Some((target, alias_prop)) = self.resolve_cjs_target_of_canonical(canonical) {
-                if alias_prop.is_none_or(|prop| is_self_alias_prop(target, prop)) {
+                if alias_prop.is_none_or(|prop| {
+                  self.is_component_self_alias_prop(&mut components, target, prop)
+                }) {
                   mark(&mut externally_mutable, &mut pending, target);
                 }
               } else if self.module_table[canonical.owner].as_normal().is_some_and(|owner| {
@@ -2733,26 +2953,35 @@ impl LinkStage<'_> {
                 .map(|target| (target, None))
                 .or_else(|| self.resolve_cjs_target_of_canonical(canonical));
               if let Some((target, alias_prop)) = cjs_target {
-                let target_is_exports_obj =
-                  alias_prop.is_none_or(|prop| is_self_alias_prop(target, prop));
+                let target_is_exports_obj = alias_prop.is_none_or(|prop| {
+                  self.is_component_self_alias_prop(&mut components, target, prop)
+                });
                 if member_expr_ref.is_write {
                   mark(&mut externally_mutable, &mut pending, target);
                 } else if target_is_exports_obj {
                   // A call whose receiver is the shared exports object (or its namespace, e.g.
                   // `sibling.reset()`, `ns.default.__defineGetter__(...)`, or optional/tagged
-                  // calls) passes a mutable `this` that can alter descriptors or replace `default`.
-                  let calls_on_exports_obj = member_expr_ref.is_callee
-                    && match (alias_prop.is_some(), rem_props) {
-                      (_, [_]) => true,
-                      (false, [first, _]) if first.name == "default" => true,
-                      _ => false,
-                    };
+                  // calls) passes a mutable `this` that can alter descriptors or replace `default`,
+                  // unless the selected property is an unmodified receiver-insensitive leaf export.
+                  let called_prop = member_expr_ref
+                    .is_callee
+                    .then(|| match (alias_prop.is_some(), rem_props) {
+                      (_, [prop]) => Some(prop.name.as_str()),
+                      (false, [first, prop]) if first.name == "default" => Some(prop.name.as_str()),
+                      _ => None,
+                    })
+                    .flatten();
+                  let calls_on_exports_obj = called_prop
+                    .is_some_and(|prop| !self.is_safe_cjs_receiver_call(&components, target, prop));
                   let leaks_exports_obj = match (alias_prop.is_some(), rem_props) {
                     (_, []) => true,
-                    (false, [first, second, ..]) if first.name == "default" => {
-                      is_self_alias_prop(target, second.name.as_str())
-                    }
-                    (_, [first, ..]) => is_self_alias_prop(target, first.name.as_str()),
+                    (false, [first, second, ..]) if first.name == "default" => self
+                      .is_component_self_alias_prop(&mut components, target, second.name.as_str()),
+                    (_, [first, ..]) => self.is_component_self_alias_prop(
+                      &mut components,
+                      target,
+                      first.name.as_str(),
+                    ),
                   };
                   if calls_on_exports_obj || leaks_exports_obj {
                     mark(&mut externally_mutable, &mut pending, target);
@@ -2786,7 +3015,9 @@ impl LinkStage<'_> {
         for export in self.metas[idx].resolved_exports.values() {
           let canonical = self.symbols.canonical_ref_for(export.symbol_ref);
           if let Some((target, alias_prop)) = self.resolve_cjs_target_of_canonical(canonical) {
-            if alias_prop.is_none_or(|prop| is_self_alias_prop(target, prop)) {
+            if alias_prop
+              .is_none_or(|prop| self.is_component_self_alias_prop(&mut components, target, prop))
+            {
               mark(&mut externally_mutable, &mut pending, target);
             }
           } else if self.module_table[canonical.owner].as_normal().is_some_and(|owner| {

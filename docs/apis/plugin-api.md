@@ -258,35 +258,6 @@ To achieve optimal performance, Rolldown runs the internal transform which trans
 
 [`this.parse`](/reference/Interface.PluginContext#parse) supports parsing TypeScript and JSX by passing the `lang` option. This should allow the plugin to process TypeScript and JSX easily.
 
-Rolldown doesn't print a changed AST back to code. Instead, edit the source at the `start` and `end` of the nodes, and return the [`RolldownMagicString`](/in-depth/native-magic-string) as `code`. Rolldown then generates the source map from the edits.
-
-For example, this plugin removes `debugger` statements from `.ts` and `.tsx` files:
-
-```js
-import { RolldownMagicString } from 'rolldown';
-import { Visitor } from 'rolldown/utils';
-
-export default function removeDebugger() {
-  return {
-    name: 'remove-debugger',
-    transform: {
-      filter: { id: /\.tsx?$/, code: 'debugger' },
-      handler(code, id) {
-        const ast = this.parse(code, { lang: id.endsWith('x') ? 'tsx' : 'ts' });
-        const s = new RolldownMagicString(code);
-        new Visitor({
-          DebuggerStatement(node) {
-            // Leave a `;`, because `if (x) debugger;` still needs a statement.
-            s.update(node.start, node.end, ';');
-          },
-        }).visit(ast);
-        return { code: s };
-      },
-    },
-  };
-}
-```
-
 ### Transforming TypeScript and JSX beforehand
 
 If processing TypeScript and JSX AST is not an option, you can still transform them to JavaScript by using the `transform` function exposed from `rolldown/utils`. Note that this has an additional overhead.

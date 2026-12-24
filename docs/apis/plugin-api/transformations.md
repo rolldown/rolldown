@@ -24,6 +24,49 @@ return {
 };
 ```
 
+## Changing the AST
+
+To change the AST from [`this.parse`](/reference/Interface.PluginContext#parse) and turn it back into code, use a printer such as [`esrap`](https://npmx.dev/package/esrap). Rolldown doesn't include one.
+
+For example, this plugin removes `debugger` statements from `.ts` and `.tsx` files:
+
+```js
+import { print } from 'esrap';
+import tsx from 'esrap/languages/tsx';
+import { walk } from 'estree-walker';
+
+export default function removeDebugger() {
+  return {
+    name: 'remove-debugger',
+    transform: {
+      filter: { id: /\.tsx?$/, code: 'debugger' },
+      handler(code, id) {
+        const ast = this.parse(code, { lang: id.endsWith('x') ? 'tsx' : 'ts' });
+
+        // `this.parse` returns offsets. esrap needs lines and columns for the sourcemap.
+        const lines = code.split('\n');
+        const positions = lines.flatMap((text, i) =>
+          Array.from({ length: text.length + 1 }, (_, column) => ({ line: i + 1, column })),
+        );
+
+        walk(ast, {
+          enter(node) {
+            node.loc = { start: positions[node.start], end: positions[node.end] };
+            if (node.type === 'DebuggerStatement') {
+              node.type = 'EmptyStatement';
+            }
+          },
+        });
+
+        return print(ast, tsx());
+      },
+    },
+  };
+}
+```
+
+Printing drops comments, including `/* @__PURE__ */`, a `#!` line, and the original formatting. To keep them, edit the code with `magic-string` instead.
+
 ## Transforming a Chunk
 
 To transform a chunk, you can use [`renderChunk`](/reference/Interface.Plugin#renderchunk). If you return the sourcemap for the transform you applied, Rolldown composes that map with the previous transforms and rebuilds `x_google_ignoreList` field based on the options:

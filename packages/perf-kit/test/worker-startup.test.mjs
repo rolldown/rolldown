@@ -44,10 +44,12 @@ import {
   whyModule,
 } from '../lib/worker/attrib.mjs';
 import { attribOutDir, viteConfigShim } from '../lib/worker/config.mjs';
+import { loadParseAst } from '../lib/worker/handler-imports.mjs';
 import { minCut } from '../lib/min-cut.mjs';
 import { entryIndices } from '../lib/module-graph.mjs';
 import { indexOf, makeGraph } from './graph-fixtures.mjs';
 
+const parseAst = await loadParseAst(import.meta.dirname);
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'perf-kit-worker-'));
 const write = (dir, rel, text) => {
   const file = path.join(dir, rel);
@@ -655,42 +657,50 @@ test('the worker-only rebuild puts back the assets field the Cloudflare plugin d
   assert.ok(shim.includes('config.assets = assets'));
 });
 
-test('the attribution build keeps a CommonJS default export that another file imports', async () => {
-  const hook = viteConfigShim('vite.config.ts')
-    .match(/generateBundle\(_options: any[\s\S]*?\n {8}\}/)[0]
-    .replace('_options: any, bundle: Record<string, any>', '_options, bundle')
-    .replace('Set<string>', 'Set');
-  const file = write(
-    tmp(),
-    'hook.mjs',
-    `import path from 'node:path';\nconst attrib = true;\nexport default { ${hook} };\n`,
-  );
-  const { default: plugin } = await import(pathToFileURL(file).href);
-  const names = ['server', 'named', 'lazy', 'both'];
-  const chunks = [
-    {
-      fileName: 'lib/a.js',
-      code: `import server_default, { require_server } from "../dep/server.js";
+test(
+  'the attribution build keeps a CommonJS default export that another file imports',
+  { skip: !parseAst },
+  async () => {
+    const hook = viteConfigShim('vite.config.ts')
+      .match(/generateBundle\(_options: any[\s\S]*?\n {8}\}/)[0]
+      .replace('_options: any, bundle: Record<string, any>', '_options, bundle')
+      .replace('Set<string>', 'Set');
+    const file = write(
+      tmp(),
+      'hook.mjs',
+      `import path from 'node:path';\nconst attrib = true;\nexport default { ${hook} };\n`,
+    );
+    const { default: plugin } = await import(pathToFileURL(file).href);
+    const names = ['server', 'named', 'lazy', 'both'];
+    const chunks = [
+      {
+        fileName: 'lib/a.js',
+        code: `import server_default, { require_server } from "../dep/server.js";
 import { require_named } from "../dep/named.js";
 import { require_both } from "../dep/both.js";
+const sample = \`
+import named_default from "../dep/named.js";
+\`;
 `,
-      imports: ['dep/server.js', 'dep/named.js', 'dep/both.js'],
-      dynamicImports: ['dep/lazy.js', 'dep/both.js'],
-    },
-    ...names.map((name) => ({
-      fileName: `dep/${name}.js`,
-      code: `var require_${name} = () => {};\nexport default require_${name}();\n`,
-      imports: [],
-      dynamicImports: [],
-    })),
-  ];
-  plugin.generateBundle(
-    {},
-    Object.fromEntries(chunks.map((c) => [c.fileName, Object.assign(c, { type: 'chunk' })])),
-  );
-  const kept = chunks.filter((c) => c.code.includes('export default')).map((c) => c.fileName);
-  assert.deepEqual(kept, ['dep/server.js', 'dep/lazy.js']);
-});
+        imports: ['dep/server.js', 'dep/named.js', 'dep/both.js'],
+        dynamicImports: ['dep/lazy.js', 'dep/both.js'],
+      },
+      ...names.map((name) => ({
+        fileName: `dep/${name}.js`,
+        code: `var require_${name} = () => {};\nexport default require_${name}();\n`,
+        imports: [],
+        dynamicImports: [],
+      })),
+    ];
+    plugin.generateBundle.call(
+      { parse: parseAst },
+      {},
+      Object.fromEntries(chunks.map((c) => [c.fileName, Object.assign(c, { type: 'chunk' })])),
+    );
+    const kept = chunks.filter((c) => c.code.includes('export default')).map((c) => c.fileName);
+    assert.deepEqual(kept, ['dep/server.js', 'dep/lazy.js']);
+  },
+);
 
 test('the config shim checks the rolldown vite uses, not an older copy at the app root', async () => {
   const app = tmp();

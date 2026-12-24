@@ -120,8 +120,10 @@ export default async (env: any) => {
           const defaultUsed = new Set<string>(chunks.flatMap((chunk) => chunk.dynamicImports));
           for (const file of chunks.flatMap((chunk) => chunk.imports)) defaultUsed.delete(file);
           for (const { fileName, code } of chunks) {
-            for (const [, from] of code.matchAll(/^import [^"{*].* from "(.+)";$/gm))
-              defaultUsed.add(path.posix.join(path.posix.dirname(fileName), from));
+            for (const node of this.parse(code).body) {
+              if (node.type === 'ImportDeclaration' && node.specifiers[0]?.type === 'ImportDefaultSpecifier')
+                defaultUsed.add(path.posix.join(path.posix.dirname(fileName), node.source.value));
+            }
           }
           for (const chunk of Object.values(bundle)) {
             if (chunk.type !== 'chunk' || chunk.isEntry || defaultUsed.has(chunk.fileName)) continue;

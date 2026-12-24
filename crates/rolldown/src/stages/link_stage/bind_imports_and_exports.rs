@@ -112,6 +112,12 @@ fn neutral_cjs_reexport_target(module: &NormalModule) -> Option<ModuleIdx> {
   module.import_records[*rec_idx].resolved_module
 }
 
+struct CjsSelfAliasComponents<'a> {
+  cjs_reexport_adj: FxHashMap<ModuleIdx, smallvec::SmallVec<[ModuleIdx; 2]>>,
+  module_component: FxHashMap<ModuleIdx, usize>,
+  component_self_aliased_props: Vec<FxHashSet<&'a str>>,
+}
+
 /// Link-pass cache shared across Rayon workers in `resolve_member_expr_refs` so
 /// repeated member reads and distinct guarded roots sharing a long CommonJS
 /// re-export suffix resolve each hop once instead of O(M × D) or O(R × D).
@@ -2530,12 +2536,49 @@ impl LinkStage<'_> {
     None
   }
 
-  /// Collects modules whose shared CommonJS exports object can be mutated or have its
-  /// `default` descriptor altered by any consumer outside safe re-export forwarding chains
-  /// (e.g. sibling `require()`, dynamic `import()`, entries, ESM writes/escapes, or re-exporters
-  /// that write/leak `default`). Propagates undirected across `cjs_reexport_import_record_ids`
-  /// so mutations to a leaf or any wrapper sharing that object invalidate every alias.
-  fn collect_externally_mutable_cjs_exports(&self) -> IndexBitSet<ModuleIdx> {
+  /// Returns whether `prop` is `"default"` or a self-aliased property on `target`'s connected
+  /// CommonJS re-export component (following `export *` barrels for dynamic-export ESM targets).
+  fn is_component_self_alias_prop(
+    &self,
+    components: &CjsSelfAliasComponents<'_>,
+    target: ModuleIdx,
+    prop: &str,
+  ) -> bool {
+    if prop == "default" {
+      return true;
+    }
+    if let Some(&comp_id) = components.module_component.get(&target) {
+      return components.component_self_aliased_props[comp_id].contains(prop);
+    }
+    if self.metas[target].has_dynamic_exports
+      && self.module_table[target]
+        .as_normal()
+        .is_some_and(|module| !module.exports_kind.is_commonjs())
+    {
+      let mut seen = FxHashSet::default();
+      let mut stack = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[target]);
+      while let Some(idx) = stack.pop() {
+        if !seen.insert(idx) {
+          continue;
+        }
+        if let Some(&comp_id) = components.module_component.get(&idx)
+          && components.component_self_aliased_props[comp_id].contains(prop)
+        {
+          return true;
+        }
+        if let Some(module) = self.module_table[idx].as_normal()
+          && !module.exports_kind.is_commonjs()
+        {
+          stack.extend(module.star_export_module_ids());
+        }
+      }
+    }
+    false
+  }
+
+  /// Builds the undirected CommonJS re-export adjacency graph and collects per-component
+  /// self-aliased property names for components participating in `CjsDefaultOverwrittenWithSelf`.
+  fn collect_cjs_self_alias_components(&self) -> CjsSelfAliasComponents<'_> {
     let mut cjs_reexport_adj: FxHashMap<ModuleIdx, smallvec::SmallVec<[ModuleIdx; 2]>> =
       FxHashMap::default();
     let mut self_override_seeds = Vec::new();
@@ -2553,29 +2596,44 @@ impl LinkStage<'_> {
       }
     }
 
-    // Collect self-aliased property names only from components that participate in a
-    // `CjsDefaultOverwrittenWithSelf` wrapper so unrelated modules never pollute the check.
-    let mut component_self_aliased_props: FxHashSet<&str> = FxHashSet::default();
-    {
-      let mut seen = IndexBitSet::new(self.module_table.modules.len());
-      let mut stack = self_override_seeds;
+    let mut module_component: FxHashMap<ModuleIdx, usize> = FxHashMap::default();
+    let mut component_self_aliased_props: Vec<FxHashSet<&str>> = Vec::new();
+    for seed in self_override_seeds {
+      if module_component.contains_key(&seed) {
+        continue;
+      }
+      let comp_id = component_self_aliased_props.len();
+      let mut props: FxHashSet<&str> = FxHashSet::default();
+      let mut stack = vec![seed];
       while let Some(idx) = stack.pop() {
-        if !seen.set_bit(idx) {
+        if module_component.insert(idx, comp_id).is_some() {
           continue;
         }
         if let Some(module) = self.module_table[idx].as_normal()
           && let Some(usage) = module.ecma_view.cjs_prop_alias_usage.as_deref()
         {
-          component_self_aliased_props
-            .extend(usage.self_aliased_props.iter().map(CompactStr::as_str));
+          props.extend(usage.self_aliased_props.iter().map(CompactStr::as_str));
         }
         if let Some(neighbors) = cjs_reexport_adj.get(&idx) {
           stack.extend(neighbors.iter().copied());
         }
       }
+      component_self_aliased_props.push(props);
     }
+
+    CjsSelfAliasComponents { cjs_reexport_adj, module_component, component_self_aliased_props }
+  }
+
+  /// Collects modules whose shared CommonJS exports object can be mutated or have its
+  /// `default` descriptor altered by any consumer outside safe re-export forwarding chains
+  /// (e.g. sibling `require()`, dynamic `import()`, entries, ESM writes/escapes/receiver calls,
+  /// or re-exporters that write/leak `default`). Propagates undirected across
+  /// `cjs_reexport_import_record_ids` so mutations to a leaf or any wrapper sharing that object
+  /// invalidate every alias.
+  fn collect_externally_mutable_cjs_exports(&self) -> IndexBitSet<ModuleIdx> {
+    let components = self.collect_cjs_self_alias_components();
     let is_self_alias_prop =
-      |prop: &str| prop == "default" || component_self_aliased_props.contains(prop);
+      |target: ModuleIdx, prop: &str| self.is_component_self_alias_prop(&components, target, prop);
 
     let mut externally_mutable = IndexBitSet::new(self.module_table.modules.len());
     let mut pending = Vec::new();
@@ -2627,7 +2685,7 @@ impl LinkStage<'_> {
               }
               let canonical = self.symbols.canonical_ref_for(*symbol_ref);
               if let Some((target, alias_prop)) = self.resolve_cjs_target_of_canonical(canonical) {
-                if alias_prop.is_none_or(is_self_alias_prop) {
+                if alias_prop.is_none_or(|prop| is_self_alias_prop(target, prop)) {
                   mark(&mut externally_mutable, &mut pending, target);
                 }
               } else if self.module_table[canonical.owner].as_normal().is_some_and(|owner| {
@@ -2675,18 +2733,28 @@ impl LinkStage<'_> {
                 .map(|target| (target, None))
                 .or_else(|| self.resolve_cjs_target_of_canonical(canonical));
               if let Some((target, alias_prop)) = cjs_target {
-                let target_is_exports_obj = alias_prop.is_none_or(is_self_alias_prop);
+                let target_is_exports_obj =
+                  alias_prop.is_none_or(|prop| is_self_alias_prop(target, prop));
                 if member_expr_ref.is_write {
                   mark(&mut externally_mutable, &mut pending, target);
                 } else if target_is_exports_obj {
+                  // A call whose receiver is the shared exports object (or its namespace, e.g.
+                  // `sibling.reset()`, `ns.default.__defineGetter__(...)`, or optional/tagged
+                  // calls) passes a mutable `this` that can alter descriptors or replace `default`.
+                  let calls_on_exports_obj = member_expr_ref.is_callee
+                    && match (alias_prop.is_some(), rem_props) {
+                      (_, [_]) => true,
+                      (false, [first, _]) if first.name == "default" => true,
+                      _ => false,
+                    };
                   let leaks_exports_obj = match (alias_prop.is_some(), rem_props) {
                     (_, []) => true,
                     (false, [first, second, ..]) if first.name == "default" => {
-                      is_self_alias_prop(second.name.as_str())
+                      is_self_alias_prop(target, second.name.as_str())
                     }
-                    (_, [first, ..]) => is_self_alias_prop(first.name.as_str()),
+                    (_, [first, ..]) => is_self_alias_prop(target, first.name.as_str()),
                   };
-                  if leaks_exports_obj {
+                  if calls_on_exports_obj || leaks_exports_obj {
                     mark(&mut externally_mutable, &mut pending, target);
                   }
                 }
@@ -2704,7 +2772,7 @@ impl LinkStage<'_> {
     }
 
     while let Some(idx) = pending.pop() {
-      if let Some(neighbors) = cjs_reexport_adj.get(&idx) {
+      if let Some(neighbors) = components.cjs_reexport_adj.get(&idx) {
         for &next in neighbors {
           mark(&mut externally_mutable, &mut pending, next);
         }
@@ -2718,7 +2786,7 @@ impl LinkStage<'_> {
         for export in self.metas[idx].resolved_exports.values() {
           let canonical = self.symbols.canonical_ref_for(export.symbol_ref);
           if let Some((target, alias_prop)) = self.resolve_cjs_target_of_canonical(canonical) {
-            if alias_prop.is_none_or(is_self_alias_prop) {
+            if alias_prop.is_none_or(|prop| is_self_alias_prop(target, prop)) {
               mark(&mut externally_mutable, &mut pending, target);
             }
           } else if self.module_table[canonical.owner].as_normal().is_some_and(|owner| {

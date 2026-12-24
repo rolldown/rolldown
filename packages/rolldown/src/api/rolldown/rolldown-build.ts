@@ -59,7 +59,7 @@ export class RolldownBuild {
    * @throws {@linkcode BundleError} When an error occurs during the build.
    */
   async generate(outputOptions: OutputOptions = {}): Promise<RolldownOutput> {
-    return this.#buildWithFailureTracking(false, outputOptions);
+    return this.#build(false, outputOptions);
   }
 
   /**
@@ -78,7 +78,7 @@ export class RolldownBuild {
           'Use `generate()`, or `build()` with `write: false`',
       );
     }
-    return this.#buildWithFailureTracking(true, outputOptions);
+    return this.#build(true, outputOptions);
   }
 
   /**
@@ -144,34 +144,29 @@ export class RolldownBuild {
     return Promise.resolve(this.#bundler.getWatchFiles());
   }
 
-  async #buildWithFailureTracking(
-    isWrite: boolean,
-    outputOptions: OutputOptions,
-  ): Promise<RolldownOutput> {
-    // A call after `close()` is only refused, so it must not suppress an error of that `close()`.
-    const closed = this.closed;
+  async #build(isWrite: boolean, outputOptions: OutputOptions): Promise<RolldownOutput> {
+    // A call that `close()` refuses must not suppress an error of that `close()`. `close()` can also
+    // run while the options are prepared, so this is read again right before the native call.
+    let closed = this.closed;
     try {
-      return await this.#build(isWrite, outputOptions);
+      await logOptionWarnings(this.#inputOptions, validateOption('output', outputOptions));
+      const bundlerOptions = await createBundlerOptions(
+        this.#inputOptions,
+        outputOptions,
+        /* watchMode */ false,
+        /* measureTimings */ true,
+      );
+      closed = this.closed;
+      const output = isWrite
+        ? await this.#bundler.write(bundlerOptions)
+        : await this.#bundler.generate(bundlerOptions);
+      const bindingOutputs = unwrapBindingResult(output);
+      trackOutputExternalMemory(bindingOutputs.chunks, bindingOutputs.assets);
+      return new RolldownOutputImpl(bindingOutputs);
     } catch (error) {
       if (!closed) this.#buildFailed = true;
       throw error;
     }
-  }
-
-  async #build(isWrite: boolean, outputOptions: OutputOptions): Promise<RolldownOutput> {
-    await logOptionWarnings(this.#inputOptions, validateOption('output', outputOptions));
-    const bundlerOptions = await createBundlerOptions(
-      this.#inputOptions,
-      outputOptions,
-      /* watchMode */ false,
-      /* measureTimings */ true,
-    );
-    const output = isWrite
-      ? await this.#bundler.write(bundlerOptions)
-      : await this.#bundler.generate(bundlerOptions);
-    const bindingOutputs = unwrapBindingResult(output);
-    trackOutputExternalMemory(bindingOutputs.chunks, bindingOutputs.assets);
-    return new RolldownOutputImpl(bindingOutputs);
   }
 }
 

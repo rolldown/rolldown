@@ -333,7 +333,7 @@ describe('Plugin closeBundle hook', async () => {
     );
   });
 
-  test('reports a failed closeBundle when a build is refused during close', async () => {
+  test('reports a failed closeBundle when close refuses calls made before and after it', async () => {
     const bundle = await rolldown({
       input: './main.js',
       cwd: import.meta.dirname,
@@ -347,8 +347,10 @@ describe('Plugin closeBundle hook', async () => {
       ],
     });
     await bundle.generate();
+    const calledBeforeClose = bundle.generate();
     const closed = bundle.close();
     await Promise.all([
+      expect(calledBeforeClose).rejects.toThrow('ALREADY_CLOSED'),
       expect(bundle.generate()).rejects.toThrow('ALREADY_CLOSED'),
       expect(closed).rejects.toThrow('cleanup failed'),
     ]);

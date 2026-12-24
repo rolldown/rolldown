@@ -74,7 +74,7 @@ This is fundamentally different from `Bundler.closed`:
 
 A second native close does not wait for the first one's `closeBundle`. `RolldownBuild.close()` keeps the first close promise, and later calls wait for it and resolve. The first call runs `BindingBundler.close()` and releases the async runtime holder (`shutdownAsyncRuntime`) in `finally`. If an output build through `generate()` or `write()` has failed on that object, `close()` suppresses errors from native cleanup so that the caller's `finally` block preserves the output error. The `scan()` API also suppresses a cleanup error when scanning fails.
 
-When the scan fails, `closeBundle` runs with the build error as its argument. If the hook fails too, only the build error is reported, and the hook runs again on close. Watch's `result.close()` and the dev engine report their close errors separately from the build diagnostics.
+When the scan fails, `closeBundle` runs with the build error as its argument. If the hook fails too, only the build error is reported. The plugins after the failed one were not called, so the hooks run again on close, without the error. Watch's `result.close()` and the dev engine report their close errors separately from the build diagnostics.
 
 On wasm with `tokio_unstable`, each `spawn_boxed_future()` call also holds the shared runtime; napi's finalize callback releases it on the JavaScript thread once the call's promise resolves or rejects. So a method called after its object's `close()` reaches its closed-state check instead of spawning onto a stopped runtime. `BindingPluginContext.resolve()` and `.load()` use the same helper, so a plugin context kept past its owner's close behaves the same way.
 

@@ -304,7 +304,8 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       errors.extend(BatchedBuildDiagnostic::from(error).into_vec());
       return errors;
     }
-    // Like Rollup, report only the build errors when closeBundle fails too.
+    // Report only the build errors when a closeBundle hook fails too. The plugins after it were not
+    // called, so the flag stays unset and closing the bundle runs the hooks again.
     if self
       .plugin_driver
       .close_bundle(Some(&HookCloseBundleArgs { errors: &errors, cwd: &self.options.cwd }))

@@ -682,8 +682,16 @@ const sample = \`
 import named_default from "../dep/named.js";
 \`;
 `,
+        isEntry: true,
         imports: ['dep/server.js', 'dep/named.js', 'dep/both.js'],
-        dynamicImports: ['dep/lazy.js', 'dep/both.js'],
+        dynamicImports: ['dep/lazy.js', 'dep/both.js', 'lib/route.js'],
+      },
+      {
+        fileName: 'lib/route.js',
+        code: `import named_default, { require_named } from "../dep/named.js";
+`,
+        imports: ['dep/named.js'],
+        dynamicImports: [],
       },
       ...names.map((name) => ({
         fileName: `dep/${name}.js`,

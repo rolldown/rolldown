@@ -10,7 +10,9 @@ use oxc::{
   span::SourceType,
 };
 use oxc_allocator::AllocatorPool;
-use rolldown_common::{InstantiatedChunk, MinifyOptions, NormalizedBundlerOptions, Output};
+use rolldown_common::{
+  InstantiatedChunk, MinifyOptions, NormalizedBundlerOptions, Output, OutputFormat,
+};
 use rolldown_ecmascript::{EcmaCompiler, MinifyMode};
 use rolldown_error::{BuildDiagnostic, BuildResult, Diagnostics, InvalidOptionType};
 use rolldown_sourcemap::{SourceMap, collapse_two_sourcemaps_owned};
@@ -52,6 +54,20 @@ impl ChunkMinifier {
           .into(),
       );
     }
+    let mut minify_options = minify_options.clone();
+    if let Some(mangle_options) = &mut minify_options.mangle_properties
+      && matches!(options.format, OutputFormat::Cjs | OutputFormat::Iife | OutputFormat::Umd)
+    {
+      // These formats write exports as properties of `exports` or of the global object.
+      // Reserving them in the cache also tells later builds that share it to keep them.
+      for name in chunks.iter().flat_map(|chunk| &chunk.ecma_meta.rendered_chunk.exports) {
+        if mangle_options.include.is_match(name)
+          && !mangle_options.exclude.as_ref().is_some_and(|exclude| exclude.is_match(name))
+        {
+          mangle_options.cache.insert(name.clone(), None).expect("a reservation has no target");
+        }
+      }
+    }
     let legal_comments = match legal_comments {
       Some(LegalComment::External | LegalComment::Linked(_)) => {
         diagnostics.push(
@@ -79,7 +95,7 @@ impl ChunkMinifier {
     };
     Ok(Some(Self {
       compress,
-      minify_options: minify_options.clone(),
+      minify_options,
       codegen_options,
       source_type: options.format.source_type().with_jsx(true),
       allocator_pool: AllocatorPool::new(current_num_threads()),

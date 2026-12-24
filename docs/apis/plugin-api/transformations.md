@@ -26,7 +26,7 @@ return {
 
 ## Changing the AST
 
-To change the AST from [`this.parse`](/reference/Interface.PluginContext#parse) and turn it back into code, use a printer such as [`esrap`](https://npmx.dev/package/esrap). Rolldown doesn't include one.
+To change the AST and turn it back into code, use a printer such as [`esrap`](https://npmx.dev/package/esrap). Rolldown doesn't include one.
 
 For example, this plugin removes `debugger` statements from `.ts` and `.tsx` files:
 
@@ -34,6 +34,7 @@ For example, this plugin removes `debugger` statements from `.ts` and `.tsx` fil
 import { print } from 'esrap';
 import tsx from 'esrap/languages/tsx';
 import { walk } from 'oxc-walker';
+import { parseSync } from 'rolldown/utils';
 
 export default function removeDebugger() {
   return {
@@ -41,15 +42,18 @@ export default function removeDebugger() {
     transform: {
       filter: { id: /\.tsx?$/, code: 'debugger' },
       handler(code, id) {
-        const ast = this.parse(code, { lang: id.endsWith('x') ? 'tsx' : 'ts' });
+        // Unlike `this.parse`, `parseSync` also returns the comments.
+        const { program, comments, errors } = parseSync(id, code);
+        // Leave the code as is, so that Rolldown reports the syntax errors.
+        if (errors.length > 0) return;
 
-        // `this.parse` returns offsets. esrap needs lines and columns for the sourcemap.
+        // The AST only has offsets. esrap needs lines and columns for the comments and the sourcemap.
         const lines = code.split('\n');
         const positions = lines.flatMap((text, i) =>
           Array.from({ length: text.length + 1 }, (_, column) => ({ line: i + 1, column })),
         );
 
-        walk(ast, {
+        walk(program, {
           enter(node) {
             const loc = { start: positions[node.start], end: positions[node.end] };
             Object.assign(node, { loc });
@@ -59,14 +63,18 @@ export default function removeDebugger() {
           },
         });
 
-        return print(ast, tsx());
+        const commentsWithLoc = comments.map((comment) => ({
+          ...comment,
+          loc: { start: positions[comment.start], end: positions[comment.end] },
+        }));
+        return print(program, tsx({ comments: commentsWithLoc }));
       },
     },
   };
 }
 ```
 
-Printing drops comments, including `/* @__PURE__ */`, a `#!` line, and the original formatting. To keep them, edit the code with `magic-string` instead.
+`esrap` doesn't print a `#!` line, so this example removes it.
 
 ## Transforming a Chunk
 

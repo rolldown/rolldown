@@ -33,7 +33,7 @@ For example, this plugin removes `debugger` statements from `.ts` and `.tsx` fil
 ```js
 import { print } from 'esrap';
 import tsx from 'esrap/languages/tsx';
-import { walk } from 'estree-walker';
+import { walk } from 'oxc-walker';
 
 export default function removeDebugger() {
   return {
@@ -51,9 +51,10 @@ export default function removeDebugger() {
 
         walk(ast, {
           enter(node) {
-            node.loc = { start: positions[node.start], end: positions[node.end] };
+            const loc = { start: positions[node.start], end: positions[node.end] };
+            Object.assign(node, { loc });
             if (node.type === 'DebuggerStatement') {
-              node.type = 'EmptyStatement';
+              this.replace({ ...node, type: 'EmptyStatement' });
             }
           },
         });

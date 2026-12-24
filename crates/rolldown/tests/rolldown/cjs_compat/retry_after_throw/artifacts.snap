@@ -1,0 +1,46 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// native.cjs
+var require_native = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.attempt = ++globalThis.cjsRetryAttempts;
+	if (!globalThis.cjsRetryReady) throw new Error("not ready");
+}));
+// main.cjs
+module.exports = () => require_native();
+
+```
+
+# Variant: profiler: [profiler_names: true]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// native.cjs
+var require_native = /* @__PURE__ */ __commonJS({ "native.cjs": ((exports) => {
+	exports.attempt = ++globalThis.cjsRetryAttempts;
+	if (!globalThis.cjsRetryReady) throw new Error("not ready");
+}) });
+// main.cjs
+module.exports = () => require_native();
+
+```
+
+# Variant: minify: [minify: true]
+
+## Assets
+
+### main.js
+
+```js
+var e=/* @__PURE__ */ ((e,t)=>()=>{if(!t)try{e((t={exports:{}}).exports,t,t.exports),e=null}finally{e&&(t=void 0)}return t.exports})((e=>{if(e.attempt=++globalThis.cjsRetryAttempts,!globalThis.cjsRetryReady)throw Error(`not ready`)}));module.exports=()=>e();
+```

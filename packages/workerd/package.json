@@ -1,0 +1,92 @@
+{
+  "name": "@rolldown/workerd",
+  "version": "0.1.0",
+  "description": "Rolldown on single-thread WebAssembly, for runtimes without WebAssembly threads, such as workerd (Cloudflare Workers) and web pages without cross-origin isolation.",
+  "keywords": [
+    "bundler",
+    "cloudflare-workers",
+    "esbuild-wasm",
+    "rolldown",
+    "wasm",
+    "workerd"
+  ],
+  "homepage": "https://rolldown.rs/",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rolldown/rolldown.git",
+    "directory": "packages/workerd"
+  },
+  "bin": {
+    "rolldown": "./bin/cli.mjs"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "LICENSE",
+    "THIRD-PARTY-LICENSE"
+  ],
+  "type": "module",
+  "main": "./dist/index.mjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "workerd": "./dist/workerd/index.mjs",
+      "node": "./dist/node/index.mjs",
+      "default": "./dist/index.mjs"
+    },
+    "./config": {
+      "types": "./dist/node/config.d.mts",
+      "node": "./dist/node/config.mjs"
+    },
+    "./experimental": {
+      "types": "./dist/experimental-index.d.mts",
+      "workerd": "./dist/workerd/experimental-index.mjs",
+      "node": "./dist/node/experimental-index.mjs",
+      "default": "./dist/experimental-index.mjs"
+    },
+    "./filter": {
+      "types": "./dist/filter-index.d.mts",
+      "default": "./dist/filter-index.mjs"
+    },
+    "./getLogFilter": {
+      "types": "./dist/get-log-filter.d.mts",
+      "default": "./dist/get-log-filter.mjs"
+    },
+    "./parseAst": {
+      "types": "./dist/parse-ast-index.d.mts",
+      "workerd": "./dist/workerd/parse-ast-index.mjs",
+      "node": "./dist/node/parse-ast-index.mjs",
+      "default": "./dist/parse-ast-index.mjs"
+    },
+    "./plugins": {
+      "types": "./dist/plugins-index.d.mts",
+      "workerd": "./dist/workerd/plugins-index.mjs",
+      "node": "./dist/node/plugins-index.mjs",
+      "default": "./dist/plugins-index.mjs"
+    },
+    "./utils": {
+      "types": "./dist/utils-index.d.mts",
+      "workerd": "./dist/workerd/utils-index.mjs",
+      "node": "./dist/node/utils-index.mjs",
+      "default": "./dist/utils-index.mjs"
+    },
+    "./rolldown.wasm": {
+      "types": "./dist/workerd-wasm.d.ts",
+      "default": "./dist/rolldown-binding.wasm32-emscripten.wasm"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "pnpm run build:debug",
+    "build:debug": "pnpm run --filter rolldown build-workerd-pkg:debug",
+    "build:release": "pnpm run --filter rolldown build-workerd-pkg:release",
+    "build-node": "TARGET='workerd' pnpm run --filter rolldown build-node"
+  }
+}

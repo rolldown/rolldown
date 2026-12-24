@@ -221,7 +221,7 @@ builds emit a chunk no entry loads. The consumer then initializes the canonical 
 
 ## Implementation constraints
 
-- **Parallel mutation through raw-pointer casts.** The pass walks modules in parallel via `par_iter()` (which yields `&NormalModule`) but writes to two of the importer's fields, `stmt_infos` and `depended_runtime_helper`. Both are mutated through `addr_of!(...).cast_mut()`. Safety relies on per-module isolation: each closure mutates only the importer it was handed, and all cross-module reads (e.g. `self.module_table[importee_idx]`, `self.metas[..]`) touch other modules' state through `&self`. Don't widen the casts beyond those two fields without rebuilding the safety argument.
+- **The parallel walk writes only to the importer's own data.** The symbol database, `stmt_infos` and `depended_runtime_helper` are tables outside the module, with one entry per module. The pass zips `par_iter()` over the modules with `par_iter_mut()` over these tables, so each closure can change only the entries of its importer. It reads other modules through `&self`.
 - **Cross-record metadata writes are deferred.** The parallel walk borrows each importer as `&NormalModule`. It collects `CallRuntimeRequire` and `UseCachedEsmRequire` with their record IDs in the per-module `record_meta_pairs`. A serial pass applies the flags after the parallel walk joins.
 
 ## Notes for editors

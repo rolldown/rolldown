@@ -1,6 +1,9 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema-jsonc.json",
-  "ignoreBinaries": ["rustup"], // build-binding.ts resolves the toolchain rustc via `rustup which rustc`
+  "ignoreBinaries": [
+    "rustup", // build-binding.ts resolves the toolchain rustc via `rustup which rustc`
+    "emcc", // link-emscripten.mjs runs it from the Emscripten SDK
+  ],
   "ignoreWorkspaces": ["examples/**"], // no rolldown plugin yet
   "workspaces": {
     ".": {
@@ -35,17 +38,31 @@
     "packages/rolldown": {
       "entry": [
         "src/browser.js",
+        "link-emscripten.mjs", // rustc's linker, set by build-binding.ts
         "src/cli/index.ts",
         "src/log/locate-character/index.d.ts",
         "src/rolldown-binding.wasi-browser.js",
         "src/{wasi,webcontainer}-*.*",
         "src/api/experimental.ts",
+        "src/workerd/index.ts", // the @rolldown/workerd entry, bundled by build.ts
+        // build.ts imports one of these first in each entry of that bundle
+        "src/workerd/start-default-instance-*.ts",
+        // build.ts aliases src/binding.cjs, src/binding-magic-string.ts, src/utils/notify.ts and
+        // src/api/watch/index.ts to these in that bundle
+        "src/workerd/binding-proxy.ts",
+        "src/workerd/magic-string-stub.ts",
+        "src/workerd/notify-stub.ts",
+        "src/workerd/watch-stub.ts",
+        // imported as ./emscripten-loader.js, which TypeScript reads from its .d.ts
+        "src/workerd/emscripten-loader.js",
       ],
       "ignore": ["src/binding.cjs", "src/rolldown-binding.wasi.cjs", "src/browser.js"],
       "ignoreDependencies": [
         // Linked, never imported: @napi-rs/cli links emnapi's C archives into the wasm build.
         "emnapi",
         "pathe",
+        // The workerd bundle imports its own package's Wasm export, which build.ts keeps external.
+        "@rolldown/workerd",
       ],
     },
     "packages/browser": {
@@ -66,6 +83,11 @@
         "meta-info-lib", // fixture dependency in packages/rolldown/tests/behaviors/emit-debug-data
         "unused-lib", // fixture dependency in packages/rolldown/tests/behaviors/emit-debug-data
       ],
+    },
+    "packages/workerd-tests": {
+      "entry": ["worker.js", "module-scope-worker.js"],
+      // worker.js runs inside workerd, where suite.mjs serves ./files.js through Miniflare.
+      "ignoreUnresolved": ["./files.js"],
     },
     "packages/perf-kit": {
       // `lib/*.mjs` are toolkit modules: each exports its own primitives (VLQ decode,

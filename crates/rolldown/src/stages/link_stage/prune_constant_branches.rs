@@ -68,13 +68,34 @@ impl LinkStage<'_> {
                 .iter()
                 .all(|dep| dep.owner == module_idx || dep.owner == canonical.owner)
           };
+          // The finalizer substitutes a direct named CommonJS import from its
+          // namespace alias. Use only local, unique, initialized properties that
+          // survived the linker's mutation checks. Keep the import for its effects.
+          let named_cjs_constant = |binding: SymbolRef| {
+            let &owner = meta.named_import_to_cjs_module.get(&binding)?;
+            let alias = self.symbols.get(binding).namespace_alias.as_ref()?;
+            let target = self.module_table[owner].as_normal()?;
+            if alias.property_name == "default"
+              || !target.meta.contains(EcmaViewMeta::SafelyTreeshakeCommonjs)
+              || target.exec_order >= module.exec_order
+            {
+              return None;
+            }
+            let export = target.named_exports.get(&alias.property_name)?;
+            let constant = self.global_constant_symbol_map.get(&export.referenced)?;
+            (constant.commonjs_export
+              && constant.safe_to_inline
+              && !self.import_cycles.same_cycle(&self.module_table.modules, module_idx, owner))
+            .then_some(&constant.value)
+          };
           let constants = FxHashMap::default();
           let get_constant = |reference_id: ReferenceId| {
             let symbol = scope.get_reference(reference_id).symbol_id()?;
             let symbol_ref: SymbolRef = (module_idx, symbol).into();
             let canonical_ref = self.symbols.canonical_ref_for(symbol_ref);
-            let constant = self.global_constant_symbol_map.get(&canonical_ref)?;
-            // CJS properties are not immutable ESM bindings.
+            let Some(constant) = self.global_constant_symbol_map.get(&canonical_ref) else {
+              return named_cjs_constant(symbol_ref);
+            };
             (!constant.commonjs_export && canonical_ref.is_not_reassigned(&self.symbols))
               .then_some(&constant.value)
           };
@@ -104,6 +125,7 @@ impl LinkStage<'_> {
                 symbol_ref.is_some_and(|symbol_ref| {
                   let canonical_ref = self.symbols.canonical_ref_for(symbol_ref);
                   self.global_constant_symbol_map.contains_key(&canonical_ref)
+                    || named_cjs_constant(symbol_ref).is_some()
                 })
               })
             {

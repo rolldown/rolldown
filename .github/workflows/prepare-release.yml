@@ -119,10 +119,10 @@ jobs:
         with:
           version: v2.9.1 # git cliff version
           config: cliff.toml
-          # perf-kit has its own changelog.
+          # perf-kit has its own changelog, and workerd its own release notes.
           # Only count tags reachable from the target branch, so a maintenance
           # release does not end the range of the next release on main.
-          args: --unreleased --use-branch-tags --exclude-path "packages/perf-kit/**" --prepend CHANGELOG.md --tag ${{ env.VERSION }}
+          args: --unreleased --use-branch-tags --exclude-path "packages/perf-kit/**" --exclude-path "packages/workerd/**" --exclude-path "packages/workerd-tests/**" --exclude-path "packages/rolldown/src/workerd/**" --prepend CHANGELOG.md --tag ${{ env.VERSION }}
 
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token

@@ -1,0 +1,55 @@
+name: Prepare workerd Release
+
+permissions: {}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'New @rolldown/workerd version (e.g. 0.1.0)'
+        required: true
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    name: Prepare workerd Release
+    # @rolldown/workerd is only released from main.
+    if: github.repository == 'rolldown/rolldown' && github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # for create-pull-request
+      pull-requests: write # for create-pull-request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true # for create-pull-request
+
+      - name: Bump version
+        working-directory: packages/workerd
+        env:
+          VERSION: ${{ inputs.version }}
+        run: npm version "$VERSION" --no-git-tag-version
+
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          add-paths: packages/workerd/package.json
+          commit-message: 'release: @rolldown/workerd@${{ inputs.version }}'
+          body: Merging this publishes `@rolldown/workerd@${{ inputs.version }}`.
+          branch: release-workerd-v${{ inputs.version }}
+          branch-suffix: timestamp
+          base: main
+          title: 'release: @rolldown/workerd@${{ inputs.version }}'
+          assignees: Boshen, shulaoda

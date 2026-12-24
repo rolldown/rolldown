@@ -81,10 +81,11 @@ import * as binding from './binding.cjs';
  *
  * @see {@link https://github.com/streamich/memfs} for more information on the memfs API.
  */
-export const memfs: { fs: any; volume: any } | undefined = import.meta.browserBuild
-  ? // @ts-expect-error - __fs and __volume are only available in browser builds
-    { fs: binding.__fs, volume: binding.__volume }
-  : undefined;
+export const memfs: { fs: any; volume: any } | undefined =
+  import.meta.browserBuild && !import.meta.workerdBuild
+    ? // @ts-expect-error - __fs and __volume are only available in browser builds
+      { fs: binding.__fs, volume: binding.__volume }
+    : undefined;
 
 // #region util exports
 import {

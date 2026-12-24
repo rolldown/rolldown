@@ -69,6 +69,8 @@ export default async (env: any) => {
   // environment was not built in the same run; the worker-only rebuild puts it back.
   const savedAssets = new Map<string, unknown>();
   return mergeConfig(resolved, {
+    // React Router first empties its build folder, which holds the regular server build.
+    ...(attrib ? { build: { emptyOutDir: false } } : {}),
     ...(workerOnly
       ? {
           builder: {
@@ -138,7 +140,7 @@ export default async (env: any) => {
             const [, buildOutput] = (config.build?.outDir ?? '').split(/[\\\\/]\\.cloudflare[\\\\/]output[\\\\/]v1[\\\\/]workers[\\\\/]/);
             return {
               build: {
-                ...(attrib && worker ? { outDir: \`${ATTRIB_DIR}/\${buildOutput ?? name}\`, minify: false } : {}),
+                ...(attrib && worker ? { outDir: \`${ATTRIB_DIR}/\${buildOutput ?? name}\`, emptyOutDir: true, minify: false } : {}),
                 sourcemap: worker,
                 rolldownOptions: {
                   ...(attrib && worker

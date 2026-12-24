@@ -1,0 +1,139 @@
+name: Publish workerd
+
+permissions: {}
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - packages/workerd/package.json
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A release waiting for approval must not be cancelled by a later push.
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check version
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
+
+      # Publishes only for a merged `release: @rolldown/workerd@x.y.z` commit.
+      - name: Resolve release
+        id: version
+        run: |
+          subject=$(git log -1 --format=%s)
+          version=$(node -p "require('./packages/workerd/package.json').version")
+          if [[ ! "$subject" =~ ^release:\ @rolldown/workerd@([^ ]+)(\ \(#[0-9]+\))?$ ]]; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${BASH_REMATCH[1]}" != "$version" ]; then
+            echo "::error::The release commit is for @rolldown/workerd@${BASH_REMATCH[1]}, but packages/workerd/package.json is ${version}"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/@rolldown/workerd@${version}" > /dev/null; then
+            echo "::error::Tag @rolldown/workerd@${version} already exists"
+            exit 1
+          fi
+          echo "Releasing @rolldown/workerd@${version}"
+          {
+            echo "release=true"
+            echo "version=${version}"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: github.repository == 'rolldown/rolldown' && needs.check.outputs.release == 'true'
+    name: Build and test
+    uses: ./.github/workflows/reusable-emscripten.yml
+    with:
+      changed: true
+      upload-dist: true
+
+  notify-before-publish:
+    needs: [check, build]
+    if: github.repository == 'rolldown/rolldown'
+    name: Notify Before Publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify Discord
+        uses: tsickert/discord-webhook@b217a69502f52803de774ded2b1ab7c282e99645 # v7.0.0
+        with:
+          webhook-url: ${{ secrets.DISCORD_ROLLDOWN_CHANNEL }}
+          embed-title: '@rolldown/workerd Release'
+          embed-description: Requesting approval for @rolldown/workerd v${{ needs.check.outputs.version }}.
+          embed-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+  publish:
+    needs: [check, build, notify-before-publish]
+    if: github.repository == 'rolldown/rolldown'
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write # for `npm publish --provenance`
+    steps:
+      - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install npm
+        # Needed before `npm publish` so OIDC provenance uses a current npm.
+        run: npm install -g npm
+
+      - name: Download the tested build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages/workerd/dist
+          name: workerd-artifact
+
+      - name: Copy Licenses
+        run: cp LICENSE THIRD-PARTY-LICENSE packages/workerd/
+
+      - name: Publish
+        working-directory: packages/workerd
+        run: npm publish --provenance
+
+  release:
+    needs: [check, publish]
+    if: github.repository == 'rolldown/rolldown'
+    name: GitHub Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # for `gh release create`
+    steps:
+      # The notes are only a compare link. GitHub's generated notes would list every pull request
+      # merged since the previous release, and most of them do not touch this package.
+      - name: Create GitHub Release
+        id: github_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: '@rolldown/workerd@${{ needs.check.outputs.version }}' # tags the current commit
+          TARGET: ${{ github.sha }}
+        # Rolldown keeps GitHub's "Latest" release.
+        run: |
+          previous=$(git ls-remote --tags --refs --sort=-version:refname "https://github.com/${GH_REPO}.git" 'refs/tags/@rolldown/workerd@*' | head -n 1 | sed 's|.*refs/tags/||')
+          url=$(gh release create "$TAG_NAME" \
+            --target "$TARGET" \
+            --title "$TAG_NAME" \
+            --notes "**Full Changelog**: https://github.com/${GH_REPO}/compare/${previous}...${TAG_NAME}" \
+            --latest=false)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Notify Discord
+        uses: tsickert/discord-webhook@b217a69502f52803de774ded2b1ab7c282e99645 # v7.0.0
+        with:
+          webhook-url: ${{ secrets.DISCORD_ROLLDOWN_CHANNEL }}
+          embed-title: '@rolldown/workerd Release'
+          embed-description: Released @rolldown/workerd v${{ needs.check.outputs.version }}.
+          embed-url: ${{ steps.github_release.outputs.url }}

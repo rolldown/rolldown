@@ -98,6 +98,9 @@ bitflags! {
     /// An unconditional top-level `module.exports.default = module.exports` ran after the last
     /// `module.exports = ...` assignment visited so far.
     const UnconditionalSelfDefaultOverwrite = 1 << 3;
+    /// A non-self callable value was written onto `module.exports.<prop>` (or via
+    /// `Object.defineProperty(module.exports, ...)`), whose method call could mutate `this.default`.
+    const HasModuleExportsCallableProp = 1 << 4;
   }
 }
 
@@ -791,7 +794,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         .cjs
         .default_write_flags
         .contains(CjsDefaultWriteFlags::UnconditionalSelfDefaultOverwrite)
-      && !self.cjs.default_write_flags.contains(CjsDefaultWriteFlags::HasNestedModuleExportsAssign)
+      && !self.cjs.default_write_flags.intersects(
+        CjsDefaultWriteFlags::HasNestedModuleExportsAssign
+          | CjsDefaultWriteFlags::HasModuleExportsCallableProp,
+      )
       && !self.result.ast_usage.contains(EcmaModuleAstUsage::MayHaveCjsDefault)
     {
       self.result.ast_usage.insert(EcmaModuleAstUsage::CjsDefaultOverwrittenWithSelf);
@@ -890,6 +896,25 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     )
   }
 
+  fn is_module_exports_self_alias_rhs(&self, expr: &Expression<'_>) -> bool {
+    let ast_scopes = &self.result.symbol_ref_db.ast_scopes;
+    let mut rhs = expr.without_parentheses();
+    while let Expression::AssignmentExpression(inner) = rhs
+      && inner.operator == ast::AssignmentOperator::Assign
+      && cjs_prop_assign_target_name(
+        ast_scopes,
+        &self.visit_path,
+        &inner.left,
+        CjsValueBinding::ModuleExports,
+        true,
+      )
+      .is_some()
+    {
+      rhs = inner.right.without_parentheses();
+    }
+    is_module_exports_expr_in_path(ast_scopes, &self.visit_path, rhs)
+  }
+
   /// Whether a `default` property write unconditionally overwrites `module.exports.default`
   /// with `module.exports` via a top-level plain `=` assignment (excluding logical fallbacks
   /// such as `||` / `??` / `||=`).
@@ -908,22 +933,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     {
       return false;
     }
-    let ast_scopes = &self.result.symbol_ref_db.ast_scopes;
-    let mut rhs = assign.right.without_parentheses();
-    while let Expression::AssignmentExpression(inner) = rhs
-      && inner.operator == ast::AssignmentOperator::Assign
-      && cjs_prop_assign_target_name(
-        ast_scopes,
-        &self.visit_path,
-        &inner.left,
-        CjsValueBinding::ModuleExports,
-        true,
-      )
-      .is_some()
-    {
-      rhs = inner.right.without_parentheses();
-    }
-    is_module_exports_expr_in_path(ast_scopes, &self.visit_path, rhs)
+    self.is_module_exports_self_alias_rhs(&assign.right)
   }
 
   /// Interop flags (`MayHaveCjsDefault`, `MayHaveCjsEsModule`) that assigning `expr` to
@@ -1201,6 +1211,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 && !self.is_non_callable_cjs_value(&assign.right)
               {
                 self.cjs.has_unknown_writes = true;
+                if !self.is_module_exports_self_alias_rhs(&assign.right) {
+                  self
+                    .cjs
+                    .default_write_flags
+                    .insert(CjsDefaultWriteFlags::HasModuleExportsCallableProp);
+                }
               }
               self.classify_cjs_property(
                 &parent_parent,
@@ -1333,6 +1349,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let usage = usage?;
     if matches!(&usage, CommonJsAstType::ExportsPropWrite(prop) if prop == "default") {
       self.cjs.default_write_flags.insert(CjsDefaultWriteFlags::HasDefinePropertyDefault);
+    } else if !on_exports && matches!(&usage, CommonJsAstType::ExportsPropWrite(_)) {
+      self.cjs.default_write_flags.insert(CjsDefaultWriteFlags::HasModuleExportsCallableProp);
     }
     if discarded
       && matches!(usage, CommonJsAstType::EsModuleFlag)

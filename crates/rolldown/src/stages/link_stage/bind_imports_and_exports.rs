@@ -126,6 +126,11 @@ struct CjsReexportInteropCache {
   /// Cached result of `has_conditional_cjs_default_non_direct`:
   /// `0` = uncomputed, `1` = false, `2` = true.
   non_direct_conditional_defaults: Vec<AtomicU8>,
+  /// Modules whose shared CommonJS exports object can be mutated or have its descriptors
+  /// altered by another consumer outside the analyzed re-export chain. `None` disables the
+  /// writable-default self-override shortcut completely (e.g. `preserveModules`, dev/HMR,
+  /// or when no module sets `CjsDefaultOverwrittenWithSelf`).
+  externally_mutable_cjs_exports: Option<IndexBitSet<ModuleIdx>>,
 }
 
 const CHAIN_UNCOMPUTED: u32 = u32::MAX;
@@ -135,7 +140,10 @@ const COND_FALSE: u8 = 1;
 const COND_TRUE: u8 = 2;
 
 impl CjsReexportInteropCache {
-  fn new(module_count: usize) -> Self {
+  fn new(
+    module_count: usize,
+    externally_mutable_cjs_exports: Option<IndexBitSet<ModuleIdx>>,
+  ) -> Self {
     debug_assert!(module_count < CHAIN_NONE as usize);
     Self {
       direct_targets: (0..module_count).map(|_| AtomicU32::new(CHAIN_UNCOMPUTED)).collect(),
@@ -143,7 +151,12 @@ impl CjsReexportInteropCache {
       non_direct_conditional_defaults: (0..module_count)
         .map(|_| AtomicU8::new(COND_UNCOMPUTED))
         .collect(),
+      externally_mutable_cjs_exports,
     }
+  }
+
+  fn can_override_writable_default(&self, idx: ModuleIdx) -> bool {
+    self.externally_mutable_cjs_exports.as_ref().is_some_and(|set| !set.has_bit(idx))
   }
 
   fn resolve_chain_target(
@@ -1084,8 +1097,10 @@ impl LinkStage<'_> {
         return true;
       };
       if module.exports_kind.is_commonjs() {
-        let ignore_writable_default =
-          default_overridden && module.ast_usage.contains(EcmaModuleAstUsage::CjsWritableDefault);
+        let can_override = cache.is_some_and(|c| c.can_override_writable_default(idx));
+        let ignore_writable_default = default_overridden
+          && can_override
+          && module.ast_usage.contains(EcmaModuleAstUsage::CjsWritableDefault);
         if !ignore_writable_default
           && module.ast_usage.intersects(
             EcmaModuleAstUsage::SeparateCjsDefault | EcmaModuleAstUsage::ConditionalCjsDefault,
@@ -1137,7 +1152,8 @@ impl LinkStage<'_> {
         }
         if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
           let child_overridden = default_overridden
-            || (module.ast_usage.contains(EcmaModuleAstUsage::CjsDefaultOverwrittenWithSelf)
+            || (can_override
+              && module.ast_usage.contains(EcmaModuleAstUsage::CjsDefaultOverwrittenWithSelf)
               && self.reachable_since[idx] == u32::MAX);
           for &rec_idx in &module.cjs_reexport_import_record_ids {
             if let Some(dep_idx) = module.import_records[rec_idx].resolved_module
@@ -1604,16 +1620,22 @@ impl LinkStage<'_> {
     // Same modes as the React rule for named imports in `update_cjs_module_meta`.
     let allows_react_member_calls =
       !self.options.preserve_modules && !self.options.is_dev_mode_enabled();
-    let cjs_reexport_cache = self
-      .module_table
-      .modules
-      .iter()
-      .any(|module| {
-        module
-          .as_normal()
-          .is_some_and(|module| module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport))
-      })
-      .then(|| CjsReexportInteropCache::new(self.module_table.modules.len()));
+    let mut has_cjs_reexport = false;
+    let mut has_self_default_overwrite = false;
+    for module in self.module_table.modules.iter().filter_map(|module| module.as_normal()) {
+      if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
+        has_cjs_reexport = true;
+        if module.ast_usage.contains(EcmaModuleAstUsage::CjsDefaultOverwrittenWithSelf) {
+          has_self_default_overwrite = true;
+          break;
+        }
+      }
+    }
+    let cjs_reexport_cache = has_cjs_reexport.then(|| {
+      let externally_mutable = (has_self_default_overwrite && allows_react_member_calls)
+        .then(|| self.collect_externally_mutable_cjs_exports());
+      CjsReexportInteropCache::new(self.module_table.modules.len(), externally_mutable)
+    });
     let cjs_reexport_cache = cjs_reexport_cache.as_ref();
     let mut resolved_meta_data = self
       .module_table
@@ -2477,6 +2499,238 @@ impl LinkStage<'_> {
       Some(&came_from_commonjs) => (!came_from_commonjs).then_some(true),
       None => Some(false),
     }
+  }
+
+  /// Resolves a canonical symbol to the CommonJS (or dynamic-export ESM barrel) module it
+  /// references, along with the imported property name (`None` for namespace objects).
+  fn resolve_cjs_target_of_canonical(
+    &self,
+    canonical: SymbolRef,
+  ) -> Option<(ModuleIdx, Option<&str>)> {
+    let meta = &self.metas[canonical.owner];
+    if meta.preserved_cjs_default_ref == Some(canonical) {
+      return Some((canonical.owner, Some("default")));
+    }
+    let alias = self.symbols.get(canonical).namespace_alias.as_ref();
+    let alias_prop = alias.map(|alias| alias.property_name.as_str());
+    if let Some(&target) = meta.named_import_to_cjs_module.get(&canonical) {
+      return Some((target, alias_prop));
+    }
+    let ns = alias.map_or(canonical, |alias| alias.namespace_ref);
+    if let Some(&target) = self.metas[ns.owner].import_record_ns_to_cjs_module.get(&ns) {
+      return Some((target, alias_prop));
+    }
+    if meta.has_dynamic_exports
+      && self.module_table[canonical.owner]
+        .as_normal()
+        .is_some_and(|m| m.namespace_object_ref == canonical)
+    {
+      return Some((canonical.owner, None));
+    }
+    None
+  }
+
+  /// Collects modules whose shared CommonJS exports object can be mutated or have its
+  /// `default` descriptor altered by any consumer outside safe re-export forwarding chains
+  /// (e.g. sibling `require()`, dynamic `import()`, entries, ESM writes/escapes, or re-exporters
+  /// that write/leak `default`). Propagates undirected across `cjs_reexport_import_record_ids`
+  /// so mutations to a leaf or any wrapper sharing that object invalidate every alias.
+  fn collect_externally_mutable_cjs_exports(&self) -> IndexBitSet<ModuleIdx> {
+    let mut cjs_reexport_adj: FxHashMap<ModuleIdx, smallvec::SmallVec<[ModuleIdx; 2]>> =
+      FxHashMap::default();
+    let mut self_override_seeds = Vec::new();
+    for module in self.module_table.modules.iter().filter_map(|module| module.as_normal()) {
+      if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
+        if module.ast_usage.contains(EcmaModuleAstUsage::CjsDefaultOverwrittenWithSelf) {
+          self_override_seeds.push(module.idx);
+        }
+        for &rec_idx in &module.cjs_reexport_import_record_ids {
+          if let Some(target) = module.import_records[rec_idx].resolved_module {
+            cjs_reexport_adj.entry(module.idx).or_default().push(target);
+            cjs_reexport_adj.entry(target).or_default().push(module.idx);
+          }
+        }
+      }
+    }
+
+    // Collect self-aliased property names only from components that participate in a
+    // `CjsDefaultOverwrittenWithSelf` wrapper so unrelated modules never pollute the check.
+    let mut component_self_aliased_props: FxHashSet<&str> = FxHashSet::default();
+    {
+      let mut seen = IndexBitSet::new(self.module_table.modules.len());
+      let mut stack = self_override_seeds;
+      while let Some(idx) = stack.pop() {
+        if !seen.set_bit(idx) {
+          continue;
+        }
+        if let Some(module) = self.module_table[idx].as_normal()
+          && let Some(usage) = module.ecma_view.cjs_prop_alias_usage.as_deref()
+        {
+          component_self_aliased_props
+            .extend(usage.self_aliased_props.iter().map(CompactStr::as_str));
+        }
+        if let Some(neighbors) = cjs_reexport_adj.get(&idx) {
+          stack.extend(neighbors.iter().copied());
+        }
+      }
+    }
+    let is_self_alias_prop =
+      |prop: &str| prop == "default" || component_self_aliased_props.contains(prop);
+
+    let mut externally_mutable = IndexBitSet::new(self.module_table.modules.len());
+    let mut pending = Vec::new();
+    let mark = |set: &mut IndexBitSet<ModuleIdx>, stack: &mut Vec<ModuleIdx>, idx: ModuleIdx| {
+      if set.set_bit(idx) {
+        stack.push(idx);
+      }
+    };
+
+    for &entry_idx in self.entries.keys() {
+      mark(&mut externally_mutable, &mut pending, entry_idx);
+    }
+
+    for module in self.module_table.modules.iter().filter_map(|module| module.as_normal()) {
+      let is_safe_cjs_reexporter = module.exports_kind.is_commonjs()
+        && module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport)
+        && !module.ast_usage.contains(EcmaModuleAstUsage::MayHaveCjsDefault)
+        && module
+          .ecma_view
+          .cjs_prop_alias_usage
+          .as_deref()
+          .is_none_or(|usage| usage.escaping_prop_reads.is_empty());
+      for (rec_idx, rec) in module.import_records.iter_enumerated() {
+        let Some(target) = rec.resolved_module else { continue };
+        match rec.kind {
+          ImportKind::Import | ImportKind::HotAccept => {}
+          ImportKind::Require => {
+            if !(is_safe_cjs_reexporter && module.cjs_reexport_import_record_ids.contains(&rec_idx))
+            {
+              mark(&mut externally_mutable, &mut pending, target);
+            }
+          }
+          _ => {
+            mark(&mut externally_mutable, &mut pending, target);
+          }
+        }
+      }
+
+      let deferred_cjs_namespace_imports = &self.metas[module.idx].deferred_cjs_namespace_imports;
+      for stmt_info in self.stmt_infos[module.idx].iter() {
+        for reference in &stmt_info.referenced_symbols {
+          match reference {
+            SymbolOrMemberExprRef::Symbol(symbol_ref) => {
+              if let Some(&rec_idx) = deferred_cjs_namespace_imports.get(symbol_ref) {
+                if let Some(target) = module.import_records[rec_idx].resolved_module {
+                  mark(&mut externally_mutable, &mut pending, target);
+                }
+                continue;
+              }
+              let canonical = self.symbols.canonical_ref_for(*symbol_ref);
+              if let Some((target, alias_prop)) = self.resolve_cjs_target_of_canonical(canonical) {
+                if alias_prop.is_none_or(is_self_alias_prop) {
+                  mark(&mut externally_mutable, &mut pending, target);
+                }
+              } else if self.module_table[canonical.owner].as_normal().is_some_and(|owner| {
+                !owner.exports_kind.is_commonjs() && owner.namespace_object_ref == canonical
+              }) {
+                mark(&mut externally_mutable, &mut pending, canonical.owner);
+              }
+            }
+            SymbolOrMemberExprRef::MemberExpr(member_expr_ref) => {
+              if member_expr_ref.prop_and_span_list.is_empty()
+                && module.ecma_view.namespace_in_checks.contains_key(&member_expr_ref.node_id)
+              {
+                continue;
+              }
+              let (mut canonical, deferred_cjs_target) = if let Some(&rec_idx) =
+                deferred_cjs_namespace_imports.get(&member_expr_ref.object_ref)
+              {
+                (
+                  module.import_records[rec_idx].namespace_ref,
+                  module.import_records[rec_idx].resolved_module,
+                )
+              } else {
+                (self.symbols.canonical_ref_for(member_expr_ref.object_ref), None)
+              };
+              let mut cursor = 0;
+              if deferred_cjs_target.is_none() {
+                while cursor < member_expr_ref.prop_and_span_list.len() {
+                  let Some(owner) = self.module_table[canonical.owner].as_normal() else { break };
+                  if owner.namespace_object_ref != canonical || owner.exports_kind.is_commonjs() {
+                    break;
+                  }
+                  let name = &member_expr_ref.prop_and_span_list[cursor].name;
+                  let Some(export) = self.metas[owner.idx].resolved_exports.get(name) else {
+                    break;
+                  };
+                  if export.came_from_commonjs {
+                    break;
+                  }
+                  canonical = self.symbols.canonical_ref_for(export.symbol_ref);
+                  cursor += 1;
+                }
+              }
+              let rem_props = &member_expr_ref.prop_and_span_list[cursor..];
+              let cjs_target = deferred_cjs_target
+                .map(|target| (target, None))
+                .or_else(|| self.resolve_cjs_target_of_canonical(canonical));
+              if let Some((target, alias_prop)) = cjs_target {
+                let target_is_exports_obj = alias_prop.is_none_or(is_self_alias_prop);
+                if member_expr_ref.is_write {
+                  mark(&mut externally_mutable, &mut pending, target);
+                } else if target_is_exports_obj {
+                  let leaks_exports_obj = match (alias_prop.is_some(), rem_props) {
+                    (_, []) => true,
+                    (false, [first, second, ..]) if first.name == "default" => {
+                      is_self_alias_prop(second.name.as_str())
+                    }
+                    (_, [first, ..]) => is_self_alias_prop(first.name.as_str()),
+                  };
+                  if leaks_exports_obj {
+                    mark(&mut externally_mutable, &mut pending, target);
+                  }
+                }
+              } else if let Some(owner) = self.module_table[canonical.owner].as_normal()
+                && !owner.exports_kind.is_commonjs()
+                && owner.namespace_object_ref == canonical
+                && (rem_props.is_empty() || member_expr_ref.is_write)
+              {
+                mark(&mut externally_mutable, &mut pending, owner.idx);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    while let Some(idx) = pending.pop() {
+      if let Some(neighbors) = cjs_reexport_adj.get(&idx) {
+        for &next in neighbors {
+          mark(&mut externally_mutable, &mut pending, next);
+        }
+      }
+      if let Some(module) = self.module_table[idx].as_normal()
+        && !module.exports_kind.is_commonjs()
+      {
+        for star_target in module.star_export_module_ids() {
+          mark(&mut externally_mutable, &mut pending, star_target);
+        }
+        for export in self.metas[idx].resolved_exports.values() {
+          let canonical = self.symbols.canonical_ref_for(export.symbol_ref);
+          if let Some((target, alias_prop)) = self.resolve_cjs_target_of_canonical(canonical) {
+            if alias_prop.is_none_or(is_self_alias_prop) {
+              mark(&mut externally_mutable, &mut pending, target);
+            }
+          } else if self.module_table[canonical.owner].as_normal().is_some_and(|owner| {
+            !owner.exports_kind.is_commonjs() && owner.namespace_object_ref == canonical
+          }) {
+            mark(&mut externally_mutable, &mut pending, canonical.owner);
+          }
+        }
+      }
+    }
+
+    externally_mutable
   }
 
   /// Collect the JSON-module default exports in `stmt_infos` that must NOT be split into their

@@ -23,7 +23,7 @@ use crate::{
   stages::link_stage::{LinkStage, bind_imports_and_exports::has_separate_cjs_default},
   type_alias::IndexStmtInfos,
   types::linking_metadata::LinkingMetadataVec,
-  utils::external_import_interop::import_record_needs_interop,
+  utils::external_import_interop::specifier_needs_interop,
 };
 
 use super::{
@@ -146,8 +146,8 @@ pub struct IncludeContext<'a> {
   /// It is necessary since we can't mutate `module.meta` during the tree shaking process.
   /// see [rolldown_common::ecmascript::ecma_view::EcmaViewMeta]
   pub bailout_cjs_tree_shaking_modules: FxHashSet<ModuleIdx>,
-  /// Cache for [`external_importer_modes`], keyed by external module.
-  pub external_importer_modes: FxHashMap<ModuleIdx, ExternalInteropUse>,
+  /// Lazy index for [`external_importer_modes`], built once across all modules on first lookup.
+  pub external_importer_modes: Option<FxHashMap<ModuleIdx, ExternalInteropUse>>,
   /// Cache for whether the module that declares an inlined constant, or one of its dependencies,
   /// has side effects (see [`handle_include_symbol`]), keyed by that module.
   pub inlined_constant_owner_side_effects: FxHashMap<ModuleIdx, bool>,
@@ -229,7 +229,7 @@ impl<'a> IncludeContext<'a> {
       options,
       normal_symbol_exports_chain_map,
       bailout_cjs_tree_shaking_modules: FxHashSet::default(),
-      external_importer_modes: FxHashMap::default(),
+      external_importer_modes: None,
       inlined_constant_owner_side_effects: FxHashMap::default(),
       kept_inlined_constant_reads: FxHashSet::default(),
       inlined_constant_folded_owners: FxHashMap::default(),
@@ -1216,32 +1216,39 @@ fn note_external_interop_use(
 /// Used where the symbol graph cannot name the importer (see the namespace case in
 /// [`note_external_interop_use`]). Import records survive linking untouched, so they are a stable
 /// source for provenance where `SymbolRefDb::link` is not.
+///
+/// Indexed once across all modules on first lookup so bundles with many distinct external
+/// subpaths pay a single pass over `named_imports` instead of rescanning all modules per external.
 fn external_importer_modes(
   ctx: &mut IncludeContext,
   external_idx: ModuleIdx,
 ) -> ExternalInteropUse {
-  if let Some(cached) = ctx.external_importer_modes.get(&external_idx) {
-    return *cached;
-  }
-  let mut modes = ExternalInteropUse::default();
-  for module in ctx.modules.iter().filter_map(Module::as_normal) {
-    let imports_it = module.import_records.iter_enumerated().any(|(rec_idx, rec)| {
-      rec.resolved_module == Some(external_idx) && import_record_needs_interop(module, rec_idx)
-    });
-    if !imports_it {
-      continue;
+  let modes_by_external = ctx.external_importer_modes.get_or_insert_with(|| {
+    let mut map = FxHashMap::<ModuleIdx, ExternalInteropUse>::default();
+    for module in ctx.modules.iter().filter_map(Module::as_normal) {
+      if module.named_imports.is_empty() {
+        continue;
+      }
+      let is_node_esm = module.should_consider_node_esm_spec_for_static_import();
+      for import in module.named_imports.values() {
+        if !specifier_needs_interop(&import.imported) {
+          continue;
+        }
+        if let Some(target) = module.import_records[import.record_idx].resolved_module
+          && ctx.modules[target].is_external()
+        {
+          let entry = map.entry(target).or_default();
+          if is_node_esm {
+            entry.node_esm = true;
+          } else {
+            entry.non_node_esm = true;
+          }
+        }
+      }
     }
-    if module.should_consider_node_esm_spec_for_static_import() {
-      modes.node_esm = true;
-    } else {
-      modes.non_node_esm = true;
-    }
-    if modes.node_esm && modes.non_node_esm {
-      break;
-    }
-  }
-  ctx.external_importer_modes.insert(external_idx, modes);
-  modes
+    map
+  });
+  modes_by_external.get(&external_idx).copied().unwrap_or_default()
 }
 
 /// When the canonical is a module-namespace object, record *why* the namespace is included (the

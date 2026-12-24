@@ -80,7 +80,7 @@ var require_c9 = /* @__PURE__ */ __commonJSMin(((exports) => {
 	globalThis.__log.push("c9");
 	exports.v = "c9()";
 }));
-const v = "m6(" + [v$1, (/* @__PURE__ */ __toESM(require_c9())).v].join(",") + ")";
+const v = "m6(" + [v$1, (/* @__PURE__ */ __toESM(require_c9())).default.v].join(",") + ")";
 export { require_c9 as n, v as t };
 
 ```

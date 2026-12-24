@@ -104,11 +104,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     if member_expr_kind.is_assigned_to_in_parent(parent_kind) {
       return Some(MemberExprWriteKind::Assign);
     }
-    // delete namespace.module
-    let is_deleted = is_unary_expression_with_delete_operator(parent_kind)
-      // delete namespace?.module
-      || matches!(parent_kind, AstKind::ChainExpression(_) if ancestor(2).is_some_and(is_unary_expression_with_delete_operator));
-    is_deleted.then_some(MemberExprWriteKind::Delete)
+    // delete namespace.module, delete (namespace.module), delete namespace?.module
+    let is_deleted = self.visit_path[..member_idx].iter().rev().find_map(|kind| match kind {
+      AstKind::ParenthesizedExpression(_) | AstKind::ChainExpression(_) => None,
+      _ => Some(is_unary_expression_with_delete_operator(kind)),
+    });
+    is_deleted.unwrap_or(false).then_some(MemberExprWriteKind::Delete)
   }
 
   /// Whether the member expression at `visit_path[member_idx]` is the callee of a call, an optional

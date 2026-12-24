@@ -1,0 +1,113 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+// HIDDEN [\0rolldown/runtime.js]
+// ns_barrel_db.cjs
+var require_ns_barrel_db = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.url = {};
+}));
+// ns_barrel_early.js
+const { default: obj } = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_ns_barrel_db();
+})))());
+delete obj.url;
+// ns_hop_db.cjs
+var require_ns_hop_db = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.url = {};
+}));
+// ns_hop_via.cjs
+var require_ns_hop_via = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_ns_hop_db();
+}));
+// ns_hop_barrel1.js
+var import_ns_barrel_db = /* @__PURE__ */ __toESM(require_ns_barrel_db());
+var import_ns_hop_via = /* @__PURE__ */ __toESM(require_ns_hop_via());
+// ns_hop_early.js
+const k$3 = globalThis.__k12582 ?? "default";
+delete import_ns_hop_via[k$3].url;
+// computed_call_db.cjs
+var require_computed_call_db = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.url = {};
+}));
+// computed_call_via.cjs
+var require_computed_call_via = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_computed_call_db();
+}));
+// computed_call_early.js
+var import_ns_hop_db = /* @__PURE__ */ __toESM(require_ns_hop_db());
+var import_computed_call_via = /* @__PURE__ */ __toESM(require_computed_call_via());
+const k$2 = globalThis.__k12582 ?? "valueOf";
+const x$2 = import_computed_call_via.default[k$2]();
+delete x$2.url;
+// computed_call_ns_db.cjs
+var require_computed_call_ns_db = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.url = {};
+}));
+// computed_call_ns_via.cjs
+var require_computed_call_ns_via = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_computed_call_ns_db();
+}));
+// computed_call_ns_early.js
+var import_computed_call_db = /* @__PURE__ */ __toESM(require_computed_call_db());
+var import_computed_call_ns_via = /* @__PURE__ */ __toESM(require_computed_call_ns_via());
+const k$1 = globalThis.__k12582 ?? "valueOf";
+const x$1 = import_computed_call_ns_via.default[k$1]();
+delete x$1.url;
+// valueof_call_db.cjs
+var require_valueof_call_db = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.url = {};
+}));
+// valueof_call_via.cjs
+var require_valueof_call_via = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_valueof_call_db();
+}));
+// valueof_call_early.js
+var import_computed_call_ns_db = /* @__PURE__ */ __toESM(require_computed_call_ns_db());
+const x = (/* @__PURE__ */ __toESM(require_valueof_call_via())).default.valueOf();
+delete x.url;
+// clean_db.cjs
+var require_clean_db = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.always = { ok: true };
+}));
+// clean_via.cjs
+var require_clean_via = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_clean_db();
+}));
+// clean_early.js
+var import_valueof_call_db = /* @__PURE__ */ __toESM(require_valueof_call_db());
+var import_clean_via = /* @__PURE__ */ __toESM(require_clean_via());
+const k = globalThis.__k12582 ?? "always";
+const readClean = () => import_clean_via.default[k];
+// main.js
+var import_clean_db = /* @__PURE__ */ __toESM(require_clean_db());
+import_ns_barrel_db.default.url = 42;
+assert.equal(import_ns_barrel_db.default.url, 42);
+assert.equal(import_ns_barrel_db.default.url, 42);
+import_ns_hop_db.default.url = 43;
+assert.equal(import_ns_hop_db.default.url, 43);
+assert.equal(import_ns_hop_db.default.url, 43);
+import_computed_call_db.default.url = 44;
+assert.equal(import_computed_call_db.default.url, 44);
+assert.equal(import_computed_call_db.default.url, 44);
+import_computed_call_ns_db.default.url = 45;
+assert.equal(import_computed_call_ns_db.default.url, 45);
+assert.equal(import_computed_call_ns_db.default.url, 45);
+import_valueof_call_db.default.url = 46;
+assert.equal(import_valueof_call_db.default.url, 46);
+assert.equal(import_valueof_call_db.default.url, 46);
+assert.equal(readClean().ok, true);
+assert.equal(import_clean_db.always.ok, true);
+
+```

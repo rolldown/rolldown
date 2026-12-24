@@ -1,0 +1,1 @@
+exports.onlyInPrimary = { ok: true };

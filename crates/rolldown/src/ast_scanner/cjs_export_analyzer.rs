@@ -6,7 +6,9 @@ use oxc::ast_visit::VisitJs;
 use oxc::semantic::{NodeId, Scoping, SymbolId};
 use oxc::span::Span;
 use oxc_str::{CompactStr, JSStr};
-use rolldown_common::{AstScopes, EcmaModuleAstUsage, StmtInfoIdx, SymbolRef, SymbolRefFlags};
+use rolldown_common::{
+  AstScopes, EcmaModuleAstUsage, MemberExprWriteKind, StmtInfoIdx, SymbolRef, SymbolRefFlags,
+};
 use rolldown_ecmascript_utils::ExpressionExt;
 use rustc_hash::FxHashMap;
 
@@ -18,6 +20,9 @@ use super::{AstScanner, StmtInfoSource};
 pub struct CommonjsExportSymbolUsage {
   pub write: u32,
   pub bailout: bool,
+  /// Set when the property is deleted (`delete exports.x`, `delete module.exports.x`),
+  /// so own-property presence at init time cannot be assumed.
+  pub may_delete: bool,
 }
 
 impl CommonjsExportSymbolUsage {
@@ -36,7 +41,8 @@ impl CommonjsExportSymbolUsage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommonJsAstType {
   /// A known name. A lone surrogate uses `*` because it cannot name a UTF-8 export.
-  ExportsPropWrite(CompactStr),
+  /// The boolean is `true` when the operation deletes the property.
+  ExportsPropWrite(CompactStr, bool),
   /// A computed key that can overwrite any known property.
   DynamicWrite,
   /// Read global `exports` object, but not write to it. e.g.
@@ -66,6 +72,7 @@ enum CjsThisUsage<'ast> {
   Read(&'ast str),
   Call(&'ast str),
   Write(&'ast str),
+  Delete(&'ast str),
   DynamicRead,
   Unknown,
 }
@@ -97,6 +104,10 @@ pub(super) struct CjsScanState<'ast> {
   pub(super) annex_b_writes: Vec<SymbolId>,
   /// The exports object can be replaced or its properties written through `this`.
   pub(super) has_unknown_writes: bool,
+  /// The `exports` or `module.exports` reference escapes in a form where arbitrary
+  /// mutations (such as deleting an own property before module initialization returns)
+  /// cannot be tracked.
+  pub(super) has_escaped_exports: bool,
   /// The wrapper uses the object as a receiver or lets it escape.
   has_wrapper_receiver: bool,
   pub(super) interop: CjsDefaultInterop,
@@ -111,7 +122,7 @@ impl CjsScanState<'_> {
       module_ident: None,
       named_exports_usage: FxHashMap::from_iter([(
         "__esModule".into(),
-        CommonjsExportSymbolUsage { write: 0, bailout: true },
+        CommonjsExportSymbolUsage { write: 0, bailout: true, may_delete: false },
       )]),
       function_exports: Vec::new(),
       this_usage: FxHashMap::default(),
@@ -119,6 +130,7 @@ impl CjsScanState<'_> {
       bindings: FxHashMap::default(),
       annex_b_writes: Vec::new(),
       has_unknown_writes: false,
+      has_escaped_exports: false,
       has_wrapper_receiver: false,
       interop: CjsDefaultInterop::default(),
     }
@@ -266,14 +278,20 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       return CjsThisUsage::Unknown;
     }
     let idx = self.visit_path.len() - 1;
-    let write = self.member_expr_write_kind(idx).is_some();
+    let write_kind = self.member_expr_write_kind(idx);
     let call = self.member_expr_is_called(idx);
     let Some(name) = member.static_property_name().and_then(JSStr::as_str) else {
-      return if write || call { CjsThisUsage::Unknown } else { CjsThisUsage::DynamicRead };
+      return if write_kind.is_some() || call {
+        CjsThisUsage::Unknown
+      } else {
+        CjsThisUsage::DynamicRead
+      };
     };
     if name == "__proto__" {
       CjsThisUsage::Unknown
-    } else if write {
+    } else if matches!(write_kind, Some(MemberExprWriteKind::Delete)) {
+      CjsThisUsage::Delete(name)
+    } else if write_kind.is_some() {
       CjsThisUsage::Write(name)
     } else if call {
       CjsThisUsage::Call(name)
@@ -400,10 +418,17 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     } else if let Some(AstKind::ComputedMemberExpression(expr)) = parent
       && expr.object.node_id() == node
     {
-      if !self.member_expr_is_called(idx - 1) {
+      if idx > 0 && self.member_expr_write_kind(idx - 1).is_some() {
+        SymbolRefFlags::HasComputedMemberWrite
+      } else if self.member_expr_is_called(idx - 1) {
+        SymbolRefFlags::HasComputedMemberCall
+      } else if idx == self.visit_path.len() {
+        // `ns[key]` on a namespace binding can evaluate to `ns.default` (the exports object)
+        // or a nested namespace. The linker only acts on this for namespace bindings.
+        SymbolRefFlags::HasComputedMemberRead
+      } else {
         return;
       }
-      SymbolRefFlags::HasComputedMemberCall
     } else if let Some(AstKind::CallExpression(call)) = parent
       && call.arguments.first().is_some_and(|arg| arg.node_id() == node)
       && let Some(callee) = call.callee.as_member_expression()
@@ -520,11 +545,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             calls.push((stmt, name));
             continue;
           }
-          CjsThisUsage::Read(name) | CjsThisUsage::Write(name) => name,
+          CjsThisUsage::Read(name) | CjsThisUsage::Write(name) | CjsThisUsage::Delete(name) => name,
         };
         let Some(exports) = self.result.commonjs_exports.get(name) else {
           // A computed call can also invoke a newly installed method.
-          if matches!(access, CjsThisUsage::Write(_)) {
+          if matches!(access, CjsThisUsage::Write(_) | CjsThisUsage::Delete(_)) {
             writes.push((stmt, namespace));
           }
           continue;
@@ -534,9 +559,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           if !matches!(access, CjsThisUsage::Read(_)) {
             writes.push((stmt, symbol));
             self.result.constant_export_map.remove(&symbol.symbol);
-            symbol
-              .flags_mut(&mut self.result.symbol_ref_db)
-              .insert(SymbolRefFlags::CjsWrittenViaThis);
+            let flags = symbol.flags_mut(&mut self.result.symbol_ref_db);
+            flags.insert(SymbolRefFlags::CjsWrittenViaThis);
+            if matches!(access, CjsThisUsage::Delete(_)) {
+              flags.remove(SymbolRefFlags::CjsDefinedOnInit);
+            }
           }
           reference(stmt, symbol, defer);
         }
@@ -614,6 +641,36 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       // Keep the runtime lookup so a same-named export cannot displace the default.
       self.result.ast_usage.insert(EcmaModuleAstUsage::ConditionalCjsDefault);
     }
+  }
+
+  /// Returns `true` when an unclassified global `module` reference can expose `module` or
+  /// `module.exports` to opaque mutations (e.g. `clear(module)`, `clear(0, module.exports)`,
+  /// or `module.valueOf().exports`). Plain non-`exports` property reads (e.g. `module.id`,
+  /// `module.hot`) and `typeof` checks do not.
+  pub(super) fn module_ident_escapes_exports(&self, ident_ref: &IdentifierReference) -> bool {
+    let Some(parent) = self.visit_path.last() else {
+      return true;
+    };
+    if matches!(parent, AstKind::UnaryExpression(u) if u.operator == ast::UnaryOperator::Typeof) {
+      return false;
+    }
+    let member_idx = self.visit_path.len() - 1;
+    if let Some(member) = parent.as_member_expression_kind()
+      && member.object().node_id() == ident_ref.node_id()
+      && let Some(prop) = member.static_property_name()
+    {
+      if prop != "exports" {
+        return self.member_expr_is_called(member_idx)
+          || self.member_expr_write_kind(member_idx).is_some();
+      }
+      if matches!(
+        self.visit_path.iter().rev().nth(1),
+        Some(AstKind::UnaryExpression(u)) if u.operator == ast::UnaryOperator::Typeof
+      ) {
+        return false;
+      }
+    }
+    true
   }
 
   pub fn commonjs_export_analyzer(
@@ -703,7 +760,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         self.cjs.has_unknown_writes = true;
         self.result.ast_usage.remove(EcmaModuleAstUsage::AllStaticExportPropertyAccess);
       }
-      Some(CommonJsAstType::ExportsPropWrite(prop)) if prop == "*" => {
+      Some(CommonJsAstType::ExportsPropWrite(prop, _)) if prop == "*" => {
         self.result.ast_usage.remove(EcmaModuleAstUsage::AllStaticExportPropertyAccess);
       }
       Some(CommonJsAstType::Reexport(node_id)) => {
@@ -765,8 +822,26 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   ) -> Option<CommonJsAstType> {
     let mut usage =
       is_object_define_property_es_module(&self.result.symbol_ref_db.ast_scopes, call);
+    // An unresolved `Object` inside a `with` statement can resolve to a property of the `with`
+    // object rather than the global builtin.
+    if matches!(
+      usage,
+      Some(
+        CommonJsAstType::ExportsPropWrite(_, _)
+          | CommonJsAstType::EsModuleFlag
+          | CommonJsAstType::ToStringTag
+      )
+    ) && !call
+      .callee
+      .as_member_expression()
+      .and_then(|callee| callee.object().as_identifier())
+      .is_some_and(|object| self.is_global_builtin(object))
+    {
+      usage = None;
+    }
     let on_exports = matches!(call.arguments.first(), Some(ast::Argument::Identifier(_)));
-    let discarded = on_exports && self.call_result_is_unused(call.node_id());
+    let result_discarded = self.call_result_is_unused(call.node_id());
+    let discarded = on_exports && result_discarded;
     if discarded
       && matches!(usage, Some(CommonJsAstType::ExportsRead | CommonJsAstType::DynamicWrite))
       && let Some(header) = self.namespace_header(call)
@@ -785,17 +860,19 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     {
       self.cjs.interop.has_unconditional_marker = true;
     }
-    // Object.defineProperty returns its target. A discarded data definition
-    // cannot pass the exports object to another caller.
+    // Object.defineProperty returns its target for both `exports` and `module.exports`.
+    // A discarded data definition cannot pass the exports object to another caller.
     let data_property = match usage {
-      CommonJsAstType::ExportsPropWrite(_) | CommonJsAstType::EsModuleFlag
-        if on_exports && !discarded =>
+      CommonJsAstType::ExportsPropWrite(_, _)
+      | CommonJsAstType::EsModuleFlag
+      | CommonJsAstType::ToStringTag
+        if !result_discarded =>
       {
         // Keep the interop marker even when the returned object escapes.
         self.update_ast_usage_for_commonjs_export(Some(&usage));
         return Some(CommonJsAstType::DynamicWrite);
       }
-      CommonJsAstType::ExportsPropWrite(_) => self.record_cjs_descriptor(call),
+      CommonJsAstType::ExportsPropWrite(_, _) => self.record_cjs_descriptor(call),
       CommonJsAstType::EsModuleFlag | CommonJsAstType::ToStringTag => true,
       _ => false,
     };
@@ -815,7 +892,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     let parent = self.visit_path.get(cursor - 1)?;
     let static_property_name = member_expr.static_property_name();
 
-    if self.member_expr_write_kind(cursor).is_none() {
+    let Some(write_kind) = self.member_expr_write_kind(cursor) else {
       // Like `this.log()`, a local `exports.log()` can invoke an installed method.
       if member_expr.object().node_id() == object && self.member_expr_is_called(cursor) {
         let access = static_property_name
@@ -824,15 +901,16 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         self.record_wrapper_access(object, access);
       }
       return Some(CommonJsAstType::ExportsRead);
-    }
+    };
 
     // A lone surrogate cannot collide with a UTF-8 export. Only a genuinely
     // dynamic key can overwrite an unrelated constant.
     let Some(static_property_name) = static_property_name else {
       return Some(CommonJsAstType::DynamicWrite);
     };
+    let is_delete = matches!(write_kind, MemberExprWriteKind::Delete);
     let Some(static_property_name) = static_property_name.as_str() else {
-      return Some(CommonJsAstType::ExportsPropWrite(CompactStr::from("*")));
+      return Some(CommonJsAstType::ExportsPropWrite(CompactStr::from("*"), is_delete));
     };
     if static_property_name == "__esModule"
       && let Some(assign) = parent.as_assignment_expression()
@@ -841,7 +919,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     {
       return Some(CommonJsAstType::EsModuleFlag);
     }
-    Some(CommonJsAstType::ExportsPropWrite(CompactStr::from(static_property_name)))
+    Some(CommonJsAstType::ExportsPropWrite(CompactStr::from(static_property_name), is_delete))
   }
 
   /// check if the `module` is used as : module.exports = require('mod');
@@ -932,9 +1010,9 @@ pub fn is_object_define_property_es_module(
   };
   if string_lit.value != "__esModule" {
     let Some(name) = string_lit.value.as_str() else {
-      return Some(CommonJsAstType::ExportsPropWrite("*".into()));
+      return Some(CommonJsAstType::ExportsPropWrite("*".into(), false));
     };
-    return Some(CommonJsAstType::ExportsPropWrite(name.into()));
+    return Some(CommonJsAstType::ExportsPropWrite(name.into(), false));
   }
   let third = call_expr.arguments.get(2)?;
   if let ast::Argument::ObjectExpression(desc) = third
@@ -942,7 +1020,7 @@ pub fn is_object_define_property_es_module(
   {
     Some(CommonJsAstType::EsModuleFlag)
   } else {
-    Some(CommonJsAstType::ExportsPropWrite("__esModule".into()))
+    Some(CommonJsAstType::ExportsPropWrite("__esModule".into(), false))
   }
 }
 
@@ -1009,7 +1087,7 @@ mod tests {
 
     if let Some(call_expr) = extract_call_expr(&program) {
       let result = is_object_define_property_es_module(&ast_scopes, call_expr);
-      assert_eq!(result, Some(CommonJsAstType::ExportsPropWrite("notEsModule".into())));
+      assert_eq!(result, Some(CommonJsAstType::ExportsPropWrite("notEsModule".into(), false)));
     }
   }
 
@@ -1021,7 +1099,7 @@ mod tests {
 
     if let Some(call_expr) = extract_call_expr(&program) {
       let result = is_object_define_property_es_module(&ast_scopes, call_expr);
-      assert_eq!(result, Some(CommonJsAstType::ExportsPropWrite("__esModule".into())));
+      assert_eq!(result, Some(CommonJsAstType::ExportsPropWrite("__esModule".into(), false)));
     }
   }
 }

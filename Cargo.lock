@@ -114,6 +114,7 @@ dependencies = [
  "ignore",
  "mimalloc-safe",
  "oxc",
+ "oxc_resolver",
  "rolldown",
  "rolldown_fs",
  "rolldown_resolver",

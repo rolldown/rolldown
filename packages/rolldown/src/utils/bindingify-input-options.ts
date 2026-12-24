@@ -10,7 +10,7 @@ import { bindingifyManifestPlugin, isBuiltinPlugin } from '../builtin-plugin/uti
 import { VERSION } from '../constants/version';
 import { bindingifyBuiltInPlugin } from '../builtin-plugin/utils';
 import type { LogHandler } from '../log/log-handler';
-import type { LogLevelOption } from '../log/logging';
+import { LOG_LEVEL_WARN, type LogLevelOption } from '../log/logging';
 import type { AttachDebugOptions, DevModeOptions, InputOptions } from '../options/input-options';
 import type { OutputOptions } from '../options/output-options';
 import type { Plugin, RolldownPlugin } from '../plugin';
@@ -43,11 +43,17 @@ export function bindingifyInputOptions(
   const plugins = rawPlugins.map((plugin) => {
     if (isBuiltinPlugin(plugin)) {
       switch (plugin.name) {
+        case 'builtin:bundle-analyzer':
+          onLog(LOG_LEVEL_WARN, {
+            plugin: plugin.name,
+            message:
+              "`bundleAnalyzerPlugin` is deprecated. Use `devtools: { mode: 'report' }` for build reports.",
+          });
+          break;
         case 'builtin:vite-manifest':
           return bindingifyManifestPlugin(plugin, pluginContextData);
-        default:
-          return bindingifyBuiltInPlugin(plugin);
       }
+      return bindingifyBuiltInPlugin(plugin);
     }
     return bindingifyPlugin(
       plugin as Plugin,

@@ -189,8 +189,7 @@ function bindingifyAddon(
     return undefined;
   }
   if (typeof configAddon === 'function') {
-    // Measure the user's callback, not `transformRenderedChunk` around it, so the row is
-    // their work rather than the conversion their choice of a function forced.
+    // Measure the user's callback separately from the chunk conversion.
     const measured = measureHookCost(timings, OUTPUT_OPTIONS_OWNER, name, configAddon);
     return async (chunk) => measured(transformRenderedChunk(chunk));
   }

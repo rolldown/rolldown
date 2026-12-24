@@ -1,7 +1,7 @@
 use std::{any::Any, borrow::Cow, fmt, future::Future, pin::Pin, sync::Arc};
 
 use anyhow::Result;
-use rolldown_common::{ModuleInfo, NormalModule, RollupRenderedChunk, WatcherChangeKind};
+use rolldown_common::{ModuleInfo, NormalModule, RenderedChunk, WatcherChangeKind};
 
 use super::plugin_context::PluginContext;
 pub use crate::plugin::{
@@ -274,7 +274,7 @@ define_hooks! {
     call_meta: call_augment_chunk_hash_meta,
     meta: augment_chunk_hash_meta,
     default: default_augment_chunk_hash,
-    args: (ctx: &'a PluginContext, chunk: Arc<RollupRenderedChunk>),
+    args: (ctx: &'a PluginContext, chunk: RenderedChunk),
     output: HookAugmentChunkHashReturn,
   }
   resolve_file_url: ResolveFileUrlFn {
@@ -516,7 +516,7 @@ default_hook!(
 default_hook!(
   default_augment_chunk_hash(
     ctx: &'a PluginContext,
-    chunk: Arc<RollupRenderedChunk>
+    chunk: RenderedChunk
   ) -> HookAugmentChunkHashReturn = default_optional()
 );
 default_hook!(

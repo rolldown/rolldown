@@ -17,7 +17,7 @@ These three pull in opposite directions, and the design described here is essent
 Hash computation lives in `crates/rolldown/src/utils/chunk/finalize_chunks.rs::finalize_assets`. By the time it runs, every chunk has already been rendered into a string, and every chunk has been assigned a **preliminary filename** like `entries/main-!~{001}~.js` — the `!~{001}~` is a hash placeholder, see below.
 
 ```
-[renderChunk hooks → renderBundle hooks → minification]
+[evaluate addons → renderChunk hooks → renderBundle hooks → minification → augmentChunkHash → insert post addons]
   ↓ chunk.content (string) + chunk.preliminary_filename (with placeholder)
 [finalize_assets]
   ├─ prepare sourcemaps with preliminary chunk names
@@ -27,6 +27,10 @@ Hash computation lives in `crates/rolldown/src/utils/chunk/finalize_chunks.rs::f
   ├─ replace placeholders in content + filename with final hashes
   └─ resolve sourcemap chunk names, hash their final content, then emit them
 ```
+
+Each chunk starts with a source type derived from `output.format`. `renderChunk` results and `renderBundle` edits can override it. Later render hooks and `augmentChunkHash` see the latest explicit value, and the minifier uses it to interpret the code. Chunk metadata and filenames are derived from the original render.
+
+Addon callbacks receive the original chunk metadata during chunk assembly. Resolving `postBanner` and `postFooter` with the other addons lets asynchronous addon calls overlap across chunks. Their strings are inserted after minification.
 
 ## Hash Placeholders
 

@@ -1,4 +1,4 @@
-use crate::{NormalizedBundlerOptions, OutputFormat};
+use crate::NormalizedBundlerOptions;
 use oxc::{
   codegen::LegalComment,
   mangler::{MangleOptions, MangleOptionsKeepNames},
@@ -22,10 +22,9 @@ pub struct RawMangleOptions {
 
 impl RawMangleOptions {
   #[must_use]
-  pub fn into_mangle_options(self, keep_names: bool, output_format: OutputFormat) -> MangleOptions {
+  pub fn into_mangle_options(self, keep_names: bool) -> MangleOptions {
     MangleOptions {
-      // IIFE need to preserve top level names
-      top_level: Some(self.top_level.unwrap_or(!matches!(output_format, OutputFormat::Iife))),
+      top_level: self.top_level,
       keep_names: self.keep_names.unwrap_or(if keep_names {
         MangleOptionsKeepNames::all_true()
       } else {
@@ -132,7 +131,7 @@ impl RawMinifyOptions {
       RawMinifyOptions::Bool(value) => {
         if value {
           let keep_names = options.keep_names;
-          let mangle = RawMangleOptions::default().into_mangle_options(keep_names, options.format);
+          let mangle = RawMangleOptions::default().into_mangle_options(keep_names);
           let compress = RawCompressOptions::default().into_compress_options(
             options.transform_options.target.clone(),
             keep_names,
@@ -174,7 +173,7 @@ impl RawMinifyOptions {
           ascii_only,
           legal_comments,
         } = *value;
-        let mangle = mangle.map(|m| m.into_mangle_options(options.keep_names, options.format));
+        let mangle = mangle.map(|m| m.into_mangle_options(options.keep_names));
         let compress = compress.map(|c| {
           c.into_compress_options(
             options.transform_options.target.clone(),

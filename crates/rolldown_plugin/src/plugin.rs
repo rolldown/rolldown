@@ -16,9 +16,7 @@ use crate::{
 };
 use anyhow::Result;
 use arcstr::ArcStr;
-use rolldown_common::{
-  InsChunkIdx, ModuleInfo, NormalModule, RollupRenderedChunk, WatcherChangeKind,
-};
+use rolldown_common::{InsChunkIdx, ModuleInfo, NormalModule, RenderedChunk, WatcherChangeKind};
 use rolldown_ecmascript::EcmaAst;
 
 pub type HookResolveIdReturn = Result<Option<HookResolveIdOutput>>;
@@ -229,7 +227,7 @@ pub trait Plugin: Any + Debug + Send + Sync + 'static {
   fn augment_chunk_hash(
     &self,
     _ctx: &PluginContext,
-    _chunk: Arc<RollupRenderedChunk>,
+    _chunk: RenderedChunk,
   ) -> impl std::future::Future<Output = HookAugmentChunkHashReturn> + Send {
     async { Ok(None) }
   }

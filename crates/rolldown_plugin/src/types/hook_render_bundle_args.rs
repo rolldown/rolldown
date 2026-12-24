@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use oxc_index::IndexVec;
 use rolldown_common::{
-  ChunkTable, InsChunkIdx, ModuleTable, RollupRenderedChunk, SharedNormalizedBundlerOptions,
+  ChunkTable, InsChunkIdx, ModuleTable, RenderedChunk, SharedNormalizedBundlerOptions,
 };
 use rolldown_sourcemap::SourceMap;
 
@@ -26,7 +26,7 @@ impl HookRenderBundleArgs<'_> {
 }
 
 pub struct RenderBundleChunk {
-  pub chunk: Arc<RollupRenderedChunk>,
+  pub chunk: RenderedChunk,
   #[expect(clippy::rc_buffer, reason = "Arc<String> lets the renderer recover owned code")]
   pub code: Arc<String>,
   pub sourcemaps: Vec<SourceMap>,

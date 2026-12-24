@@ -4,11 +4,13 @@ use anyhow::Result;
 use arcstr::ArcStr;
 use futures::future::try_join_all;
 use rolldown_common::{
-  Chunk, ChunkTable, EcmaViewMeta, InsChunkIdx, InstantiatedChunk, ModuleTable,
+  Chunk, ChunkSourceType, ChunkTable, EcmaViewMeta, InsChunkIdx, InstantiatedChunk, ModuleTable,
   RollupRenderedChunk, SharedNormalizedBundlerOptions,
 };
 use rolldown_error::{BuildDiagnostic, BuildResult};
-use rolldown_plugin::{HookRenderChunkArgs, RenderBundleChunk, SharedPluginDriver};
+use rolldown_plugin::{
+  HookRenderChunkArgs, RenderBundleChunk, RenderChunkResult, SharedPluginDriver,
+};
 use rolldown_sourcemap::{SourceMap, collapse_sourcemaps};
 use rolldown_utils::indexmap::FxIndexMap;
 
@@ -35,7 +37,7 @@ pub async fn render_chunks(
       .iter()
       .map(|asset| {
         let rendered_chunk = &asset.ecma_meta.rendered_chunk;
-        (rendered_chunk.filename.clone(), Arc::clone(rendered_chunk))
+        (rendered_chunk.filename.clone(), Arc::clone(&rendered_chunk.metadata))
       })
       .collect::<FxIndexMap<ArcStr, Arc<RollupRenderedChunk>>>(),
   );
@@ -61,12 +63,10 @@ pub async fn render_chunks(
   let render = order.into_iter().map(|(index, asset)| {
     let chunks = Arc::clone(&chunks);
     async move {
-      let (code, sourcemaps, warnings) = plugin_driver
+      let RenderChunkResult { code, source_type, sourcemaps, warnings } = plugin_driver
         .render_chunk(HookRenderChunkArgs {
           code: Arc::new(std::mem::take(&mut asset.content).try_into_inner_string()?),
-          chunk: Arc::clone(
-            chunks.get(&asset.ecma_meta.rendered_chunk.filename).expect("should have chunk"),
-          ),
+          chunk: asset.ecma_meta.rendered_chunk.clone(),
           options,
           chunk_table,
           chunk_idx: asset.originate_from,
@@ -74,6 +74,7 @@ pub async fn render_chunks(
           chunks,
         })
         .await?;
+      asset.ecma_meta.rendered_chunk.source_type = source_type;
 
       Ok::<_, anyhow::Error>(RenderedChunk { index, asset, code, sourcemaps, warnings })
     }
@@ -84,6 +85,7 @@ pub async fn render_chunks(
       Some(minifier) if ChunkMinifier::should_minify(asset) => {
         let job = MinifyJob {
           code,
+          source_type: asset.ecma_meta.rendered_chunk.source_type,
           map: asset.map.take(),
           sourcemaps,
           filename: asset.preliminary_filename.to_string(),
@@ -120,7 +122,7 @@ pub async fn render_chunks(
     let mut bundle = rendered
       .iter_mut()
       .map(|rendered| RenderBundleChunk {
-        chunk: Arc::clone(&rendered.asset.ecma_meta.rendered_chunk),
+        chunk: rendered.asset.ecma_meta.rendered_chunk.clone(),
         code: std::mem::take(&mut rendered.code),
         sourcemaps: std::mem::take(&mut rendered.sourcemaps),
       })
@@ -131,6 +133,7 @@ pub async fn render_chunks(
       .into_iter()
       .zip(bundle)
       .map(|(mut rendered, edited)| {
+        rendered.asset.ecma_meta.rendered_chunk = edited.chunk;
         rendered.code = edited.code;
         rendered.sourcemaps = edited.sourcemaps;
         finish(rendered)
@@ -212,6 +215,7 @@ fn has_external_phase_import(
 struct MinifyJob {
   #[expect(clippy::rc_buffer, reason = "Share the code with unread renderBundle getters")]
   code: Arc<String>,
+  source_type: ChunkSourceType,
   map: Option<SourceMap>,
   sourcemaps: Vec<SourceMap>,
   filename: String,
@@ -222,13 +226,13 @@ struct MinifyJob {
 
 impl MinifyJob {
   fn run(self, minifier: &ChunkMinifier) -> BuildResult<(String, Option<SourceMap>)> {
-    let Self { code, map, sourcemaps, filename, keep_imports, preserve_tdz } = self;
+    let Self { code, source_type, map, sourcemaps, filename, keep_imports, preserve_tdz } = self;
     let map = match chain_render_chunk_sourcemaps(map.as_ref(), &sourcemaps) {
       Some(chained) => Some(chained),
       None => map,
     };
     drop(sourcemaps);
-    minifier.minify(code, map, &filename, keep_imports, preserve_tdz)
+    minifier.minify(code, source_type, map, &filename, keep_imports, preserve_tdz)
   }
 }
 

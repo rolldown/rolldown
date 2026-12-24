@@ -13,7 +13,10 @@ import { bindingifySourcemap } from '../types/sourcemap';
 import type { NullValue } from '../types/utils';
 import { aggregateBindingErrorsIntoJsError, unwrapBindingResult } from '../utils/error';
 import { discardResult, isPromiseLike } from '../utils/misc';
-import { transformRenderedChunk } from '../utils/transform-rendered-chunk';
+import {
+  transformOutputHookChunk,
+  transformRenderedChunk,
+} from '../utils/transform-rendered-chunk';
 import {
   type ChangedOutputs,
   collectChangedBundle,
@@ -101,7 +104,7 @@ export function bindingifyRenderChunk(
       const ret = handler.call(
         createPluginContext(args, ctx),
         code,
-        transformRenderedChunk(chunk),
+        transformOutputHookChunk(chunk),
         outputOptions,
         renderChunkMeta,
       );
@@ -135,32 +138,18 @@ function bindingifyRenderedCode(
     return { code: ret };
   }
 
-  // Handle object return with code as MagicString
-  if (ret.code instanceof RolldownMagicString) {
-    const magicString = ret.code as RolldownMagicString;
-    const normalizedCode = magicString.toString();
-    // If map is explicitly null, don't generate sourcemap (opt-out)
-    // If map is undefined, auto-generate from MagicString
-    if (ret.map === null) {
-      return { code: normalizedCode, map: null };
-    }
-    if (ret.map === undefined) {
-      return { code: normalizedCode, map: generateSourcemap(magicString, outputOptions) };
-    }
+  const { code, map, sourceType } = ret;
+  // If map is explicitly null, don't generate sourcemap (opt-out)
+  // If map is undefined, auto-generate from MagicString
+  const normalizedMap = map === null ? null : bindingifySourcemap(map);
+  if (code instanceof RolldownMagicString) {
     return {
-      code: normalizedCode,
-      map: bindingifySourcemap(ret.map),
+      code: code.toString(),
+      map: map === undefined ? generateSourcemap(code, outputOptions) : normalizedMap,
+      sourceType,
     };
   }
-
-  if (ret.map === null) {
-    return { code: ret.code, map: null };
-  }
-
-  return {
-    code: ret.code,
-    map: bindingifySourcemap(ret.map),
-  };
+  return { code, map: normalizedMap, sourceType };
 }
 
 export function bindingifyRenderBundle(
@@ -171,7 +160,7 @@ export function bindingifyRenderBundle(
       const outputOptions = args.pluginContextData.getOutputOptions(opts);
       const bundle: RenderedBundle = Object.fromEntries(
         chunks.map((bindingChunk) => {
-          const chunk = transformRenderedChunk(bindingChunk.chunk);
+          const chunk = transformOutputHookChunk(bindingChunk.chunk);
           let code: string;
           let hasCode = false;
           Object.defineProperty(chunk, 'code', {
@@ -212,7 +201,7 @@ export function bindingifyAugmentChunkHash(
 ): PluginHookWithBindingExt<BindingPluginOptions['augmentChunkHash']> {
   return bindingifyHook(args.plugin.augmentChunkHash, ({ handler }) => ({
     plugin: (ctx, chunk) => {
-      return handler.call(createPluginContext(args, ctx), transformRenderedChunk(chunk));
+      return handler.call(createPluginContext(args, ctx), transformOutputHookChunk(chunk));
     },
   }));
 }

@@ -1,4 +1,4 @@
-import type { BindingRenderedChunk } from '../binding.cjs';
+import type { BindingOutputHookChunk, BindingRenderedChunk } from '../binding.cjs';
 import type { AssetSource } from '../utils/asset-source';
 
 /**
@@ -110,6 +110,23 @@ export interface RenderedChunk extends Omit<BindingRenderedChunk, 'modules'> {
   imports: Array<string>;
   /** External modules imported dynamically by this chunk. */
   dynamicImports: Array<string>;
+}
+
+/**
+ * The JavaScript source type of a chunk.
+ *
+ * @category Plugin APIs
+ */
+export type ChunkSourceType = BindingOutputHookChunk['sourceType'];
+
+/**
+ * The chunk passed to `renderChunk`, `renderBundle`, and `augmentChunkHash`.
+ *
+ * @category Plugin APIs
+ */
+export interface OutputHookChunk extends RenderedChunk {
+  /** The source type of the code. */
+  readonly sourceType: ChunkSourceType;
 }
 
 /**

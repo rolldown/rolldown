@@ -1,7 +1,12 @@
-import type { BindingRenderedChunk } from '../binding.cjs';
+import type { BindingOutputHookChunk, BindingRenderedChunk } from '../binding.cjs';
 import { lazyProp } from '../decorators/lazy';
 import { PlainObjectLike } from '../types/plain-object-like';
-import type { RenderedChunk, RenderedModule } from '../types/rolldown-output';
+import type {
+  ChunkSourceType,
+  OutputHookChunk,
+  RenderedChunk,
+  RenderedModule,
+} from '../types/rolldown-output';
 import { transformToRenderedModule } from './transform-rendered-module';
 
 class RenderedChunkImpl extends PlainObjectLike implements RenderedChunk {
@@ -64,8 +69,25 @@ class RenderedChunkImpl extends PlainObjectLike implements RenderedChunk {
   }
 }
 
+class OutputHookChunkImpl extends RenderedChunkImpl implements OutputHookChunk {
+  #hookChunk: BindingOutputHookChunk;
+
+  constructor(chunk: BindingOutputHookChunk) {
+    super(chunk);
+    this.#hookChunk = chunk;
+  }
+
+  @lazyProp
+  get sourceType(): ChunkSourceType {
+    return this.#hookChunk.sourceType;
+  }
+}
 export function transformRenderedChunk(chunk: BindingRenderedChunk): RenderedChunk {
   return new RenderedChunkImpl(chunk);
+}
+
+export function transformOutputHookChunk(chunk: BindingOutputHookChunk): OutputHookChunk {
+  return new OutputHookChunkImpl(chunk);
 }
 
 export function transformChunkModules(

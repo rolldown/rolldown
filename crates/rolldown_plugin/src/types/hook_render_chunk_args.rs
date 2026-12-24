@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use arcstr::ArcStr;
 use rolldown_common::{
-  ChunkIdx, ChunkTable, ModuleTable, RollupRenderedChunk, SharedNormalizedBundlerOptions,
+  ChunkIdx, ChunkTable, ModuleTable, RenderedChunk, RollupRenderedChunk,
+  SharedNormalizedBundlerOptions,
 };
 use rolldown_utils::indexmap::FxIndexMap;
 
@@ -15,7 +16,7 @@ pub struct HookRenderChunkArgs<'a> {
   // Keep `String` recoverable after hooks; `Arc<str>` would force a final full clone.
   #[expect(clippy::rc_buffer, reason = "Arc<String> lets renderChunk recover owned code")]
   pub code: Arc<String>,
-  pub chunk: Arc<RollupRenderedChunk>,
+  pub chunk: RenderedChunk,
   pub chunks: Arc<FxIndexMap<ArcStr, Arc<RollupRenderedChunk>>>,
 }
 

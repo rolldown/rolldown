@@ -7,9 +7,10 @@ fn mangle_properties_pattern_to_napi(pattern: &ManglePropertiesPattern) -> oxc_n
 
 pub fn mangle_options_to_napi_mangle_options(
   mangle: &oxc::minifier::MangleOptions,
+  default_top_level: bool,
 ) -> oxc_minify_napi::MangleOptions {
   oxc_minify_napi::MangleOptions {
-    toplevel: mangle.top_level,
+    toplevel: Some(mangle.top_level.unwrap_or(default_top_level)),
     keep_names: {
       let keep_names = oxc_minify_napi::MangleOptionsKeepNames {
         function: mangle.keep_names.function,

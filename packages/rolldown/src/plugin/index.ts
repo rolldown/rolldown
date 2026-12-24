@@ -13,7 +13,7 @@ import type {
 } from '../options/normalized-output-options';
 import type { ModuleInfo } from '../types/module-info';
 import type { OutputBundle } from '../types/output-bundle';
-import type { RenderedChunk } from '../types/rolldown-output';
+import type { ChunkSourceType, OutputHookChunk, RenderedChunk } from '../types/rolldown-output';
 import type { SourceMapInput } from '../types/sourcemap';
 import type { MakeAsync, MaybePromise, NullValue, PartialNull } from '../types/utils';
 import type { GeneralHookFilter, HookFilter } from './hook-filter';
@@ -419,7 +419,7 @@ export type RenderedChunkMeta = {
  *
  * @category Plugin APIs
  */
-export type RenderedBundle = Record<string, RenderedChunk & { code: string }>;
+export type RenderedBundle = Record<string, OutputHookChunk & { code: string }>;
 
 /** @category Plugin APIs */
 export interface FunctionPluginHooks {
@@ -701,7 +701,7 @@ export interface FunctionPluginHooks {
   [DEFINED_HOOK_NAMES.renderChunk]: (
     this: PluginContext,
     code: string,
-    chunk: RenderedChunk,
+    chunk: OutputHookChunk,
     outputOptions: NormalizedOutputOptions,
     meta: RenderedChunkMeta,
   ) =>
@@ -711,6 +711,8 @@ export interface FunctionPluginHooks {
     | {
         code: string | RolldownMagicString;
         map?: SourceMapInput;
+        /** The source type of the returned code. Omit to keep the chunk's current source type. */
+        sourceType?: ChunkSourceType;
       };
 
   /**
@@ -720,7 +722,7 @@ export interface FunctionPluginHooks {
    *
    * Return a map of edits keyed by preliminary file name. Mutating `bundle` or its chunks
    * directly has no effect on the output. Later `renderBundle` hooks see the edited code
-   * and may change it again.
+   * and its current source type, and may change either again.
    *
    * - Do not add, remove, or redirect imports (including dynamic imports) or change exports.
    *   Rolldown does not recompute chunk metadata from edited code.
@@ -738,7 +740,15 @@ export interface FunctionPluginHooks {
     bundle: RenderedBundle,
   ) =>
     | NullValue
-    | ReadonlyMap<string, { code: string | RolldownMagicString; map?: SourceMapInput }>;
+    | ReadonlyMap<
+        string,
+        {
+          code: string | RolldownMagicString;
+          map?: SourceMapInput;
+          /** The source type of the returned code. Omit to keep the chunk's current source type. */
+          sourceType?: ChunkSourceType;
+        }
+      >;
 
   /**
    * Can be used to augment the hash of individual chunks. Called for each Rolldown output chunk.
@@ -753,7 +763,7 @@ export interface FunctionPluginHooks {
    */
   [DEFINED_HOOK_NAMES.augmentChunkHash]: (
     this: PluginContext,
-    chunk: RenderedChunk,
+    chunk: OutputHookChunk,
   ) => string | void;
 
   /**

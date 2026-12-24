@@ -55,22 +55,40 @@ export function builtWorker(dir) {
 }
 
 /**
- * The folder with the newest build: `named` (version 1), or version 2's below one of its
- * parents. An app that changed versions can hold both. Undefined when nothing is built.
+ * The folders an app's builds can be in: `named` (version 1), and version 2's below each of its
+ * parents. An app that changed versions can hold both.
  */
-export function latestWorkerDist(appDir, named) {
+export function workerDists(named) {
   const v1 = named.replace(V2_DIST, 'dist');
   const roots = v1.split(/[\\/]/).map((_, i, parts) => [...parts.slice(0, i), ''].join('/'));
-  let latest = { ms: 0 };
-  for (const dist of [v1, ...roots.map((root) => root + V2_DIST)]) {
+  return [v1, ...roots.map((root) => root + V2_DIST)];
+}
+
+/** The Workers built in these folders, newest first. */
+export function builtWorkers(appDir, dists) {
+  const builds = [];
+  for (const dist of dists) {
     const dir = path.resolve(appDir, dist);
-    for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
-      const built = builtWorker(path.join(dir, name));
-      const ms = built ? fs.statSync(built.configPath).mtimeMs : 0;
-      if (ms > latest.ms) latest = { dist, ms };
+    for (const folder of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+      const built = builtWorker(path.join(dir, folder));
+      if (!built) continue;
+      const { name = folder, topLevelName } = readFile(built.configPath, JSON.parse) ?? {};
+      const { mtimeMs: ms } = fs.statSync(built.configPath);
+      builds.push({ ...built, dist, folder, name, topLevelName, ms });
     }
   }
-  return latest.dist;
+  return builds.sort((a, b) => b.ms - a.ms);
+}
+
+/**
+ * The newest build of one Worker, by its folder or its name. The two plugin versions use
+ * different folders for the same Worker, but keep its name. Version 1 adds `CLOUDFLARE_ENV` to
+ * the name and keeps the plain one in `topLevelName`.
+ */
+export function findWorker(builds, worker) {
+  const inFolder = builds.filter((b) => b.folder === worker);
+  const names = [worker, ...inFolder.flatMap((b) => [b.name, b.topLevelName])];
+  return builds.find((b) => names.includes(b.folder) || names.includes(b.name));
 }
 
 /** Version 2 writes what Cloudflare calls the Build Output Specification. */

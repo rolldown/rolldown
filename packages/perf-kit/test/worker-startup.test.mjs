@@ -18,15 +18,16 @@ import {
   COVERAGE_MIN_WRANGLER,
   LAB_IMPORT_PATH,
   builtWorker,
+  builtWorkers,
   classifyModules,
   createInstance,
   fetchText,
   globToRegExp,
   labAssetsRouting,
-  latestWorkerDist,
   loadWorkerOptions,
   resolveWorkerTools,
   versionAtLeast,
+  workerDists,
   wrapperModule,
 } from '../lib/worker/launch.mjs';
 import {
@@ -316,7 +317,8 @@ const runCli = (cwd, ...args) =>
 test('a Worker is found in the output of both plugin versions, and the newer build wins', (t) => {
   const app = tmp();
   t.after(() => fs.rmSync(app, { recursive: true, force: true }));
-  assert.equal(latestWorkerDist(app, 'dist'), undefined);
+  const latest = (named) => builtWorkers(app, workerDists(named))[0]?.dist;
+  assert.equal(latest('dist'), undefined);
   const v1 = write(app, 'web/dist/worker/wrangler.json', '{}');
   write(app, 'web/dist/client/index.html', '');
   const v2 = write(app, `web/${V2_WORKER}/worker.config.json`, '{}');
@@ -325,9 +327,9 @@ test('a Worker is found in the output of both plugin versions, and the newer bui
   for (const named of [v1Dist, v2Dist, path.join(app, v1Dist)]) {
     fs.utimesSync(v1, 1000, 1000);
     fs.utimesSync(v2, 2000, 2000);
-    assert.equal(path.resolve(app, latestWorkerDist(app, named)), path.join(app, v2Dist));
+    assert.equal(path.resolve(app, latest(named)), path.join(app, v2Dist));
     fs.utimesSync(v2, 500, 500);
-    assert.equal(path.resolve(app, latestWorkerDist(app, named)), path.join(app, v1Dist));
+    assert.equal(path.resolve(app, latest(named)), path.join(app, v1Dist));
   }
 
   assert.deepEqual(builtWorker(path.dirname(v1)), { outDir: path.dirname(v1), configPath: v1 });
@@ -342,15 +344,40 @@ test('a remembered --dist does not hide a newer build of the other plugin versio
   const app = tmp();
   t.after(() => fs.rmSync(app, { recursive: true, force: true }));
   write(app, 'package.json', '{}');
-  const v1 = write(app, 'out/web/wrangler.json', '{}');
+  const v1 = write(app, 'out/web/wrangler.json', '{"name":"web"}');
   fs.utimesSync(v1, 1000, 1000);
   assert.match(runCli(app, 'worker-scan', '--app', '.', '--dist', 'out').stdout, /target: out/);
-  write(app, `${V2_WORKER}/worker.config.json`, '{}');
+  write(app, `${V2_WORKER}/worker.config.json`, '{"name":"web"}');
   write(app, `${V2_WORKER}/bundle/index.js`, '');
   const target = () => runCli(app, 'worker-scan').stdout.match(/target: (\S+)/)?.[1];
   assert.equal(target(), path.join(V2_WORKER, 'bundle'));
   fs.utimesSync(v1, new Date(), Date.now() / 1000 + 60);
   assert.equal(target(), path.join('out', 'web'), 'back on version 1');
+});
+
+test('a named Worker is measured even when another one has a newer build', (t) => {
+  const app = tmp();
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  write(app, 'package.json', '{}');
+  const v1 = write(app, 'dist/my_worker/wrangler.json', '{"name":"my-worker"}');
+  fs.utimesSync(v1, 1000, 1000);
+  const v2 = write(app, `${V2_WORKER}/worker.config.json`, '{"name":"other"}');
+  write(app, `${V2_WORKER}/bundle/index.js`, '');
+  const scan = (...args) => runCli(app, 'worker-scan', '--app', '.', ...args).stdout;
+  const [v1Target, v2Target] = [path.join('dist', 'my_worker'), path.join(V2_WORKER, 'bundle')];
+  assert.ok(scan('--worker', 'my_worker').includes(`target: ${v1Target} `));
+  assert.ok(!scan().includes('target: '), 'the next command keeps it');
+  assert.ok(scan('--worker', 'other').includes(`target: ${v2Target} `), 'by its config name');
+  assert.ok(scan('--worker', 'my-worker').includes(`target: ${v1Target} `));
+  // Version 2 now builds the same Worker, in a folder with another name.
+  fs.writeFileSync(v2, '{"name":"my-worker"}');
+  assert.ok(scan('--worker', 'my_worker').includes(`target: ${v2Target} `));
+  // Version 1 adds `CLOUDFLARE_ENV` to the name.
+  fs.writeFileSync(v1, '{"name":"my-worker-staging","topLevelName":"my-worker"}');
+  fs.utimesSync(v1, 1000, 1000);
+  assert.ok(scan('--worker', 'my-worker-staging').includes(`target: ${v1Target} `));
+  assert.ok(!scan().includes('target: '), 'the next command keeps it');
+  assert.ok(scan('--worker', 'my_worker').includes(`target: ${v2Target} `));
 });
 
 test('two version 2 apps with one state directory keep their own pinned baselines', (t) => {

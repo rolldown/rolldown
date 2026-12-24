@@ -102,14 +102,16 @@ import {
   EMPTY_NAME,
   V2_DIST,
   builtWorker,
+  builtWorkers,
   classifyModules,
   createStderrCollector,
+  findWorker,
   isBuildOutput,
-  latestWorkerDist,
   loadWorkerOptions,
   resolveWorkerTools,
   supportsV8Flags,
   timedImport,
+  workerDists,
 } from './lib/worker/launch.mjs';
 import {
   NOISE_FLOOR_MS as WORKER_NOISE_FLOOR_MS,
@@ -4200,22 +4202,22 @@ function resolveWorkerTarget(opts) {
   }
   const appDir = path.resolve(appArg);
   const named = opts.dist ?? sticky?.dist ?? 'dist';
-  const distRel = opts.dist ?? latestWorkerDist(appDir, named) ?? named;
-  const distDir = path.resolve(appDir, distRel);
-  const builtAs = (name) => builtWorker(path.join(distDir, name));
-  let workerName = opts.worker ?? sticky?.worker;
-  if (!workerName || !builtAs(workerName)) {
-    const candidates = fs.existsSync(distDir) ? fs.readdirSync(distDir).filter(builtAs) : [];
+  const builds = builtWorkers(appDir, opts.dist ? [opts.dist] : workerDists(named));
+  let worker = opts.worker ?? sticky?.worker;
+  let build = findWorker(builds, worker);
+  if (!build) {
+    const candidates = builds.filter((b) => b.dist === builds[0].dist);
     if (candidates.length !== 1) {
       throw new Error(
-        `expected one built Worker in ${opts.dist || candidates.length ? distRel : `${named} or ${V2_DIST}`} under ${appDir}, found ${candidates.length ? candidates.join(', ') : 'none'}.\n` +
+        `expected one built Worker in ${opts.dist ?? builds[0]?.dist ?? `${named} or ${V2_DIST}`} under ${appDir}, found ${candidates.map((b) => b.folder).join(', ') || 'none'}.\n` +
           `Build the app with the Cloudflare Vite plugin first (\`${CLI} worker-config --app <appDir>\` prints the command),\n` +
           'or pass --worker <name> / --dist <dir>. Never change the build layout to fit this tool.',
       );
     }
-    workerName = candidates[0];
+    [build] = candidates;
+    worker = build.folder;
   }
-  const { outDir, configPath } = builtAs(workerName);
+  const { dist: distRel, folder: workerName, outDir, configPath } = build;
   const requests = opts.request?.length ? opts.request : (sticky?.requests ?? ['/']);
   const v2 = isBuildOutput(configPath);
   if (v2 && opts.tools) console.log('note: --tools is not used with version 2 of the plugin');
@@ -4223,7 +4225,7 @@ function resolveWorkerTarget(opts) {
   const target = {
     appDir,
     distRel,
-    distDir,
+    distDir: path.resolve(appDir, distRel),
     workerName,
     outDir,
     configPath,
@@ -4235,7 +4237,7 @@ function resolveWorkerTarget(opts) {
   const changed =
     sticky?.app !== appDir ||
     sticky?.dist !== named ||
-    sticky?.worker !== workerName ||
+    sticky?.worker !== worker ||
     sticky?.outDir !== outDir ||
     JSON.stringify(sticky?.requests) !== JSON.stringify(requests) ||
     (sticky?.tools ?? null) !== toolsDir;
@@ -4243,7 +4245,7 @@ function resolveWorkerTarget(opts) {
     writeJson(WORKER_TARGET_FILE, {
       app: appDir,
       dist: named,
-      worker: workerName,
+      worker,
       outDir,
       requests,
       tools: toolsDir,

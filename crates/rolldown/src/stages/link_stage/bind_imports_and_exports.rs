@@ -99,7 +99,8 @@ fn neutral_cjs_reexport_target(module: &NormalModule) -> Option<ModuleIdx> {
         | EcmaModuleAstUsage::ConditionalCjsDefault
         | EcmaModuleAstUsage::EsModuleFlag
         | EcmaModuleAstUsage::MayHaveCjsEsModule
-        | EcmaModuleAstUsage::MayHaveCjsDefault,
+        | EcmaModuleAstUsage::MayHaveCjsDefault
+        | EcmaModuleAstUsage::CjsDefaultOverwrittenWithSelf,
     )
     || module.ecma_view.cjs_prop_alias_usage.is_some()
   {
@@ -1061,24 +1062,35 @@ impl LinkStage<'_> {
     start: ModuleIdx,
     cache: Option<&CjsReexportInteropCache>,
   ) -> bool {
+    const VISITED_OVERRIDDEN: u8 = 1;
+    const VISITED_UNOVERRIDDEN: u8 = 2;
+
     let mut may_have_es_module = false;
     let mut may_have_default = false;
     let mut self_aliased_props: Option<FxHashSet<&str>> = None;
     let mut escaping_prop_reads: Option<FxHashSet<&str>> = None;
-    let mut visited = FxHashSet::default();
-    let mut stack = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[start]);
-    while let Some(idx) = stack.pop() {
-      if !visited.insert(idx) {
+    let mut visited: FxHashMap<ModuleIdx, u8> = FxHashMap::default();
+    let mut stack = smallvec::SmallVec::<[(ModuleIdx, bool); 4]>::from_slice(&[(start, false)]);
+    while let Some((idx, default_overridden)) = stack.pop() {
+      let state = visited.entry(idx).or_insert(0);
+      if (*state & VISITED_UNOVERRIDDEN) != 0
+        || (default_overridden && (*state & VISITED_OVERRIDDEN) != 0)
+      {
         continue;
       }
+      *state |= if default_overridden { VISITED_OVERRIDDEN } else { VISITED_UNOVERRIDDEN };
       let Some(module) = self.module_table[idx].as_normal() else {
         // An external target's `__esModule` / `default` is unknown at link time.
         return true;
       };
       if module.exports_kind.is_commonjs() {
-        if module.ast_usage.intersects(
-          EcmaModuleAstUsage::SeparateCjsDefault | EcmaModuleAstUsage::ConditionalCjsDefault,
-        ) {
+        let ignore_writable_default =
+          default_overridden && module.ast_usage.contains(EcmaModuleAstUsage::CjsWritableDefault);
+        if !ignore_writable_default
+          && module.ast_usage.intersects(
+            EcmaModuleAstUsage::SeparateCjsDefault | EcmaModuleAstUsage::ConditionalCjsDefault,
+          )
+        {
           return true;
         }
         // Stock React CJS development builds inspect `module[...]` inside `enqueueTask`,
@@ -1097,7 +1109,9 @@ impl LinkStage<'_> {
           may_have_es_module |= module
             .ast_usage
             .intersects(EcmaModuleAstUsage::EsModuleFlag | EcmaModuleAstUsage::MayHaveCjsEsModule);
-          may_have_default |= module.ast_usage.contains(EcmaModuleAstUsage::MayHaveCjsDefault);
+          if !ignore_writable_default {
+            may_have_default |= module.ast_usage.contains(EcmaModuleAstUsage::MayHaveCjsDefault);
+          }
         }
         if let Some(usage) = module.ecma_view.cjs_prop_alias_usage.as_deref() {
           if !usage.self_aliased_props.is_empty() {
@@ -1122,12 +1136,15 @@ impl LinkStage<'_> {
           }
         }
         if module.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport) {
+          let child_overridden = default_overridden
+            || (module.ast_usage.contains(EcmaModuleAstUsage::CjsDefaultOverwrittenWithSelf)
+              && self.reachable_since[idx] == u32::MAX);
           for &rec_idx in &module.cjs_reexport_import_record_ids {
             if let Some(dep_idx) = module.import_records[rec_idx].resolved_module
               && let Some(next_idx) = cache
                 .map_or(Some(dep_idx), |c| c.resolve_neutral_target(&self.module_table, dep_idx))
             {
-              stack.push(next_idx);
+              stack.push((next_idx, child_overridden));
             }
           }
         }
@@ -2022,7 +2039,8 @@ impl LinkStage<'_> {
                         cjs_reexport_cache,
                       )
                       .is_some_and(|importee| {
-                        importee.ecma_view.ast_usage.contains(EcmaModuleAstUsage::EsModuleFlag)
+                        !importee.ecma_view.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport)
+                          && importee.ecma_view.ast_usage.contains(EcmaModuleAstUsage::EsModuleFlag)
                       });
                       is_node_esm || !importee_has_es_module_flag
                     };

@@ -24,7 +24,10 @@ use rolldown_error::{BuildDiagnostic, EventKindSwitcher, InvalidImportAttributeK
 use rolldown_std_utils::OptionExt;
 use rolldown_utils::ecmascript::to_usv_str;
 
-use crate::{ast_scanner::cjs_export_analyzer::CommonJsAstType, utils};
+use crate::{
+  ast_scanner::cjs_export_analyzer::{CjsDefaultWriteFlags, CommonJsAstType},
+  utils,
+};
 
 use super::{
   AstScanner, StmtInfoSource, UntranspiledSyntax,
@@ -288,6 +291,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
   }
 
   fn visit_assignment_expression(&mut self, node: &ast::AssignmentExpression<'ast>) {
+    let mut is_module_exports_assign = false;
     if let Some(member_expr) = node.left.as_member_expression() {
       match member_expr.object() {
         Expression::Identifier(id) => {
@@ -295,10 +299,17 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
             && member_expr.static_property_name().is_some_and(|name| name == "exports")
             && self.is_global_identifier_reference(id)
           {
+            is_module_exports_assign = true;
             self.cjs.module_ident.get_or_insert(Span::new(id.span.start, id.span.start + 6));
             // `module.exports = <value>` replaces the entire exports object,
             // so all prior `exports.xxx` constants are stale.
             self.cjs.has_unknown_writes = true;
+            if !self.is_top_level || self.is_nested_this_inside_class {
+              self
+                .cjs
+                .default_write_flags
+                .insert(CjsDefaultWriteFlags::HasNestedModuleExportsAssign);
+            }
           }
           if id.name == "exports" && self.is_global_identifier_reference(id) {
             self.cjs.exports_ident.get_or_insert(Span::new(id.span.start, id.span.start + 7));
@@ -325,6 +336,9 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
                   && matches!(&node.right, Expression::BooleanLiteral(value) if value.value);
               } else if export_name == "default" {
                 self.cjs.interop.default_export = unconditional.then_some(exported_symbol);
+                if !self.is_top_level || self.is_nested_this_inside_class {
+                  self.cjs.default_write_flags.insert(CjsDefaultWriteFlags::HasNestedDefaultWrite);
+                }
               }
               if unconditional
                 && let Some(value) = self.extract_constant_value_from_expr(Some(&node.right))
@@ -367,6 +381,9 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     }
 
     walk_js::walk_assignment_expression(self, node);
+    if is_module_exports_assign {
+      self.cjs.default_write_flags.remove(CjsDefaultWriteFlags::UnconditionalSelfDefaultOverwrite);
+    }
   }
 
   fn visit_new_expression(&mut self, it: &ast::NewExpression<'ast>) {

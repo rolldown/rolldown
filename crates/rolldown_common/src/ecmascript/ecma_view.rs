@@ -343,6 +343,12 @@ bitflags! {
         const MayHaveCjsDefault = 1 << 12;
         /// The module may set `__esModule` via a non-static or opaque exports write.
         const MayHaveCjsEsModule = 1 << 13;
+        /// A CommonJS re-export unconditionally overwrites `module.exports.default = module.exports`
+        /// after all `module.exports = ...` assignments, with no non-self `default` writes.
+        const CjsDefaultOverwrittenWithSelf = 1 << 14;
+        /// All `default` writes in this CommonJS module are top-level static `exports.default = ...`
+        /// writes on the initial exports object, so a downstream wrapper can overwrite `default`.
+        const CjsWritableDefault = 1 << 15;
         const ModuleOrExports = Self::ModuleRef.bits() | Self::ExportsRef.bits();
     }
 }

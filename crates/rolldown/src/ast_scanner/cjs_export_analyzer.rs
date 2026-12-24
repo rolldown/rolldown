@@ -1,3 +1,4 @@
+use bitflags::bitflags;
 use oxc::ast::{
   AstKind, MemberExpressionKind,
   ast::{self, AssignmentExpression, Expression, IdentifierReference, PropertyKey},
@@ -83,6 +84,21 @@ pub(super) struct CjsDefaultInterop {
   /// The scanner recognized a namespace header containing `Symbol.toStringTag`.
   has_to_string_tag: bool,
   pub(super) default_export: Option<SymbolRef>,
+}
+
+bitflags! {
+  #[derive(Default, Clone, Copy)]
+  pub(super) struct CjsDefaultWriteFlags: u8 {
+    /// `Object.defineProperty(exports, "default", ...)` can create a non-writable or accessor `default`.
+    const HasDefinePropertyDefault = 1;
+    /// `exports.default = ...` inside a function/class field could run after a wrapper overwrites `default`.
+    const HasNestedDefaultWrite = 1 << 1;
+    /// `module.exports = ...` inside a function/class field could run after a top-level self-default write.
+    const HasNestedModuleExportsAssign = 1 << 2;
+    /// An unconditional top-level `module.exports.default = module.exports` ran after the last
+    /// `module.exports = ...` assignment visited so far.
+    const UnconditionalSelfDefaultOverwrite = 1 << 3;
+  }
 }
 
 const OPAQUE_CJS_INTEROP: EcmaModuleAstUsage =
@@ -195,6 +211,7 @@ pub(super) struct CjsScanState<'ast> {
   exports_alias_symbols: FxHashSet<SymbolId>,
   /// The wrapper uses the object as a receiver or lets it escape.
   has_wrapper_receiver: bool,
+  pub(super) default_write_flags: CjsDefaultWriteFlags,
   pub(super) interop: CjsDefaultInterop,
 }
 
@@ -220,6 +237,7 @@ impl CjsScanState<'_> {
       escaping_prop_reads: FxHashSet::default(),
       exports_alias_symbols: FxHashSet::default(),
       has_wrapper_receiver: false,
+      default_write_flags: CjsDefaultWriteFlags::empty(),
       interop: CjsDefaultInterop::default(),
     }
   }
@@ -580,9 +598,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     // Attach dependencies to the assignment. React keeps some declarations
     // alive through prototype writes even when their exports are unused.
     let namespace = self.result.namespace_object_ref;
+    let default_exports = self.result.commonjs_exports.get("default").map(Vec::as_slice);
     let mut calls = Vec::new();
     let mut writes = Vec::new();
     let mut deferred_unknown_writes = false;
+    let mut deferred_non_default_unknown_writes = false;
     let mut this_interop = EcmaModuleAstUsage::empty();
     let stmts = &mut self.result.stmt_infos;
     let mut reference = |stmt: StmtInfoIdx, symbol: SymbolRef, defer: bool| {
@@ -633,6 +653,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             }
             if defer {
               deferred_unknown_writes = true;
+              if !export.is_some_and(|sym| {
+                default_exports.is_some_and(|exps| exps.iter().any(|e| e.referenced == sym))
+              }) {
+                deferred_non_default_unknown_writes = true;
+              }
             } else {
               self.cjs.has_unknown_writes = true;
             }
@@ -702,7 +727,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       refs.writes = writes;
     }
     self.analyze_cjs_alias_refs(program);
-    self.record_cjs_default_interop(only_static_writes && !deferred_unknown_writes, this_interop);
+    self.record_cjs_default_interop(
+      only_static_writes && !deferred_unknown_writes,
+      only_static_writes && !deferred_non_default_unknown_writes,
+      this_interop,
+    );
   }
 
   /// Inspects all references to stable local aliases of `exports` / `module.exports`
@@ -737,6 +766,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   fn record_cjs_default_interop(
     &mut self,
     only_static_writes: bool,
+    only_static_non_default_writes: bool,
     this_interop: EcmaModuleAstUsage,
   ) {
     // A logical assignment can enable the marker without a plain `= true`.
@@ -755,6 +785,26 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         self_aliased_props: std::mem::take(&mut self.cjs.self_aliased_props),
         escaping_prop_reads: std::mem::take(&mut self.cjs.escaping_prop_reads),
       }));
+    }
+    if self.result.ast_usage.contains(EcmaModuleAstUsage::IsCjsReexport)
+      && self
+        .cjs
+        .default_write_flags
+        .contains(CjsDefaultWriteFlags::UnconditionalSelfDefaultOverwrite)
+      && !self.cjs.default_write_flags.contains(CjsDefaultWriteFlags::HasNestedModuleExportsAssign)
+      && !self.result.ast_usage.contains(EcmaModuleAstUsage::MayHaveCjsDefault)
+    {
+      self.result.ast_usage.insert(EcmaModuleAstUsage::CjsDefaultOverwrittenWithSelf);
+    }
+    if only_static_non_default_writes
+      && !self.cjs.has_unknown_writes
+      && !self.cjs.default_write_flags.intersects(
+        CjsDefaultWriteFlags::HasDefinePropertyDefault
+          | CjsDefaultWriteFlags::HasNestedDefaultWrite,
+      )
+      && !this_interop.contains(EcmaModuleAstUsage::MayHaveCjsDefault)
+    {
+      self.result.ast_usage.insert(EcmaModuleAstUsage::CjsWritableDefault);
     }
     if marker_written {
       self.result.ast_usage.insert(EcmaModuleAstUsage::MayHaveCjsEsModule);
@@ -838,6 +888,42 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       binding,
       member_idx,
     )
+  }
+
+  /// Whether a `default` property write unconditionally overwrites `module.exports.default`
+  /// with `module.exports` via a top-level plain `=` assignment (excluding logical fallbacks
+  /// such as `||` / `??` / `||=`).
+  fn is_unconditional_self_default_overwrite(&self, end: usize) -> bool {
+    if end < 3 {
+      return false;
+    }
+    let member_idx = end - 2;
+    let assign_idx = end - 3;
+    let AstKind::AssignmentExpression(assign) = self.visit_path[assign_idx] else {
+      return false;
+    };
+    if assign.operator != ast::AssignmentOperator::Assign
+      || assignment_target_node_id(&assign.left) != Some(self.visit_path[member_idx].node_id())
+      || !self.is_unconditional_module_level_expr(&self.visit_path[..assign_idx])
+    {
+      return false;
+    }
+    let ast_scopes = &self.result.symbol_ref_db.ast_scopes;
+    let mut rhs = assign.right.without_parentheses();
+    while let Expression::AssignmentExpression(inner) = rhs
+      && inner.operator == ast::AssignmentOperator::Assign
+      && cjs_prop_assign_target_name(
+        ast_scopes,
+        &self.visit_path,
+        &inner.left,
+        CjsValueBinding::ModuleExports,
+        true,
+      )
+      .is_some()
+    {
+      rhs = inner.right.without_parentheses();
+    }
+    is_module_exports_expr_in_path(ast_scopes, &self.visit_path, rhs)
   }
 
   /// Interop flags (`MayHaveCjsDefault`, `MayHaveCjsEsModule`) that assigning `expr` to
@@ -1017,9 +1103,17 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         if matches!(
           ast_type,
           Some(CommonJsAstType::ExportsPropWrite(prop)) if prop == "default"
-        ) && !self.is_self_alias_default_write(ty, end)
-        {
-          self.cjs.interop_usage |= EcmaModuleAstUsage::MayHaveCjsDefault;
+        ) {
+          if matches!(ty, CjsGlobalAssignmentType::ModuleExportsAssignment)
+            && self.is_unconditional_self_default_overwrite(end)
+          {
+            self
+              .cjs
+              .default_write_flags
+              .insert(CjsDefaultWriteFlags::UnconditionalSelfDefaultOverwrite);
+          } else if !self.is_self_alias_default_write(ty, end) {
+            self.cjs.interop_usage |= EcmaModuleAstUsage::MayHaveCjsDefault;
+          }
         }
         return;
       }
@@ -1237,6 +1331,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       return usage;
     }
     let usage = usage?;
+    if matches!(&usage, CommonJsAstType::ExportsPropWrite(prop) if prop == "default") {
+      self.cjs.default_write_flags.insert(CjsDefaultWriteFlags::HasDefinePropertyDefault);
+    }
     if discarded
       && matches!(usage, CommonJsAstType::EsModuleFlag)
       && self.is_unconditional_module_level_expr(&self.visit_path[..self.visit_path.len() - 1])

@@ -41,7 +41,7 @@ __rolldown_runtime__.registerGraph({
 	entries: [3]
 });
 // data.json
-var require_data = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+var require_data = /* @__PURE__ */ __rolldown_runtime__.wrapCommonJs("data.json", ((exports, module) => {
 	__rolldown_runtime__.createModuleHotContext("data.json");
 	__rolldown_runtime__.registerModule("data.json", module, 1);
 	module.exports = [
@@ -55,7 +55,7 @@ var esm_exports = /* @__PURE__ */ __exportAll({
 	X: () => 1,
 	default: () => esm_default
 }), esm_default;
-var init_esm = __esmMin((() => {
+var init_esm = __rolldown_runtime__.wrapEsm("esm.js", (ns) => ns ? esm_exports = ns : esm_exports, (() => {
 	__rolldown_runtime__.createModuleHotContext("esm.js");
 	__rolldown_runtime__.registerModule("esm.js", { exports: esm_exports });
 	esm_default = "esm-default";

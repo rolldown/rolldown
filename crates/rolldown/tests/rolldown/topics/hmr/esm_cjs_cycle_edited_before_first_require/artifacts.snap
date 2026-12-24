@@ -1,0 +1,104 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+__rolldown_runtime__.registerGraph({
+	ids: [
+		"b.cjs",
+		"a.js",
+		"main.js"
+	],
+	localCount: 3,
+	edges: [
+		[1],
+		[0],
+		[1]
+	],
+	nums: [
+		1,
+		0,
+		2
+	],
+	epoch: 1,
+	entries: [2]
+});
+// b.cjs
+var require_b = /* @__PURE__ */ __rolldown_runtime__.wrapCommonJs("b.cjs", ((exports, module) => {
+	__rolldown_runtime__.createModuleHotContext("b.cjs");
+	__rolldown_runtime__.registerModule("b.cjs", module, 1);
+	const a = (init_a(), __requireESM(a_exports));
+	exports.get = () => a.name + ":v1";
+}));
+// a.js
+var a_exports = /* @__PURE__ */ __exportAll({
+	get: () => get,
+	name: () => "a"
+}), import_b, get;
+var init_a = __rolldown_runtime__.wrapEsm("a.js", (ns) => ns ? a_exports = ns : a_exports, (() => {
+	import_b = /* @__PURE__ */ __toESM(require_b());
+	__rolldown_runtime__.createModuleHotContext("a.js");
+	__rolldown_runtime__.registerModule("a.js", { exports: a_exports });
+	get = () => import_b.default.get();
+}));
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({});
+__rolldown_runtime__.createModuleHotContext("main.js");
+__rolldown_runtime__.registerModule("main.js", { exports: main_exports });
+process.on("beforeExit", (code) => {
+	if (code !== 0) return;
+	assert.strictEqual((init_a(), __requireESM(a_exports)).get(), "a:v2");
+});
+
+```
+
+# HMR Step 0
+
+## Meta
+
+- update type: changed
+- gen: 1
+
+### Changed Ids
+
+- b.cjs
+
+### Stale Ids
+
+- b.cjs
+
+## Pull 0
+
+- g: 1
+- update: b.cjs
+- executed: main.js
+- factories: a.js
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
+__rolldown_payload__.registerGraph({ids:["b.cjs","a.js"],localCount:1,edges:[[1]],nums:[1,0]});
+//#region b.cjs
+__rolldown_payload__.registerFactory("b.cjs", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_module__ = { exports: {} };
+		var __rolldown_exports__ = __rolldown_module__.exports;
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, __rolldown_module__, 1);
+		const hot_b = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		const a = (__rolldown_runtime__.initModule("a.js"), __rolldown_runtime__.__toCommonJS(__rolldown_runtime__.loadExports("a.js")));
+		__rolldown_exports__.get = () => a.name + ":v2";
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Client
+
+- result: noop

@@ -17,13 +17,17 @@ import {
   COVERAGE_FLAGS,
   COVERAGE_MIN_WRANGLER,
   LAB_IMPORT_PATH,
+  builtWorker,
+  builtWorkers,
   classifyModules,
   createInstance,
   fetchText,
   globToRegExp,
   labAssetsRouting,
+  loadWorkerOptions,
   resolveWorkerTools,
   versionAtLeast,
+  workerDists,
   wrapperModule,
 } from '../lib/worker/launch.mjs';
 import {
@@ -251,6 +255,265 @@ test("an isolated install finds miniflare and workerd next to the app's wrangler
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// --- version 2 of the Cloudflare Vite plugin ----------------------------------------
+
+const V2_WORKER = '.cloudflare/output/v1/workers/default';
+
+// Enough of miniflare for a scan without profile and coverage. It prints the mode of each build
+// it resolves the bindings of, and the assets directory of each instance.
+const FAKE_MINIFLARE = `
+exports.Log = class {};
+exports.LogLevel = { WARN: 1 };
+exports.convertV4MiniflareOptions = () => ({ workers: [{ config: {} }] });
+exports.resolveLocalBindings = (env, { mode, localEnv }) => (console.log('mode', mode), localEnv);
+exports.Miniflare = class {
+  constructor({ workers }) { console.log('assets', workers[0].config.assets.directory); }
+  dispatchFetch() { return new Response('ok'); }
+  dispose() {}
+};`;
+
+/** A version 2 build in an isolated install: next to the ESM-only plugin, miniflare, workerd and vite. */
+function appV2(app, { mode = 'production' } = {}) {
+  const store = 'node_modules/.pnpm/plugin/node_modules';
+  for (const [dir, version, code, exports] of [
+    [`${store}/@cloudflare/vite-plugin`, '2.2.3', '', { '.': { import: './index.js' } }],
+    [`${store}/miniflare`, '5.1.0', FAKE_MINIFLARE],
+    [`${store}/workerd`, '1.20261217.1', ''],
+    [`${store}/vite`, '8.4.5', 'exports.loadEnv = (mode) => ({ LOADED: mode });'],
+  ]) {
+    const name = dir.split('node_modules/').pop();
+    write(app, `${dir}/package.json`, JSON.stringify({ name, version, exports }));
+    write(app, `${dir}/index.js`, code);
+  }
+  write(app, 'package.json', '{}');
+  fs.mkdirSync(path.join(app, 'node_modules/@cloudflare'), { recursive: true });
+  fs.symlinkSync(
+    path.join(app, store, '@cloudflare/vite-plugin'),
+    path.join(app, 'node_modules/@cloudflare/vite-plugin'),
+    'dir',
+  );
+  const manifest = { mainModule: 'index.js', modules: {} };
+  write(app, '.cloudflare/output/v1/config.json', JSON.stringify({ buildContext: { mode } }));
+  write(app, `${V2_WORKER}/worker.config.json`, JSON.stringify({ name: 'web', manifest }));
+  write(app, `${V2_WORKER}/bundle/index.js`, '');
+  write(app, `${V2_WORKER}/assets/index.html`, '');
+}
+
+/** Run the CLI in `cwd` with a state directory of its own. */
+const runCli = (cwd, ...args) =>
+  spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL('../harness.mjs', import.meta.url)), ...args],
+    {
+      cwd,
+      encoding: 'utf8',
+      timeout: 20_000,
+      env: { ...process.env, ROLLDOWN_PERF_KIT_STATE: path.join(cwd, 'state') },
+    },
+  );
+
+test('a Worker is found in the output of both plugin versions, and the newer build wins', (t) => {
+  const app = tmp();
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  const latest = (named) => builtWorkers(app, workerDists(named))[0]?.dist;
+  assert.equal(latest('dist'), undefined);
+  const v1 = write(app, 'web/dist/worker/wrangler.json', '{}');
+  write(app, 'web/dist/client/index.html', '');
+  const v2 = write(app, `web/${V2_WORKER}/worker.config.json`, '{}');
+  write(app, `web/${V2_WORKER}/bundle/index.js`, '');
+  const [v1Dist, v2Dist] = ['web/dist', 'web/.cloudflare/output/v1/workers'];
+  for (const named of [v1Dist, v2Dist, path.join(app, v1Dist)]) {
+    fs.utimesSync(v1, 1000, 1000);
+    fs.utimesSync(v2, 2000, 2000);
+    assert.equal(path.resolve(app, latest(named)), path.join(app, v2Dist));
+    fs.utimesSync(v2, 500, 500);
+    assert.equal(path.resolve(app, latest(named)), path.join(app, v1Dist));
+  }
+
+  assert.deepEqual(builtWorker(path.dirname(v1)), { outDir: path.dirname(v1), configPath: v1 });
+  assert.deepEqual(builtWorker(path.dirname(v2)), {
+    outDir: path.join(path.dirname(v2), 'bundle'),
+    configPath: v2,
+  });
+  assert.equal(builtWorker(path.join(app, 'web/dist/client')), null);
+});
+
+test('a remembered --dist does not hide a newer build of the other plugin version', (t) => {
+  const app = tmp();
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  write(app, 'package.json', '{}');
+  const v1 = write(app, 'out/web/wrangler.json', '{"name":"web"}');
+  fs.utimesSync(v1, 1000, 1000);
+  assert.match(runCli(app, 'worker-scan', '--app', '.', '--dist', 'out').stdout, /target: out/);
+  write(app, `${V2_WORKER}/worker.config.json`, '{"name":"web"}');
+  write(app, `${V2_WORKER}/bundle/index.js`, '');
+  const target = () => runCli(app, 'worker-scan').stdout.match(/target: (\S+)/)?.[1];
+  assert.equal(target(), path.join(V2_WORKER, 'bundle'));
+  fs.utimesSync(v1, new Date(), Date.now() / 1000 + 60);
+  assert.equal(target(), path.join('out', 'web'), 'back on version 1');
+});
+
+test('a named Worker is measured even when another one has a newer build', (t) => {
+  const app = tmp();
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  write(app, 'package.json', '{}');
+  const v1 = write(app, 'dist/my_worker/wrangler.json', '{"name":"my-worker"}');
+  fs.utimesSync(v1, 1000, 1000);
+  const v2 = write(app, `${V2_WORKER}/worker.config.json`, '{"name":"other"}');
+  write(app, `${V2_WORKER}/bundle/index.js`, '');
+  const scan = (...args) => runCli(app, 'worker-scan', '--app', '.', ...args).stdout;
+  const [v1Target, v2Target] = [path.join('dist', 'my_worker'), path.join(V2_WORKER, 'bundle')];
+  assert.ok(scan('--worker', 'my_worker').includes(`target: ${v1Target} `));
+  assert.ok(!scan().includes('target: '), 'the next command keeps it');
+  assert.ok(scan('--worker', 'other').includes(`target: ${v2Target} `), 'by its config name');
+  assert.ok(scan('--worker', 'my-worker').includes(`target: ${v1Target} `));
+  // Version 2 now builds the same Worker, in a folder with another name.
+  fs.writeFileSync(v2, '{"name":"my-worker"}');
+  assert.ok(scan('--worker', 'my_worker').includes(`target: ${v2Target} `));
+  // Version 1 adds `CLOUDFLARE_ENV` to the name.
+  fs.writeFileSync(v1, '{"name":"my-worker-staging","topLevelName":"my-worker"}');
+  fs.utimesSync(v1, 1000, 1000);
+  assert.ok(scan('--worker', 'my-worker-staging').includes(`target: ${v1Target} `));
+  assert.ok(!scan().includes('target: '), 'the next command keeps it');
+  assert.ok(scan('--worker', 'my_worker').includes(`target: ${v2Target} `));
+});
+
+test('two version 2 apps with one state directory keep their own pinned baselines', (t) => {
+  const root = tmp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // The state folder's name takes the end of the output path, which these two share.
+  const [store, admin] = ['apps/store-customer-dashboard', 'apps/admin-customer-dashboard'];
+  for (const app of [store, admin]) appV2(path.join(root, app));
+  const measure = (app, ...args) => runCli(root, 'worker-measure', '--app', app, ...args).stdout;
+  assert.match(measure(store, '--pin'), /baseline pinned/);
+  assert.doesNotMatch(measure(store), /no pinned baseline yet/);
+  assert.match(measure(admin), /no pinned baseline yet/);
+});
+
+test('the pinned copy of a version 2 build keeps its mode, and its assets stay in the app', (t) => {
+  const app = tmp();
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  appV2(app, { mode: 'staging' });
+  assert.match(runCli(app, 'worker-measure', '--app', '.', '--pin').stdout, /baseline pinned/);
+  const later = runCli(app, 'worker-scan', '--no-profile', '--no-coverage').stdout;
+  assert.deepEqual(later.match(/^mode .*/gm), ['mode staging', 'mode staging']);
+  const assets = path.join(app, V2_WORKER, 'assets');
+  assert.deepEqual([...new Set(later.match(/^assets .*/gm))], [`assets ${assets}`]);
+});
+
+test('a config shim that this version did not write is kept, and named, until --force', (t) => {
+  const app = tmp();
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  appV2(app);
+  write(app, 'vite.config.ts', 'export default {};');
+  const shim = write(app, 'perf-kit.vite.config.ts', '// from an older perf-kit');
+  const stopped = runCli(app, 'worker-config', '--app', '.');
+  assert.equal(stopped.status, 1);
+  assert.match(stopped.stderr, /an older perf-kit wrote it, or it was edited[\s\S]*--force/);
+  assert.equal(fs.readFileSync(shim, 'utf8'), '// from an older perf-kit');
+  assert.match(runCli(app, 'worker-scan', '--app', '.').stdout, /WARNING: perf-kit\.vite\.config/);
+
+  assert.equal(runCli(app, 'worker-config', '--app', '.', '--force').status, 0);
+  assert.equal(fs.readFileSync(shim, 'utf8'), viteConfigShim('vite.config.ts'));
+  assert.equal(runCli(app, 'worker-config', '--app', '.').status, 0);
+});
+
+test('the runtime of version 2 is the miniflare the plugin brings, without wrangler', (t) => {
+  const app = tmp();
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  appV2(app);
+  const tools = resolveWorkerTools(app, path.join(app, V2_WORKER, 'worker.config.json'));
+  assert.equal(
+    tools.miniflarePath,
+    fs.realpathSync(path.join(app, 'node_modules/.pnpm/plugin/node_modules/miniflare/index.js')),
+  );
+  assert.deepEqual(tools.versions, {
+    '@cloudflare/vite-plugin': '2.2.3',
+    miniflare: '5.1.0',
+    workerd: '1.20261217.1',
+  });
+});
+
+test('worker.config.json reaches miniflare whole; the wrapper drops what lives in the main module', async (t) => {
+  const app = tmp();
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  const env = { ROOM: { type: 'durable-object', workerName: 'web', exportName: 'Room' } };
+  const exports = { Room: { type: 'durable-object', storage: 'sqlite', container: 'Box' } };
+  const configPath = write(
+    app,
+    `${V2_WORKER}/worker.config.json`,
+    JSON.stringify({
+      name: 'web',
+      compatibilityDate: '2026-12-01',
+      compatibilityFlags: ['nodejs_compat'],
+      env,
+      exports,
+      assets: { notFoundHandling: 'single-page-application' },
+      manifest: {
+        type: 'partial',
+        mainModule: 'index.js',
+        modules: { 'add.wasm': { type: 'wasm' } },
+      },
+    }),
+  );
+  write(app, '.cloudflare/output/v1/config.json', '{"buildContext":{"mode":"staging"}}');
+  write(app, `${V2_WORKER}/assets/index.html`, '');
+  write(app, '.dev.vars', 'TOKEN=secret');
+
+  const started = [];
+  class Miniflare {
+    ready = Promise.resolve();
+    constructor({ workers }) {
+      started.push(workers[0].config);
+    }
+  }
+  const tools = {
+    appDir: app,
+    load: async () => {},
+    miniflare: {
+      Log: class {},
+      LogLevel: { WARN: 1 },
+      Miniflare,
+      resolveLocalBindings: (bindings, { devVars, localEnv }) => ({
+        ...bindings,
+        ...devVars,
+        ...localEnv,
+      }),
+    },
+    vite: { loadEnv: (mode, dir) => ({ LOADED: `${mode} ${dir}` }) },
+    toOptions: ({ name, compatibilityFlags }) => ({
+      workers: [{ config: { name, compatibilityFlags } }],
+    }),
+  };
+  const { workerOptions, main, fallback } = loadWorkerOptions(tools, configPath);
+  assert.equal(main, 'index.js');
+  assert.equal(fallback, null);
+  assert.equal(workerOptions.compatibilityDate, '2026-12-01');
+
+  const outDir = path.join(app, V2_WORKER, 'bundle');
+  write(outDir, 'index.js', '');
+  const ctx = {
+    tools,
+    workerOptions,
+    outDir,
+    mainName: main,
+    modules: [{ rel: main, type: 'ESModule' }],
+    stderr: { handleRuntimeStdio: () => {} },
+  };
+  await createInstance(ctx, { plain: true });
+  await createInstance(ctx, { extraFlags: ['extra'] });
+  const [plain, wrapper] = started;
+  assert.equal(plain.name, 'web', 'its Durable Object bindings name it');
+  assert.deepEqual(plain.exports, { Room: { type: 'durable-object', storage: 'sqlite' } });
+  assert.deepEqual(plain.env, { ...env, TOKEN: 'secret', LOADED: `staging ${app}` });
+  assert.equal(plain.assets.directory, path.join(app, V2_WORKER, 'assets'));
+  assert.equal(plain.assets.notFoundHandling, 'single-page-application');
+  assert.equal(wrapper.name, 'lab');
+  assert.deepEqual(wrapper.exports, {});
+  assert.deepEqual(wrapper.compatibilityFlags, ['nodejs_compat', 'extra']);
+  assert.deepEqual(wrapper.assets.runWorkerFirst, ['/__lab/*']);
 });
 
 // --- timing summary -----------------------------------------------------------------
@@ -644,7 +907,6 @@ test('the config shim puts the report on every environment and keeps the attribu
   assert.ok(!shim.includes('reportDir'));
   assert.ok(shim.includes("name !== 'client'"));
   assert.ok(shim.includes('preserveModules: true'));
-  assert.ok(shim.includes('dist-attrib/${name}'));
   assert.ok(shim.includes('ROLLDOWN_PERF_KIT_WORKER_ONLY'));
 });
 
@@ -667,7 +929,7 @@ test('the attribution build empties only its own folder', async (t) => {
   process.env.ROLLDOWN_PERF_KIT_ATTRIB = '1';
   const attrib = await load({});
   assert.equal(attrib.build.emptyOutDir, false);
-  const { outDir, emptyOutDir } = attrib.plugins.at(-1).configEnvironment('ssr').build;
+  const { outDir, emptyOutDir } = attrib.plugins.at(-1).configEnvironment.handler('ssr', {}).build;
   assert.deepEqual({ outDir, emptyOutDir }, { outDir: 'dist-attrib/ssr', emptyOutDir: true });
 
   delete process.env.ROLLDOWN_PERF_KIT_ATTRIB;
@@ -704,6 +966,47 @@ assertReportMode();
 `,
   );
   await import(pathToFileURL(file).href);
+});
+
+test('the attribution build leaves the version 2 output alone', async (t) => {
+  const app = tmp();
+  t.after(() => {
+    delete process.env.ROLLDOWN_PERF_KIT_ATTRIB;
+    fs.rmSync(app, { recursive: true, force: true });
+  });
+  write(app, 'package.json', '{"type":"module"}');
+  write(app, 'node_modules/vite/package.json', '{"name":"vite","exports":{".":"./index.js"}}');
+  write(app, 'node_modules/vite/index.js', 'export const mergeConfig = (base, own) => own;');
+  write(app, 'node_modules/rolldown/package.json', '{"name":"rolldown","version":"1.3.0"}');
+  write(app, 'node_modules/rolldown/dist/index.d.ts', "type M = { mode?: 'full' | 'report' };");
+  write(app, 'vite.config.js', 'export default {};');
+  const shim = write(
+    app,
+    'perf-kit.vite.config.mjs',
+    stripTypeScriptTypes(viteConfigShim('vite.config.js')).replace(
+      "'./vite.config'",
+      "'./vite.config.js'",
+    ),
+  );
+  process.env.ROLLDOWN_PERF_KIT_ATTRIB = '1';
+  const { default: config } = await import(pathToFileURL(shim).href);
+  const plugin = (await config({})).plugins.find((p) => p.name === 'perf-kit');
+  assert.equal(plugin.configEnvironment.order, 'post');
+  const outDirFor = (name, outDir) =>
+    plugin.configEnvironment.handler(name, { build: { outDir } }).build.outDir;
+  assert.equal(outDirFor('ssr', path.join(app, V2_WORKER, 'bundle')), 'dist-attrib/default/bundle');
+  assert.equal(outDirFor('web', 'dist/web'), 'dist-attrib/web');
+  assert.equal(outDirFor('client', path.join(app, V2_WORKER, 'assets')), undefined);
+
+  const plugins = ['build-output', 'build-output-clean', 'other'].map((name) => ({
+    name: `vite-plugin-cloudflare:${name}`,
+    buildApp: () => {},
+  }));
+  plugin.configResolved({ plugins });
+  assert.deepEqual(
+    plugins.filter((p) => p.buildApp).map((p) => p.name),
+    ['vite-plugin-cloudflare:other'],
+  );
 });
 
 test('every instance gets the same private, empty dev registry', async () => {

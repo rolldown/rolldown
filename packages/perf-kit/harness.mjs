@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 import { parse as parseHtml } from 'parse5';
 
@@ -99,12 +100,18 @@ import {
 import {
   COVERAGE_MIN_WRANGLER,
   EMPTY_NAME,
+  V2_DIST,
+  builtWorker,
+  builtWorkers,
   classifyModules,
   createStderrCollector,
+  findWorker,
+  isBuildOutput,
   loadWorkerOptions,
   resolveWorkerTools,
   supportsV8Flags,
   timedImport,
+  workerDists,
 } from './lib/worker/launch.mjs';
 import {
   NOISE_FLOOR_MS as WORKER_NOISE_FLOOR_MS,
@@ -141,7 +148,13 @@ import {
   startupGroups,
   wrapperPrice,
 } from './lib/worker/startup-cpu.mjs';
-import { ATTRIB_DIR, SHIM_FILE, attribOutDir, writeViteConfigShim } from './lib/worker/config.mjs';
+import {
+  ATTRIB_DIR,
+  SHIM_FILE,
+  attribOutDir,
+  shimDiffers,
+  writeViteConfigShim,
+} from './lib/worker/config.mjs';
 import {
   asyncImportModules,
   importUses,
@@ -3975,7 +3988,7 @@ const round = (v) => (v == null ? 0 : Math.round(v));
 // --- Cloudflare Worker startup mode ----------------------------------------------
 // The question is the server one ("what does startup pay for, and what can leave it?")
 // asked of a V8 isolate coming up under workerd. The target is a Vite-built Worker: the
-// output directory that holds the plugin's `wrangler.json` next to `index.js`. perf-kit
+// output directory that holds the plugin's config for it (`builtWorker`). perf-kit
 // runs the app's own workerd through its miniflare; see lib/worker/launch.mjs for why
 // startup is moved inside a request. Requirements and rules: AGENTS.md.
 
@@ -3991,7 +4004,10 @@ const WORKER_TARGET_OPTS = {
 };
 
 function workerTargetPaths(outDir) {
-  const dir = path.join(STATE_DIR, 'worker', targetSlug(outDir));
+  // Version 2 ends every app's output path alike, so the shortened name needs a hash.
+  const v2 = builtWorker(path.dirname(outDir))?.outDir === outDir;
+  const hash = v2 ? `-${createHash('sha256').update(outDir).digest('hex').slice(0, 8)}` : '';
+  const dir = path.join(STATE_DIR, 'worker', targetSlug(outDir) + hash);
   return {
     dir,
     metrics: path.join(dir, 'startup-metrics.json'),
@@ -4013,6 +4029,9 @@ function workerReportDirs(appDir, outDir, report = null) {
   return dirs.map((d) => path.join(d, 'module-graph.json'));
 }
 
+const rememberedOutDir = (sticky) =>
+  sticky.outDir ?? path.resolve(sticky.app, sticky.dist ?? 'dist', sticky.worker);
+
 /** The remembered Worker target's report candidates, when the query is about it. */
 function workerReportCandidates(opts) {
   const sticky = readJson(WORKER_TARGET_FILE);
@@ -4021,10 +4040,7 @@ function workerReportCandidates(opts) {
   if (opts.dist) return null;
   const browser = readJson(TARGET_FILE);
   if (!opts.app && browser?.dist && fs.existsSync(browser.dist)) return null;
-  return workerReportDirs(
-    sticky.app,
-    path.resolve(sticky.app, sticky.dist ?? 'dist', sticky.worker),
-  );
+  return workerReportDirs(sticky.app, rememberedOutDir(sticky));
 }
 
 /**
@@ -4034,7 +4050,7 @@ function workerReportCandidates(opts) {
 function lastWorkerCpu(graph) {
   const sticky = readJson(WORKER_TARGET_FILE);
   if (!sticky || !graph?.file) return null;
-  const outDir = path.resolve(sticky.app, sticky.dist ?? 'dist', sticky.worker);
+  const outDir = rememberedOutDir(sticky);
   if (!workerReportDirs(sticky.app, outDir).includes(graph.file)) return null;
   const paths = workerTargetPaths(outDir);
   const metrics = readJson(paths.metrics);
@@ -4171,7 +4187,7 @@ function printCpuCaveat(graph, wc, removed, removedBytes) {
 
 /**
  * Resolve (and remember) the Worker target: the app directory, the output directory
- * that holds `wrangler.json`, the pinned request set and an optional tools directory.
+ * that holds the modules, the pinned request set and an optional tools directory.
  * Like the server target, what is pinned is what makes two scans comparable.
  */
 function resolveWorkerTarget(opts) {
@@ -4179,38 +4195,40 @@ function resolveWorkerTarget(opts) {
   const appArg = opts.app ?? sticky?.app;
   if (!appArg) {
     throw new Error(
-      'no Worker target yet - name the app directory (the one with vite.config and wrangler.jsonc):\n' +
+      'no Worker target yet - name the app directory (the one with vite.config):\n' +
         `  ${CLI} worker-scan --app <appDir>\n` +
         `Build it first with the report on: \`${CLI} worker-config --app <appDir>\` prints the build command.`,
     );
   }
   const appDir = path.resolve(appArg);
-  const distRel = opts.dist ?? sticky?.dist ?? 'dist';
-  const distDir = path.resolve(appDir, distRel);
-  let workerName = opts.worker ?? sticky?.worker;
-  if (!workerName || !fs.existsSync(path.join(distDir, workerName, 'wrangler.json'))) {
-    const candidates = fs.existsSync(distDir)
-      ? fs.readdirSync(distDir).filter((d) => fs.existsSync(path.join(distDir, d, 'wrangler.json')))
-      : [];
+  const named = opts.dist ?? sticky?.dist ?? 'dist';
+  const builds = builtWorkers(appDir, opts.dist ? [opts.dist] : workerDists(named));
+  let worker = opts.worker ?? sticky?.worker;
+  let build = findWorker(builds, worker);
+  if (!build) {
+    const candidates = builds.filter((b) => b.dist === builds[0].dist);
     if (candidates.length !== 1) {
       throw new Error(
-        `expected one ${distRel}/<worker>/wrangler.json under ${appDir}, found ${candidates.length ? candidates.join(', ') : 'none'}.\n` +
+        `expected one built Worker in ${opts.dist ?? builds[0]?.dist ?? `${named} or ${V2_DIST}`} under ${appDir}, found ${candidates.map((b) => b.folder).join(', ') || 'none'}.\n` +
           `Build the app with the Cloudflare Vite plugin first (\`${CLI} worker-config --app <appDir>\` prints the command),\n` +
           'or pass --worker <name> / --dist <dir>. Never change the build layout to fit this tool.',
       );
     }
-    workerName = candidates[0];
+    [build] = candidates;
+    worker = build.folder;
   }
-  const outDir = path.join(distDir, workerName);
+  const { dist: distRel, folder: workerName, outDir, configPath } = build;
   const requests = opts.request?.length ? opts.request : (sticky?.requests ?? ['/']);
-  const toolsDir = opts.tools ? path.resolve(opts.tools) : (sticky?.tools ?? null);
+  const v2 = isBuildOutput(configPath);
+  if (v2 && opts.tools) console.log('note: --tools is not used with version 2 of the plugin');
+  const toolsDir = v2 ? null : opts.tools ? path.resolve(opts.tools) : (sticky?.tools ?? null);
   const target = {
     appDir,
     distRel,
-    distDir,
+    distDir: path.resolve(appDir, distRel),
     workerName,
     outDir,
-    configPath: path.join(outDir, 'wrangler.json'),
+    configPath,
     requests,
     toolsDir,
     reportDirs: workerReportDirs(appDir, outDir, opts.report),
@@ -4218,15 +4236,17 @@ function resolveWorkerTarget(opts) {
   };
   const changed =
     sticky?.app !== appDir ||
-    sticky?.dist !== distRel ||
-    sticky?.worker !== workerName ||
+    sticky?.dist !== named ||
+    sticky?.worker !== worker ||
+    sticky?.outDir !== outDir ||
     JSON.stringify(sticky?.requests) !== JSON.stringify(requests) ||
     (sticky?.tools ?? null) !== toolsDir;
   if (changed) {
     writeJson(WORKER_TARGET_FILE, {
       app: appDir,
-      dist: distRel,
-      worker: workerName,
+      dist: named,
+      worker,
+      outDir,
       requests,
       tools: toolsDir,
       setAtMs: Date.now(),
@@ -4235,17 +4255,23 @@ function resolveWorkerTarget(opts) {
       `target: ${path.relative(process.cwd(), outDir) || outDir} (requests: ${requests.join(' ')}${toolsDir ? `; coverage tools: ${toolsDir}` : ''}) - remembered`,
     );
   }
+  if (v2 && shimDiffers(appDir)) {
+    console.log(
+      `WARNING: ${SHIM_FILE} is not what this version writes. Run \`${CLI} worker-config --force\` before the next build: an older one lets the attribution build replace the app's output.`,
+    );
+  }
   return target;
 }
 
 /** Load the runtime and the Worker's options; `outDir` may be an attribution build's. */
-async function loadWorkerContext(target, { outDir = target.outDir, main = null } = {}) {
+async function loadWorkerContext(
+  target,
+  { outDir = target.outDir, configPath = target.configPath, main = null } = {},
+) {
   // Miniflare caches the `cf` object under the cwd (.wrangler/cache) unless told where;
   // perf-kit's state dir keeps that out of the package and out of the user's project.
   process.env.MINIFLARE_CACHE_DIR ??= path.join(STATE_DIR, 'worker', 'cache');
-  const tools = await resolveWorkerTools(target.appDir).load();
-  const configPath = path.join(outDir, 'wrangler.json');
-  if (!fs.existsSync(configPath)) throw new Error(`no wrangler.json in ${outDir}`);
+  const tools = await resolveWorkerTools(target.appDir, configPath).load();
   const { workerOptions, main: configMain, fallback } = loadWorkerOptions(tools, configPath);
   const mainName = (main ?? path.relative(outDir, path.resolve(outDir, configMain))).replaceAll(
     '\\',
@@ -4260,7 +4286,7 @@ async function loadWorkerContext(target, { outDir = target.outDir, main = null }
   const borrowed = target.toolsDir ? await resolveWorkerTools(target.toolsDir).load() : null;
   if (fallback) {
     console.log(
-      `note: wrangler could not express every binding (${fallback}); running with date, flags and modules only`,
+      `note: the local runtime could not express every binding (${fallback}); running with date, flags and modules only`,
     );
   }
   return {
@@ -4279,10 +4305,11 @@ async function loadWorkerContext(target, { outDir = target.outDir, main = null }
 
 function printWorkerContext(ctx) {
   const v = ctx.tools.versions;
+  const [owner] = Object.keys(v);
   const flags = ctx.workerOptions.compatibilityFlags ?? [];
   console.log(
     `${path.relative(ctx.appDir, ctx.outDir)}/${ctx.mainName} · compat ${ctx.workerOptions.compatibilityDate ?? '?'} [${flags.join(', ')}] · ` +
-      `wrangler ${v.wrangler ?? '?'} / workerd ${v.workerd ?? '?'}${ctx.borrowed ? ` (coverage tools: workerd ${ctx.borrowed.versions.workerd})` : ''} · ` +
+      `${owner} ${v[owner] ?? '?'} / workerd ${v.workerd ?? '?'}${ctx.borrowed ? ` (coverage tools: workerd ${ctx.borrowed.versions.workerd})` : ''} · ` +
       `${ctx.modules.length} module(s)${ctx.skipped.length ? `, skipped ${ctx.skipped.join(', ')}` : ''}`,
   );
 }
@@ -4363,22 +4390,28 @@ function pinnedBuildDir(ctx) {
 function snapshotPinnedBuild(ctx) {
   const dest = pinnedBuildDir(ctx);
   fs.rmSync(dest, { recursive: true, force: true });
-  fs.cpSync(ctx.outDir, dest, { recursive: true, filter: (src) => !src.endsWith('.map') });
-  // wrangler resolves the assets directory next to the config: keep it on the original.
-  const configFile = path.join(dest, 'wrangler.json');
-  const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
-  if (config.assets?.directory) {
-    config.assets.directory = path.resolve(ctx.outDir, config.assets.directory);
-    fs.writeFileSync(configFile, JSON.stringify(config));
-  }
+  const { configPath } = ctx;
+  const v2 = isBuildOutput(configPath);
+  fs.cpSync(ctx.outDir, v2 ? path.join(dest, 'bundle') : dest, {
+    recursive: true,
+    filter: (src) => !src.endsWith('.map'),
+  });
+  // Its mode selects the files with the secrets.
+  if (v2) fs.copyFileSync(path.resolve(configPath, '../../../config.json'), `${dest}/config.json`);
+  // The runtime resolves the assets directory next to the config: keep it on the original.
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  const directory = ctx.workerOptions.config?.assets?.directory ?? config.assets?.directory;
+  if (directory)
+    config.assets = { ...config.assets, directory: path.resolve(ctx.outDir, directory) };
+  fs.writeFileSync(path.join(dest, path.basename(configPath)), JSON.stringify(config));
 }
 
 /** The context of the pinned build's copy, or null when there is none or it does not load. */
 async function loadPinnedContext(ctx, notes) {
-  const dir = pinnedBuildDir(ctx);
-  if (!fs.existsSync(path.join(dir, 'wrangler.json'))) return null;
+  const build = builtWorker(pinnedBuildDir(ctx));
+  if (!build) return null;
   try {
-    const pinned = await loadWorkerContext(ctx, { outDir: dir, main: ctx.mainName });
+    const pinned = await loadWorkerContext(ctx, { ...build, main: ctx.mainName });
     return { ...pinned, stderr: ctx.stderr };
   } catch (error) {
     notes.push(
@@ -4407,6 +4440,7 @@ function writeWorkerReport(
     worker: {
       app: ctx.appDir,
       outDir: ctx.outDir,
+      configPath: ctx.configPath,
       main: ctx.mainName,
       compatibilityDate: ctx.workerOptions.compatibilityDate ?? null,
       compatibilityFlags: ctx.workerOptions.compatibilityFlags ?? [],
@@ -4751,7 +4785,7 @@ function printWorkerLeads(report, cov, prof, graph, top, handlers = null) {
     }
   }
   if (graph) {
-    const classes = workerClasses(report.worker.outDir);
+    const classes = workerClasses(report.worker.configPath);
     const found = classes.length
       ? classModules(
           graph,
@@ -5103,9 +5137,7 @@ function printLazyInStartupChunks(graph, covModules) {
  */
 function printClassExports(graph, wc, classes, found, appDir, unlock) {
   const missing = classes.filter((c) => !found.some((f) => f.name === c.name)).map((c) => c.name);
-  console.log(
-    `\nclass exports in wrangler.json (the runtime loads them by name): ${classes.length}`,
-  );
+  console.log(`\nclass exports the runtime loads by name: ${classes.length}`);
   const cpu = wc?.cpu ?? null;
   const priceOf = (list) => wrapperPrice(graph, cpu ?? { byIdx: new Map() }, list);
   const price = found.length ? priceOf(found) : null;
@@ -5184,10 +5216,13 @@ function printClassExports(graph, wc, classes, found, appDir, unlock) {
  * Durable Object and Workflow classes the config binds; their modules are roots. A class in
  * both lists counts as a Durable Object: its wrapper must forward more.
  */
-function workerClasses(outDir) {
-  const config = readJson(path.join(outDir, 'wrangler.json'));
+function workerClasses(configPath) {
+  const config = readJson(configPath);
   if (!config) return [];
   const kinds = new Map();
+  // Version 2 of the plugin. A Durable Object entry without `storage` names a class that is gone.
+  for (const [name, { type, storage }] of Object.entries(config.exports ?? {}))
+    if (type === 'workflow' || (type === 'durable-object' && storage)) kinds.set(name, type);
   for (const w of config.workflows ?? []) if (w.class_name) kinds.set(w.class_name, 'workflow');
   for (const b of config.durable_objects?.bindings ?? []) {
     if (b.class_name) kinds.set(b.class_name, 'durable-object');
@@ -5386,14 +5421,22 @@ async function cmdWorkerAttrib(argv) {
     top: { type: 'string', default: '18' },
   });
   const target = resolveWorkerTarget(opts);
-  const outDir = attribOutDir(path.join(target.appDir, opts['attrib-dir']), target.workerName);
-  if (!fs.existsSync(path.join(outDir, 'wrangler.json'))) {
+  // `configResolved` in the generated config keeps version 2 of the plugin from writing a config
+  // for this build, so the regular build's applies. Its main module is always called `index`.
+  const attribRoot = path.join(target.appDir, opts['attrib-dir']);
+  const buildOutput = isBuildOutput(target.configPath);
+  const outDir = buildOutput
+    ? path.join(attribRoot, target.workerName, 'bundle')
+    : attribOutDir(attribRoot, target.workerName);
+  const configPath = buildOutput ? target.configPath : path.join(outDir, 'wrangler.json');
+  if (!fs.existsSync(outDir) || !fs.existsSync(configPath)) {
     throw new Error(
       `no attribution build at ${outDir}.\n` +
-        `Build one: ROLLDOWN_PERF_KIT_ATTRIB=1 npx vite build --config ${SHIM_FILE}   (in ${target.appDir}; \`${CLI} worker-config\` writes that config)`,
+        `Build one in ${target.appDir}: \`${CLI} worker-config\` writes or checks the config, then ROLLDOWN_PERF_KIT_ATTRIB=1 npx vite build --config ${SHIM_FILE}`,
     );
   }
-  const ctx = await loadWorkerContext(target, { outDir, main: opts.main });
+  const main = opts.main ?? (buildOutput ? 'index.js' : null);
+  const ctx = await loadWorkerContext(target, { outDir, configPath, main });
   printWorkerContext(ctx);
   process.stderr.write('profile run on the attribution build...\n');
   const { profile, importRan, importText } = await cpuProfileRun(ctx, {
@@ -5475,13 +5518,13 @@ async function cmdWorkerConfig(argv) {
     `  npx vite build --config ${SHIM_FILE}                            full build; report per environment, sourcemaps on the worker`,
   );
   console.log(
-    `  ROLLDOWN_PERF_KIT_WORKER_ONLY=1 npx vite build --config ${SHIM_FILE}  rebuild the worker environment only (the loop)`,
+    `  ROLLDOWN_PERF_KIT_WORKER_ONLY=1 npx vite build --config ${SHIM_FILE}  rebuild for the loop: skips the client, unless the plugin builds it itself (version 2 does)`,
   );
   console.log(
     `  ROLLDOWN_PERF_KIT_ATTRIB=1 npx vite build --config ${SHIM_FILE}       attribution build into ${ATTRIB_DIR}/ for \`${CLI} worker-attrib\``,
   );
   console.log(
-    `\nthen: ${CLI} worker-scan --app ${appArgFor(appDir)} [--request /path ...] [--tools <dir with wrangler >= ${COVERAGE_MIN_WRANGLER}>]`,
+    `\nthen: ${CLI} worker-scan --app ${appArgFor(appDir)} [--request /path ...] [--tools <dir with wrangler >= ${COVERAGE_MIN_WRANGLER}>, for version 1 of the plugin]`,
   );
 }
 
@@ -5732,8 +5775,8 @@ Cloudflare Worker startup mode (a V8 isolate coming up under the app's own worke
   --tools <dir>             a project whose wrangler is ${COVERAGE_MIN_WRANGLER} or later, used for the
                             coverage run only (the in-process inspector session landed in
                             workerd 1.20260706.1). Timing and the profile keep the app's own workerd.
-  graph | what-if | cut --root | why   work on the Worker's report (node_modules/.rolldown/
-                            report/dist/<worker>) once worker-scan remembered the target.
+  graph | what-if | cut --root | why   work on the Worker's report (under node_modules/.rolldown/
+                            report) once worker-scan remembered the target.
   Requirements, the coverage difference per mode, and the rules: AGENTS.md.
 
 the loop:

@@ -31,6 +31,9 @@ name = "bench"
 # Swap the bench global allocator to the counting wrapper, to measure its
 # overhead against plain mimalloc on the same benchmark cases.
 tracking_allocator = []
+# Leave the global allocator unset, so the benches allocate with the system allocator. Seabed's
+# memory tool (Valgrind DHAT) sees only `malloc`, not a statically linked mimalloc.
+system_allocator = []
 
 [dev-dependencies]
 rustc-hash = { workspace = true }

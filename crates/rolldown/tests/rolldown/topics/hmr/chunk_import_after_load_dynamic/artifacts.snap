@@ -1,0 +1,137 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+__rolldown_runtime__.registerGraph({
+	ids: [
+		"hmr.js",
+		"main.js",
+		"route.js"
+	],
+	localCount: 2,
+	edges: [[], [0]],
+	dynamicEdges: { 1: [2] },
+	nums: [
+		0,
+		1,
+		2
+	],
+	epoch: 1,
+	entries: [1]
+});
+// hmr.js
+var hmr_exports = /* @__PURE__ */ __exportAll({});
+const hmr_hot = __rolldown_runtime__.createModuleHotContext("hmr.js");
+__rolldown_runtime__.registerModule("hmr.js", { exports: hmr_exports });
+hmr_hot.accept();
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({});
+__rolldown_runtime__.createModuleHotContext("main.js");
+__rolldown_runtime__.registerModule("main.js", { exports: main_exports });
+globalThis.loadRoute = () => __rolldown_runtime__.importChunk("route.js", () => import("./route.js"));
+process.on("beforeExit", () => assert.ok(globalThis.__chunk_import_after_load_dynamic));
+export { __exportAll as t };
+
+```
+
+## route.js
+
+```js
+import { t as __exportAll } from "./main.js";
+__rolldown_runtime__.registerGraph({
+	ids: ["route.js"],
+	localCount: 1,
+	edges: [[]],
+	nums: [2],
+	epoch: 1
+});
+// route.js
+var route_exports = /* @__PURE__ */ __exportAll({ instance: () => instance });
+__rolldown_runtime__.createModuleHotContext("route.js");
+__rolldown_runtime__.registerModule("route.js", { exports: route_exports });
+const instance = {};
+export { instance };
+
+```
+
+# HMR Step 0
+
+## Meta
+
+- update type: changed
+- gen: 1
+
+### Changed Ids
+
+- hmr.js
+
+### Stale Ids
+
+- hmr.js
+- main.js
+
+## Pull 0
+
+- g: 1
+- update: hmr.js
+- executed: main.js
+- factories: (none)
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
+__rolldown_payload__.registerGraph({ids:["hmr.js","route.js"],localCount:1,edges:[[]],dynamicEdges:{0:[1]},nums:[0,2]});
+//#region hmr.js
+import * as import$hmr$2ejs_0_node_assert_strict from "node:assert/strict";
+__rolldown_payload__.registerFactory("hmr.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_hmr = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		__rolldown_runtime__.loadDynamic("route.js").then(async (pulled) => {
+			const loaded = await globalThis.loadRoute();
+			import$hmr$2ejs_0_node_assert_strict.default.strictEqual(loaded.instance, pulled.instance);
+			globalThis.__chunk_import_after_load_dynamic = true;
+		});
+		hot_hmr.accept();
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Pull 1
+
+- g: 1
+- update: route.js
+- executed: hmr.js, main.js
+- factories: (none)
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 2);
+__rolldown_payload__.registerGraph({ids:["route.js"],localCount:1,edges:[[]],nums:[2]});
+//#region route.js
+__rolldown_payload__.registerFactory("route.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ instance: () => instance });
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_route = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		const instance = {};
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Client
+
+- result: applied

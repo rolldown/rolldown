@@ -75,7 +75,7 @@ __rolldown_runtime__.createModuleHotContext("main.js");
 __rolldown_runtime__.registerModule("main.js", { exports: main_exports });
 assert.deepStrictEqual(log, ["x"]);
 assert.strictEqual(1, 1);
-const loadY = () => import("./y.js");
+const loadY = () => __rolldown_runtime__.importChunk("y.js", () => import("./y.js"));
 export { loadY };
 
 ```

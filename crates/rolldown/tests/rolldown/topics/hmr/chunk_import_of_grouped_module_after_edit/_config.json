@@ -1,0 +1,13 @@
+{
+  "_comment": "With lazy: false, a code-splitting group puts a.js and b.js in one chunk, so the import() of a.js reads a.js from that chunk's exports. a.js is edited before the import() runs, which must give the new code.",
+  "config": {
+    "codeSplitting": {
+      "groups": [{ "name": "ab", "test": "[ab]\\.js$" }]
+    },
+    "experimental": {
+      "devMode": {
+        "lazy": false
+      }
+    }
+  }
+}

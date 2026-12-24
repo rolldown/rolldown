@@ -1,0 +1,161 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## ab.js
+
+```js
+import { t as __exportAll } from "./main.js";
+__rolldown_runtime__.registerGraph({
+	ids: ["a.js", "b.js"],
+	localCount: 2,
+	edges: [[], []],
+	nums: [0, 1],
+	epoch: 1
+});
+// a.js
+var a_exports = /* @__PURE__ */ __exportAll({ value: () => "v1" });
+__rolldown_runtime__.createModuleHotContext("a.js");
+__rolldown_runtime__.registerModule("a.js", { exports: a_exports });
+// b.js
+var b_exports = /* @__PURE__ */ __exportAll({ value: () => "b1" });
+__rolldown_runtime__.createModuleHotContext("b.js");
+__rolldown_runtime__.registerModule("b.js", { exports: b_exports });
+export { a_exports as n, b_exports as t };
+
+```
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+__rolldown_runtime__.registerGraph({
+	ids: [
+		"trigger.js",
+		"main.js",
+		"a.js",
+		"b.js"
+	],
+	localCount: 2,
+	edges: [[], [0]],
+	dynamicEdges: { 1: [2, 3] },
+	nums: [
+		3,
+		2,
+		0,
+		1
+	],
+	epoch: 1,
+	entries: [1]
+});
+// trigger.js
+var trigger_exports = /* @__PURE__ */ __exportAll({});
+const trigger_hot = __rolldown_runtime__.createModuleHotContext("trigger.js");
+__rolldown_runtime__.registerModule("trigger.js", { exports: trigger_exports });
+trigger_hot.accept();
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({});
+__rolldown_runtime__.createModuleHotContext("main.js");
+__rolldown_runtime__.registerModule("main.js", { exports: main_exports });
+globalThis.loadA = () => __rolldown_runtime__.importChunk("a.js", () => import("./ab.js").then((n) => n.n));
+globalThis.loadB = () => __rolldown_runtime__.importChunk("b.js", () => import("./ab.js").then((n) => n.t));
+process.on("beforeExit", () => assert.ok(globalThis.__chunk_import_of_grouped_module_after_edit));
+export { __exportAll as t };
+
+```
+
+# HMR Step 0
+
+## Meta
+
+- update type: changed
+- gen: 1
+
+### Changed Ids
+
+- a.js
+
+### Stale Ids
+
+- a.js
+
+## Client
+
+- result: noop
+
+# HMR Step 1
+
+## Meta
+
+- update type: changed
+- gen: 2
+
+### Changed Ids
+
+- trigger.js
+
+### Stale Ids
+
+- trigger.js
+- main.js
+
+## Pull 0
+
+- g: 2
+- update: trigger.js
+- executed: main.js
+- factories: (none)
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2, 1);
+__rolldown_payload__.registerGraph({ids:["trigger.js"],localCount:1,edges:[[]],nums:[3]});
+//#region trigger.js
+import * as import$trigger$2ejs_0_node_assert_strict from "node:assert/strict";
+__rolldown_payload__.registerFactory("trigger.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_trigger = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		globalThis.loadA().then((a) => {
+			import$trigger$2ejs_0_node_assert_strict.default.strictEqual(a.value, "v2");
+			globalThis.__chunk_import_of_grouped_module_after_edit = true;
+		});
+		hot_trigger.accept();
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Pull 1
+
+- g: 2
+- update: a.js
+- executed: main.js, trigger.js
+- factories: (none)
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2, 2);
+__rolldown_payload__.registerGraph({ids:["a.js"],localCount:1,edges:[[]],nums:[0]});
+//#region a.js
+__rolldown_payload__.registerFactory("a.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ value: () => value });
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_a = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		const value = "v2";
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Client
+
+- result: applied

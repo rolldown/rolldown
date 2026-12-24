@@ -1,5 +1,3 @@
-import assert from 'node:assert';
 import list from './list.json';
 
-assert.deepStrictEqual(list, ['a']);
-assert.deepStrictEqual(require('./list.json'), ['a']);
+globalThis.__lazy_export_import_and_require = { imported: list, required: require('./list.json') };

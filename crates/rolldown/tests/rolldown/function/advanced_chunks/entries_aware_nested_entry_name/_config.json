@@ -1,0 +1,25 @@
+{
+  "_comment": "A `/` in an entry name does not create a directory for the shared chunk. A `/` in the group name does.",
+  "config": {
+    "input": [
+      {
+        "name": "pages/a",
+        "import": "./a.js"
+      },
+      {
+        "name": "pages/b",
+        "import": "./b.js"
+      }
+    ],
+    "codeSplitting": {
+      "groups": [
+        {
+          "name": "libs/vendor",
+          "test": "shared",
+          "entriesAware": true
+        }
+      ]
+    }
+  },
+  "hiddenRuntimeModule": true
+}

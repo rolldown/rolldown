@@ -1,0 +1,26 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## libs/vendor~pages_a~pages_b.js
+
+```js
+// shared.js
+console.log("shared");
+
+```
+
+## pages/a.js
+
+```js
+import "../libs/vendor~pages_a~pages_b.js";
+
+```
+
+## pages/b.js
+
+```js
+import "../libs/vendor~pages_a~pages_b.js";
+
+```

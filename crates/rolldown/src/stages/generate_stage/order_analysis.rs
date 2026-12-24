@@ -17,6 +17,7 @@ use crate::esm_init_obligations::{
 };
 
 use super::GenerateStage;
+use super::compute_cross_chunk_links::sort_chunk_importees;
 use super::order_wrap_state::EsmInitOrigin;
 
 /// `ROLLDOWN_ORDER_DEBUG=1` turns on a stderr trace of the on-demand emergent-cycle fixpoint:
@@ -896,8 +897,8 @@ impl GenerateStage<'_> {
     traversal.chunk_states[chunk_idx] = VisitState::Visiting;
 
     let mut imports = import_edges[chunk_idx].iter().copied().collect_vec();
-    imports
-      .sort_unstable_by_key(|importee_chunk| chunk_graph.chunk_table[*importee_chunk].exec_order);
+    sort_chunk_importees(chunk_graph, &mut imports, None);
+
     for importee_chunk in imports {
       self.visit_actual_chunk(importee_chunk, chunk_graph, import_edges, traversal);
     }

@@ -3,7 +3,7 @@ use rolldown_common::{ChunkIdx, CrossChunkImportItem, StaticImport};
 use rolldown_utils::indexmap::FxIndexSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{LOG_TARGET, place::compute_placement};
+use super::{LOG_TARGET, place::compute_chunk_placement};
 use crate::{chunk_graph::ChunkGraph, stages::generate_stage::GenerateStage};
 
 /// Appends `importee` to `order`, or, when it is a record, its importees in their committed order
@@ -63,15 +63,11 @@ impl GenerateStage<'_> {
       .map(|chunk| chunk.cross_chunk_dynamic_imports.iter().copied().collect())
       .collect();
     let emitted_files = chunk_graph.emitted_chunk_reference_ids_by_file();
-    let placement = compute_placement(
+    let placement = compute_chunk_placement(
+      chunk_graph,
+      &emitted_files,
       &static_importees,
       &dynamic_importees,
-      |chunk_idx| !chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx),
-      |chunk_idx| {
-        chunk_graph.chunk_table[chunk_idx].is_user_defined_entry()
-          || emitted_files.contains_key(&chunk_idx)
-      },
-      |chunk_idx| chunk_graph.chunk_table[chunk_idx].exec_order,
       &records,
       &loaders,
     );

@@ -5,7 +5,7 @@
 // npm ships today, and packs the side file for upload to the GitHub Release.
 // See internal-docs/panic-symbolication/implementation.md
 //
-// Usage: node scripts/misc/split-debuginfo.mjs [--target <triple>] [--out-dir <dir>]
+// Usage: node scripts/misc/split-debuginfo.mjs [--target <triple>] [--out-dir <dir>] [--target-dir <dir>]
 
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -19,6 +19,7 @@ function parseArgs(argv) {
   const args = { outDir: path.join(REPO_ROOT, 'target/debuginfo') };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--target') args.target = argv[++i];
+    else if (argv[i] === '--target-dir') args.targetDir = path.resolve(argv[++i]);
     else if (argv[i] === '--out-dir') args.outDir = path.resolve(argv[++i]);
     else throw new Error(`unknown argument: ${argv[i]}`);
   }
@@ -72,7 +73,9 @@ function findBinding() {
 
 // `cargo build --target <triple>` writes to `target/<triple>/release`; a plain
 // `cargo build --release` writes to `target/release`.
-function findProfileDir(triple) {
+function findProfileDir(triple, targetDir) {
+  if (targetDir) return path.join(targetDir, triple, 'release');
+
   for (const dir of [
     path.join(REPO_ROOT, 'target', triple, 'release'),
     path.join(REPO_ROOT, 'target/release'),
@@ -105,7 +108,10 @@ function main() {
     // `split-debuginfo = "packed"` makes cargo run dsymutil. backtrace-rs matches
     // any `*.dSYM` in the binding's directory by LC_UUID, so the bundle can carry
     // the binding's name.
-    const dsym = path.join(findProfileDir(triple), 'librolldown_binding.dylib.dSYM');
+    const dsym = path.join(
+      findProfileDir(triple, args.targetDir),
+      'librolldown_binding.dylib.dSYM',
+    );
     if (!fs.existsSync(dsym))
       throw new Error(`${dsym} not found; was the build run with split-debuginfo=packed?`);
     staged = `${bindingName}.dSYM`;
@@ -116,7 +122,7 @@ function main() {
   } else if (triple.endsWith('-pc-windows-msvc')) {
     // MSVC already writes the debug info to a separate PDB. The PE keeps a
     // CodeView record naming `rolldown_binding.pdb`, so the name must stay.
-    const pdb = path.join(findProfileDir(triple), 'rolldown_binding.pdb');
+    const pdb = path.join(findProfileDir(triple, args.targetDir), 'rolldown_binding.pdb');
     if (!fs.existsSync(pdb)) throw new Error(`${pdb} not found`);
     staged = 'rolldown_binding.pdb';
     fs.copyFileSync(pdb, path.join(stage, staged));

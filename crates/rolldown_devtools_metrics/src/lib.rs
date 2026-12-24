@@ -333,7 +333,7 @@ impl MetricsAggregator {
       }
     }
     // Sort by importer count desc, tie-break by id asc for deterministic (diff-stable) output.
-    imported.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    imported.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     imported.truncate(self.config.top_n);
     self.most_imported = imported;
   }
@@ -454,7 +454,7 @@ impl MetricsAggregator {
       }
       list.push(AssetAgg { filename: asset.filename, size });
     }
-    list.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.filename.cmp(&b.filename)));
+    list.sort_unstable_by(|a, b| b.size.cmp(&a.size).then_with(|| a.filename.cmp(&b.filename)));
     list.truncate(self.config.top_n);
     self.assets = list;
   }

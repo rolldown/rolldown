@@ -574,7 +574,7 @@ impl MetricsAggregator {
           .map_or_else(|| self.chunk_label(*id), |module| self.stabilize(module));
         let labels = |ids: &[u32]| {
           let mut labels: Vec<String> = ids.iter().map(|i| self.chunk_label(*i)).collect();
-          labels.sort();
+          labels.sort_unstable();
           labels.dedup();
           labels
         };
@@ -697,7 +697,7 @@ impl MetricsAggregator {
     for plugin in &mut plugins {
       plugin.ms = round3(plugin.ms);
     }
-    plugins.sort_by(|a, b| {
+    plugins.sort_unstable_by(|a, b| {
       b.ms.partial_cmp(&a.ms).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.name.cmp(&b.name))
     });
     plugins.truncate(self.config.top_n);
@@ -722,7 +722,7 @@ impl MetricsAggregator {
         ratio: round3(stat.noop_calls as f64 / stat.count as f64),
       })
       .collect();
-    rows.sort_by(|a, b| {
+    rows.sort_unstable_by(|a, b| {
       b.is_js
         .cmp(&a.is_js)
         .then_with(|| b.noop_calls.cmp(&a.noop_calls))
@@ -786,7 +786,7 @@ impl MetricsAggregator {
       .iter()
       .filter_map(|(id, chunks)| {
         let mut labels: Vec<String> = chunks.iter().map(|c| self.chunk_label(*c)).collect();
-        labels.sort();
+        labels.sort_unstable();
         labels.dedup();
         (labels.len() > 1).then(|| (self.stabilize(id), labels))
       })
@@ -841,7 +841,9 @@ impl MetricsAggregator {
         .then_some(node)
       })
       .collect();
-    rows.sort_by(|a, b| b.retained_bytes.cmp(&a.retained_bytes).then_with(|| a.id.cmp(&b.id)));
+    rows.sort_unstable_by(|a, b| {
+      b.retained_bytes.cmp(&a.retained_bytes).then_with(|| a.id.cmp(&b.id))
+    });
     rows.truncate(self.config.top_n);
     GraphSection {
       entry_modules: analysis.entry_ids().map(|id| self.stabilize(id)).collect(),
@@ -892,7 +894,7 @@ impl MetricsAggregator {
     }
     let mut rows: Vec<(String, usize)> =
       count.into_iter().filter(|(_, n)| *n >= 2).map(|(m, n)| (self.stabilize(m), n)).collect();
-    rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    rows.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let total = rows.len();
     rows.truncate(self.config.top_n);
     (entries.len(), total, rows)
@@ -931,11 +933,11 @@ impl MetricsAggregator {
             distinct.push((v.clone(), *s));
           }
         }
-        distinct.sort();
+        distinct.sort_unstable();
         (distinct.len() > 1).then(|| (name.clone(), distinct))
       })
       .collect();
-    dups.sort_by(|a, b| a.0.cmp(&b.0));
+    dups.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let total = dups.len();
     dups.truncate(self.config.top_n);
     (total, dups)

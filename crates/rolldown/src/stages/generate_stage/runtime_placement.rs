@@ -4,30 +4,20 @@
 
 use itertools::Itertools;
 use oxc::{
-  ast::ast::{Declaration, Expression, Statement, VariableDeclarationKind},
-  span::GetSpan,
+  ast::ast::{Declaration, Statement, VariableDeclarationKind},
+  span::Span,
 };
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkIdx, ChunkKind, ChunkReasonType, LocalRuntimeHelper, ModuleIdx, OutputFormat,
-  PathsOutputOption, PostChunkOptimizationOperation, PreserveEntrySignatures, StaticImport,
-  StmtInfoIdx, WrapKind,
+  Chunk, ChunkIdx, ChunkKind, ChunkReasonType, ModuleIdx, OutputFormat, PathsOutputOption,
+  PostChunkOptimizationOperation, PreserveEntrySignatures, StaticImport, WrapKind,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rolldown_utils::concat_string;
+use rustc_hash::FxHashSet;
 
 use crate::chunk_graph::{ChunkGraph, InlineRuntimeFactory};
 
 use super::{GenerateStage, dynamic_entry_namespace::is_pure_dynamic_entry_chunk};
-
-/// The source size of the duplicate helpers that a build accepts to remove one file.
-const MAX_COPIED_HELPER_BYTES: usize = 1200;
-
-#[derive(Clone)]
-struct HoistedHelper {
-  stmt: StmtInfoIdx,
-  state: bool,
-  helper: LocalRuntimeHelper,
-}
 
 /// What remains to evaluate at the start of a split build.
 enum RuntimeStart {
@@ -91,36 +81,15 @@ impl GenerateStage<'_> {
       }
     }
 
-    let hoisted = if single || bare_builtin.is_some() || consumers.is_empty() {
-      None
-    } else {
-      self.hoisted_helpers(graph, source, &consumers)
-    };
     // A single output file (including output.file and single-chunk HMR) must keep its runtime.
     let (host, local_factory) = if single {
       (first, None)
-    } else if let Some(hoisted) = hoisted {
-      // Every helper is a hoisted function: it is initialized before any module of the static
-      // graph evaluates (ESM), or before the first require() of its file (CJS).
-      // Each file prints its own hoisted `__require`, which the runtime module cannot provide.
-      let copies_require = hoisted.iter().flatten().any(|h| h.helper.source.is_empty());
-      let sole = match *consumers {
-        [host] if !copies_require => (!graph.chunk_table[host].modules.is_empty()).then_some(host),
-        _ => None,
-      };
-      if let Some(host) = sole.or_else(|| {
-        (!copies_require).then(|| self.loaded_host(graph, source, &consumers)).flatten()
-      }) {
-        (host, None)
-      } else {
-        self.copy_helpers(graph, source, &consumers, hoisted);
-        return;
-      }
     } else if bare_builtin.is_some() {
       let Some(&host) = consumers.first() else { return };
       (host, None)
     } else if let Some(host) = self
-      .runtime_host(graph, source, &consumers)
+      .hoisted_helpers_host(graph, source, &consumers)
+      .or_else(|| self.runtime_host(graph, source, &consumers))
       .or_else(|| self.late_runtime_host(graph, source, &consumers))
     {
       (host, None)
@@ -191,99 +160,25 @@ impl GenerateStage<'_> {
     graph.sorted_chunk_idx_vec.retain(|&idx| idx != source);
   }
 
-  /// The runtime statements that each consumer needs, when all of them are hoisted functions
-  /// (plus their uninitialized `var` state).
-  fn hoisted_helpers(
+  /// ESM creates hoisted functions before any module of the static graph runs, and a CJS file
+  /// creates them before its first `require()`. Thus the position of the host does not matter:
+  /// use the only consumer, or a consumer that each other consumer already imports.
+  fn hoisted_helpers_host(
     &mut self,
     graph: &ChunkGraph,
     source: ChunkIdx,
     consumers: &[ChunkIdx],
-  ) -> Option<Vec<Vec<HoistedHelper>>> {
-    let runtime = self.link_output.runtime.id();
-    let node_require = (self.options.is_esm_format_with_node_platform()
-      && self.options.polyfill_require)
-      .then(|| self.link_output.runtime.resolve_symbol("__require"));
-    let infos = &self.link_output.stmt_infos[runtime];
-    let ast = self.ast_table[runtime].as_mut()?;
-    let db = &self.link_output.symbol_db;
-    let mut known: FxHashMap<StmtInfoIdx, HoistedHelper> = FxHashMap::default();
-    let mut result = vec![];
-    for &consumer in consumers {
-      let mut pending: Vec<_> = graph.chunk_table[consumer].imports_from_other_chunks[&source]
-        .iter()
-        .map(|item| db.canonical_ref_for(item.import_ref))
-        .collect();
-      let mut seen = FxHashSet::default();
-      while let Some(symbol) = pending.pop() {
-        let &[stmt] = infos.declared_stmts_by_symbol(&symbol) else { return None };
-        if !seen.insert(stmt) {
-          continue;
-        }
-        if Some(symbol) != node_require {
-          pending.extend(
-            infos
-              .get(stmt)
-              .referenced_symbols
-              .iter()
-              .map(|s| db.canonical_ref_for(*s.symbol_ref())),
-          );
-        }
-        if known.contains_key(&stmt) {
-          continue;
-        }
-        if Some(symbol) == node_require {
-          let helper = LocalRuntimeHelper {
-            symbol,
-            name: CompactStr::new_const("__require"),
-            source: CompactStr::new_const(""),
-          };
-          known.insert(stmt, HoistedHelper { stmt, state: false, helper });
-          continue;
-        }
-        let (span, state) = match ast.program().body.get(infos.source_position(stmt).0)? {
-          Statement::ExportDeclaration(export) => match &export.declaration {
-            Declaration::FunctionDeclaration(f) => (f.span, false),
-            _ => return None,
-          },
-          Statement::FunctionDeclaration(f) => (f.span, false),
-          Statement::VariableDeclaration(decl)
-            if decl.kind == VariableDeclarationKind::Var
-              && decl.declarations.iter().all(|d| d.init.is_none()) =>
-          {
-            (decl.span, true)
-          }
-          _ => return None,
-        };
-        known.insert(
-          stmt,
-          HoistedHelper {
-            stmt,
-            state,
-            helper: LocalRuntimeHelper {
-              symbol,
-              name: CompactStr::new(symbol.name(db)),
-              source: CompactStr::new(span.source_text(ast.source())),
-            },
-          },
-        );
-      }
-      let mut helpers: Vec<_> = seen.iter().map(|stmt| known[stmt].clone()).collect();
-      helpers.sort_unstable_by_key(|h| h.stmt);
-      result.push(helpers);
-    }
-    Some(result)
-  }
-
-  /// A host that every other consumer already imports. The import keeps its position.
-  fn loaded_host(
-    &self,
-    graph: &ChunkGraph,
-    source: ChunkIdx,
-    consumers: &[ChunkIdx],
   ) -> Option<ChunkIdx> {
-    let esm = matches!(self.options.format, OutputFormat::Esm);
-    if !esm && !matches!(self.options.format, OutputFormat::Cjs) {
+    let esm = match self.options.format {
+      OutputFormat::Esm => true,
+      OutputFormat::Cjs => false,
+      _ => return None,
+    };
+    if !self.helpers_are_hoisted(graph, source, consumers) {
       return None;
+    }
+    if let [host] = *consumers {
+      return (!graph.chunk_table[host].modules.is_empty()).then_some(host);
     }
     consumers.iter().copied().find(|&host| {
       let chunk = &graph.chunk_table[host];
@@ -291,6 +186,7 @@ impl GenerateStage<'_> {
         .iter()
         .all(|&c| c == host || graph.chunk_table[c].imports_from_other_chunks.contains_key(&host))
         && self.can_export_helpers(graph, host)
+        // A CJS file publishes its exports at its end, so it must not run user code before that.
         && (esm
           || (chunk.static_imports == [StaticImport::Chunk(source)]
             && self.has_no_implicit_imports(graph, chunk)
@@ -302,43 +198,48 @@ impl GenerateStage<'_> {
     })
   }
 
-  /// Print the helpers in each file that uses them. State must stay unique, and the copies must
-  /// cost less than a separate file.
-  fn copy_helpers(
-    &self,
-    graph: &mut ChunkGraph,
+  /// Whether each helper that the consumers use is a function declaration, and also each helper
+  /// that it calls. A `var` without an initializer is safe: it holds state that is set lazily.
+  fn helpers_are_hoisted(
+    &mut self,
+    graph: &ChunkGraph,
     source: ChunkIdx,
     consumers: &[ChunkIdx],
-    hoisted: Vec<Vec<HoistedHelper>>,
-  ) {
+  ) -> bool {
+    let runtime = self.link_output.runtime.id();
+    let infos = &self.link_output.stmt_infos[runtime];
+    let db = &self.link_output.symbol_db;
+    let Some(ast) = self.ast_table[runtime].as_mut() else { return false };
+    let mut pending: Vec<_> = consumers
+      .iter()
+      .flat_map(|&idx| &graph.chunk_table[idx].imports_from_other_chunks[&source])
+      .map(|item| db.canonical_ref_for(item.import_ref))
+      .collect();
     let mut seen = FxHashSet::default();
-    let mut extra = 0;
-    for helper in hoisted.iter().flatten() {
-      if !seen.insert(helper.stmt) {
-        if helper.state {
-          return;
-        }
-        extra += helper.helper.source.len();
+    while let Some(symbol) = pending.pop() {
+      let &[stmt] = infos.declared_stmts_by_symbol(&symbol) else { return false };
+      if !seen.insert(stmt) {
+        continue;
       }
+      let hoisted = match ast.program().body.get(infos.source_position(stmt).0) {
+        Some(Statement::ExportDeclaration(export)) => {
+          matches!(export.declaration, Declaration::FunctionDeclaration(_))
+        }
+        Some(Statement::FunctionDeclaration(_)) => true,
+        Some(Statement::VariableDeclaration(decl)) => {
+          decl.kind == VariableDeclarationKind::Var
+            && decl.declarations.iter().all(|item| item.init.is_none())
+        }
+        _ => false,
+      };
+      if !hoisted {
+        return false;
+      }
+      pending.extend(
+        infos.get(stmt).referenced_symbols.iter().map(|s| db.canonical_ref_for(*s.symbol_ref())),
+      );
     }
-    if extra > MAX_COPIED_HELPER_BYTES
-      || consumers.iter().any(|&c| self.chunk_has_declaration_module(&graph.chunk_table[c]))
-    {
-      return;
-    }
-    for (&consumer, helpers) in consumers.iter().zip(hoisted) {
-      let chunk = &mut graph.chunk_table[consumer];
-      chunk.imports_from_other_chunks.shift_remove(&source);
-      chunk.cross_chunk_imports.retain(|&idx| idx != source);
-      chunk.static_imports.retain(|&item| item != StaticImport::Chunk(source));
-      chunk.local_runtime_helpers = helpers.into_iter().map(|h| h.helper).collect();
-    }
-    graph.chunk_table[source] = Chunk::default();
-    graph.module_to_chunk[self.link_output.runtime.id()] = None;
-    graph
-      .post_chunk_optimization_operations
-      .insert(source, PostChunkOptimizationOperation::Removed);
-    graph.sorted_chunk_idx_vec.retain(|&idx| idx != source);
+    true
   }
 
   fn runtime_host(
@@ -582,11 +483,11 @@ impl GenerateStage<'_> {
     else {
       return None;
     };
-    let Declaration::VariableDeclaration(decl) = &export.declaration else { return None };
-    let [var] = decl.declarations.as_slice() else { return None };
-    let init @ Expression::ArrowFunctionExpression(_) = var.init.as_ref()? else { return None };
-    let span = init.span();
-    let initializer = CompactStr::new(span.source_text(ast.source()));
+    let Declaration::FunctionDeclaration(function) = &export.declaration else { return None };
+    // The call uses an anonymous function expression.
+    let params_and_body = Span::new(function.id.as_ref()?.span.end, function.span.end);
+    let initializer =
+      CompactStr::from(concat_string!("function", params_and_body.source_text(ast.source())));
     // The host may have its own wrappers or need the factory inside __commonJSShared.
     let keep = graph.chunk_table[host].imports_from_other_chunks[&source]
       .iter()

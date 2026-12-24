@@ -89,9 +89,6 @@ pub fn render_cjs<'code>(
 
   // Runtime module should be placed before the generated `requires` in CJS format.
   // Because, we might need to generate `__toESM(require(...))` that relies on the runtime module.
-  if let Some(helpers) = ctx.chunk.render_local_runtime_helpers() {
-    source_joiner.append_source(helpers);
-  }
   render_modules_with_peek_runtime_module_at_first(
     ctx,
     &mut source_joiner,

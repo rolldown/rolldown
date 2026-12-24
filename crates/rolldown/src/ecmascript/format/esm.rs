@@ -71,9 +71,6 @@ pub fn render_esm<'code>(
     render_hoisted_keep_names(ctx, &mut source_joiner);
   }
 
-  if let Some(helpers) = ctx.chunk.render_local_runtime_helpers() {
-    source_joiner.append_source(helpers);
-  }
   if let Some((_, factory)) = ctx.chunk.node_require_import() {
     let name = ctx.link_output.symbol_db.canonical_name_for_or_original(
       ctx.link_output.runtime.resolve_symbol("__require"),

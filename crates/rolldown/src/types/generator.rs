@@ -103,8 +103,7 @@ impl GenerateContext<'_> {
           );
         });
 
-        let is_symbol_in_other_chunk = cur_chunk_idx != chunk_idx_of_canonical_symbol
-          && !self.chunk_graph.chunk_table[cur_chunk_idx].has_local_runtime_helper(canonical_ref);
+        let is_symbol_in_other_chunk = cur_chunk_idx != chunk_idx_of_canonical_symbol;
         if is_symbol_in_other_chunk {
           // In cjs output, we need convert the `import { foo } from 'foo'; console.log(foo);`;
           // If `foo` is split into another chunk, we need to convert the code `console.log(foo);` to `console.log(require_xxxx.foo);`

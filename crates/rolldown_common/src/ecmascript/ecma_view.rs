@@ -180,15 +180,6 @@ impl EcmaView {
   }
 }
 
-/// Static CommonJS export property names that either store a self-alias
-/// (`module.exports.Lib = module.exports`) or escape through a non-read-only
-/// property read (`console.log(module.exports.used)`).
-#[derive(Debug, Clone, Default)]
-pub struct CjsPropAliasUsage {
-  pub self_aliased_props: FxHashSet<CompactStr>,
-  pub escaping_prop_reads: FxHashSet<CompactStr>,
-}
-
 #[derive(Debug, Clone)]
 pub struct EcmaView {
   pub dummy_record_set: FxHashSet<NodeId>,
@@ -274,9 +265,6 @@ pub struct EcmaView {
   pub json_module_none_self_reference_included_symbol: Option<Box<FxHashSet<SymbolRef>>>,
   /// Import record indices for `module.exports = require(...)` patterns.
   pub cjs_reexport_import_record_ids: Vec<ImportRecordIdx>,
-  /// `Some` only for CommonJS modules with self-alias property writes or escaping static
-  /// property reads off `exports` / `module.exports`.
-  pub cjs_prop_alias_usage: Option<Box<CjsPropAliasUsage>>,
   /// Members called on a dynamic import's namespace, e.g. `foo` in
   /// `import('mod').then(ns => ns.foo())`.
   pub dynamic_import_called_names: FxHashMap<ImportRecordIdx, FxHashSet<CompactStr>>,
@@ -319,7 +307,7 @@ impl EcmaView {
 
 bitflags! {
     #[derive(Debug, Clone, Copy)]
-    pub struct EcmaModuleAstUsage: u32 {
+    pub struct EcmaModuleAstUsage: u16 {
         const ModuleRef = 1;
         const ExportsRef = 1 << 1;
         /// If the module has `Object.defineProperty(module.exports, "__esModule", { value: true })` or it's variant
@@ -343,16 +331,6 @@ bitflags! {
         const MayHaveCjsDefault = 1 << 12;
         /// The module may set `__esModule` via a non-static or opaque exports write.
         const MayHaveCjsEsModule = 1 << 13;
-        /// A CommonJS re-export unconditionally overwrites `module.exports.default = module.exports`
-        /// after all `module.exports = ...` assignments, with no non-self `default` writes.
-        const CjsDefaultOverwrittenWithSelf = 1 << 14;
-        /// All `default` writes in this CommonJS module are top-level static `exports.default = ...`
-        /// writes on the initial exports object, so a downstream wrapper can overwrite `default`.
-        const CjsWritableDefault = 1 << 15;
-        /// A CommonJS re-export cannot guarantee that receiver calls on its exports object hit its
-        /// re-exported target unchanged (e.g. it wrote/deleted a callable property, replaced
-        /// `module.exports`/`exports`, or only re-exported conditionally).
-        const CjsReexportMayAlterCallables = 1 << 16;
         const ModuleOrExports = Self::ModuleRef.bits() | Self::ExportsRef.bits();
     }
 }

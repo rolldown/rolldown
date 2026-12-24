@@ -108,7 +108,6 @@ pub async fn create_ecma_view(
     deferred_write_constants,
     cjs_reexport_require_node_ids: _,
     cjs_reexport_import_record_ids,
-    cjs_prop_alias_usage,
     import_defer_scan,
     deferred_computed_member_writes,
   } = scan_result;
@@ -186,7 +185,6 @@ pub async fn create_ecma_view(
     enum_member_value_map,
     json_module_none_self_reference_included_symbol: None,
     cjs_reexport_import_record_ids,
-    cjs_prop_alias_usage,
     dynamic_import_called_names,
     dynamic_import_rec_exports_usage,
     import_defer_scan,

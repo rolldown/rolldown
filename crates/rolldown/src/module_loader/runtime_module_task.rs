@@ -217,7 +217,6 @@ impl<Fs: FileSystem + Clone + 'static> RuntimeModuleTask<Fs> {
         enum_member_value_map: FxHashMap::default(),
         json_module_none_self_reference_included_symbol: None,
         cjs_reexport_import_record_ids: Vec::new(),
-        cjs_prop_alias_usage: None,
         dynamic_import_called_names: FxHashMap::default(),
         dynamic_import_rec_exports_usage: FxHashMap::default(),
         import_defer_scan: None,

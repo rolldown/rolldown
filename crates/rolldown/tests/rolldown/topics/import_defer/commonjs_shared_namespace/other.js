@@ -1,4 +1,4 @@
-// A chunk that imports the two deferred namespace objects of `c.js` from the main chunk.
+// Import both re-exports of the shared proxy through the main chunk.
 import { one, two } from './main.js';
 
 export const getOne = () => one;

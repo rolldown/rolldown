@@ -15,7 +15,7 @@ const escape = () => ext_lazy_deferred;
 const hasValue = () => (import_ext_lazy || (import_ext_lazy = /* @__PURE__ */ __toESMCached("ext-lazy", require("ext-lazy"))), "value" in import_ext_lazy);
 const read = () => (import_ext_lazy || (import_ext_lazy = /* @__PURE__ */ __toESMCached("ext-lazy", require("ext-lazy")))).value;
 const load = () => (async () => /* @__PURE__ */ __deferNsCached("ext-lazy", () => /* @__PURE__ */ __toESMCached("ext-lazy", require("ext-lazy"))))();
-const callSelf = () => (import_ext_lazy || (import_ext_lazy = /* @__PURE__ */ __toESMCached("ext-lazy", require("ext-lazy")))).self();
+const callSelf = () => (/* @__PURE__ */ __deferNsCached("ext-lazy", () => import_ext_lazy || (import_ext_lazy = /* @__PURE__ */ __toESMCached("ext-lazy", require("ext-lazy"))))).self();
 const writeObj = () => {
 	ext_lazy_deferred.obj.n = 2;
 	return (import_ext_lazy || (import_ext_lazy = /* @__PURE__ */ __toESMCached("ext-lazy", require("ext-lazy")))).obj.n;
@@ -48,7 +48,7 @@ function init_main() {
 		hasValue = () => (import_ext_lazy || (import_ext_lazy = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-lazy", require("ext-lazy"))), "value" in import_ext_lazy);
 		read = () => (import_ext_lazy || (import_ext_lazy = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-lazy", require("ext-lazy")))).value;
 		load = () => (async () => /* @__PURE__ */ require_rolldown_runtime.__deferNsCached("ext-lazy", () => /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-lazy", require("ext-lazy"))))();
-		callSelf = () => (import_ext_lazy || (import_ext_lazy = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-lazy", require("ext-lazy")))).self();
+		callSelf = () => (/* @__PURE__ */ require_rolldown_runtime.__deferNsCached("ext-lazy", () => import_ext_lazy || (import_ext_lazy = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-lazy", require("ext-lazy"))))).self();
 		writeObj = () => {
 			ext_lazy_deferred.obj.n = 2;
 			return (import_ext_lazy || (import_ext_lazy = /* @__PURE__ */ require_rolldown_runtime.__toESMCached("ext-lazy", require("ext-lazy")))).obj.n;

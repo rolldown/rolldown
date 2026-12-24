@@ -178,12 +178,16 @@ impl GenerateStage<'_> {
         // A module with its own top-level await always starts during preparation.
         // Keep it in place so the loader can start its eager siblings concurrently.
         // Every preserved CommonJS file in ESM output exports the result of
-        // require_x(). Keep this eager default on the facade, too.
+        // require_x(). Keep this eager default on the facade, too. A
+        // deferred CommonJS target needs its factory even in CJS output,
+        // where the default getter returns the result of the call.
         let public = matched_entry.is_some_and(|entry| entry.kind.is_user_defined());
         if meta.wrapped_by_import_defer
           && match meta.wrap_kind() {
             WrapKind::Esm => public && !meta.has_own_tla,
-            WrapKind::Cjs => self.options.format.is_esm() || public,
+            WrapKind::Cjs => {
+              self.options.format.is_esm() || public || meta.deferred_cjs_target.is_some()
+            }
             WrapKind::None => false,
           }
         {
@@ -807,21 +811,11 @@ impl GenerateStage<'_> {
     }
   }
 
-  /// Links the deferred CommonJS namespaces (`import defer * as ns from './x.cjs'`) of the
-  /// unwrapped importers in one chunk, for each CommonJS module and interop mode. These importers
-  /// then read one deferred namespace object (`x_deferred`) and one namespace (`import_x`).
-  /// - The deferred records do not join the groups of `merge_cjs_namespace`: an eager import
-  ///   assigns its namespace at the import statement, and a deferred import at the first access.
-  /// - The importer gives the interop mode of `__toESM`, so two modes read two namespaces.
-  /// - A wrapped importer declares its records in its wrapper, where other modules cannot read
-  ///   them. Nothing merges with strict execution order, as in `determine_safely_merge_cjs_ns`:
-  ///   the order wraps of `finalize_chunk_plan` give the importers wrappers that `wrap_kind()`
-  ///   does not show.
-  /// - The first record by execution order keeps each declaration, so a linked record gets its
-  ///   object at the same time or earlier. `import_x` and `x_deferred` link apart, because a
-  ///   record with only static accesses keeps `import_x` and drops its object.
-  ///
-  /// See internal-docs/import-defer/implementation.md ("Shared CommonJS namespaces").
+  /// Share the reader variable (`import_x`) among unwrapped importers in
+  /// the same chunk and interop mode. Keep the declaration in the first
+  /// importer even when another importer owns the canonical export. The
+  /// deferred object itself already has a single owner in the factory.
+  /// See internal-docs/import-defer/implementation.md#shared-commonjs-namespaces.
   pub fn merge_deferred_cjs_namespaces(&mut self, chunk_graph: &mut ChunkGraph) {
     if !self.options.experimental.is_import_defer_enabled()
       || self.options.is_strict_execution_order_enabled()
@@ -832,7 +826,7 @@ impl GenerateStage<'_> {
     // importer, the importer and the record.
     let mut records = vec![];
     for (importer_idx, meta) in self.link_output.metas.iter_enumerated() {
-      if meta.deferred_cjs_namespaces.is_empty() || !meta.wrap_kind().is_none() {
+      if meta.deferred_cjs_namespace_imports.is_empty() || !meta.wrap_kind().is_none() {
         continue;
       }
       let Some(chunk_idx) = chunk_graph.module_to_chunk[importer_idx] else { continue };
@@ -840,7 +834,7 @@ impl GenerateStage<'_> {
         continue;
       };
       let node_mode = importer.should_consider_node_esm_spec_for_static_import();
-      for &rec_idx in meta.deferred_cjs_namespaces.keys() {
+      for &rec_idx in meta.deferred_cjs_namespace_imports.values() {
         let Some(target) = importer.import_records[rec_idx].resolved_module else { continue };
         if !matches!(self.link_output.module_table[target], Module::Normal(_)) {
           continue;
@@ -852,29 +846,14 @@ impl GenerateStage<'_> {
     let chunk_table = &chunk_graph.chunk_table;
     let merged = &mut chunk_graph.merged_deferred_cjs_namespace_refs;
     let symbol_db = &mut self.link_output.symbol_db;
-    // Links the symbols of one group, in execution order. The first symbol keeps the declaration.
-    let mut link_group = |chunk_idx: ChunkIdx, symbols: &[SymbolRef]| {
-      let Some((_, rest)) = symbols.split_first() else { return };
-      let root = cjs_namespace_link_root(&chunk_table[chunk_idx], symbol_db, symbols);
-      for &symbol_ref in symbols {
-        if symbol_ref != root {
-          symbol_db.link(symbol_ref, root);
-        }
-      }
-      merged.extend(rest);
-    };
-    let (mut namespaces, mut objects) = (vec![], vec![]);
+    let mut namespaces = vec![];
     for group in records.chunk_by(|a, b| (a.0, a.1, a.2) == (b.0, b.1, b.2)) {
       namespaces.clear();
-      objects.clear();
       for &(.., importer_idx, rec_idx) in group {
         let Module::Normal(importer) = &self.link_output.module_table[importer_idx] else {
           continue;
         };
         let meta = &self.link_output.metas[importer_idx];
-        // The import statement declares `import_x`, and a facade statement declares
-        // `x_deferred`. A statement that tree shaking drops declares nothing, so its symbol does
-        // not take part.
         let namespace_ref = importer.import_records[rec_idx].namespace_ref;
         if self.link_output.stmt_infos[importer_idx]
           .declared_stmts_by_symbol(&namespace_ref)
@@ -883,13 +862,15 @@ impl GenerateStage<'_> {
         {
           namespaces.push(namespace_ref);
         }
-        let object = meta.deferred_cjs_namespaces[&rec_idx];
-        if meta.stmt_info_included.has_bit(object.stmt_info_idx) {
-          objects.push(object.symbol_ref);
+      }
+      let Some((_, rest)) = namespaces.split_first() else { continue };
+      let root = cjs_namespace_link_root(&chunk_table[group[0].0], symbol_db, &namespaces);
+      for &symbol_ref in &namespaces {
+        if symbol_ref != root {
+          symbol_db.link(symbol_ref, root);
         }
       }
-      link_group(group[0].0, &namespaces);
-      link_group(group[0].0, &objects);
+      merged.extend(rest);
     }
   }
 

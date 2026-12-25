@@ -1,3 +1,5 @@
+use std::cell::LazyCell;
+
 use crate::{
   chunk_graph::ChunkGraph,
   esm_init_obligations::{
@@ -1012,6 +1014,7 @@ impl GenerateStage<'_> {
   /// Kept conservative: only a user-defined entry without top-level `await` (a chunk loaded while
   /// `E` awaits would wait on `E`), never one that is also dynamically imported. Every other entry
   /// and emitted chunk is a root, and the walk from the roots never passes through `E`'s chunk.
+  /// The caller also limits it to ES output without `preserveModules`.
   fn entry_chunk_imported_before_entry(
     &self,
     chunk_graph: &ChunkGraph,
@@ -1019,6 +1022,7 @@ impl GenerateStage<'_> {
     entry_chunk_idx: ChunkIdx,
     import_edges: &IndexVec<ChunkIdx, FxHashSet<ChunkIdx>>,
     dynamic_import_edges: &FxHashMap<ChunkIdx, FxHashSet<ChunkIdx>>,
+    runtime_dynamic_import_chunks: &FxHashSet<ChunkIdx>,
   ) -> bool {
     let is_root = |chunk_idx: ChunkIdx| {
       !matches!(
@@ -1069,7 +1073,7 @@ impl GenerateStage<'_> {
       // A non-static or external `import()` can load any chunk file by path, including an
       // importer of `E`'s chunk, so a chunk reached before `E` that holds one keeps the facade.
       if import_edges[chunk_idx].contains(&entry_chunk_idx)
-        || self.chunk_has_runtime_dynamic_import(chunk_graph, chunk_idx)
+        || runtime_dynamic_import_chunks.contains(&chunk_idx)
       {
         return true;
       }
@@ -1085,31 +1089,37 @@ impl GenerateStage<'_> {
     false
   }
 
-  /// Whether the chunk holds an `import()` that can load any chunk file by path: a non-static
+  /// The chunks that hold an `import()` that can load any chunk file by path: a non-static
   /// specifier, or an external module (a runtime plugin loader may import the bundle's files).
-  fn chunk_has_runtime_dynamic_import(
-    &self,
-    chunk_graph: &ChunkGraph,
-    chunk_idx: ChunkIdx,
-  ) -> bool {
-    chunk_graph.chunk_table[chunk_idx].modules.iter().any(|&module_idx| {
-      let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
-        return false;
-      };
-      let meta = &self.link_output.metas[module_idx];
-      self.link_output.stmt_infos[module_idx].iter_enumerated().any(|(stmt_info_idx, stmt_info)| {
-        meta.stmt_info_included.has_bit(stmt_info_idx)
-          && (stmt_info.meta.contains(StmtInfoMeta::NonStaticDynamicImport)
-            || stmt_info.import_records.iter().any(|rec_idx| {
-              let rec = &module.import_records[*rec_idx];
-              rec.kind == ImportKind::DynamicImport
-                && !rec.meta.contains(ImportRecordMeta::DeadDynamicImport)
-                && rec
-                  .resolved_module
-                  .is_some_and(|idx| self.link_output.module_table[idx].is_external())
-            }))
-      })
-    })
+  fn chunks_with_runtime_dynamic_import(&self, chunk_graph: &ChunkGraph) -> FxHashSet<ChunkIdx> {
+    let mut chunks = FxHashSet::default();
+    for module in
+      self.link_output.module_table.modules.iter().filter_map(|module| module.as_normal())
+    {
+      let Some(chunk_idx) = chunk_graph.module_to_chunk[module.idx] else { continue };
+      if chunks.contains(&chunk_idx) {
+        continue;
+      }
+      let meta = &self.link_output.metas[module.idx];
+      let has_runtime_dynamic_import = self.link_output.stmt_infos[module.idx]
+        .iter_enumerated()
+        .any(|(stmt_info_idx, stmt_info)| {
+          meta.stmt_info_included.has_bit(stmt_info_idx)
+            && (stmt_info.meta.contains(StmtInfoMeta::NonStaticDynamicImport)
+              || stmt_info.import_records.iter().any(|rec_idx| {
+                let rec = &module.import_records[*rec_idx];
+                rec.kind == ImportKind::DynamicImport
+                  && !rec.meta.contains(ImportRecordMeta::DeadDynamicImport)
+                  && rec
+                    .resolved_module
+                    .is_some_and(|idx| self.link_output.module_table[idx].is_external())
+              }))
+        });
+      if has_runtime_dynamic_import {
+        chunks.insert(chunk_idx);
+      }
+    }
+    chunks
   }
 
   fn create_order_wrap_entry_facades(
@@ -1180,19 +1190,31 @@ impl GenerateStage<'_> {
     // candidate sources are gated by it. It used to be asked only of interop entries, and only in
     // on-demand mode; an order-wrapped entry always split, which cost one extra chunk per entry
     // (including every dynamic entry) even when nothing but the entry itself could load the chunk.
+    //
+    // An entry whose chunk is imported can still keep its trigger when none of the importers can
+    // load before it (`entry_chunk_imported_before_entry`). That adds exports to the entry's own
+    // file: `init_E` and what the importers read. CommonJS output copies those values right after
+    // `init_E()`, before an importer's own `init_*()` call sets them, and with `preserveModules`
+    // the file is the module's public interface, so both always split.
+    let importers_may_wait_for_entry =
+      self.options.format.is_esm() && !self.options.preserve_modules;
+    let runtime_dynamic_import_chunks =
+      LazyCell::new(|| self.chunks_with_runtime_dynamic_import(chunk_graph));
     let mut entries_to_split = facade_candidates
       .into_iter()
       .filter(|entry_module_idx| {
         chunk_graph.entry_module_to_entry_chunk.get(entry_module_idx).is_some_and(
           |entry_chunk_idx| {
             (imported_chunks.contains(entry_chunk_idx)
-              && self.entry_chunk_imported_before_entry(
-                chunk_graph,
-                *entry_module_idx,
-                *entry_chunk_idx,
-                import_edges,
-                &dynamic_import_edges,
-              ))
+              && (!importers_may_wait_for_entry
+                || self.entry_chunk_imported_before_entry(
+                  chunk_graph,
+                  *entry_module_idx,
+                  *entry_chunk_idx,
+                  import_edges,
+                  &dynamic_import_edges,
+                  &runtime_dynamic_import_chunks,
+                )))
               // A dynamic import of the entry module itself must run its program, so only
               // other hosted targets force the split.
               || dynamic_target_modules_by_chunk.get(entry_chunk_idx).is_some_and(|targets| {

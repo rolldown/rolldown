@@ -437,6 +437,16 @@ Object.defineProperty(exports, "init_stack", {
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_main = require("./main2.js");
+require_main.init_main();
+exports.loadNamespace = require_main.loadNamespace;
+exports.loadRoute = require_main.loadRoute;
+
+```
+
+### main2.js
+
+```js
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 const require_clone_deep = require("./clone-deep.js");
 // node_modules/pure-barrel/cn.js
@@ -470,15 +480,30 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
-init_main();
+Object.defineProperty(exports, "init_main", {
+	enumerable: true,
+	get: function() {
+		return init_main;
+	}
+});
 Object.defineProperty(exports, "init_pure_barrel", {
 	enumerable: true,
 	get: function() {
 		return init_pure_barrel;
 	}
 });
-exports.loadNamespace = loadNamespace;
-exports.loadRoute = loadRoute;
+Object.defineProperty(exports, "loadNamespace", {
+	enumerable: true,
+	get: function() {
+		return loadNamespace;
+	}
+});
+Object.defineProperty(exports, "loadRoute", {
+	enumerable: true,
+	get: function() {
+		return loadRoute;
+	}
+});
 
 ```
 
@@ -518,7 +543,7 @@ Object.defineProperty(exports, "__toESM", {
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
-require("./main.js");
+require("./main2.js");
 const require_clone_deep = require("./clone-deep.js");
 // route.js
 var stack, value;

@@ -114,6 +114,7 @@ dependencies = [
  "ignore",
  "mimalloc-safe",
  "oxc",
+ "oxc_resolver",
  "rolldown",
  "rolldown_fs",
  "rolldown_resolver",
@@ -1814,9 +1815,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_resolver"
-version = "11.25.0"
+version = "11.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39db994bc0c2f572cc37959a7e8204293ebd51d67027b62bf4e19641857ea6c7"
+checksum = "5a77ade744b3c140643a9222ee6f948180877760c887135dbbfbb5a95f6fab9b"
 dependencies = [
  "compact_str",
  "dashmap",
@@ -1841,9 +1842,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_resolver_napi"
-version = "11.25.0"
+version = "11.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78ade5b9eee09551f5a80137190ca2f6f68582880e574696527be9258fb90ef4"
+checksum = "1c1180215789e288fd38aff6708cab21d9935e7babc98f5af9b7732834872479"
 dependencies = [
  "indexmap",
  "napi",
@@ -2360,7 +2361,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "append-only-vec",
@@ -2573,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_cache_store"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "rustc-hash",
  "tempfile",
@@ -2582,7 +2583,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_common"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -2623,7 +2624,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_dev"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -2646,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_dev_common"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "derive_more",
  "rolldown_common",
@@ -2656,7 +2657,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_devtools"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "blake3",
  "rolldown_devtools_action",
@@ -2671,7 +2672,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_devtools_action"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "serde",
  "ts-rs",
@@ -2679,7 +2680,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_devtools_metrics"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "insta",
  "rolldown_std_utils",
@@ -2690,7 +2691,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_ecmascript"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "arcstr",
  "oxc",
@@ -2702,7 +2703,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_ecmascript_utils"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "memchr",
  "oxc",
@@ -2712,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_error"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -2732,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_fs"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "oxc_resolver",
  "vfs",
@@ -2740,7 +2741,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_fs_watcher"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "globstar",
  "rolldown-notify",
@@ -2755,7 +2756,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -2784,7 +2785,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_asset_module"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "rolldown_common",
@@ -2796,7 +2797,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_bundle_analyzer"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "arcstr",
  "rolldown_common",
@@ -2810,7 +2811,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_chunk_import_map"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "arcstr",
  "rolldown_common",
@@ -2823,7 +2824,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_copy_module"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -2836,7 +2837,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_data_url"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "arcstr",
  "base64-simd",
@@ -2849,7 +2850,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_esm_external_require"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "nodejs-built-in-modules",
  "rolldown_common",
@@ -2860,7 +2861,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_hmr"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "rolldown_common",
  "rolldown_plugin",
@@ -2868,7 +2869,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_inject"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "oxc",
  "rolldown_common",
@@ -2882,7 +2883,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_isolated_declaration"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "arcstr",
  "oxc",
@@ -2897,7 +2898,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_lazy_compilation"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "arcstr",
  "rolldown_common",
@@ -2908,7 +2909,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_oxc_runtime"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "arcstr",
  "flate2",
@@ -2920,7 +2921,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_replace"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "oxc",
@@ -2936,7 +2937,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_source_phase_wasm"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -2948,7 +2949,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_utils"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -3008,7 +3009,6 @@ dependencies = [
 name = "rolldown_plugin_vite_import_glob"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "arcstr",
  "futures",
  "globstar",
@@ -3016,8 +3016,10 @@ dependencies = [
  "itoa",
  "oxc",
  "path-posix",
+ "percent-encoding",
  "rolldown_common",
  "rolldown_ecmascript_utils",
+ "rolldown_error",
  "rolldown_plugin",
  "rolldown_plugin_utils",
  "rolldown_std_utils",
@@ -3112,7 +3114,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_plugin_vite_resolve"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -3166,7 +3168,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_resolver"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -3181,7 +3183,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_sourcemap"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "criterion2",
  "memchr",
@@ -3193,7 +3195,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_std_utils"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "regex",
  "sugar_path",
@@ -3250,7 +3252,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_tracing"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "tracing",
  "tracing-chrome",
@@ -3266,7 +3268,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_utils"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -3305,7 +3307,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_watcher"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -3328,7 +3330,7 @@ dependencies = [
 
 [[package]]
 name = "rolldown_workspace"
-version = "1.5.1"
+version = "1.6.0"
 
 [[package]]
 name = "rustc-hash"
@@ -3601,7 +3603,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "string_wizard"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "insta",
  "memchr",
@@ -4099,54 +4101,56 @@ dependencies = [
 
 [[package]]
 name = "windows"
-version = "0.62.2"
+version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580"
+checksum = "fa86febe1d5f623619e56067e9c6f84c368cf94f9f36df738875a0dc5affd752"
 dependencies = [
  "windows-collections",
  "windows-core",
  "windows-future",
  "windows-numerics",
+ "windows-reference",
+ "windows-time",
 ]
 
 [[package]]
 name = "windows-collections"
-version = "0.3.2"
+version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610"
+checksum = "c988c3f56b2a0cf740d2837950f25c43539ea6c004a5244085ce6749e1c61f29"
 dependencies = [
  "windows-core",
 ]
 
 [[package]]
 name = "windows-core"
-version = "0.62.2"
+version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
+checksum = "27abecb0bac0f1602c4e0d0c885aca58e9a2a25d852135b96e4d0f9daf989aac"
 dependencies = [
  "windows-implement",
  "windows-interface",
- "windows-link 0.2.1",
+ "windows-link 0.101.0",
  "windows-result",
  "windows-strings",
 ]
 
 [[package]]
 name = "windows-future"
-version = "0.3.2"
+version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
+checksum = "6c1de418ec955682054a08c9a2925719c76af9408397fd89fc7c2418bd3b2551"
 dependencies = [
  "windows-core",
- "windows-link 0.2.1",
+ "windows-link 0.101.0",
  "windows-threading",
 ]
 
 [[package]]
 name = "windows-implement"
-version = "0.60.2"
+version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf"
+checksum = "33a7f9008fbe08b219a4d9b2db1ceff71b9ed7f0e02472a3bf2046a2b258f933"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4155,9 +4159,9 @@ dependencies = [
 
 [[package]]
 name = "windows-interface"
-version = "0.59.3"
+version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358"
+checksum = "67d1b654cf5aa8120c8c796fe6c88f0e0407512c341e83ea7bb65b933b596474"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4178,30 +4182,39 @@ checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
 
 [[package]]
 name = "windows-numerics"
-version = "0.3.1"
+version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
+checksum = "5d54e417b9761be91da0ab663a5e393e9e54820e55fa9a1d902b978bda3a71ba"
 dependencies = [
  "windows-core",
- "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-reference"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0a017bb8eab108f37103deaa4eaad24ce324c30c6f72628a59250be24c87466"
+dependencies = [
+ "windows-core",
+ "windows-time",
 ]
 
 [[package]]
 name = "windows-result"
-version = "0.4.1"
+version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
+checksum = "a02baed928b12dbc90e3a37d1504af179d275e13427510f6bcded0607c9251a7"
 dependencies = [
- "windows-link 0.2.1",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
 name = "windows-strings"
-version = "0.5.1"
+version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
+checksum = "3301e29c2a308301e0e84fe4242684b1310864f3e15aba65b4ae41f1a44f7f95"
 dependencies = [
- "windows-link 0.2.1",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -4224,11 +4237,20 @@ dependencies = [
 
 [[package]]
 name = "windows-threading"
-version = "0.2.1"
+version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
+checksum = "4e1e41d72a0564ebe2cbb9487ed918acfc71d541683b84816a424dc3c7939592"
 dependencies = [
- "windows-link 0.2.1",
+ "windows-link 0.101.0",
+]
+
+[[package]]
+name = "windows-time"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "186ef23b1710095987bf5281bd19e3669934d4353946f24cbdcfd0ed4f2deff6"
+dependencies = [
+ "windows-core",
 ]
 
 [[package]]

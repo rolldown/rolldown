@@ -12,7 +12,6 @@ on:
     branches:
       - main
       - 'v[0-9]*' # Maintenance branches
-      - 'renovate/**' # For renovate bot "automerge": true
   workflow_dispatch:
 
 concurrency:
@@ -85,6 +84,7 @@ jobs:
               - 'scripts/src/esbuild-tests/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - '.cargo/**'
               - 'rust-toolchain.toml'
               - '.gitattributes'
               - 'justfile'
@@ -198,6 +198,14 @@ jobs:
     with:
       changed: ${{ needs.changes.outputs.node-changes == 'true' }}
 
+  # Builds `@rolldown/workerd` on the `wasm32-unknown-emscripten` binding and runs it in workerd
+  # and in Chrome.
+  emscripten:
+    needs: changes
+    uses: ./.github/workflows/reusable-emscripten.yml
+    with:
+      changed: ${{ needs.changes.outputs.node-changes == 'true' }}
+
   # Runs the packed @rolldown/browser in a real browser page, and the packed `rolldown` through its
   # WebContainer fallback in plain Node, on every PR that touches node code. The `ci: webcontainer`
   # label, or a change to the loader glue (the `webcontainer-changes` filter), adds the WebContainer
@@ -266,7 +274,7 @@ jobs:
       - parallel:
           - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
             with:
-              version: '1.11.1'
+              version: '1.12.0'
               cache: true
 
           - name: Download Native Rolldown Build
@@ -314,7 +322,7 @@ jobs:
       # fail with "event.json is being used by another process".
       - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
-          version: '1.11.1'
+          version: '1.12.0'
           cache: true
 
       - name: Download Native Rolldown Build
@@ -373,7 +381,7 @@ jobs:
         id: vp-setup
         background: true
         with:
-          version: '1.11.1'
+          version: '1.12.0'
           cache: true
 
       - parallel:
@@ -439,7 +447,7 @@ jobs:
 
           - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
             with:
-              version: '1.11.1'
+              version: '1.12.0'
               cache: true
 
       - name: Lint Filename

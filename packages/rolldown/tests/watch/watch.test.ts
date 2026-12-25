@@ -543,7 +543,7 @@ test.concurrent.for(['result.close()', 'watcher.close()'] as const)(
 );
 
 test.concurrent(
-  'watch ERROR result.close() runs later closeBundle hooks after a hook fails',
+  'watch ERROR reports the build error and result.close() runs later closeBundle hooks after a hook fails',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
   async ({ task, expect, onTestFinished }) => {
     const retryCount = task.result?.retryCount ?? 0;
@@ -581,17 +581,17 @@ test.concurrent(
       }
     });
 
-    let resolveResultClosed!: (closing: Promise<void>) => void;
-    const resultClosed = new Promise<void>((resolve) => (resolveResultClosed = resolve));
+    let resolveErrorHandled!: (error: Promise<Error>) => void;
+    const errorHandled = new Promise<Error>((resolve) => (resolveErrorHandled = resolve));
     watcher.on('event', async (event) => {
       if (event.code === 'ERROR') {
         const closing = event.result.close();
-        resolveResultClosed(closing);
+        resolveErrorHandled(closing.then(() => event.error));
         await closing;
       }
     });
 
-    await resultClosed;
+    expect((await errorHandled).message).toContain('transform failed');
     expect(closeCalls).toEqual([
       ['first', true],
       ['first', false],
@@ -2583,6 +2583,60 @@ test.concurrent(
     releaseHook();
     await closed;
     expect(resolved).toBe(true);
+  },
+);
+
+// The event result keeps the plugin driver after the watcher closes, so a kept plugin context still
+// reaches an option function, which the close released.
+test.concurrent(
+  'a kept plugin context gets a clear error when an option function runs after the watcher closes',
+  { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
+  async ({ task, expect, onTestFinished }) => {
+    const retryCount = task.result?.retryCount ?? 0;
+    const { input, outputDir, dir } = createTestInputAndOutput('watch-kept-context', retryCount);
+    let context: { resolve(id: string): Promise<unknown> } | undefined;
+    const keepContext = (value: typeof context) => {
+      context = value;
+    };
+    const watcher = watch({
+      input,
+      output: { dir: outputDir },
+      external: (id) => id === 'ext',
+      plugins: [
+        {
+          name: 'keep-context',
+          buildStart() {
+            keepContext(this);
+          },
+        },
+      ],
+    });
+    onTestFinished(async () => {
+      await watcher.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const result = await new Promise<{ close(): Promise<void> }>((resolve) => {
+      watcher.on('event', async (event) => {
+        if (event.code === 'BUNDLE_END' || event.code === 'ERROR') {
+          await event.result.close();
+          resolve(event.result);
+        }
+      });
+    });
+    await expect(context!.resolve('ext')).resolves.toMatchObject({ id: 'ext', external: true });
+    await watcher.close();
+
+    const error = await context!.resolve('ext').catch((error: unknown) => error);
+    // This use keeps the event result alive during the `resolve` above.
+    await result.close();
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe('Errored while resolving "ext" in `this.resolve`.');
+    expect(((error as Error).cause as Error).message).toContain(
+      'external option: A JS function of the bundler options was called after the bundle closed.',
+    );
   },
 );
 

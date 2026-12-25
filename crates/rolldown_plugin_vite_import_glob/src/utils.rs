@@ -1,14 +1,17 @@
 use std::borrow::Cow;
-use std::fmt::Write as _;
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use globstar::escape;
 use globstar_walk::{Walk, WalkOptions};
 use oxc::ast::ast::{
-  self, Argument, ArrayExpressionElement, Expression, ObjectPropertyKind, PropertyKey,
+  self, Argument, CallExpression, Expression, ObjectExpression, ObjectPropertyKind, UnaryOperator,
 };
 use oxc::ast_visit::{VisitJs, walk_js};
+use oxc::diagnostics::OxcDiagnostic;
+use oxc::span::{GetSpan, Span};
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use rolldown_common::ImportAttributes;
 use rolldown_ecmascript_utils::ExpressionExt;
 use rolldown_plugin::{LogWithoutPlugin, PluginContext};
@@ -26,6 +29,26 @@ use sugar_path::SugarPath;
 
 use crate::matcher::GlobMatcher;
 
+/// The bytes that ufo's `encodeQueryValue` encodes.
+const QUERY_VALUE: &AsciiSet = &CONTROLS
+  .add(b' ')
+  .add(b'"')
+  .add(b'#')
+  .add(b'%')
+  .add(b'&')
+  .add(b'+')
+  .add(b'/')
+  .add(b'<')
+  .add(b'>')
+  .add(b'[')
+  .add(b'\\')
+  .add(b']')
+  .add(b'{')
+  .add(b'}');
+
+/// The bytes that ufo's `encodeQueryKey` encodes.
+const QUERY_KEY: &AsciiSet = &QUERY_VALUE.add(b'=');
+
 pub struct GlobImportVisit<'a> {
   pub ctx: &'a PluginContext,
   pub id: &'a str,
@@ -34,7 +57,7 @@ pub struct GlobImportVisit<'a> {
   pub code: &'a str,
   pub magic_string: Option<MagicString<'a>>,
   pub import_decls: Vec<String>,
-  pub errors: Vec<anyhow::Error>,
+  pub errors: Vec<OxcDiagnostic>,
   pub is_dev_mode: bool,
   pub matchers: Vec<GlobMatcher>,
   pub glob_calls: Vec<GlobCall>,
@@ -57,7 +80,7 @@ impl<'ast> VisitJs<'ast> for GlobImportVisit<'_> {
 /// deadlock: a blocked worker hands its core to a thread from the small blocking pool, and once
 /// enough transforms block at once, no core is left to run the resolve.
 pub struct GlobCall {
-  span: oxc::span::Span,
+  span: Span,
   omit_type: ImportGlobOmitType,
   options: ImportGlobOptions,
   globs: Vec<String>,
@@ -181,22 +204,12 @@ impl<'ast> GlobImportVisit<'_> {
         self.collect_glob_call(arg_expr, omit_type)
       }
       Expression::ImportMeta(_) if mem_expr.property.name == "glob" => {
-        let mut options = ImportGlobOptions::default();
-
-        // import.meta.glob(['./dir/*.js'], { import: 'setup' })
-        if let Some(arg) = call_expr.arguments.get(1) {
-          Self::update_options(arg, &mut options);
+        match self.parse_glob_call(call_expr) {
+          Ok((globs, options)) => {
+            self.glob_calls.push(GlobCall { span: call_expr.span, omit_type, options, globs });
+          }
+          Err(error) => self.errors.push(error),
         }
-
-        // import.meta.glob('./dir/*.js')
-        let Some(arg) = call_expr.arguments.first() else { return true };
-
-        self.glob_calls.push(GlobCall {
-          span: call_expr.span,
-          omit_type,
-          options,
-          globs: Self::glob_values(arg),
-        });
         true
       }
       _ => false,
@@ -241,9 +254,12 @@ impl<'ast> GlobImportVisit<'_> {
         && call.options.defer
         && call.options.import.as_deref().is_some_and(|import| import != "*")
       {
-        self.errors.push(anyhow::anyhow!(
-          "Invalid glob import options: `phase: \"defer\"` with `eager: true` cannot be used with named `import`"
-        ));
+        self.errors.push(
+          OxcDiagnostic::error(
+            "Invalid glob import options: `phase: \"defer\"` with `eager: true` cannot be used with named `import`",
+          )
+          .with_label(call.span),
+        );
         continue;
       }
 
@@ -254,7 +270,7 @@ impl<'ast> GlobImportVisit<'_> {
       //   './dir/foo.js': () => import('./dir/foo.js'),
       //   './dir/bar.js': () => import('./dir/bar.js?raw').then((m) => m.setup),
       // }
-      if self.eval_glob_expr(&call.globs, &mut files, &call.options).is_some() {
+      if self.eval_glob_expr(&call, &mut files).is_some() {
         self.generate_glob_object_expression(
           call_index,
           &files,
@@ -279,7 +295,7 @@ impl<'ast> GlobImportVisit<'_> {
     files: &[ImportGlobFileData],
     options: &ImportGlobOptions,
     omit_type: ImportGlobOmitType,
-    span: oxc::span::Span,
+    span: Span,
   ) {
     let import_attributes =
       if options.attributes.is_empty() || matches!(omit_type, ImportGlobOmitType::Values) {
@@ -445,6 +461,9 @@ impl GlobImportVisit<'_> {
         return Some(PathWithGlob::new(id.clone(), glob));
       }
 
+      // Deliberately a warning, not an error, although vite's `toAbsoluteGlob` throws
+      // here: tsdown enables this plugin by default and libraries in the wild carry
+      // such globs, so the build keeps going with the call left untransformed (#6106).
       self.ctx.warn(LogWithoutPlugin {
         message: format!(
           "Invalid glob pattern: `{glob}`{} in file '{}'. Glob patterns must start with:\n  • '/' for absolute paths from project root\n  • './' or '../' for relative paths\n  • '**/' for recursive matching from project root\n  • '#' for subpath imports (with '*' wildcard)",
@@ -471,12 +490,8 @@ impl GlobImportVisit<'_> {
     }
   }
 
-  fn eval_glob_expr(
-    &mut self,
-    values: &[String],
-    files: &mut Vec<ImportGlobFileData>,
-    options: &ImportGlobOptions,
-  ) -> Option<()> {
+  fn eval_glob_expr(&mut self, call: &GlobCall, files: &mut Vec<ImportGlobFileData>) -> Option<()> {
+    let GlobCall { globs: values, options, span, .. } = call;
     if values.is_empty() {
       return Some(());
     }
@@ -526,7 +541,9 @@ impl GlobImportVisit<'_> {
     let case_sensitive = options.case_sensitive.unwrap_or(true);
 
     if is_virtual_module && is_relative && options.base.as_ref().is_none() {
-      self.errors.push(anyhow::anyhow!("In virtual modules, all globs must start with '/'"));
+      self.errors.push(
+        OxcDiagnostic::error("In virtual modules, all globs must start with '/'").with_label(*span),
+      );
       return None;
     }
 
@@ -556,12 +573,15 @@ impl GlobImportVisit<'_> {
       ..WalkOptions::new(base)
     };
 
+    let invalid_pattern = |err: &dyn Display| {
+      OxcDiagnostic::error(format!("Invalid glob import pattern: {err}")).with_label(*span)
+    };
     if self.is_dev_mode {
       for glob in &positive_globs {
         self.watch_glob_base(Path::new(&glob.path));
       }
       let matcher = GlobMatcher::new(&patterns, &walk_options)
-        .map_err(|err| self.errors.push(anyhow::anyhow!("Invalid glob import pattern: {err}")))
+        .map_err(|err| self.errors.push(invalid_pattern(&err)))
         .ok()?;
       self.matchers.push(matcher);
     }
@@ -569,7 +589,7 @@ impl GlobImportVisit<'_> {
     // A folder that cannot be read is skipped, as in tinyglobby. The files are sorted by path,
     // like vite, and the file itself is left out, to avoid self-importing.
     let mut found: Vec<_> = Walk::from_patterns(&patterns, walk_options)
-      .map_err(|err| self.errors.push(anyhow::anyhow!("Invalid glob import pattern: {err}")))
+      .map_err(|err| self.errors.push(invalid_pattern(&err)))
       .ok()?
       .filter_map(Result::ok)
       .map(|entry| entry.path().to_slash_lossy().into_owned())
@@ -619,146 +639,289 @@ impl GlobImportVisit<'_> {
       self.ctx.add_watch_file(&path.to_slash_lossy());
     }
   }
+}
 
-  fn update_options(arg: &Argument, options: &mut ImportGlobOptions) {
-    let Argument::ObjectExpression(obj) = arg else {
-      return;
+/// The value of a literal, or of `!` or `-` on one, since minifiers write `true` as `!0`.
+enum StaticValue<'a, 'ast> {
+  String(Cow<'ast, str>),
+  Boolean(bool),
+  Number(f64),
+  Object(&'a ObjectExpression<'ast>),
+  /// A value no option takes: its `typeof`, or `null`, `array` or `regexp`.
+  Other(&'static str),
+}
+
+impl<'a, 'ast> StaticValue<'a, 'ast> {
+  fn new(expr: &'a Expression<'ast>) -> Option<Self> {
+    let expr = expr.get_inner_expression();
+    Some(match expr {
+      Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => {
+        Self::String(expr.as_static_module_request()?)
+      }
+      Expression::BooleanLiteral(lit) => Self::Boolean(lit.value),
+      Expression::NumericLiteral(lit) => Self::Number(lit.value),
+      Expression::ObjectExpression(object) => Self::Object(object),
+      Expression::UnaryExpression(unary) => match (unary.operator, Self::new(&unary.argument)?) {
+        (UnaryOperator::LogicalNot, Self::Boolean(value)) => Self::Boolean(!value),
+        (UnaryOperator::LogicalNot, Self::Number(value)) => Self::Boolean(value == 0.0),
+        (UnaryOperator::UnaryNegation, Self::Number(value)) => Self::Number(-value),
+        _ => return None,
+      },
+      Expression::NullLiteral(_) => Self::Other("null"),
+      Expression::ArrayExpression(_) => Self::Other("array"),
+      Expression::RegExpLiteral(_) => Self::Other("regexp"),
+      Expression::BigIntLiteral(_) => Self::Other("bigint"),
+      Expression::ArrowFunctionExpression(_)
+      | Expression::FunctionExpression(_)
+      | Expression::ClassExpression(_) => Self::Other("function"),
+      Expression::Identifier(id) if id.name == "undefined" => Self::Other("undefined"),
+      _ => return None,
+    })
+  }
+
+  fn kind(&self) -> &'static str {
+    match self {
+      Self::String(_) => "string",
+      Self::Boolean(_) => "boolean",
+      Self::Number(_) => "number",
+      Self::Object(_) => "object",
+      Self::Other(type_of) => type_of,
+    }
+  }
+}
+
+// The checks of vite's `parseImportGlob` and `parseGlobOptions`.
+impl<'ast> GlobImportVisit<'_> {
+  fn parse_glob_call(
+    &self,
+    call: &CallExpression<'ast>,
+  ) -> Result<(Vec<String>, ImportGlobOptions), OxcDiagnostic> {
+    let (globs, options) = match call.arguments.as_slice() {
+      [globs] => (globs, None),
+      [globs, options] => (globs, Some(options)),
+      arguments => {
+        return Err(
+          OxcDiagnostic::error(format!(
+            "Invalid glob import syntax: Expected 1-2 arguments, but got {}",
+            arguments.len()
+          ))
+          .with_label(call.span),
+        );
+      }
     };
 
-    for prop in &obj.properties {
-      let ObjectPropertyKind::ObjectProperty(p) = prop else {
-        continue;
-      };
+    // import.meta.glob('./dir/*.js')
+    let globs = Self::parse_globs(globs)?;
 
-      let key: &str = match &p.key {
-        PropertyKey::StaticStringLiteral(str) | PropertyKey::StringLiteral(str) => {
-          &to_usv_str(str.value)
+    // import.meta.glob(['./dir/*.js'], { import: 'setup' })
+    let options = match options {
+      Some(argument) => match argument.as_expression().map(Expression::get_inner_expression) {
+        Some(Expression::ObjectExpression(options)) => self.parse_options(options)?,
+        _ => {
+          return Err(
+            OxcDiagnostic::error(
+              "Invalid glob import syntax: Expected the second argument to be an object literal",
+            )
+            .with_label(argument.span()),
+          );
         }
-        PropertyKey::StaticIdentifier(id) => id.name.as_str(),
-        _ => continue,
-      };
+      },
+      None => ImportGlobOptions::default(),
+    };
 
-      match key {
-        "base" => {
-          if let Some(base) = p.value.as_static_module_request().filter(|base| !base.is_empty()) {
-            options.base = Some(base.into_owned());
-          }
-        }
-        "import" => {
-          if let Some(import) = p.value.as_static_module_request() {
-            options.import = Some(import.into_owned());
-          }
-        }
-        "eager" => {
-          if let Expression::BooleanLiteral(bool) = &p.value {
-            options.eager = bool.value;
-          }
-        }
-        "phase" => {
-          if let Some(phase) = p.value.get_inner_expression().as_static_module_request() {
-            match phase.as_ref() {
-              "defer" => options.defer = true,
-              "evaluation" => options.defer = false,
-              _ => {}
-            }
-          }
-        }
-        "exhaustive" => {
-          if let Expression::BooleanLiteral(bool) = &p.value {
-            options.exhaustive = bool.value;
-          }
-        }
-        "caseSensitive" => {
-          if let Expression::BooleanLiteral(bool) = &p.value {
-            options.case_sensitive = Some(bool.value);
-          }
-        }
-        "with" => {
-          if let Expression::ObjectExpression(attributes) = &p.value {
-            options.attributes =
-              ImportAttributes::from_entries(attributes.properties.iter().filter_map(|property| {
-                let property = property.as_property()?;
-                let key = property.key.literal_name()?;
-                let value = property.value.get_inner_expression().as_static_module_request()?;
-                Some((to_usv_str(key.as_js_str()).into_owned(), value))
-              }));
-          }
-        }
-        "query" => match &p.value {
-          Expression::ObjectExpression(expr) => {
-            let mut query_string = String::from("?");
-            for prop in &expr.properties {
-              let ObjectPropertyKind::ObjectProperty(p) = prop else { continue };
+    Ok((globs, options))
+  }
 
-              let key: &str = match &p.key {
-                PropertyKey::StaticStringLiteral(key) | PropertyKey::StringLiteral(key) => {
-                  &to_usv_str(key.value)
-                }
-                PropertyKey::StaticIdentifier(ident) => ident.name.as_str(),
-                _ => continue,
-              };
-
-              let value = match &p.value {
-                Expression::BooleanLiteral(v) => {
-                  Cow::Borrowed(if v.value { "true" } else { "false" })
-                }
-                Expression::NumericLiteral(v) => Cow::Owned(v.value.to_string()),
-                Expression::NullLiteral(_) => Cow::Borrowed("null"),
-                value => match value.as_static_module_request() {
-                  Some(value) => value,
-                  None => continue,
-                },
-              };
-
-              if query_string.len() != 1 {
-                query_string.push('&');
-              }
-              write!(query_string, "{key}={value}").unwrap();
-            }
-
-            if query_string.len() != 1 {
-              options.query = Some(query_string);
-            }
-          }
-          value => {
-            if let Some(query) = value.as_static_module_request() {
-              options.query = if query.starts_with('?') {
-                Some(query.into_owned())
-              } else {
-                Some(format!("?{query}"))
-              }
-            }
-          }
-        },
-        _ => {}
-      }
+  fn parse_globs(argument: &Argument<'ast>) -> Result<Vec<String>, OxcDiagnostic> {
+    match argument.as_expression().map(Expression::get_inner_expression) {
+      Some(Expression::ArrayExpression(array)) => array
+        .elements
+        .iter()
+        .filter(|element| !element.is_elision())
+        .map(|element| Self::parse_glob(element.as_expression(), element.span()))
+        .collect(),
+      glob => Ok(vec![Self::parse_glob(glob, argument.span())?]),
     }
   }
 
-  fn glob_values(arg: &Argument) -> Vec<String> {
-    let mut values = vec![];
-    match arg {
-      Argument::StringLiteral(str) => values.push(to_usv_str(str.value)),
-      Argument::TemplateLiteral(lit) => {
-        if let Some(str) = lit.single_quasi() {
-          values.push(to_usv_str(str));
-        }
+  /// `glob` is `None` for a spread.
+  fn parse_glob(glob: Option<&Expression<'ast>>, span: Span) -> Result<String, OxcDiagnostic> {
+    let reason = match glob.and_then(StaticValue::new) {
+      Some(StaticValue::String(glob)) => return Ok(glob.into_owned()),
+      Some(value) => {
+        Cow::Owned(format!("Expected glob to be a string, but got \"{}\"", value.kind()))
       }
-      Argument::ArrayExpression(array_expr) => {
-        for expr in &array_expr.elements {
-          match expr {
-            ArrayExpressionElement::StringLiteral(str) => values.push(to_usv_str(str.value)),
-            ArrayExpressionElement::TemplateLiteral(lit) => {
-              if let Some(str) = lit.single_quasi() {
-                values.push(to_usv_str(str));
-              }
-            }
-            _ => {}
+      None => Cow::Borrowed(match glob.map(Expression::get_inner_expression) {
+        Some(Expression::TemplateLiteral(_)) => {
+          "Expected glob to be a string, but got dynamic template literal"
+        }
+        _ => "Could only use literals",
+      }),
+    };
+    Err(OxcDiagnostic::error(format!("Invalid glob import syntax: {reason}")).with_label(span))
+  }
+
+  fn parse_options(
+    &self,
+    object: &ObjectExpression<'ast>,
+  ) -> Result<ImportGlobOptions, OxcDiagnostic> {
+    // As in vite, an empty string is the same as no option.
+    let non_empty = |value: Cow<'_, str>| (!value.is_empty()).then(|| value.into_owned());
+
+    let mut options = ImportGlobOptions::default();
+    let mut as_option = None;
+    for property in &object.properties {
+      let (key, value) = Self::parse_property(property)?;
+      let kind = value.kind();
+      let error = |message: String| Err(OxcDiagnostic::error(message).with_label(property.span()));
+      let type_error = |expected: &str| {
+        error(format!("Expected glob option \"{key}\" to be of type {expected}, but got {kind}"))
+      };
+
+      match (key.as_str(), value) {
+        ("eager", StaticValue::Boolean(value)) => options.eager = value,
+        ("exhaustive", StaticValue::Boolean(value)) => options.exhaustive = value,
+        ("caseSensitive", StaticValue::Boolean(value)) => options.case_sensitive = Some(value),
+        ("as", StaticValue::String(value)) => as_option = non_empty(value),
+        ("import", StaticValue::String(value)) => options.import = non_empty(value),
+        ("base", StaticValue::String(base)) => {
+          if base.starts_with('!') {
+            return error("Option \"base\" cannot start with \"!\"".to_owned());
           }
+          if !base.is_empty() && !["/", "./", "../"].iter().any(|prefix| base.starts_with(prefix)) {
+            return error(format!(
+              "Option \"base\" must start with '/', './' or '../', but got \"{base}\""
+            ));
+          }
+          options.base = non_empty(base);
+        }
+        ("query", StaticValue::String(query)) => options.query = non_empty(query),
+        ("query", StaticValue::Object(query)) => options.query = Self::stringify_query(query)?,
+        // `phase` and `with` are rolldown extensions. Vite's JS plugin rejects them.
+        ("phase", StaticValue::String(phase)) => {
+          options.defer = match phase.as_ref() {
+            "defer" => true,
+            "evaluation" => false,
+            _ => {
+              return error(format!(
+                "Expected glob option \"phase\" to be \"defer\" or \"evaluation\", but got \"{phase}\""
+              ));
+            }
+          };
+        }
+        ("with", StaticValue::Object(attributes)) => {
+          options.attributes = Self::parse_attributes(attributes)?;
+        }
+        ("eager" | "exhaustive" | "caseSensitive", _) => return type_error("boolean"),
+        ("as" | "import" | "base" | "phase", _) => return type_error("string"),
+        ("query", _) => return type_error("object or string"),
+        ("with", _) => return type_error("object"),
+        _ => return error(format!("Unknown glob option \"{key}\"")),
+      }
+    }
+
+    if let Some(as_option) = as_option {
+      let implies_default = matches!(as_option.as_str(), "raw" | "url");
+      let import_suggestion = if implies_default { ", import: 'default'" } else { "" };
+      self.ctx.warn(LogWithoutPlugin {
+        message: format!(
+          "The glob option \"as\" has been deprecated in favour of \"query\". Please update `as: '{as_option}'` to `query: '?{as_option}'{import_suggestion}`."
+        ),
+        id: Some(self.id.to_owned()),
+        ..Default::default()
+      });
+
+      if implies_default {
+        let import = options.import.get_or_insert_with(|| "default".to_owned());
+        if !matches!(import.as_str(), "default" | "*") {
+          return Err(
+            OxcDiagnostic::error(format!(
+              "Option \"import\" can only be \"default\" or \"*\" when \"as\" is \"{as_option}\", but got \"{import}\""
+            ))
+            .with_label(object.span),
+          );
         }
       }
-      _ => {}
+      if options.query.is_some() {
+        return Err(
+          OxcDiagnostic::error("Options \"as\" and \"query\" cannot be used together")
+            .with_label(object.span),
+        );
+      }
+      options.query = Some(as_option);
     }
-    values.into_iter().map(Cow::into_owned).collect()
+
+    if let Some(query) = &mut options.query
+      && !query.starts_with('?')
+    {
+      query.insert(0, '?');
+    }
+
+    Ok(options)
+  }
+
+  /// Like ufo's `stringifyQuery`, which vite uses.
+  fn stringify_query(query: &ObjectExpression<'ast>) -> Result<Option<String>, OxcDiagnostic> {
+    let encode = |text: &str, set| utf8_percent_encode(text, set).to_string().replace("%20", "+");
+    let mut result = String::new();
+    for property in &query.properties {
+      let (key, value) = Self::parse_property(property)?;
+      let value = match value {
+        StaticValue::String(value) => value,
+        StaticValue::Boolean(value) => Cow::Owned(value.to_string()),
+        StaticValue::Number(value) => Cow::Owned(value.to_string()),
+        value => {
+          return Err(
+            OxcDiagnostic::error(format!(
+              "Expected glob option \"query.{key}\" to be of type string, number, or boolean, but got {}",
+              value.kind()
+            ))
+            .with_label(property.span()),
+          );
+        }
+      };
+      result.push(if result.is_empty() { '?' } else { '&' });
+      result += &encode(&key, QUERY_KEY);
+      if !value.is_empty() {
+        result.push('=');
+        result += &encode(&value, QUERY_VALUE);
+      }
+    }
+    Ok((!result.is_empty()).then_some(result))
+  }
+
+  fn parse_attributes(
+    attributes: &ObjectExpression<'ast>,
+  ) -> Result<ImportAttributes, OxcDiagnostic> {
+    let entries = attributes
+      .properties
+      .iter()
+      .map(|property| match Self::parse_property(property)? {
+        (key, StaticValue::String(value)) => Ok((key, value)),
+        (key, value) => Err(
+          OxcDiagnostic::error(format!(
+            "Expected glob option \"with.{key}\" to be of type string, but got {}",
+            value.kind()
+          ))
+          .with_label(property.span()),
+        ),
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    Ok(ImportAttributes::from_entries(entries))
+  }
+
+  fn parse_property<'a>(
+    property: &'a ObjectPropertyKind<'ast>,
+  ) -> Result<(String, StaticValue<'a, 'ast>), OxcDiagnostic> {
+    property
+      .as_property()
+      .and_then(|property| {
+        let key = property.key.static_name()?;
+        Some((to_usv_str(key.as_js_str()).into_owned(), StaticValue::new(&property.value)?))
+      })
+      .ok_or_else(|| {
+        OxcDiagnostic::error("Glob options can only use literal keys and values")
+          .with_label(property.span())
+      })
   }
 }

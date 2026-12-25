@@ -428,18 +428,21 @@ impl DevEngine {
     // The bundler lock MUST be released before waiting for the coordinator below.
     // Otherwise we'd deadlock: the coordinator's Close handler waits for any running
     // bundling task to finish, and that task may need to acquire the bundler lock.
-    {
+    let close_result = {
       let mut bundler = self.bundler.lock().await;
-      bundler.close().await?;
-    }
+      bundler.close().await
+    };
 
     // Wait for coordinator to close (coordinator handles watcher cleanup)
-    let coordinator_state = self.coordinator_state.lock().await;
-    if let Some(coordinator_handle) = coordinator_state.handle.clone() {
-      if let Err(error) = coordinator_handle.await {
-        return Err(anyhow::anyhow!("{error}").into());
-      }
-    }
+    let coordinator_handle = self.coordinator_state.lock().await.handle.clone();
+    let coordinator_result = match coordinator_handle {
+      Some(handle) => handle.await.map_err(|error| anyhow::anyhow!("{error}")),
+      None => Ok(()),
+    };
+
+    self.bundler.lock().await.release_after_close();
+    close_result?;
+    coordinator_result?;
     Ok(())
   }
 
@@ -5525,6 +5528,54 @@ __rolldown_payload__.catchUp([{gen:2,changedIds:["utils.js"],staleIds:["utils.js
   }
 
   #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn close_releases_the_lazy_graph_and_plugins_after_a_hook_error() {
+    use rolldown::plugin::{HookCloseBundleArgs, HookNoopReturn, HookUsage, Plugin, PluginContext};
+
+    #[derive(Debug)]
+    struct CloseBundle;
+
+    impl Plugin for CloseBundle {
+      fn name(&self) -> std::borrow::Cow<'static, str> {
+        "close-bundle".into()
+      }
+
+      fn register_hook_usage(&self) -> HookUsage {
+        HookUsage::CloseBundle
+      }
+
+      async fn close_bundle(
+        &self,
+        _ctx: &PluginContext,
+        _args: Option<&HookCloseBundleArgs<'_>>,
+      ) -> HookNoopReturn {
+        anyhow::bail!("closeBundle failed for the test");
+      }
+    }
+
+    let plugin = Plugin::new_shared(CloseBundle);
+    let plugin_ref = std::sync::Arc::downgrade(&plugin);
+    let (dir, engine, _) =
+      lazy_fixture_with_plugins("close-lazy-graph-hook-error", LAZY_FILES, |_| {}, vec![plugin]);
+    engine.run().await.unwrap();
+    visit(&engine, "lazy.js").await.unwrap();
+    visit(&engine, "lazy.js").await.unwrap();
+    assert!(render_cache_hits(&engine).await.payloads > 0);
+    assert!(engine.bundler.lock().await.has_snapshot());
+
+    let close_result = engine.close().await;
+    let has_snapshot = engine.bundler.lock().await.has_snapshot();
+    let hits = render_cache_hits(&engine).await;
+    std::fs::remove_dir_all(dir).unwrap();
+
+    let error = close_result.unwrap_err().to_string();
+    assert!(error.contains("closeBundle failed for the test"), "{error}");
+    assert!(!has_snapshot, "closing retained the scan snapshot");
+    assert_eq!(hits, rolldown::RenderCacheHits::default());
+    assert!(plugin_ref.upgrade().is_none(), "closing retained the plugins");
+  }
+
+  #[cfg(feature = "testing")]
   async fn update_of(
     engine: &super::DevEngine,
     dir: &std::path::Path,
@@ -5575,6 +5626,8 @@ __rolldown_payload__.catchUp([{gen:2,changedIds:["utils.js"],staleIds:["utils.js
     let after_other_state = render_cache_hits(&engine).await;
 
     engine.close().await.unwrap();
+    let has_snapshot = engine.bundler.lock().await.has_snapshot();
+    let after_close = render_cache_hits(&engine).await;
     std::fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(after_first, rolldown::RenderCacheHits::default());
@@ -5583,6 +5636,8 @@ __rolldown_payload__.catchUp([{gen:2,changedIds:["utils.js"],staleIds:["utils.js
     assert!(!other_state.code.contains("registerFactory(\"dep.js\""), "{}", other_state.code);
     assert_eq!(after_other_state.payloads, 1);
     assert!(after_other_state.factories > after_same_state.factories);
+    assert!(!has_snapshot, "closing retained the scan snapshot");
+    assert_eq!(after_close, rolldown::RenderCacheHits::default());
   }
 
   /// The runtime matches a payload to its request by the nonce. Two tabs in the same state share

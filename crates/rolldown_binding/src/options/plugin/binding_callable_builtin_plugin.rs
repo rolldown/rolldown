@@ -88,7 +88,7 @@ impl BindingCallableBuiltinPlugin {
     let kind = options
       .as_ref()
       .and_then(|options| options.kind.as_deref())
-      .map_or(Ok(rolldown_common::ImportKind::Import), TryInto::try_into)
+      .map_or(Ok(rolldown_common::ImportKind::Import), str::parse)
       .map_err(|err| napi::Error::new(napi::Status::InvalidArg, err))?;
     let plugin = Arc::clone(&self.inner);
     let context = Arc::clone(&self.context);

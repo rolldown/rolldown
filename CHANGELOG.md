@@ -1,4 +1,173 @@
 
+## [1.6.0] - 2026-12-23
+
+### 💥 BREAKING CHANGES
+
+- keep an entry's `export * from '<external>'` in CJS, IIFE and UMD output (#12256) by @shulaoda
+
+### 🚀 Features
+
+- workerd: add the `rolldown` command and a default instance for web pages (#12559) by @shulaoda
+- rolldown_plugin_vite_import_glob: validate `import.meta.glob` arguments like vite (#12271) by @btea
+- run Rolldown in workerd and web pages on a wasm32-unknown-emscripten binding (#12227) by @shulaoda
+- add `renderBundle` hook (#12315) by @sapphi-red
+- rolldown_plugin_vite_build_import_analysis: support `import.defer()` (#12331) by @IWANABETHATGUY
+- cli: add `--silent` to stop printing warnings, logs and build summaries (#11649) by @MuntasirSZN
+- source-phase-imports: render dynamic asset imports directly for `preserve` and `default-import` (#12384) by @IWANABETHATGUY
+- chunk-import-map: derive minified internal export names from the exported symbol (#12351) by @mattlewis92
+
+### 🐛 Bug Fixes
+
+- bundle-analyzer: omit Markdown TOC link when there are no optimization suggestions (#12554) by @TheAlexLichter
+- bundle-analyzer: calculate module shares from rendered bytes (#12553) by @TheAlexLichter
+- treeshake: preserve CommonJS mutations without keeping unrelated exports (#12515) by @IWANABETHATGUY
+- treeshake: respect CommonJS default imports through re-exports (#12497) by @IWANABETHATGUY
+- treeshake: keep the init of a barrel that re-exports a CommonJS namespace read by member access (#12504) by @lazerg
+- dev: release scan and render caches on engine close (#12522) by @hyfdev
+- rolldown_plugin_vite_transform: return the `jsx` module type when JSX is preserved (#12016) by @shulaoda
+- cjs: add `Symbol.toStringTag` to chunks loaded only by `import()` (#12525) by @shulaoda
+- watch: start one build when a save is reported as two events (#12518) by @shulaoda
+- cjs: add `Symbol.toStringTag` to dynamic imports of default-only chunks (#12507) by @IWANABETHATGUY
+- warn when emitted files have the same `fileName` but different contents (#12505) by @hyfdev
+- report warnings when the build fails (#12485) by @hyfdev
+- treeshake: track CommonJS exports used by replacement methods and accessors (#12490) by @IWANABETHATGUY
+- treeshake: drop unused CommonJS exports when a method reads `this.x` (#12466) by @IWANABETHATGUY
+- rolldown_plugin_vite_module_preload_polyfill: handle the rejection of the preload fetch (#11894) by @beqramo
+- rolldown_plugin_vite_build_import_analysis: run user code outside the `__vitePreload` factory (#12452) by @shulaoda
+- dev: report edits made between a file's read and its watch (#12344) by @h-a-n-a
+- treeshake: retain CommonJS exports read through `this` (#12433) by @IWANABETHATGUY
+- preserve-modules: keep the default export of a CJS file when its namespace is used (#12480) by @hyfdev
+- cli: split comma-separated `--external` values and keep every `--environment` (#12479) by @hyfdev
+- drop the store path from module comments of packages outside cwd (#12451) by @shulaoda
+- sort dynamic entries without recursion (#12464) by @shulaoda
+- minify: honor `dropLabels` when preserving early lexical reads (#12463) by @camc314
+- walk export star chains without recursion (#12455) by @shulaoda
+- cjs: keep `.default` when calling a method of a CommonJS default import (#12439) by @akzarma
+- code-splitting: avoid panicking on unused re-exports with `inlineChunks` (#12415) by @IWANABETHATGUY
+- keep init calls in wrapped modules that an import cycle can run early (#12449) by @shulaoda
+- import-defer: preserve deferred initialization for re-export barrels (#12405) by @IWANABETHATGUY
+- route interop-wrapped ESM init through consumer-local re-export barrels (#12404) by @IWANABETHATGUY
+- cli: preserve watch build errors when closeBundle rejects (#12412) by @sapphi-red
+- rolldown_plugin_vite_transform: use an edited tsconfig in watch and dev mode (#12397) by @h-a-n-a
+- declare wrappers before an import cycle can use them (#12408) by @shulaoda
+- report option warnings through `onLog` (#12047) by @shulaoda
+- lazy-barrel: load all imports of CommonJS modules and modules using direct eval (#12401) by @shulaoda
+- code-splitting: reserve public export names before naming internal exports (#12386) by @shulaoda
+- tsconfig: rebuild when an extended tsconfig changes (#12389) by @shulaoda
+- import-defer: throw on direct dynamic-key deferred namespace writes and deletes in non-ESM output (#12353) by @IWANABETHATGUY
+- keep JSDoc of top-level declarations moved into ESM init wrappers (#12383) by @hyfdev
+- import-attributes: omit named exports for JSON modules imported with `{ type: 'json' }` (#12378) by @IWANABETHATGUY
+- transform: report inherited tsconfigs in `resolveTsconfig` (#12377) by @hyfdev
+- cjs: keep `.default` when writing to a property of a CommonJS default import (#12376) by @shulaoda
+- cjs: avoid `ReferenceError` when re-exporting a CommonJS import from another chunk (#12374) by @shulaoda
+- transform: report inherited tsconfigs in `tsconfigFilePaths` (#12369) by @Wilson1030
+- plugin: escape emitted asset paths in rewritten string literals (#12362) by @lazerg
+- code-splitting: don't run a chunk early just to import the runtime (#12334) by @hyfdev
+- inline-const: avoid inlining CommonJS exports exposed outside static ESM imports (#12345) by @IWANABETHATGUY
+- tree-shaking: handle namespace reads in nested expressions and known globalThis.* reads (#12323) by @voiys
+
+### 🚜 Refactor
+
+- node: remove the redundant binding target assignment in the WebContainer fallback (#12542) by @shulaoda
+- drop the custom sourcemap JSON encoder (#12076) by @shulaoda
+- link_stage: remove the JSON namespace statement info that is always replaced (#12535) by @shulaoda
+- code-splitting: remove a redundant loop when collecting entry facade candidates (#12537) by @shulaoda
+- rolldown_plugin_vite_manifest: do not add the first original file name twice (#12540) by @shulaoda
+- remove workaround for legal JSDoc comments (#12509) by @mitar
+- import-defer: split comments by owner node ID (#12503) by @camc314
+- scan: use comment node IDs for invalid `@__PURE__` hints (#12496) by @camc314
+- rolldown_plugin_vite_import_glob: walk the files with globstar-walk (#12421) by @shulaoda
+- preserve dynamic import specifier IDs when rewriting paths (#12424) by @camc314
+- tree-shaking: track variable declarators without splitting declarations (#12425) by @camc314
+- scan: remove the CommonJS export read counter that never changes the result (#12445) by @shulaoda
+- test: remove the duplicate `visualizeSourcemap` sourcemap default (#12417) by @shulaoda
+- wrap re-export paths in `StarReexportPath` and `ConsumedReexportPath` (#12402) by @IWANABETHATGUY
+- sourcemap: track content length on SourceJoiner append and reset state in join() (#12370) by @Wilson1030
+- dev: remove the leftover `skipCommonRuntimeInjection` from the option validator (#12390) by @shulaoda
+- hmr: remove the unused self-accept flag and accepted deps set (#12357) by @shulaoda
+- cli: remove the unreachable unknown option check when splitting CLI options (#12373) by @shulaoda
+- test: remove the unused `dev.config` test option and the `deserialize_dev_options` feature (#12355) by @shulaoda
+- binding: fix wrong comments and drop unused napi directions of resolveId types (#12360) by @shulaoda
+- chunk: remove the never-created `CommonChunkMergedIntoFacadeUserDefinedEntry` debug reason (#12358) by @shulaoda
+- inline-const: remove unreachable function and class arms for constant default exports (#12354) by @shulaoda
+- scan: remove unreachable arrow body checks when scanning `import()` and `require()` (#12352) by @shulaoda
+
+### 📚 Documentation
+
+- fix sync and async hook styles in plugin hooks graphs (#12531) by @IWANABETHATGUY
+- avoid edge overlap with subgraph labels in plugin hooks graph (#12530) by @IWANABETHATGUY
+- options: fix examples that fail or do nothing (#12476) by @hyfdev
+- options: match example output to what Rolldown prints (#12477) by @hyfdev
+- cli: correct help text and examples (#12478) by @hyfdev
+- note that tags do not filter recursively included dependencies (#12440) by @hyfdev
+- describe post-generation link-table cleanup in `bundler-data-lifecycle` (#12427) by @IWANABETHATGUY
+- say when Rolldown creates the `runtime.js` chunk (#12413) by @shulaoda
+- explain why a top-level `await import()` in a chunk group can hang (#12368) by @hyfdev
+
+### ⚡ Performance
+
+- treeshake: prune branches guarded by named CommonJS constants (#12516) by @IWANABETHATGUY
+- dev: release dev option functions and plugins on engine close (#12541) by @shulaoda
+- plugin: avoid copying the code when a `transform` hook returns `map: null` (#12539) by @shulaoda
+- rolldown: move the sourcemap chain into the cache instead of cloning it (#12538) by @shulaoda
+- scan: skip define passes and semantic builds that change nothing (#12095) by @aldarund
+- memory: free link tables before chunks render (#12434) by @hyfdev
+- allocate module AST arenas from a dedicated mimalloc heap (#11808) by @magurotuna
+- copy module ASTs into compact arenas after scanning (#12062) by @shulaoda
+- finalizer: keep identifiers whose name does not change (#12498) by @shulaoda
+- treeshake: drop unused CommonJS exports for named imports (#12489) by @IWANABETHATGUY
+- memory: drop unused load and transform sourcemaps (#12426) by @hyfdev
+- sourcemap: deduplicate `names` across joined maps in `SourceJoiner` (#12395) by @IWANABETHATGUY
+- sourcemap: add single-map and nameless fast paths in `SourceJoiner` (#12394) by @IWANABETHATGUY
+- sourcemap: prune and deduplicate `names` during sourcemap collapse (#12392) by @IWANABETHATGUY
+- sourcemap: add fully-mapped fast path for remap_tokens (#12381) by @Wilson1030
+
+### 🧪 Testing
+
+- test-dev-server: remove the error recovery workarounds that Vite no longer needs (#12557) by @shulaoda
+- run all fixture tests concurrently (#12473) by @shulaoda
+- cover comment placement and cross-module purity annotations (#12423) by @camc314
+- cli: silence mimalloc warnings in the `--silent` tests (#12454) by @hyfdev
+- bench: add unmapped sourcemap collapse benchmark (#12382) by @IWANABETHATGUY
+- make the `asset_escape` fixture pass on Windows (#12372) by @shulaoda
+- source-phase-imports: add `just test-source-phase` and let Renovate update `workerd` (#12380) by @shulaoda
+- source-phase-imports: run `fetch` output in Chrome and `preserve` output in workerd (#12375) by @IWANABETHATGUY
+
+### ⚙️ Miscellaneous Tasks
+
+- notify Discord about workerd releases and shorten the notes (#12555) by @shulaoda
+- deps: update oxc resolver to v11.25.1 (#12552) by @renovate[bot]
+- add license files to the native binding packages (#12527) by @hyfdev
+- show the binary size change on pull requests (#12521) by @hyfdev
+- deps: upgrade void to 1.19.1 (#12508) by @shulaoda
+- deps: update napi (#12506) by @renovate[bot]
+- docs: remove the Cloudflare preview config before deploying to Void (#12494) by @shulaoda
+- deps: upgrade oxc to 0.164.0 (#12431) by @camc314
+- deps: update test262 submodule for tests (#12475) by @rolldown-guard[bot]
+- benchmark: replace CodSpeed with Seabed (#12461) by @Boshen
+- deps: update semgrep/semgrep docker tag to v1.190.0 (#12447) by @renovate[bot]
+- deps: update rust crate tokio to v1.55.0 (#12446) by @renovate[bot]
+- deps: update github actions (#12441) by @renovate[bot]
+- deps: update npm packages (#12442) by @renovate[bot]
+- deps: update rust crates (#12443) by @renovate[bot]
+- deps: update dependency vite-plus to v1.11.1 (#12420) by @renovate[bot]
+- deps: update dependency rolldown-plugin-dts to v0.31.2 (#12428) by @renovate[bot]
+- deps: update dependency rolldown-plugin-dts to v0.31.1 (#12422) by @renovate[bot]
+- binding: remove the stale transmute comment and lint allow (#12416) by @shulaoda
+- bench: stop downloading the unused antd input in setup-bench (#12409) by @shulaoda
+- remove the `cli` entry that matches no folder from rolldown's published files (#12391) by @shulaoda
+- fs: only build `vfs` with the `memory` feature (#12361) by @shulaoda
+
+### ❤️ New Contributors
+
+* @mitar made their first contribution in [#12509](https://github.com/rolldown/rolldown/pull/12509)
+* @beqramo made their first contribution in [#11894](https://github.com/rolldown/rolldown/pull/11894)
+* @akzarma made their first contribution in [#12439](https://github.com/rolldown/rolldown/pull/12439)
+* @MuntasirSZN made their first contribution in [#11649](https://github.com/rolldown/rolldown/pull/11649)
+* @Wilson1030 made their first contribution in [#12370](https://github.com/rolldown/rolldown/pull/12370)
+* @voiys made their first contribution in [#12323](https://github.com/rolldown/rolldown/pull/12323)
+
+
 ## [1.5.1] - 2026-12-16
 
 ### 🚀 Features

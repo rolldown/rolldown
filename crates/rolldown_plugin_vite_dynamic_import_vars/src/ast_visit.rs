@@ -22,7 +22,7 @@ use super::dynamic_import_to_glob::{
 struct DynamicImportRequest<'a> {
   pub query: Option<&'a str>,
   pub import: bool,
-  pub attributes: Option<&'a str>,
+  pub attributes: Vec<&'a str>,
   pub defer: bool,
 }
 
@@ -30,7 +30,7 @@ fn format_glob_options<'a, 'b: 'a>(
   request: &'b DynamicImportRequest<'a>,
 ) -> impl fmt::Display + 'a {
   fmt::from_fn(move |formatter| {
-    if request.query.is_none() && request.attributes.is_none() && !request.defer {
+    if request.query.is_none() && request.attributes.is_empty() && !request.defer {
       return Ok(());
     }
     formatter.write_str(", { ")?;
@@ -42,11 +42,11 @@ fn format_glob_options<'a, 'b: 'a>(
       }
       need_comma = true;
     }
-    if let Some(attributes) = request.attributes {
+    if !request.attributes.is_empty() {
       if need_comma {
         formatter.write_str(", ")?;
       }
-      write!(formatter, "with: {attributes}")?;
+      write!(formatter, "with: {{ {} }}", request.attributes.join(", "))?;
       need_comma = true;
     }
     if request.defer {
@@ -61,7 +61,7 @@ fn format_glob_options<'a, 'b: 'a>(
 
 #[derive(Default)]
 pub struct ImportOptions {
-  attributes_span: Option<Span>,
+  attributes: Vec<Span>,
   assert_span: Option<Span>,
   invalid_attributes: Vec<(Span, InvalidImportAttributeKind)>,
 }
@@ -108,21 +108,20 @@ fn import_options(options: Option<&Expression<'_>>, validate: bool) -> ImportOpt
     }
     return result;
   };
-  result.attributes_span = Some(object.span);
 
-  // Validate against the glob plugin's attribute rules while the original spans are available.
+  // Only valid attributes are forwarded, because the glob plugin rejects the others.
   // See internal-docs/import-attributes/implementation.md.
-  if validate {
-    for property in &object.properties {
-      let valid = property.as_property().is_some_and(|property| {
-        property.key.literal_name().is_some()
-          && matches!(property.value.get_inner_expression(), Expression::StringLiteral(_))
-      });
-      if !valid {
-        result
-          .invalid_attributes
-          .push((property.span(), InvalidImportAttributeKind::DynamicImportAttribute));
-      }
+  for property in &object.properties {
+    let valid = property.as_property().is_some_and(|property| {
+      property.key.literal_name().is_some()
+        && matches!(property.value.get_inner_expression(), Expression::StringLiteral(_))
+    });
+    if valid {
+      result.attributes.push(property.span());
+    } else if validate {
+      result
+        .invalid_attributes
+        .push((property.span(), InvalidImportAttributeKind::DynamicImportAttribute));
     }
   }
   result
@@ -286,7 +285,11 @@ impl DynamicImportVarsVisit<'_> {
         DynamicImportRequest {
           query,
           import: query.is_some_and(has_special_query_param),
-          attributes: options.attributes_span.map(|span| span.source_text(self.source_text)),
+          attributes: options
+            .attributes
+            .iter()
+            .map(|span| span.source_text(self.source_text))
+            .collect(),
           defer,
         },
       )

@@ -1,0 +1,10 @@
+{
+  "config": {
+    "input": [{ "name": "main", "import": "./main.js" }],
+    "format": "esm",
+    "platform": "node"
+  },
+  "snapshot": false,
+  "expectExecuted": false,
+  "_comment": "`export *` barrels that re-export each other. Every name is still found, and a default export is never forwarded."
+}

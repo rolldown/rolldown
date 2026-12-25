@@ -1,0 +1,87 @@
+name: Emscripten
+
+permissions: {}
+
+on:
+  workflow_call:
+    inputs:
+      changed:
+        required: true
+        type: boolean
+      upload-dist:
+        description: Upload the tested `packages/workerd/dist` as `workerd-artifact`
+        default: false
+        type: boolean
+
+jobs:
+  run:
+    name: Emscripten
+    if: ${{ inputs.changed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          version: '1.12.0'
+          cache: true
+
+      - name: Setup Rust
+        uses: oxc-project/setup-rust@4dc431aba28c370e3e1d46d888304ed8fa0b8682 # v1.0.19
+        with:
+          tools: just
+          cache-key: emscripten-build
+          # No caching to avoid cache poisoning in release artifacts
+          restore-cache: ${{ !inputs.upload-dist }}
+          save-cache: ${{ github.ref_name == 'main' && !inputs.upload-dist }}
+
+      # `build-binding.ts` builds std for this target with `-Zbuild-std`, which needs the std source.
+      - name: Add the Emscripten target
+        run: rustup target add wasm32-unknown-emscripten && rustup component add rust-src
+
+      - uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
+        with:
+          version: '7.0.4'
+          actions-cache-folder: ${{ !inputs.upload-dist && 'emsdk-cache' || '' }}
+
+      # `build.ts` bundles `@rolldown/workerd` with Rolldown itself, and the tests compare it with native Rolldown.
+      - name: Build Rolldown
+        run: just build-rolldown
+
+      # `VERSION` names the commit, because the package is released from commits after that version.
+      - name: Determine Version
+        if: ${{ inputs.upload-dist }}
+        run: node --import @oxc-node/core/register ./scripts/misc/bump-version.js commit
+
+      - name: Build `@rolldown/workerd`
+        working-directory: packages/rolldown
+        run: |
+          pnpm build-binding:emscripten:release
+          TARGET=workerd pnpm build-node
+
+      - name: Test `@rolldown/workerd` in workerd
+        timeout-minutes: 10
+        working-directory: packages/workerd-tests
+        run: node suite.mjs
+
+      # A web page and a Web Worker without cross-origin isolation, in the runner's system Chrome.
+      - name: Test `@rolldown/workerd` in Chrome
+        timeout-minutes: 10
+        working-directory: packages/workerd-tests
+        run: node web.mjs
+
+      - name: Test the `rolldown` command of `@rolldown/workerd`
+        timeout-minutes: 10
+        working-directory: packages/workerd-tests
+        run: node node.mjs
+
+      - name: Upload `@rolldown/workerd` Artifacts
+        if: ${{ inputs.upload-dist }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: error
+          name: workerd-artifact
+          path: packages/workerd/dist/**

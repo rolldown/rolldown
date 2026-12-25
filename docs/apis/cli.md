@@ -48,6 +48,8 @@ export default defineConfig((commandLineArgs) => {
 });
 ```
 
+Your own arguments are passed too. Start their names with `config`, for example `--configDebug`, so that Rolldown doesn't warn about an unrecognized option.
+
 ### Config Loaders
 
 By default Rolldown loads a config file by bundling it with Rolldown first (`configLoader: 'bundle'`). This works on any supported runtime, including for TypeScript configs.

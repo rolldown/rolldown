@@ -14,8 +14,9 @@ use crate::types::binding_hmr_update::BindingHmrUpdate;
 use crate::types::binding_module_info::BindingModuleInfo;
 use crate::types::binding_outputs::{BindingOutputs, to_binding_error};
 use crate::types::error::{BindingErrors, BindingResult};
-use crate::types::js_callback::await_call_eager_on;
-use crate::types::js_callback_release::{RequestReleaseOnDrop, SharedJsCallbackRelease};
+use crate::types::js_callback_release::{
+  JsCallbackRelease, RequestReleaseOnDrop, SharedJsCallbackRelease,
+};
 use crate::utils::{
   create_bundler_config_from_binding_options::create_bundler_config_from_binding_options,
   spawn_boxed_future,
@@ -47,9 +48,11 @@ impl BindingDevEngine {
     let session_id = rolldown_devtools::generate_session_id();
     let session = rolldown_devtools::Session::dummy();
 
-    let on_hmr_updates_callback = dev_options.on_hmr_updates;
-    let on_output_callback = dev_options.on_output;
-    let on_additional_assets_callback = dev_options.on_additional_assets;
+    let dev_callbacks = JsCallbackRelease::default();
+    let on_hmr_updates_callback = dev_options.on_hmr_updates.map(|f| dev_callbacks.track(f));
+    let on_output_callback = dev_options.on_output.map(|f| dev_callbacks.track(f));
+    let on_additional_assets_callback =
+      dev_options.on_additional_assets.map(|f| dev_callbacks.track(f));
 
     let cwd: Arc<Path> = Arc::from(PathBuf::from(options.input_options.cwd.clone()));
 
@@ -60,7 +63,7 @@ impl BindingDevEngine {
     // Create bundler config
     let normalized = create_bundler_config_from_binding_options(options)?;
     let (bundler_config, option_callbacks) =
-      (normalized.config, SharedJsCallbackRelease::new(vec![normalized.callbacks]));
+      (normalized.config, SharedJsCallbackRelease::new(vec![normalized.callbacks, dev_callbacks]));
 
     // If callback is provided, wrap it to convert BuildResult<(HmrUpdate, Vec<String>)> to BindingResult<(BindingHmrUpdate, Vec<String>)>
     let on_hmr_updates = on_hmr_updates_callback.map(|js_callback| {
@@ -81,7 +84,7 @@ impl BindingDevEngine {
           };
           // The engine waits for this before it counts the time in which clients pull. An error
           // needs no report here: napi reports a throw, and the TS wrapper a rejection.
-          let handled = await_call_eager_on(&js_callback, FnArgs { data: (binding_result,) });
+          let handled = js_callback.await_call_eager(FnArgs { data: (binding_result,) });
           Box::pin(async move {
             let _ = handled.await;
           }) as HmrUpdatesHandled
@@ -107,7 +110,7 @@ impl BindingDevEngine {
             Either::A(BindingErrors::new(binding_errors))
           }
         };
-        js_callback.call(
+        js_callback.call_and_forget(
           FnArgs { data: (binding_result, hmr_generation) },
           ThreadsafeFunctionCallMode::Blocking,
         );
@@ -119,7 +122,10 @@ impl BindingDevEngine {
     let on_additional_assets = on_additional_assets_callback.map(|js_callback| {
       Arc::new(move |output: rolldown::BundleOutput| {
         let binding_outputs = BindingOutputs::from(output);
-        js_callback.call(FnArgs { data: (binding_outputs,) }, ThreadsafeFunctionCallMode::Blocking);
+        js_callback.call_and_forget(
+          FnArgs { data: (binding_outputs,) },
+          ThreadsafeFunctionCallMode::Blocking,
+        );
       }) as OnAdditionalAssetsCallback
     });
 

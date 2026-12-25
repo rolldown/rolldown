@@ -1,0 +1,23 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// lib.cjs
+var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.greet = () => "hi";
+}));
+// index.js
+var import_lib;
+// main.js
+__esmMin((() => {
+	import_lib = /* @__PURE__ */ __toESM(require_lib(), 1);
+}))();
+assert.strictEqual(import_lib.greet(), "hi");
+
+```

@@ -20,7 +20,8 @@ use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-  stages::link_stage::LinkStage, type_alias::IndexStmtInfos,
+  stages::link_stage::{LinkStage, bind_imports_and_exports::has_separate_cjs_default},
+  type_alias::IndexStmtInfos,
   types::linking_metadata::LinkingMetadataVec,
   utils::external_import_interop::import_record_needs_interop,
 };
@@ -352,17 +353,19 @@ fn check_cjs_bailout(ctx: &mut IncludeContext, symbol_ref: SymbolRef) {
     ctx.bailout_cjs_tree_shaking_modules.insert(canonical_ref.owner);
   }
 
-  // If the symbol has a namespace_alias importing "default" from a CJS module,
-  // bail out that module (default import is the whole module.exports).
-  let canonical_ref_symbol = ctx.symbols.get(canonical_ref);
-  if let Some(namespace_alias) = &canonical_ref_symbol.namespace_alias {
-    if let Some(idx) = ctx.metas[namespace_alias.namespace_ref.owner]
-      .import_record_ns_to_cjs_module
-      .get(&namespace_alias.namespace_ref)
+  // A non-Node default import can denote just `exports.default`. Its
+  // properties can share names with unrelated exports on the namespace.
+  if let Some(alias) = &ctx.symbols.get(canonical_ref).namespace_alias
+    && alias.property_name == "default"
+    && let Some(&idx) =
+      ctx.metas[alias.namespace_ref.owner].import_record_ns_to_cjs_module.get(&alias.namespace_ref)
+  {
+    if has_separate_cjs_default(ctx.modules, alias.namespace_ref, idx)
+      && let Some(default) = ctx.metas[idx].resolved_exports.get("default")
     {
-      if namespace_alias.property_name.as_str() == "default" {
-        ctx.bailout_cjs_tree_shaking_modules.insert(*idx);
-      }
+      push_symbol_work_item(ctx, default.symbol_ref, SymbolIncludeReason::Normal);
+    } else {
+      ctx.bailout_cjs_tree_shaking_modules.insert(idx);
     }
   }
 }

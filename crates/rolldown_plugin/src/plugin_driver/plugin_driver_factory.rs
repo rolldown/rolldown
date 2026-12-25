@@ -32,6 +32,10 @@ impl PluginDriverFactory {
     Self { plugins, resolver: Arc::clone(resolver), stamp_watch_files: false }
   }
 
+  pub fn clear_plugins(&mut self) {
+    self.plugins = Vec::new();
+  }
+
   #[expect(clippy::too_many_arguments)]
   pub fn create_plugin_driver(
     &self,

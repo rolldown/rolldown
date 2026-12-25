@@ -1,0 +1,10 @@
+{
+  "config": {
+    "input": [{ "name": "main", "import": "./main.js" }],
+    "format": "esm",
+    "platform": "node"
+  },
+  "snapshot": false,
+  "expectExecuted": false,
+  "_comment": "Overlapping `export *` barrels that reach the same modules more than once, plus aliased re-exports of the same bindings."
+}

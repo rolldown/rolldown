@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 #[cfg(feature = "deserialize_bundler_options")]
 use schemars::JsonSchema;
 #[cfg(feature = "deserialize_bundler_options")]
@@ -13,10 +15,10 @@ pub enum Platform {
   Neutral,
 }
 
-impl TryFrom<&str> for Platform {
-  type Error = String;
+impl FromStr for Platform {
+  type Err = String;
 
-  fn try_from(value: &str) -> Result<Self, Self::Error> {
+  fn from_str(value: &str) -> Result<Self, Self::Err> {
     match value {
       "node" => Ok(Self::Node),
       "browser" => Ok(Self::Browser),

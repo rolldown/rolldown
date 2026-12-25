@@ -217,21 +217,27 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
         .await?
     };
 
+    // After the transform hooks, the chain is read only when sourcemaps are rendered.
+    // Incremental builds keep it.
+    let keep_sourcemap_chain = self.ctx.options.is_sourcemap_enabled()
+      || self.ctx.options.experimental.is_incremental_build_enabled();
+
     let state_to_save = cache_recorder.as_ref().map(|recorder| StateAfterTransform {
       source: source.clone(),
       module_type: module_type.clone(),
-      sourcemap_chain: sourcemap_chain.clone(),
+      sourcemap_chain: if keep_sourcemap_chain {
+        sourcemap_chain.clone()
+      } else {
+        std::mem::take(&mut sourcemap_chain)
+      },
       declared_module_size,
       is_read_from_disk,
       action_count: recorder.action_count(),
     });
 
-    // After the transform hooks, the chain is read only when sourcemaps are rendered.
-    // Incremental builds keep it.
-    if !self.ctx.options.is_sourcemap_enabled()
-      && !self.ctx.options.experimental.is_incremental_build_enabled()
-    {
-      sourcemap_chain = Vec::new();
+    if !keep_sourcemap_chain {
+      // `clear` would keep the buffer, and the module stores this `Vec`.
+      drop(std::mem::take(&mut sourcemap_chain));
     }
 
     let stable_id = id.stabilize(&self.ctx.options.cwd);

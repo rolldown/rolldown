@@ -1345,7 +1345,7 @@ impl LinkStage<'_> {
           let mut record_deferred_write =
             |member_expr_ref: &MemberExprRef, prop_idx: usize, forwarded: Option<SymbolRef>| {
               if !enforce_deferred_namespace_writes
-                || !forwarded.is_none_or(&is_deferred_namespace_canonical)
+                || !forwarded.is_none_or(is_deferred_namespace_canonical)
               {
                 return;
               }

@@ -236,7 +236,8 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     });
 
     if !keep_sourcemap_chain {
-      sourcemap_chain = Vec::new();
+      // `clear` would keep the buffer, and the module stores this `Vec`.
+      drop(std::mem::take(&mut sourcemap_chain));
     }
 
     let stable_id = id.stabilize(&self.ctx.options.cwd);

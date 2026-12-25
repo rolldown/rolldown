@@ -142,6 +142,7 @@ define_hooks! {
     output: HookResolveIdReturn,
   }
   #[deprecated(
+    since = "0.1.0",
     note = "This hook is only for rollup compatibility, please use `resolve_id` instead."
   )]
   resolve_dynamic_import: ResolveDynamicImportFn {

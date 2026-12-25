@@ -1076,20 +1076,18 @@ impl GenerateStage<'_> {
       let ChunkKind::EntryPoint { meta, module } = chunk.kind else {
         continue;
       };
-      let is_emitted_entry_chunk = if meta.contains(ChunkMeta::EmittedChunk) {
-        if matches!(chunk.preserve_entry_signature, Some(PreserveEntrySignatures::AllowExtension))
-          && chunk.file_name.is_none()
-        {
-          true
-        } else {
-          // If an emitted chunk has other `preserveEntrySignatures` values or an explicit
-          // `fileName`, we can't optimize it. The facade chunk needs to be preserved.
-          // See internal-docs/code-splitting/implementation.md.
-          continue;
-        }
-      } else {
-        false
-      };
+      let is_emitted_entry_chunk = meta.contains(ChunkMeta::EmittedChunk);
+      // If an emitted chunk has other `preserveEntrySignatures` values or an explicit
+      // `fileName`, we can't optimize it. The facade chunk needs to be preserved.
+      // See internal-docs/code-splitting/implementation.md.
+      if is_emitted_entry_chunk
+        && (!matches!(
+          chunk.preserve_entry_signature,
+          Some(PreserveEntrySignatures::AllowExtension)
+        ) || chunk.file_name.is_some())
+      {
+        continue;
+      }
       if !chunk.modules.is_empty() {
         continue;
       }

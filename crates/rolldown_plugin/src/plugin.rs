@@ -77,6 +77,7 @@ pub trait Plugin: Any + Debug + Send + Sync + 'static {
   }
 
   #[deprecated(
+    since = "0.1.0",
     note = "This hook is only for rollup compatibility, please use `resolve_id` instead."
   )]
   fn resolve_dynamic_import(

@@ -42,6 +42,12 @@ async function runCmdAndPipeOrExit(title: string, cmdOptions: Parameters<typeof 
   }
 }
 
+// `vp run` puts Rolldown's pnpm first in PATH, and it can be too old for Vite's config.
+// `vp exec` picks the version that Vite pins.
+function vitePnpm(...args: string[]): Parameters<typeof x> {
+  return ['vp', ['exec', 'pnpm', ...args], { nodeOptions: { cwd: REPO_PATH } }];
+}
+
 fs.rmSync(REPO_PATH, { recursive: true, force: true });
 
 // Reuse the shared `vite/` checkout at the repo root, prepared by
@@ -81,7 +87,7 @@ fs.writeFileSync(pnpmWorkspace, newPnpmWorkspaceYaml, 'utf-8');
 
 await runCmdAndPipeOrExit(
   '# Running `pnpm install`...',
-  ['pnpm', ['install', '--no-frozen-lockfile'], { nodeOptions: { cwd: REPO_PATH } }],
+  vitePnpm('install', '--no-frozen-lockfile'),
 );
 
 // Fail when the clone does not resolve the workspace rolldown, so the suites
@@ -108,11 +114,11 @@ console.info(`vite resolves rolldown ${rolldownVersion} at ${resolvedRolldownPkg
 
 await runCmdAndPipeOrExit(
   '# Running `pnpm exec playwright install chromium`...',
-  ['pnpm', ['exec', 'playwright', 'install', 'chromium'], { nodeOptions: { cwd: REPO_PATH } }],
+  vitePnpm('exec', 'playwright', 'install', 'chromium'),
 );
 await runCmdAndPipeOrExit(
   '# Running `pnpm run build`...',
-  ['pnpm', ['run', 'build'], { nodeOptions: { cwd: REPO_PATH } }],
+  vitePnpm('run', 'build'),
 );
 
 // Remove VITE_PLUS_* env vars to prevent leaking into loadEnv() test snapshots
@@ -126,25 +132,25 @@ const failed = []
 
 const failedTestUnit = await runCmdAndPipe(
   '# Running `pnpm test-unit`...',
-  ['pnpm', ['run', 'test-unit'], { nodeOptions: { cwd: REPO_PATH } }],
+  vitePnpm('run', 'test-unit'),
 );
 if (failedTestUnit) failed.push('test-unit');
 
 const failedTestServe = await runCmdAndPipe(
   '# Running `pnpm test-serve`...',
-  ['pnpm', ['run', 'test-serve'], { nodeOptions: { cwd: REPO_PATH } }],
+  vitePnpm('run', 'test-serve'),
 );
 if (failedTestServe) failed.push('test-serve');
 
 const failedTestServeBundled = await runCmdAndPipe(
   '# Running `pnpm test-serve-bundled`...',
-  ['pnpm', ['run', 'test-serve-bundled'], { nodeOptions: { cwd: REPO_PATH } }],
+  vitePnpm('run', 'test-serve-bundled'),
 );
 if (failedTestServeBundled) failed.push('test-serve-bundled');
 
 const failedTestBuild = await runCmdAndPipe(
   '# Running `pnpm test-build`...',
-  ['pnpm', ['run', 'test-build'], { nodeOptions: { cwd: REPO_PATH } }],
+  vitePnpm('run', 'test-build'),
 );
 if (failedTestBuild) failed.push('test-build');
 

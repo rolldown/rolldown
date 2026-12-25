@@ -759,6 +759,16 @@ flowchart LR
   late["late lazy payload rendered at gen 0: importer.js"] -. "0 < 1: dropped" .-> imp
 ```
 
+A JSON, text, base64 or data URL module has no `exports_kind` after the
+scan. The full build gives it one in `determine_module_exports_kind`,
+from how its importers load it. HMR skips that step, so
+`hmr_exports_kind` (`hmr_stage.rs`) applies the same rule. The module's
+factory and its importers' factories all use that answer.
+
+Example: `shim.js` does `require('./list.json')`, so `list.json` is
+CommonJS and its factory sets `module.exports = ["a"]`. If no module
+requires it, it is ESM and its factory exports `["a"]` as `default`.
+
 Full-build chunks call `__rolldown_runtime__.registerGraph(delta)`
 directly, with no generation. They run their code right away, so their
 rows always replace the old ones. They reset only `rowGens`: a late stale

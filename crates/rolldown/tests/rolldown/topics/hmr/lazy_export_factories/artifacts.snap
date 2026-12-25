@@ -1,0 +1,190 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] shim.js is dynamically imported by main.js but also statically imported by main.js, dynamic import will not move module into another chunk.
+
+```
+
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+__rolldown_runtime__.registerGraph({
+	ids: [
+		"data.json",
+		"note.txt",
+		"shim.js",
+		"main.js"
+	],
+	localCount: 4,
+	edges: [
+		[],
+		[],
+		[0, 1],
+		[2]
+	],
+	nums: [
+		0,
+		2,
+		3,
+		1
+	],
+	epoch: 1,
+	entries: [3]
+});
+// data.json
+var data_exports = /* @__PURE__ */ __exportAll({
+	default: () => data_default,
+	locale: () => locale
+});
+__rolldown_runtime__.createModuleHotContext("data.json");
+__rolldown_runtime__.registerModule("data.json", { exports: data_exports });
+var locale = "en";
+var data_default = { locale };
+// note.txt
+var note_exports = /* @__PURE__ */ __exportAll({ default: () => note_default });
+__rolldown_runtime__.createModuleHotContext("note.txt");
+__rolldown_runtime__.registerModule("note.txt", { exports: note_exports });
+var note_default = "hello";
+// shim.js
+var shim_exports = /* @__PURE__ */ __exportAll({});
+__rolldown_runtime__.createModuleHotContext("shim.js");
+__rolldown_runtime__.registerModule("shim.js", { exports: shim_exports });
+globalThis.__lazy_export_factories = {
+	data: data_default,
+	locale,
+	note: note_default
+};
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({});
+const main_hot = __rolldown_runtime__.createModuleHotContext("main.js");
+__rolldown_runtime__.registerModule("main.js", { exports: main_exports });
+main_hot.accept("shim.js", () => {});
+process.on("beforeExit", (code) => {
+	if (code !== 0) return;
+	assert.deepStrictEqual(globalThis.__lazy_export_factories, {
+		data: { locale: "de" },
+		locale: "de",
+		note: "hallo"
+	});
+});
+
+```
+
+# HMR Step 0
+
+## Meta
+
+- update type: changed
+- gen: 1
+
+### Changed Ids
+
+- data.json
+
+### Stale Ids
+
+- data.json
+
+## Pull 0
+
+- g: 1
+- update: data.json, shim.js
+- executed: main.js, note.txt
+- factories: (none)
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
+__rolldown_payload__.registerGraph({ids:["data.json","shim.js","note.txt"],localCount:2,edges:[[],[0,2]],nums:[0,3,2]});
+//#region data.json
+__rolldown_payload__.registerFactory("data.json", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({
+			locale: () => __rolldown_default__["locale"],
+			default: () => __rolldown_default__
+		});
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_data = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		var __rolldown_default__ = { "locale": "de" };
+	} finally {}
+}));
+
+//#endregion
+//#region shim.js
+__rolldown_payload__.registerFactory("shim.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		__rolldown_runtime__.initModule("data.json");
+		var import_data_0 = __rolldown_runtime__.loadExports("data.json");
+		__rolldown_runtime__.initModule("note.txt");
+		var import_note_1 = __rolldown_runtime__.loadExports("note.txt");
+		const hot_shim = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		globalThis.__lazy_export_factories = {
+			data: import_data_0.default,
+			locale: import_data_0.locale,
+			note: import_note_1.default
+		};
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Client
+
+- result: applied
+
+# HMR Step 1
+
+## Meta
+
+- update type: changed
+- gen: 2
+
+### Changed Ids
+
+- note.txt
+
+### Stale Ids
+
+- note.txt
+
+## Pull 0
+
+- g: 2
+- update: note.txt, shim.js
+- executed: data.json, main.js
+- factories: shim.js
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2, 2);
+__rolldown_payload__.registerGraph({ids:["note.txt"],localCount:1,edges:[[]],nums:[2]});
+//#region note.txt
+__rolldown_payload__.registerFactory("note.txt", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ default: () => __rolldown_default__ });
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_note = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		var __rolldown_default__ = "hallo";
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Client
+
+- result: applied

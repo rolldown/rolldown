@@ -1633,6 +1633,49 @@ test.for([
   },
 );
 
+test(
+  'a lazily loaded module reads the value of a JSON file it imports',
+  { timeout: TEST_TIMEOUT },
+  async ({ onTestFinished }) => {
+    const uniqueId = crypto.randomUUID().slice(0, 8);
+    const dir = path.join(import.meta.dirname, 'temp', `dev-lazy-json-${uniqueId}`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'main.js'), `import('./lazy.js');\n`);
+    fs.writeFileSync(
+      path.join(dir, 'lazy.js'),
+      `import data from './data.json';\nexport const value = data;\n`,
+    );
+    fs.writeFileSync(path.join(dir, 'data.json'), `{ "a": 1 }\n`);
+
+    const engine = await dev(
+      {
+        input: path.join(dir, 'main.js'),
+        experimental: { devMode: { lazy: true, implement: '' } },
+      },
+      { dir: path.join(dir, 'dist'), format: 'esm' },
+      {},
+    );
+
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    const chunk = await compileChunk(engine, await lazyQuery(readBuild(dir), 'lazy.js'));
+
+    const runtime = await createDevRuntime();
+    runInRuntime(chunk.code, runtime);
+
+    const realId = /registerFactory\("([^"]*lazy\.js)"/.exec(chunk.code)![1];
+    // The payload already ran above.
+    const ns = await runtime.requestLazy(realId);
+    expect(ns.value).toEqual({ a: 1 });
+  },
+);
+
 // Resident module (no fetch): the view is still built, per importer, on top of the memoized run.
 test('requestLazy applies CommonJS interop per importer, on top of the memoized run', async () => {
   const runtime = await createDevRuntime();

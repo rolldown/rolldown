@@ -13,7 +13,7 @@ use rolldown_common::{
   NormalModule, StmtInfo, StmtInfoIdx, StmtInfos, SymbolOrMemberExprRef, SymbolRef,
   SymbolRefDbForModule, TaggedSymbolRef, WrapKind,
 };
-use rolldown_ecmascript::EcmaAst;
+use rolldown_ecmascript::{CJS_MODULE_REF, EcmaAst};
 use rolldown_ecmascript_utils::{ExpressionFactoryExt as _, StatementFactoryExt as _};
 use rolldown_utils::ecmascript::legitimize_json_local_binding_name;
 #[cfg(not(target_family = "wasm"))]
@@ -129,7 +129,9 @@ fn replace_first_expr_stmt(ecma_ast: &mut EcmaAst, kind: LazyExportWrap) {
       let ast::Statement::ExpressionStatement(expr_stmt) = old else { unreachable!() };
       let expr = expr_stmt.unbox().expression;
       match kind {
-        LazyExportWrap::CjsExport => Statement::new_module_exports_stmt(expr, &ast_builder),
+        LazyExportWrap::CjsExport => {
+          Statement::new_module_exports_stmt(CJS_MODULE_REF, expr, &ast_builder)
+        }
         LazyExportWrap::EsmDefault => Statement::new_export_default_stmt(expr, &ast_builder),
       }
     });

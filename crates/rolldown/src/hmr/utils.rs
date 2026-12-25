@@ -64,6 +64,11 @@ pub static MODULE_ID_PARAM_FOR_HMR: &str = "__rolldown_module_id__";
 pub trait HmrAstBuilder<'any, 'ast>: GetAstBuilder<'ast> {
   fn module(&self) -> &NormalModule;
 
+  /// How the emitted code registers the module.
+  fn exports_kind(&self) -> rolldown_common::ExportsKind {
+    self.module().exports_kind
+  }
+
   // `${ns_name}` in `var ${ns_name} = ...`
   fn binding_name_for_namespace_object_ref_atom(&self) -> ast::Str<'ast>;
 
@@ -89,7 +94,7 @@ pub trait HmrAstBuilder<'any, 'ast>: GetAstBuilder<'ast> {
 
   /// `__rolldown_runtime__.registerModule(moduleId[, module])`
   fn create_register_module_stmt(&self) -> ast::Statement<'ast> {
-    let module_exports = match self.module().exports_kind {
+    let module_exports = match self.exports_kind() {
       rolldown_common::ExportsKind::Esm => {
         let binding_name_for_namespace_object_ref_atom =
           self.binding_name_for_namespace_object_ref_atom();
@@ -124,7 +129,7 @@ pub trait HmrAstBuilder<'any, 'ast>: GetAstBuilder<'ast> {
       self.builder(),
     );
     // CommonJS passes a third argument `1`; `requestLazy` reads it to apply `__toESM`.
-    if self.module().exports_kind.is_commonjs() {
+    if self.exports_kind().is_commonjs() {
       arguments.push(ast::Argument::new_numeric_literal(SPAN, 1.0, None, self.builder()));
     }
 
@@ -188,6 +193,10 @@ pub trait HmrAstBuilder<'any, 'ast>: GetAstBuilder<'ast> {
 impl<'any, 'ast> HmrAstBuilder<'any, 'ast> for HmrAstFinalizer<'any, 'ast> {
   fn module(&self) -> &NormalModule {
     self.module
+  }
+
+  fn exports_kind(&self) -> rolldown_common::ExportsKind {
+    self.exports_kind
   }
 
   fn binding_name_for_namespace_object_ref_atom(&self) -> ast::Str<'ast> {

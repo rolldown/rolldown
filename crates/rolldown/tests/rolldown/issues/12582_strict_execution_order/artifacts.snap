@@ -1,0 +1,58 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+// HIDDEN [\0rolldown/runtime.js]
+// db.cjs
+var require_db = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.always = { ok: true };
+	exports.url = {};
+	exports.connect = function(v) {
+		this.url = v;
+	};
+}));
+// early.js
+var import_db$1;
+function init_early() {
+	return (init_early = __esmMin((() => {
+		import_db$1 = /* @__PURE__ */ __toESM(require_db());
+		delete import_db$1.default.url;
+	})))();
+}
+// unmutated.cjs
+var require_unmutated = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.always = { ok: true };
+}));
+// early_unmutated.js
+var import_unmutated$1, readUnmutated;
+function init_early_unmutated() {
+	return (init_early_unmutated = __esmMin((() => {
+		import_unmutated$1 = /* @__PURE__ */ __toESM(require_unmutated());
+		readUnmutated = () => import_unmutated$1.always.ok;
+	})))();
+}
+// main.js
+var import_db, import_unmutated;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_early();
+		import_db = /* @__PURE__ */ __toESM(require_db());
+		init_early_unmutated();
+		import_unmutated = /* @__PURE__ */ __toESM(require_unmutated());
+		import_db.default.connect(42);
+		assert.equal(import_db.default.url, 42);
+		assert.equal(import_db.default.url, 42);
+		assert.equal(import_db.always.ok, true);
+		assert.equal(readUnmutated(), true);
+		assert.equal(import_unmutated.always.ok, true);
+	})))();
+}
+init_main();
+
+```

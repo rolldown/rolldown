@@ -1,0 +1,278 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+// HIDDEN [\0rolldown/runtime.js]
+// db.cjs
+var require_db = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.always = { ok: true };
+	exports.default = "own";
+	exports.connect = function(url) {
+		exports.url = url;
+	};
+}));
+// conditional.cjs
+var require_conditional = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.always = { value: 1 };
+	exports.default = "own";
+	if (globalThis.__enable12582) exports.url = "init";
+	exports.set = function(url) {
+		this.url = url;
+	};
+}));
+// deleted.cjs
+var require_deleted = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
+	exports.url = "initial";
+	delete exports.url;
+	exports.viaModule = "initial";
+	delete module.exports.viaModule;
+	exports.viaThis = "initial";
+	delete this$1.viaThis;
+}));
+// escaped_exports.cjs
+var require_escaped_exports = /* @__PURE__ */ __commonJSMin(((exports) => {
+	function clear(_, obj) {
+		delete obj.url;
+	}
+	exports.url = "initial";
+	clear(0, exports);
+}));
+// reassigned_module.cjs
+var require_reassigned_module = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	exports.url = "stale";
+	module.exports = { set(url) {
+		this.url = url;
+	} };
+}));
+// after_return.cjs
+var require_after_return = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.set = function(url) {
+		this.url = url;
+	};
+	if (!globalThis.__never12582) return;
+	exports.url = "unreachable";
+}));
+// logical_assign.cjs
+var require_logical_assign = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.url &&= "initial";
+}));
+// barrel.js
+var import_conditional = /* @__PURE__ */ __toESM(require_conditional());
+var import_deleted = /* @__PURE__ */ __toESM(require_deleted());
+var import_escaped_exports = /* @__PURE__ */ __toESM(require_escaped_exports());
+var import_reassigned_module = /* @__PURE__ */ __toESM(require_reassigned_module());
+var import_after_return = /* @__PURE__ */ __toESM(require_after_return());
+var import_logical_assign = /* @__PURE__ */ __toESM(require_logical_assign());
+var import_db = /* @__PURE__ */ __toESM(require_db());
+// reexport.cjs
+var require_reexport = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_db();
+}));
+// primary.cjs
+var require_primary = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.onlyInPrimary = { ok: true };
+}));
+// fallback.cjs
+var require_fallback = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.set = function(value) {
+		this.onlyInPrimary = value;
+	};
+}));
+// conditional_reexport.cjs
+var require_conditional_reexport = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	if (globalThis.__usePrimary12582) module.exports = require_primary();
+	else module.exports = require_fallback();
+}));
+// define_prop_leak.cjs
+var require_define_prop_leak = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	exports.default = "own";
+	exports.url = {};
+	exports.connect = function(v) {
+		this.url = v;
+	};
+	delete Object.defineProperty(module.exports, "tag", { value: 1 }).url;
+}));
+// define_prop_exports_leak.cjs
+var require_define_prop_exports_leak = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.url = {};
+	exports.connect = function(v) {
+		this.url = v;
+	};
+	delete Object.defineProperty(exports, "tag", { value: 1 }).url;
+}));
+// define_prop_discarded.cjs
+var require_define_prop_discarded = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	exports.always = { ok: true };
+	Object.defineProperty(module.exports, "tag", { value: 1 });
+}));
+// early_target.cjs
+var require_early_target = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.url = {};
+	exports.connect = function(v) {
+		this.url = v;
+	};
+}));
+// early_delete.cjs
+var require_early_delete = /* @__PURE__ */ __commonJSMin((() => {
+	delete require_early_target().url;
+}));
+// early_reexport.cjs
+var require_early_reexport = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_early_target();
+}));
+// module_valueof.cjs
+var require_module_valueof = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	exports.url = {};
+	exports.connect = function(v) {
+		this.url = v;
+	};
+	delete module.valueOf().exports.url;
+}));
+// multi_fwd_db.cjs
+var require_multi_fwd_db = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.always = { ok: true };
+	exports.url = {};
+	exports.connect = function(v) {
+		this.url = v;
+	};
+}));
+// multi_fwd_via.cjs
+var require_multi_fwd_via = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_multi_fwd_db();
+}));
+// multi_fwd_early.js
+var import_reexport = /* @__PURE__ */ __toESM(require_reexport());
+var import_conditional_reexport = /* @__PURE__ */ __toESM(require_conditional_reexport());
+var import_define_prop_leak = /* @__PURE__ */ __toESM(require_define_prop_leak());
+var import_define_prop_exports_leak = /* @__PURE__ */ __toESM(require_define_prop_exports_leak());
+var import_define_prop_discarded = /* @__PURE__ */ __toESM(require_define_prop_discarded());
+var import_early_target = /* @__PURE__ */ __toESM(require_early_target());
+require_early_delete();
+var import_early_reexport = /* @__PURE__ */ __toESM(require_early_reexport());
+var import_module_valueof = /* @__PURE__ */ __toESM(require_module_valueof());
+var import_multi_fwd_via = /* @__PURE__ */ __toESM(require_multi_fwd_via());
+delete import_multi_fwd_via.default.url;
+// multi_rev_db.cjs
+var require_multi_rev_db = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.always = { ok: true };
+	exports.url = {};
+	exports.connect = function(v) {
+		this.url = v;
+	};
+}));
+// multi_rev_early.js
+var import_multi_fwd_db = /* @__PURE__ */ __toESM(require_multi_fwd_db());
+var import_multi_rev_db = /* @__PURE__ */ __toESM(require_multi_rev_db());
+delete import_multi_rev_db.default.url;
+// multi_rev_via.cjs
+var require_multi_rev_via = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_multi_rev_db();
+}));
+// multi_escape_db.cjs
+var require_multi_escape_db = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.url = {};
+	exports.connect = function(v) {
+		this.url = v;
+	};
+}));
+// multi_escape_via.cjs
+var require_multi_escape_via = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_multi_escape_db();
+}));
+// multi_escape_early.js
+var import_multi_rev_via = /* @__PURE__ */ __toESM(require_multi_rev_via());
+function clear(obj) {
+	delete obj.url;
+}
+clear((/* @__PURE__ */ __toESM(require_multi_escape_via())).default);
+// unconditional.cjs
+var require_unconditional = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.always = { ok: true };
+}));
+// unconditional_reexport.cjs
+var require_unconditional_reexport = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_unconditional();
+}));
+// main.js
+var import_multi_escape_db = /* @__PURE__ */ __toESM(require_multi_escape_db());
+var import_unconditional = /* @__PURE__ */ __toESM(require_unconditional());
+var import_unconditional_reexport = /* @__PURE__ */ __toESM(require_unconditional_reexport());
+import_db.default.connect("postgres://localhost/app");
+assert.equal(import_db.default.url, "postgres://localhost/app");
+assert.equal(import_db.default.url, "postgres://localhost/app");
+assert.equal(import_db.default.url, "postgres://localhost/app");
+assert.equal(import_db.default.url, "postgres://localhost/app");
+assert.equal(import_db.default.url, "postgres://localhost/app");
+assert.equal(import_db.default.url, "postgres://localhost/app");
+assert.equal(import_db.default.url, "postgres://localhost/app");
+assert.equal(import_db.default.url, "postgres://localhost/app");
+assert.equal(import_reexport.default.url, "postgres://localhost/app");
+assert.equal(import_reexport.default.url, "postgres://localhost/app");
+assert.equal(import_db.default.always.ok, true);
+assert.equal(import_db.default.always.ok, true);
+assert.equal(import_db.default.always.ok, true);
+assert.equal(import_db.default.always.ok, true);
+assert.equal(import_db.default.always.ok, true);
+assert.equal(import_reexport.default.always.ok, true);
+assert.equal(import_reexport.default.always.ok, true);
+import_conditional.default.set("https://example.com");
+assert.equal(import_conditional.default.url, "https://example.com");
+assert.equal(import_conditional.default.url, "https://example.com");
+assert.equal(import_conditional.always.value, 1);
+assert.equal(import_conditional.always.value, 1);
+import_deleted.default.url = "restored";
+assert.equal(import_deleted.default.url, "restored");
+import_deleted.default.viaModule = "restored-module";
+assert.equal(import_deleted.default.viaModule, "restored-module");
+import_deleted.default.viaThis = "restored-this";
+assert.equal(import_deleted.default.viaThis, "restored-this");
+import_escaped_exports.default.url = "after-escape";
+assert.equal(import_escaped_exports.default.url, "after-escape");
+import_reassigned_module.default.set("replaced");
+assert.equal(import_reassigned_module.default.url, "replaced");
+import_after_return.default.set("after-return");
+assert.equal(import_after_return.default.url, "after-return");
+import_logical_assign.default.url = "logical";
+assert.equal(import_logical_assign.default.url, "logical");
+import_conditional_reexport.default.set("from-fallback");
+assert.equal(import_conditional_reexport.default.onlyInPrimary, "from-fallback");
+import_define_prop_leak.default.connect(42);
+assert.equal(import_define_prop_leak.default.url, 42);
+assert.equal(import_define_prop_leak.default.url, 42);
+import_define_prop_exports_leak.default.connect(43);
+assert.equal(import_define_prop_exports_leak.default.url, 43);
+assert.equal(import_define_prop_discarded.always.ok, true);
+import_early_target.default.connect(42);
+assert.equal(import_early_target.default.url, 42);
+assert.equal(import_early_target.default.url, 42);
+assert.equal(import_early_reexport.default.url, 42);
+assert.equal(import_early_reexport.default.url, 42);
+import_module_valueof.default.connect(42);
+assert.equal(import_module_valueof.default.url, 42);
+import_multi_fwd_db.default.connect(42);
+assert.equal(import_multi_fwd_db.default.url, 42);
+assert.equal(import_multi_fwd_db.default.url, 42);
+assert.equal(import_multi_fwd_db.always.ok, true);
+import_multi_rev_via.default.connect(43);
+assert.equal(import_multi_rev_via.default.url, 43);
+assert.equal(import_multi_rev_via.default.url, 43);
+assert.equal(import_multi_rev_via.always.ok, true);
+import_multi_escape_db.default.connect(44);
+assert.equal(import_multi_escape_db.default.url, 44);
+assert.equal(import_multi_escape_db.default.url, 44);
+assert.equal(import_unconditional.always.ok, true);
+assert.equal(import_unconditional.always.ok, true);
+assert.equal(import_unconditional_reexport.always.ok, true);
+assert.equal(import_unconditional_reexport.always.ok, true);
+
+```

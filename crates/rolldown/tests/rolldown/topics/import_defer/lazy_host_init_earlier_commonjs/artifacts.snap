@@ -42,7 +42,7 @@ import "./_virtual/a.init.js";
 import "./y.js";
 // b.js
 var import_x = /* @__PURE__ */ __toESM(require_x());
-globalThis.__initLog.push("b:" + import_x.p);
+globalThis.__initLog.push("b:" + import_x.default.p);
 
 ```
 
@@ -120,7 +120,7 @@ require("./a.js").init_a();
 require("./y.js");
 // b.js
 var import_x = /* @__PURE__ */ require_runtime.__toESM(require_x$1.default);
-globalThis.__initLog.push("b:" + import_x.p);
+globalThis.__initLog.push("b:" + import_x.default.p);
 
 ```
 

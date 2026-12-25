@@ -23,7 +23,8 @@ pub struct MemberExprRefResolution {
   /// link to the wrapper symbol, unlike es module, we could directly link to exported symbol.
   /// the first element is resolved commonjs export symbol
   /// the second element is whether the access keeps `.default`: the exported symbol binds on
-  /// `exports.default`, or the access writes or calls the export
+  /// `exports.default`, the access writes or calls the export, or the property is not proven to
+  /// be defined on `module.exports` when `__toESM` snapshots own properties after initialization
   /// the third element is the index of the exported property in `prop_and_related_span_list`.
   /// It is 1 when a namespace access keeps `default` before it (`ns.default.foo()`), otherwise 0.
   /// An inlined constant export replaces the object and the properties up to this one.

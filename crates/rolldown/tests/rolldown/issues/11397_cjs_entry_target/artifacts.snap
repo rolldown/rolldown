@@ -25,7 +25,7 @@ const require_target$1 = require("./target.js");
 // page.js
 var import_target = /* @__PURE__ */ require_rolldown_runtime.__toESM(require_target$1.default);
 var import_shared = /* @__PURE__ */ require_rolldown_runtime.__toESM(require_target$1.require_shared());
-var page_default = () => [import_target.value, import_shared.n];
+var page_default = () => [import_target.default.value, import_shared.default.n];
 exports.default = page_default;
 
 ```

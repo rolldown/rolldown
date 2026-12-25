@@ -1,0 +1,8 @@
+{
+  "config": {
+    "strictExecutionOrder": true,
+    "optimization": {
+      "inlineConst": false
+    }
+  }
+}

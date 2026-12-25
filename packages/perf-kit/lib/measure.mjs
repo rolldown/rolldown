@@ -165,8 +165,20 @@ export const OBSERVER_JS = `(() => {
     new PerformanceObserver((list) => {
       for (const e of list.getEntries()) if (e.name === 'first-contentful-paint') M.fcp = e.startTime;
     }).observe({ type: 'paint', buffered: true });
+    // CLS is the largest session window, not the sum of all shifts: a window has
+    // gaps under 1s and lasts under 5s (https://web.dev/articles/cls).
+    let windowValue = 0, windowStart = -Infinity, lastShift = -Infinity;
     new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) if (!e.hadRecentInput) M.cls += e.value;
+      for (const e of list.getEntries()) {
+        if (e.hadRecentInput) continue;
+        if (e.startTime - lastShift >= 1000 || e.startTime - windowStart >= 5000) {
+          windowValue = 0;
+          windowStart = e.startTime;
+        }
+        lastShift = e.startTime;
+        windowValue += e.value;
+        M.cls = Math.max(M.cls, windowValue);
+      }
     }).observe({ type: 'layout-shift', buffered: true });
     new PerformanceObserver((list) => {
       for (const e of list.getEntries()) M.longtasks.push({ start: e.startTime, duration: e.duration });

@@ -49,7 +49,7 @@ impl TryFrom<BindingPluginContextResolveOptions> for PluginContextResolveOptions
       );
     }
     Ok(Self {
-      import_kind: value.import_kind.as_deref().unwrap_or("import-statement").try_into()?,
+      import_kind: value.import_kind.as_deref().unwrap_or("import-statement").parse()?,
       is_entry: value.is_entry.unwrap_or_default(),
       skip_self: value.skip_self.unwrap_or(true),
       custom: Arc::new(custom),

@@ -626,7 +626,7 @@ pub fn normalize_binding_options(
     platform: input_options
       .platform
       .as_deref()
-      .map(Platform::try_from)
+      .map(str::parse::<Platform>)
       .transpose()
       .map_err(|err| napi::Error::new(napi::Status::GenericFailure, err))?,
     shim_missing_exports: input_options.shim_missing_exports,

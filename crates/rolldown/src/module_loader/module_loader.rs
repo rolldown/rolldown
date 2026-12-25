@@ -43,8 +43,10 @@ use crate::{SharedOptions, SharedResolver, persistent_cache::ScanCacheSession};
 
 use super::external_module_task::ExternalModuleTask;
 use super::module_task::ModuleTask;
+use super::namespace_reads::unresolved_namespace_requests;
 use super::resolve_utils::refresh_package_json;
 use super::runtime_module_task::RuntimeModuleTask;
+use super::runtime_star_lookup::ScannedGraph;
 use super::source_phase;
 use super::task_context::{TaskContext, TaskContextMeta};
 
@@ -781,14 +783,35 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     let mut work_queue: VecDeque<(ModuleIdx, ImportedExports)> = VecDeque::new();
     let mut dynamic_import_entry_ids = FxHashMap::default();
 
+    // A later partial scan can change a barrel without scanning its importers again, and then
+    // nothing would check their reads. So an incremental build does not narrow them.
+    let narrow_namespace_reads =
+      !self.shared_context.options.experimental.is_incremental_build_enabled();
+    let mut namespace_reads = Vec::new();
+
     loop {
+      if self.remaining == 0 && pending_entries.is_empty() && !namespace_reads.is_empty() {
+        work_queue.extend(unresolved_namespace_requests(
+          &mut namespace_reads,
+          &mut self.intermediate_normal_modules,
+          &self.cache.barrel_state,
+        ));
+        self.process_barrel_import_record(&mut work_queue);
+      }
       let event = if self.remaining == 0 && pending_entries.is_empty() {
         // No task runs, but a hook that ran before this loop can have queued a message, such as
         // a chunk that `buildStart` emitted. A partial scan in which no module changed starts no
         // task, so read the queued messages before stopping.
         match self.rx.try_next() {
           Ok(Some(msg)) => Either::Left(msg),
-          Ok(None) | Err(_) => break,
+          Ok(None) | Err(_) => {
+            if self.errors.is_empty()
+              && self.request_all_for_runtime_star_lookups(&user_defined_entry_ids)
+            {
+              continue;
+            }
+            break;
+          }
         }
       } else if pending_entries.is_empty() {
         let Some(msg) = self.rx.next().await else { break };
@@ -889,14 +912,19 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
           let mut import_records = IndexVec::with_capacity(raw_import_records.len());
 
           let mut tracked_records = FxHashMap::default();
+          let mut module_reads = Vec::new();
           let mut initialized_barrel_tracking =
             self.flat_options.is_lazy_barrel_enabled().then(|| {
               self.cache.barrel_state.initialize_barrel_tracking(
                 normal_module,
+                &stmt_infos,
                 &raw_import_records,
                 &mut barrel_info,
+                narrow_namespace_reads.then_some(&mut module_reads),
               )
             });
+
+          namespace_reads.extend(module_reads.into_iter().map(|reads| (module_idx, reads)));
 
           for ((rec_idx, mut raw_rec), resolved_id) in
             raw_import_records.into_iter_enumerated().zip(resolved_deps)
@@ -1446,6 +1474,63 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
         .and_then(|importers| importers.first().map(|rec| rec.importer_idx));
     }
     chain
+  }
+
+  /// Requests all exports of each barrel whose namespace object an import reads to look up a name
+  /// at runtime. See [`super::runtime_star_lookup`].
+  ///
+  /// Call this only when no module is loading, because whether an import needs the lookup depends
+  /// on every module that the `export *` chain of the barrel reaches. Returns whether it requested
+  /// anything. Those requests can start new loads, so call it again after they finish.
+  fn request_all_for_runtime_star_lookups(&mut self, entries: &FxHashSet<ModuleIdx>) -> bool {
+    if !self.flat_options.is_lazy_barrel_enabled() {
+      return false;
+    }
+    let barrel_state = &self.cache.barrel_state;
+    let barrels = barrel_state
+      .barrel_infos
+      .iter()
+      .filter(|(idx, info)| {
+        info.as_ref().is_some_and(|info| {
+          !info.tracked_records.is_empty()
+            && !info.info.star.is_empty()
+            && matches!(
+              barrel_state.requested_exports.get(idx),
+              Some(ImportedExports::Partial { .. })
+            )
+        })
+      })
+      .map(|(idx, _)| *idx)
+      .collect::<FxHashSet<_>>();
+    if barrels.is_empty() {
+      return false;
+    }
+    let last_build = self.cache.snapshot().filter(|_| !self.is_full_scan);
+    let graph = ScannedGraph {
+      modules: &self.intermediate_normal_modules.modules,
+      stmt_infos: &self.intermediate_normal_modules.stmt_infos,
+      last_modules: last_build.map(|last_build| &last_build.module_table.modules),
+      last_stmt_infos: last_build.map(|last_build| &last_build.stmt_infos),
+      resolved_records: barrel_state
+        .resolved_barrel_modules
+        .iter()
+        .flat_map(|(idx, records)| {
+          records.iter().map(|(rec_idx, importee)| ((*idx, *rec_idx), *importee))
+        })
+        .collect(),
+      importers: &self.intermediate_normal_modules.importers,
+      code_splitting_disabled: self.shared_context.options.code_splitting.is_disabled(),
+    };
+    let last_entries =
+      last_build.into_iter().flat_map(|last_build| &last_build.user_defined_entry_modules);
+    let found = graph.barrels_with_runtime_lookup(&barrels, last_entries.chain(entries).copied());
+    if found.is_empty() {
+      return false;
+    }
+    self.process_barrel_import_record(
+      &mut found.into_iter().map(|idx| (idx, ImportedExports::All)).collect(),
+    );
+    true
   }
 
   fn process_barrel_import_record(

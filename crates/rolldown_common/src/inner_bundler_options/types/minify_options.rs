@@ -222,6 +222,19 @@ pub struct EnabledMinifyOptions {
   pub mangle_properties_patterns: Option<ManglePropertiesPatterns>,
 }
 
+/// A simple minify option that can be either a boolean or a string, used for rolldown rust testing.
+#[cfg(feature = "deserialize_bundler_options")]
+#[cfg_attr(
+  feature = "deserialize_bundler_options",
+  derive(Deserialize, JsonSchema),
+  serde(rename_all = "camelCase", deny_unknown_fields, untagged)
+)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SimpleMinifyOptions {
+  Boolean(bool),
+  String(String),
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -243,17 +256,4 @@ mod tests {
 
     assert_eq!(format!("{from_bool:?}"), format!("{from_object:?}"));
   }
-}
-
-/// A simple minify option that can be either a boolean or a string, used for rolldown rust testing.
-#[cfg(feature = "deserialize_bundler_options")]
-#[cfg_attr(
-  feature = "deserialize_bundler_options",
-  derive(Deserialize, JsonSchema),
-  serde(rename_all = "camelCase", deny_unknown_fields, untagged)
-)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SimpleMinifyOptions {
-  Boolean(bool),
-  String(String),
 }

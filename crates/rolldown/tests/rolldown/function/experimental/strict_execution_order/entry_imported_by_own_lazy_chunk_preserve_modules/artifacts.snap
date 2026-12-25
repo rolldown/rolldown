@@ -1,0 +1,146 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## _virtual/main.js
+
+```js
+const require_rolldown_runtime = require("../rolldown-runtime.js");
+// main.js
+function shared() {
+	return "shared";
+}
+function init_main() {
+	return (init_main = require_rolldown_runtime.__esmMin((() => {
+		globalThis.__loaded = Promise.resolve().then(() => require("../lazy.js")).then((m) => m.run());
+	})))();
+}
+Object.defineProperty(exports, "init_main", {
+	enumerable: true,
+	get: function() {
+		return init_main;
+	}
+});
+Object.defineProperty(exports, "shared", {
+	enumerable: true,
+	get: function() {
+		return shared;
+	}
+});
+
+```
+
+## lazy.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+const require_main = require("./_virtual/main.js");
+// lazy.js
+var run;
+function init_lazy() {
+	return (init_lazy = require_rolldown_runtime.__esmMin((() => {
+		require_main.init_main();
+		run = () => require_main.shared();
+	})))();
+}
+init_lazy();
+exports.run = run;
+
+```
+
+## main.js
+
+```js
+const require_main = require("./_virtual/main.js");
+require_main.init_main();
+module.exports = require_main.shared;
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__esmMin", {
+	enumerable: true,
+	get: function() {
+		return __esmMin;
+	}
+});
+
+```
+
+# Variant: allow-extension: [preserve_entry_signatures: AllowExtension]
+
+## Assets
+
+### _virtual/main.js
+
+```js
+const require_rolldown_runtime = require("../rolldown-runtime.js");
+// main.js
+function shared() {
+	return "shared";
+}
+function init_main() {
+	return (init_main = require_rolldown_runtime.__esmMin((() => {
+		globalThis.__loaded = Promise.resolve().then(() => require("../lazy.js")).then((m) => m.run());
+	})))();
+}
+Object.defineProperty(exports, "init_main", {
+	enumerable: true,
+	get: function() {
+		return init_main;
+	}
+});
+Object.defineProperty(exports, "shared", {
+	enumerable: true,
+	get: function() {
+		return shared;
+	}
+});
+
+```
+
+### lazy.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+const require_main = require("./_virtual/main.js");
+// lazy.js
+var run;
+function init_lazy() {
+	return (init_lazy = require_rolldown_runtime.__esmMin((() => {
+		require_main.init_main();
+		run = () => require_main.shared();
+	})))();
+}
+init_lazy();
+exports.run = run;
+
+```
+
+### main.js
+
+```js
+const require_main = require("./_virtual/main.js");
+require_main.init_main();
+module.exports = require_main.shared;
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__esmMin", {
+	enumerable: true,
+	get: function() {
+		return __esmMin;
+	}
+});
+
+```

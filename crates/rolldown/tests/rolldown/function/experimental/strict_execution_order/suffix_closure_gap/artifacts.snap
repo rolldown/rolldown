@@ -6,21 +6,13 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## dyn.js
 
 ```js
-import { n as setup } from "./main2.js";
+import { t as setup } from "./main.js";
 // dyn.js
 console.log("dyn", typeof setup);
 
 ```
 
 ## main.js
-
-```js
-import { t as init_main } from "./main2.js";
-init_main();
-
-```
-
-## main2.js
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
@@ -39,7 +31,8 @@ function init_main() {
 		import("./dyn.js");
 	})))();
 }
-export { setup as n, init_main as t };
+init_main();
+export { setup as t };
 
 ```
 
@@ -51,7 +44,7 @@ export { setup as n, init_main as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-import { i as setup, n as init_intermediate, r as init_setup } from "./main2.js";
+import { n as init_setup, r as setup, t as init_intermediate } from "./main.js";
 // dyn.js
 function init_dyn() {
 	return (init_dyn = __esmMin((() => {
@@ -65,14 +58,6 @@ init_dyn();
 ```
 
 ### main.js
-
-```js
-import { t as init_main } from "./main2.js";
-init_main();
-
-```
-
-### main2.js
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
@@ -109,7 +94,8 @@ function init_main() {
 		import("./dyn.js");
 	})))();
 }
-export { setup as i, init_intermediate as n, init_setup as r, init_main as t };
+init_main();
+export { init_setup as n, setup as r, init_intermediate as t };
 
 ```
 

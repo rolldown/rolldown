@@ -1,0 +1,91 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## lazy.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+const require_main = require("./main2.js");
+// lazy.js
+var greeting;
+function init_lazy() {
+	return (init_lazy = require_rolldown_runtime.__esmMin((() => {
+		require_main.init_util();
+		greeting = require_main.greet();
+	})))();
+}
+init_lazy();
+exports.greeting = greeting;
+
+```
+
+## main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_main = require("./main2.js");
+require_main.init_main();
+exports.loaded = require_main.loaded;
+
+```
+
+## main2.js
+
+```js
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+// main.js
+var loaded;
+function init_main() {
+	return (init_main = require_rolldown_runtime.__esmMin((() => {
+		loaded = Promise.resolve().then(() => require("./lazy.js")).then((m) => m.greeting);
+	})))();
+}
+// util.js
+var greet;
+function init_util() {
+	return (init_util = require_rolldown_runtime.__esmMin((() => {
+		greet = () => "hi";
+	})))();
+}
+Object.defineProperty(exports, "greet", {
+	enumerable: true,
+	get: function() {
+		return greet;
+	}
+});
+Object.defineProperty(exports, "init_main", {
+	enumerable: true,
+	get: function() {
+		return init_main;
+	}
+});
+Object.defineProperty(exports, "init_util", {
+	enumerable: true,
+	get: function() {
+		return init_util;
+	}
+});
+Object.defineProperty(exports, "loaded", {
+	enumerable: true,
+	get: function() {
+		return loaded;
+	}
+});
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__esmMin", {
+	enumerable: true,
+	get: function() {
+		return __esmMin;
+	}
+});
+
+```

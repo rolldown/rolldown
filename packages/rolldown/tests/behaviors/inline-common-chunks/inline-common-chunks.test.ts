@@ -992,7 +992,11 @@ describe('inlineChunks', () => {
       inline,
     });
     expect(pair.on.chunks).toHaveLength(pair.off.chunks.length);
-    expect(pair.on.chunks.find((chunk) => chunk.isEntry)!.moduleIds).toEqual([]);
+    // Only `main` loads `lazy.js`, so the entry chunk keeps `shared.js` without a facade.
+    expect(pair.on.chunks.find((chunk) => chunk.isEntry)!.moduleIds).toEqual([
+      './shared.js',
+      './main.js',
+    ]);
     expect(recordIds(pair.on)).toEqual([]);
   });
 

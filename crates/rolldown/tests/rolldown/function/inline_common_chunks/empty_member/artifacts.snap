@@ -1,0 +1,104 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+import { i as __share_require, n as __share, r as __share_export, t as __esmMin } from "./rolldown-runtime.js";
+__share("shared-adLBuKAa", ((exports) => {
+	// shared.js
+	var shared;
+	function init_shared() {
+		return (init_shared = __esmMin((() => {
+			globalThis.events.push("shared");
+			shared = { count: 0 };
+		})))();
+	}
+	__share_export(exports, {
+		n: () => shared,
+		t: () => init_shared
+	});
+}));
+var share_shared = __share_require("shared-adLBuKAa");
+// a.js
+function init_a() {
+	return (init_a = __esmMin((() => {
+		share_shared.t();
+		globalThis.events.push(`a ${share_shared.n.count++}`);
+	})))();
+}
+init_a();
+
+```
+
+## b.js
+
+```js
+import { i as __share_require, n as __share, r as __share_export, t as __esmMin } from "./rolldown-runtime.js";
+__share("shared-adLBuKAa", ((exports) => {
+	// shared.js
+	var shared;
+	function init_shared() {
+		return (init_shared = __esmMin((() => {
+			globalThis.events.push("shared");
+			shared = { count: 0 };
+		})))();
+	}
+	__share_export(exports, {
+		n: () => shared,
+		t: () => init_shared
+	});
+}));
+var share_shared = __share_require("shared-adLBuKAa");
+// b.js
+function init_b() {
+	return (init_b = __esmMin((() => {
+		share_shared.t();
+		globalThis.events.push(`b ${share_shared.n.count++}`);
+	})))();
+}
+init_b();
+
+```
+
+## c.js
+
+```js
+import { i as __share_require, n as __share, t as __esmMin } from "./rolldown-runtime.js";
+__share("empty-only-3MOqnmgt", ((exports) => {}));
+__share_require("empty-only-3MOqnmgt");
+// c.js
+function init_c() {
+	return (init_c = __esmMin((() => {
+		globalThis.events.push("c");
+	})))();
+}
+init_c();
+
+```
+
+## d.js
+
+```js
+import { i as __share_require, n as __share, t as __esmMin } from "./rolldown-runtime.js";
+__share("empty-only-3MOqnmgt", ((exports) => {}));
+__share_require("empty-only-3MOqnmgt");
+// d.js
+function init_d() {
+	return (init_d = __esmMin((() => {
+		globalThis.events.push("d");
+	})))();
+}
+init_d();
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __share_require as i, __share as n, __share_export as r, __esmMin as t };
+
+```

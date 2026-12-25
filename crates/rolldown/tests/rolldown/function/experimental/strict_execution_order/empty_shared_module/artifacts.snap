@@ -1,0 +1,185 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import "./types.js";
+// a.js
+var a;
+function init_a() {
+	return (init_a = __esmMin((() => {
+		a = "a";
+	})))();
+}
+init_a();
+export { a };
+
+```
+
+## b.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import "./types.js";
+// b.js
+var b;
+function init_b() {
+	return (init_b = __esmMin((() => {
+		b = "b";
+	})))();
+}
+init_b();
+export { b };
+
+```
+
+## main.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// main.js
+function load(name) {
+	return name === "a" ? import("./a.js") : import("./b.js");
+}
+function init_main() {
+	return (init_main = __esmMin((() => {})))();
+}
+init_main();
+export { load };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as t };
+
+```
+
+## types.js
+
+```js
+
+```
+
+# Variant: on-demand: [on_demand_wrapping: true]
+
+## Assets
+
+### a.js
+
+```js
+import "./types.js";
+// a.js
+const a = "a";
+export { a };
+
+```
+
+### b.js
+
+```js
+import "./types.js";
+// b.js
+const b = "b";
+export { b };
+
+```
+
+### main.js
+
+```js
+// main.js
+function load(name) {
+	return name === "a" ? import("./a.js") : import("./b.js");
+}
+export { load };
+
+```
+
+### types.js
+
+```js
+
+```
+
+# Variant: wrap-all-cjs: [format: Cjs]
+
+## Assets
+
+### a.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+require("./types.js");
+// a.js
+var a;
+function init_a() {
+	return (init_a = require_rolldown_runtime.__esmMin((() => {
+		a = "a";
+	})))();
+}
+init_a();
+exports.a = a;
+
+```
+
+### b.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+require("./types.js");
+// b.js
+var b;
+function init_b() {
+	return (init_b = require_rolldown_runtime.__esmMin((() => {
+		b = "b";
+	})))();
+}
+init_b();
+exports.b = b;
+
+```
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_rolldown_runtime = require("./rolldown-runtime.js");
+// main.js
+function load(name) {
+	return name === "a" ? Promise.resolve().then(() => require("./a.js")) : Promise.resolve().then(() => require("./b.js"));
+}
+function init_main() {
+	return (init_main = require_rolldown_runtime.__esmMin((() => {})))();
+}
+init_main();
+exports.load = load;
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+Object.defineProperty(exports, "__esmMin", {
+	enumerable: true,
+	get: function() {
+		return __esmMin;
+	}
+});
+
+```
+
+### types.js
+
+```js
+
+```

@@ -717,11 +717,16 @@ impl<'ast> GlobImportVisit<'_> {
     let options = match options {
       Some(argument) => match argument.as_expression().map(Expression::get_inner_expression) {
         Some(Expression::ObjectExpression(options)) => self.parse_options(options)?,
-        _ => {
+        expression => {
+          // As in vite, the error reports the ESTree type of the second argument.
+          let type_name = match expression {
+            Some(expr) => Self::estree_type_name(expr),
+            None => "SpreadElement",
+          };
           return Err(
-            OxcDiagnostic::error(
-              "Invalid glob import syntax: Expected the second argument to be an object literal",
-            )
+            OxcDiagnostic::error(format!(
+              "Invalid glob import syntax: Expected the second argument to be an object literal, but got \"{type_name}\""
+            ))
             .with_label(argument.span()),
           );
         }
@@ -759,6 +764,54 @@ impl<'ast> GlobImportVisit<'_> {
       }),
     };
     Err(OxcDiagnostic::error(format!("Invalid glob import syntax: {reason}")).with_label(span))
+  }
+
+  /// The ESTree type name of an expression, as reported in vite's errors.
+  fn estree_type_name(expr: &Expression<'ast>) -> &'static str {
+    match expr {
+      Expression::BooleanLiteral(_)
+      | Expression::NullLiteral(_)
+      | Expression::NumericLiteral(_)
+      | Expression::BigIntLiteral(_)
+      | Expression::RegExpLiteral(_)
+      | Expression::StringLiteral(_) => "Literal",
+      Expression::TemplateLiteral(_) => "TemplateLiteral",
+      Expression::Identifier(_) => "Identifier",
+      Expression::ImportMeta(_) | Expression::NewTarget(_) => "MetaProperty",
+      Expression::Super(_) => "Super",
+      Expression::ArrayExpression(_) => "ArrayExpression",
+      Expression::ArrowFunctionExpression(_) => "ArrowFunctionExpression",
+      Expression::AssignmentExpression(_) => "AssignmentExpression",
+      Expression::AwaitExpression(_) => "AwaitExpression",
+      Expression::BinaryExpression(_) | Expression::PrivateInExpression(_) => "BinaryExpression",
+      Expression::CallExpression(_) => "CallExpression",
+      Expression::ChainExpression(_) => "ChainExpression",
+      Expression::ClassExpression(_) => "ClassExpression",
+      Expression::ConditionalExpression(_) => "ConditionalExpression",
+      Expression::FunctionExpression(_) => "FunctionExpression",
+      Expression::ImportExpression(_) => "ImportExpression",
+      Expression::LogicalExpression(_) => "LogicalExpression",
+      Expression::NewExpression(_) => "NewExpression",
+      Expression::ObjectExpression(_) => "ObjectExpression",
+      Expression::ParenthesizedExpression(_) => "ParenthesizedExpression",
+      Expression::SequenceExpression(_) => "SequenceExpression",
+      Expression::TaggedTemplateExpression(_) => "TaggedTemplateExpression",
+      Expression::ThisExpression(_) => "ThisExpression",
+      Expression::UnaryExpression(_) => "UnaryExpression",
+      Expression::UpdateExpression(_) => "UpdateExpression",
+      Expression::YieldExpression(_) => "YieldExpression",
+      Expression::JSXElement(_) => "JSXElement",
+      Expression::JSXFragment(_) => "JSXFragment",
+      Expression::TSAsExpression(_) => "TSAsExpression",
+      Expression::TSSatisfiesExpression(_) => "TSSatisfiesExpression",
+      Expression::TSTypeAssertion(_) => "TSTypeAssertion",
+      Expression::TSNonNullExpression(_) => "TSNonNullExpression",
+      Expression::TSInstantiationExpression(_) => "TSInstantiationExpression",
+      Expression::V8IntrinsicExpression(_) => "V8IntrinsicExpression",
+      Expression::ComputedMemberExpression(_)
+      | Expression::StaticMemberExpression(_)
+      | Expression::PrivateFieldExpression(_) => "MemberExpression",
+    }
   }
 
   fn parse_options(

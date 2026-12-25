@@ -61,11 +61,11 @@ const errorCases: [code: string, expected: string][] = [
   // second argument
   [
     'import.meta.glob("./a.js", name)',
-    'Invalid glob import syntax: Expected the second argument to be an object literal',
+    'Invalid glob import syntax: Expected the second argument to be an object literal, but got "Identifier"',
   ],
   [
     'import.meta.glob("./a.js", [])',
-    'Invalid glob import syntax: Expected the second argument to be an object literal',
+    'Invalid glob import syntax: Expected the second argument to be an object literal, but got "ArrayExpression"',
   ],
   // unknown option / not static
   // spellchecker:ignore-next-line

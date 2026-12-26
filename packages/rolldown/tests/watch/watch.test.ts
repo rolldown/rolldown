@@ -1565,7 +1565,10 @@ test.concurrent(
     await bundle.close();
 
     expect(loaded.sort()).toEqual(Object.values(ids).sort());
-    const normalized = watchFiles.map((f) => f.replace(/\\/g, '/'));
+    // Ancestor tsconfig and jsconfig files are watched candidates, so leave them out here.
+    const normalized = watchFiles
+      .map((f) => f.replace(/\\/g, '/'))
+      .filter((f) => !/(?:^|\/)(?:tsconfig|jsconfig)\.json$/.test(f));
     expect(normalized).toEqual([expect.stringContaining(`${path.basename(cwd)}/main.js`)]);
   },
 );

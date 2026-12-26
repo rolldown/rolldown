@@ -1,14 +1,19 @@
-import type { BindingWatcherBundler } from '../../binding.cjs';
 import type { MaybePromise } from '../../types/utils';
-// oxlint-disable-next-line no-unused-vars -- this is used in JSDoc links
 import type { OutputOptions } from '../../options/output-options';
+import type { RolldownOutput } from '../../types/rolldown-output';
 
 type WatcherEvent = 'close' | 'event' | 'restart' | 'change';
 
 type ChangeEvent = 'create' | 'update' | 'delete';
 
-// TODO: find a way use `RolldownBuild` instead of `Bundler`.
-type RolldownWatchBuild = BindingWatcherBundler;
+type RolldownWatchBuild = {
+  /** Generate additional outputs from this build. */
+  generate(outputOptions?: OutputOptions): Promise<RolldownOutput>;
+  /** Generate and write additional outputs from this build. */
+  write(outputOptions?: OutputOptions): Promise<RolldownOutput>;
+  /** Close the build and let plugins clean up resources via `closeBundle`. */
+  close(): Promise<void>;
+};
 
 /**
  * - `START`: the watcher is (re)starting

@@ -63,6 +63,22 @@ impl BindingWatcherEvent {
     }
   }
 
+  /// The index of the watch task that produced this event, or `null` for events that are not tied
+  /// to one task.
+  #[napi]
+  pub fn task_index(&self) -> Option<u32> {
+    let index = match &self.inner {
+      WatcherEventInner::BundleEvent(event, _) => match event {
+        WatchEvent::BundleStart(data) => data.task_index.index(),
+        WatchEvent::BundleEnd(data) => data.task_index.index(),
+        WatchEvent::Error(data) => data.task_index.index(),
+        WatchEvent::Start | WatchEvent::End => return None,
+      },
+      _ => return None,
+    };
+    u32::try_from(index).ok()
+  }
+
   #[napi]
   pub fn bundle_end_data(&self) -> BindingBundleEndEventData {
     match &self.inner {

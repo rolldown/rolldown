@@ -508,8 +508,14 @@ impl GroupPlanner<'_> {
     min_size: f64,
     max_size: f64,
   ) -> Option<(ModuleGroup, ModuleGroup)> {
+    if group.modules.len() < 2 {
+      return None;
+    }
+
     let mut modules = group.modules.iter().copied().collect::<Vec<_>>();
-    // Split by lexical relevance first (stable module id), then by size constraints.
+    // Split by lexical relevance first (stable module id), then by size constraints,
+    // without introducing circular chunk dependencies.
+    // See internal-docs/manual-code-splitting/implementation.md.
     modules.sort_unstable_by(|lhs, rhs| {
       let lhs_module = &self.link_output.module_table[*lhs];
       let rhs_module = &self.link_output.module_table[*rhs];
@@ -519,14 +525,38 @@ impl GroupPlanner<'_> {
         .then(lhs_module.exec_order().cmp(&rhs_module.exec_order()))
     });
 
-    let (split_index, left_size, right_size) =
-      find_relevance_split_index(&modules, &self.link_output.module_table, min_size, max_size)?;
+    let pos_by_module: FxHashMap<ModuleIdx, usize> =
+      modules.iter().enumerate().map(|(pos, &module_idx)| (module_idx, pos)).collect();
+    let strict_order = self.options.is_strict_execution_order_enabled();
+    let mut edges = Vec::new();
+    for (src, &module_idx) in modules.iter().enumerate() {
+      let meta = &self.link_output.metas[module_idx];
+      let deps = meta
+        .load_dependencies
+        .iter()
+        .chain(strict_order.then_some(&meta.dependencies).into_iter().flatten());
+      for &dep in deps {
+        if let Some(&dst) = pos_by_module.get(&dep)
+          && src != dst
+        {
+          edges.push((src, dst));
+        }
+      }
+    }
+
+    let (left_indices, right_indices, left_size, right_size) = find_relevance_split_index(
+      &modules,
+      &self.link_output.module_table,
+      &edges,
+      min_size,
+      max_size,
+    )?;
 
     Some((
       ModuleGroup {
         name: group.name.clone(),
         match_group_index: group.match_group_index,
-        modules: modules[..split_index].iter().copied().collect(),
+        modules: left_indices.into_iter().map(|idx| modules[idx]).collect(),
         priority: group.priority,
         sizes: left_size,
         entries_aware_bits: group.entries_aware_bits.clone(),
@@ -534,7 +564,7 @@ impl GroupPlanner<'_> {
       ModuleGroup {
         name: group.name.clone(),
         match_group_index: group.match_group_index,
-        modules: modules[split_index..].iter().copied().collect(),
+        modules: right_indices.into_iter().map(|idx| modules[idx]).collect(),
         priority: group.priority,
         sizes: right_size,
         entries_aware_bits: group.entries_aware_bits.clone(),
@@ -958,9 +988,10 @@ fn stable_id_similarity(lhs: &str, rhs: &str) -> i32 {
 fn find_relevance_split_index(
   modules: &[ModuleIdx],
   module_table: &ModuleTable,
+  edges: &[(usize, usize)],
   min_size: f64,
   max_size: f64,
-) -> Option<(usize, f64, f64)> {
+) -> Option<(Vec<usize>, Vec<usize>, f64, f64)> {
   if modules.len() < 2 {
     return None;
   }
@@ -971,7 +1002,135 @@ fn find_relevance_split_index(
     .collect::<Vec<_>>();
   let sizes =
     modules.iter().map(|module_idx| module_size(*module_idx, module_table)).collect::<Vec<_>>();
-  pick_relevance_split_index(&keys, &sizes, min_size, max_size)
+  pick_acyclic_relevance_split(&keys, &sizes, edges, min_size, max_size)
+}
+
+fn pick_acyclic_relevance_split(
+  keys: &[&str],
+  sizes: &[f64],
+  edges: &[(usize, usize)],
+  min_size: f64,
+  max_size: f64,
+) -> Option<(Vec<usize>, Vec<usize>, f64, f64)> {
+  debug_assert_eq!(keys.len(), sizes.len());
+  let len = keys.len();
+  if len < 2 {
+    return None;
+  }
+
+  if edges.is_empty() {
+    let (split, left_size, right_size) =
+      pick_relevance_split_index(keys, sizes, min_size, max_size, |_| true)?;
+    return Some(((0..split).collect(), (split..len).collect(), left_size, right_size));
+  }
+
+  // A lexical cut at `k` creates a chunk cycle iff edges cross both `..k -> k..` and `k.. -> ..k`.
+  let mut diff = vec![(0_isize, 0_isize); len + 1];
+  for &(src, dst) in edges {
+    debug_assert!(src < len && dst < len);
+    if src < dst {
+      diff[src + 1].0 += 1;
+      diff[dst + 1].0 -= 1;
+    } else if src > dst {
+      diff[dst + 1].1 += 1;
+      diff[src + 1].1 -= 1;
+    }
+  }
+  let mut cyclic_split = vec![false; len];
+  let (mut forward, mut backward) = (0_isize, 0_isize);
+  for k in 1..len {
+    forward += diff[k].0;
+    backward += diff[k].1;
+    cyclic_split[k] = forward > 0 && backward > 0;
+  }
+
+  if let Some((split, left_size, right_size)) =
+    pick_relevance_split_index(keys, sizes, min_size, max_size, |k| !cyclic_split[k])
+  {
+    return Some(((0..split).collect(), (split..len).collect(), left_size, right_size));
+  }
+
+  pick_topological_scc_split(keys, sizes, edges, min_size, max_size)
+}
+
+fn pick_topological_scc_split(
+  keys: &[&str],
+  sizes: &[f64],
+  edges: &[(usize, usize)],
+  min_size: f64,
+  max_size: f64,
+) -> Option<(Vec<usize>, Vec<usize>, f64, f64)> {
+  let len = keys.len();
+  let mut graph = petgraph::graphmap::DiGraphMap::<usize, ()>::with_capacity(len, edges.len());
+  for idx in 0..len {
+    graph.add_node(idx);
+  }
+  for &(src, dst) in edges {
+    if src != dst {
+      graph.add_edge(src, dst, ());
+    }
+  }
+
+  let sccs = rolldown_utils::tarjan_scc(&graph);
+  let scc_count = sccs.len();
+  if scc_count < 2 {
+    return None;
+  }
+
+  let mut scc_of = vec![0_usize; len];
+  let mut scc_min_pos = vec![usize::MAX; scc_count];
+  let mut scc_sizes = vec![0.0_f64; scc_count];
+  for (scc_id, members) in sccs.iter().enumerate() {
+    for &idx in members {
+      scc_of[idx] = scc_id;
+      scc_min_pos[scc_id] = scc_min_pos[scc_id].min(idx);
+      scc_sizes[scc_id] += sizes[idx];
+    }
+  }
+
+  let scc_edges: FxHashSet<(usize, usize)> =
+    edges.iter().map(|&(s, d)| (scc_of[s], scc_of[d])).filter(|(s, d)| s != d).collect();
+
+  // Try dependency-first then importer-first order in case `min_size` only allows one direction.
+  for reverse_edges in [true, false] {
+    let mut adj = vec![Vec::new(); scc_count];
+    let mut in_degree = vec![0_usize; scc_count];
+    for &(src, dst) in &scc_edges {
+      let (from, to) = if reverse_edges { (dst, src) } else { (src, dst) };
+      adj[from].push(to);
+      in_degree[to] += 1;
+    }
+
+    // Deterministic Kahn topological sort: each SCC's `scc_min_pos` is unique.
+    let mut ready: BinaryHeap<Reverse<(usize, usize)>> = in_degree
+      .iter()
+      .enumerate()
+      .filter_map(|(id, &deg)| (deg == 0).then_some(Reverse((scc_min_pos[id], id))))
+      .collect();
+    let mut order = Vec::with_capacity(scc_count);
+    while let Some(Reverse((_, id))) = ready.pop() {
+      order.push(id);
+      for &next in &adj[id] {
+        in_degree[next] -= 1;
+        if in_degree[next] == 0 {
+          ready.push(Reverse((scc_min_pos[next], next)));
+        }
+      }
+    }
+    debug_assert_eq!(order.len(), scc_count);
+
+    let ordered_keys: Vec<&str> = order.iter().map(|&id| keys[scc_min_pos[id]]).collect();
+    let ordered_sizes: Vec<f64> = order.iter().map(|&id| scc_sizes[id]).collect();
+    if let Some((split, left_size, right_size)) =
+      pick_relevance_split_index(&ordered_keys, &ordered_sizes, min_size, max_size, |_| true)
+    {
+      let left = order[..split].iter().flat_map(|&id| sccs[id].iter().copied()).collect();
+      let right = order[split..].iter().flat_map(|&id| sccs[id].iter().copied()).collect();
+      return Some((left, right, left_size, right_size));
+    }
+  }
+
+  None
 }
 
 fn pick_relevance_split_index(
@@ -979,6 +1138,7 @@ fn pick_relevance_split_index(
   sizes: &[f64],
   min_size: f64,
   max_size: f64,
+  can_split: impl Fn(usize) -> bool,
 ) -> Option<(usize, f64, f64)> {
   debug_assert_eq!(keys.len(), sizes.len());
   if keys.len() < 2 || sizes.len() < 2 {
@@ -1016,6 +1176,10 @@ fn pick_relevance_split_index(
   let mut best_max_side_size = f64::INFINITY;
 
   for split_index in left_bound..=right_bound {
+    if !can_split(split_index) {
+      continue;
+    }
+
     let left_size = prefix_sizes[split_index];
     let right_size = total_size - left_size;
     if left_size < min_size || right_size < min_size {
@@ -1149,7 +1313,7 @@ fn add_module_and_dependencies_to_group_recursively(
 
 #[cfg(test)]
 mod tests {
-  use super::{pick_relevance_split_index, stable_id_similarity};
+  use super::{pick_acyclic_relevance_split, pick_relevance_split_index, stable_id_similarity};
 
   struct SplitCase<'a> {
     keys: &'a [&'a str],
@@ -1163,7 +1327,8 @@ mod tests {
   fn assert_split(case: &SplitCase) {
     let similarities: Vec<i32> =
       case.keys.windows(2).map(|w| stable_id_similarity(w[0], w[1])).collect();
-    let result = pick_relevance_split_index(case.keys, case.sizes, case.min_size, case.max_size);
+    let result =
+      pick_relevance_split_index(case.keys, case.sizes, case.min_size, case.max_size, |_| true);
     match (result, case.expected) {
       (Some((split, _, _)), Some(expected)) => {
         let (left, right) = (&case.keys[..split], &case.keys[split..]);
@@ -1247,5 +1412,53 @@ mod tests {
       max_size: 10.0,
       expected: None,
     });
+  }
+
+  #[test]
+  fn acyclic_relevance_split_cases() {
+    let check = |keys: &[&str],
+                 sizes: &[f64],
+                 edges: &[(usize, usize)],
+                 min_size,
+                 max_size,
+                 expected: Option<(&[usize], &[usize])>| {
+      let result = pick_acyclic_relevance_split(keys, sizes, edges, min_size, max_size);
+      let Some((mut left, mut right, left_size, right_size)) = result else {
+        assert!(expected.is_none(), "expected split {expected:?}, got None");
+        return;
+      };
+      let mut in_left = vec![false; keys.len()];
+      for &i in &left {
+        in_left[i] = true;
+      }
+      assert!(
+        !(edges.iter().any(|&(s, d)| in_left[s] && !in_left[d])
+          && edges.iter().any(|&(s, d)| !in_left[s] && in_left[d])),
+        "split introduced circular chunk dependency: edges={edges:?}",
+      );
+      assert_eq!(
+        (left_size, right_size),
+        (left.iter().map(|&i| sizes[i]).sum(), right.iter().map(|&i| sizes[i]).sum()),
+      );
+      left.sort_unstable();
+      right.sort_unstable();
+      assert_eq!(Some((left.as_slice(), right.as_slice())), expected);
+    };
+
+    let abc = ["a.js", "b.js", "c.js"];
+    let abcd = ["a.js", "b.js", "c.js", "d.js"];
+    let dirs = ["alpha/a.js", "alpha/b.js", "beta/a.js", "beta/b.js"];
+    let edges_a_to_b = [(0, 1), (0, 2), (3, 2)];
+    let edges_b_to_a = [(1, 0), (2, 3), (2, 0)];
+    // Issue #12596 lexical cut, interleaved topological fallback, SCC preserved, single SCC
+    // unsplit, directory boundaries (both directions), and min_size reversed topological order.
+    check(&abc, &[55.0, 18.0, 57.0], &[(0, 2), (2, 1)], 0.0, 100.0, Some((&[0], &[1, 2])));
+    check(&abcd, &[40.0; 4], &[(1, 3), (3, 0), (0, 2)], 0.0, 100.0, Some((&[0, 2], &[1, 3])));
+    check(&abc, &[50.0; 3], &[(0, 2), (2, 0)], 0.0, 110.0, Some((&[0, 2], &[1])));
+    check(&abc, &[50.0; 3], &[(0, 1), (1, 2), (2, 0)], 0.0, 100.0, None);
+    check(&dirs, &[20.0; 4], &edges_a_to_b, 0.0, 50.0, Some((&[0, 1], &[2, 3])));
+    check(&dirs, &[20.0; 4], &edges_b_to_a, 0.0, 50.0, Some((&[0, 1], &[2, 3])));
+    check(&abc, &[30.0, 100.0, 30.0], &[(1, 0)], 50.0, 110.0, Some((&[1], &[0, 2])));
+    check(&abc, &[30.0, 100.0, 30.0], &[(0, 1)], 50.0, 110.0, Some((&[1], &[0, 2])));
   }
 }

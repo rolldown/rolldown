@@ -81,6 +81,7 @@ pub fn codegen_options_to_napi_codegen_options(
   oxc_minify_napi::CodegenOptions {
     remove_whitespace: Some(remove_whitespace),
     ascii_only: Some(ascii_only),
+    comments: None,
     legal_comments: None,
   }
 }

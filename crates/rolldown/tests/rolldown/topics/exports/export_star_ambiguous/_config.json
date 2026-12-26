@@ -1,0 +1,10 @@
+{
+  "config": {
+    "input": [{ "name": "main", "import": "./main.js" }],
+    "format": "esm",
+    "platform": "node"
+  },
+  "snapshot": false,
+  "expectExecuted": false,
+  "_comment": "Ambiguous export-star names are excluded from the namespace, while the same declaration reached through two paths stays exported."
+}

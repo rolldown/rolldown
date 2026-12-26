@@ -17,6 +17,7 @@ test = false
 [dependencies]
 criterion2 = { workspace = true, features = ["async_tokio"] }
 ignore = { workspace = true }
+oxc_resolver = { workspace = true }
 rolldown = { workspace = true, features = ["experimental"] }
 rolldown_fs = { workspace = true, features = ["memory"] }
 rolldown_resolver = { workspace = true }
@@ -28,10 +29,12 @@ harness = false
 name = "bench"
 
 [features]
-codspeed = ["criterion2/codspeed"]
 # Swap the bench global allocator to the counting wrapper, to measure its
 # overhead against plain mimalloc on the same benchmark cases.
 tracking_allocator = []
+# Leave the global allocator unset, so the benches allocate with the system allocator. Seabed's
+# memory tool (Valgrind DHAT) sees only `malloc`, not a statically linked mimalloc.
+system_allocator = []
 
 [dev-dependencies]
 rustc-hash = { workspace = true }

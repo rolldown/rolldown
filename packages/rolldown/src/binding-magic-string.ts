@@ -282,3 +282,8 @@ type RolldownMagicStringConstructor = Omit<typeof NativeBindingMagicString, 'pro
  * @experimental
  */
 export const RolldownMagicString = NativeBindingMagicString as RolldownMagicStringConstructor;
+
+/** `meta.magicString` of the `transform` and `renderChunk` hooks. The workerd build has none. */
+export function createMagicString(code: string): RolldownMagicString | undefined {
+  return new RolldownMagicString(code);
+}

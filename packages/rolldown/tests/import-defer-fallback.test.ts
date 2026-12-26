@@ -49,11 +49,11 @@ interface Case {
 
 const cases: Case[] = [
   {
-    name: 'inline common chunks',
-    files: { 'main.js': MAIN_JS },
-    inputOptions: { preserveEntrySignatures: false },
+    name: 'inline chunks with an external dependency in the deferred closure',
+    files: { 'main.js': MAIN_JS, 'x.js': "import 'ext';\n" + X_JS },
+    inputOptions: { preserveEntrySignatures: false, external: ['ext'] },
     output: { codeSplitting: { inlineChunks: { maxSize: 4096 } } },
-    reason: '`output.codeSplitting.inlineChunks` is on',
+    reason: 'a deferred import evaluates the external module `ext`',
   },
   {
     name: 'a code splitting group with includeDependenciesRecursively: false',

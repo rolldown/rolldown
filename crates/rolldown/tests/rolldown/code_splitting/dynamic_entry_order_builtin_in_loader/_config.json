@@ -1,0 +1,12 @@
+{
+  "_comment": "`routes.js` can only be loaded through `server.js` and imports it through `router.js`. `server.js` imports `node:path`, an external module but a built-in, which never uses top-level await, so `server.js` is still walked first and the `server.js`/`router.js` cycle runs `router.js` first, as at runtime.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ],
+    "external": ["node:path"]
+  }
+}

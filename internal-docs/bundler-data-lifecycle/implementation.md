@@ -41,7 +41,7 @@ Bundle (per-build, consumed after use)
   │     ├── watch_files (fresh)
   │     ├── module_infos (Arc → bundler-level)
   │     └── transform_dependencies (Arc → bundler-level)
-  ├── warnings
+  ├── warnings, setup_warnings
   └── bundle_span
 ```
 
@@ -71,7 +71,7 @@ Data created fresh for each build and discarded (or consumed) when the build com
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PluginDriver`    | Plugin hooks carry per-build state (e.g. accumulated `watch_files`, per-module transform context). A stale driver from a previous build would leak state. |
 | `watch_files`     | The set of files a build touched. Must be fresh — a file no longer imported shouldn't trigger rebuilds.                                                   |
-| `warnings`        | Diagnostics are per-build output.                                                                                                                         |
+| `warnings`        | Diagnostics are per-build output. A successful build returns them; a failed one sends them to `on_log` itself (`Bundle::emit_warnings_of_failed_build`).  |
 | `bundle_span`     | Tracing span for this specific build.                                                                                                                     |
 | Plugin `contexts` | `PluginContext` instances carry per-build references (resolver, file emitter handles).                                                                    |
 
@@ -152,7 +152,9 @@ permanently broken:
 | Scoping            | `create_output` / `make_copy` clone `symbol_ref_db` _without_ scoping (a perf optimization) | `merge_immutable_fields_for_cache` reinstates scoping from the link stage |
 | Side-effect writes | `ScanStageCache::apply_module_side_effects_overrides` `take`s the snapshot out              | `set_snapshot` puts it back                                               |
 
-Once a large native build has instantiated its chunks, each module's linking metadata and statement table have had their last reader. Rayon frees them while `renderChunk` hooks and chunk minification run. A non-incremental build releases its symbol scopes in that job too. An incremental build keeps the scopes through generation so it can restore the scan cache even when a render hook fails. Small builds use the ordinary end-of-generation cleanup path.
+Once a build has instantiated its chunks, each module's linking metadata (`metas`) and statement table (`stmt_infos`) have had their last reader. Every build releases them before `renderChunk` hooks and chunk minification, in parallel on Rayon in native builds and inline in Wasm builds. A non-incremental build releases its symbol scopes at the same point. An incremental build keeps the scopes through generation so it can restore the scan cache even when a render hook fails.
+
+Everything else in `link_stage_output` stays alive through `GenerateStage::generate`. Right after generation finishes — including on a render error, before `renderError` or `generateBundle` runs — `bundle_up` takes `link_stage_output.symbol_db` into `merge_immutable_fields_for_cache`: an incremental build merges the symbol scopes back into `ScanStageCache`, while a non-incremental build has scopes left to drop only when it fails before that release. `bundle_up` then hands the remaining `link_stage_output` (`module_table`, etc.) to `defer_drop::spawn_drop`, so the dedicated deferred-drop worker frees it off the critical path on native builds (inline on wasm).
 
 The scan graph and plugin `ModuleInfo` snapshots share immutable slices of dependency IDs. Outgoing IDs keep the order of first import. Incoming IDs are sorted and deduplicated when the scan rebuilds the importer lists. A rebuild replaces the slices and keeps the separate module-index sets used for graph traversal. Full scans rebuild and publish incoming lists in parallel after every `moduleParsed` hook finishes. Dependency resolution updates the published snapshot’s outgoing lists using copy-on-write, so an earlier reader keeps its original view. Full scans with lazy barrel disabled can also update just the incoming lists and entry flag. Partial scans and lazy barrels rebuild the snapshot from the final import records. A plugin that retains its context may keep the module-info map after the build closes. Only its last owner releases the map. For large native graphs, the caller and up to three scoped helpers free disjoint shards, so a JavaScript finalizer can complete independently of other builds on Rayon.
 
@@ -458,7 +460,7 @@ Rust keeps the JS functions of the bundler options only while their owner is ope
 
 ### The rule
 
-- Each function field of the bundler options uses `UntrackedJsCallback` (`crates/rolldown_binding/src/types/js_callback_release.rs`). That type has no call methods. `normalize_binding_options` creates one group (`JsCallbackRelease`) for each call. It gives each callback to `JsCallbackRelease::track`, which returns a `ReleasableJsCallback`. A `ReleasableJsCallback` keeps the callback in a shared slot, so that the release can take it out.
+- Each function field of the bundler options and of `BindingDevOptions` uses `UntrackedJsCallback` (`crates/rolldown_binding/src/types/js_callback_release.rs`). That type has no call methods. `normalize_binding_options` creates one group (`JsCallbackRelease`) for each call, and `BindingDevEngine::new` one for the dev options. It gives each callback to `JsCallbackRelease::track`, which returns a `ReleasableJsCallback`. A `ReleasableJsCallback` keeps the callback in a shared slot, so that the release can take it out.
 - The owner of the options gives each group to its `SharedJsCallbackRelease`. The close of the owner requests the release at its end. Each operation that the close does not wait for keeps a hold while it runs. The release runs when the last hold drops. After the release, the options keep no strong reference to a JS function, so the cycle has no root.
 
 | Owner                           | Release point                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -470,8 +472,8 @@ Rust keeps the JS functions of the bundler options only while their owner is ope
 - The group keeps weak references to the slots. So it does not keep a callback alive after its options are gone.
 - When a call starts before the release, the call keeps its own clone and ends normally. `onLog` still uses `invoke_eager`, which queues the JS call before it returns (rolldown/rolldown#11374).
 - A call after the release gives an error with the message "A JS function of the bundler options was called after the bundle closed." A call of `watch.onInvalidate` after the release does nothing.
-  - Example: a plugin keeps `this`, and the options have an `external` function. After a dev engine close, the plugin calls `this.resolve()`. Then `this.resolve()` rejects, and the `cause` of its error has the release message.
-  - After `bundle.close()`, the same call fails before it gets to the option function, because that close drops the plugin driver.
+  - Example: a plugin keeps `this`, the options have an `external` function, and JS keeps an event result of a watcher. The event result keeps the plugin driver. After the watcher closes, the plugin calls `this.resolve()`. Then `this.resolve()` rejects, and the `cause` of its error has the release message.
+  - Without an event result, the same call fails before it gets to the option function, because the watcher close drops the plugin driver. `bundle.close()` and a dev engine close drop it too.
 - Option getters still work after the close, because each options object reads all its values in its constructor (see [Normalized options objects](#normalized-options-objects)).
 - The compiler checks only the fields that use `UntrackedJsCallback`. So a new function option must use it too. Nothing checks a new field that uses `JsCallback` or `MaybeAsyncJsCallback` directly, because plugin hooks and the watcher event listener also use them.
 
@@ -485,7 +487,7 @@ Rust keeps the JS functions of the bundler options only while their owner is ope
 
   The release does not make them wait, because a wait deadlocks when a `closeBundle` hook awaits that close. Only the release waits for that work.
 
-- Plugin hooks are not in the group. `PluginDriver` keeps them, and the plugin context keeps the driver only as a `Weak` pointer. `ClassicBundler::close()` removes `last_bundle_handle`, so a plugin that keeps the build object does not keep the driver after the close. But a plugin that keeps the dev engine object makes a cycle. The JS dev engine keeps the native engine, and the native engine keeps the plugin driver.
+- Plugin hooks are not in the group. `PluginDriver` keeps them, and the plugin context keeps the driver only as a `Weak` pointer. `ClassicBundler::close()` removes `last_bundle_handle`, so a plugin that keeps the build object does not keep the driver after the close. The dev engine close drops its plugins once the coordinator has stopped (`Bundler::release_after_close`). Without that, a plugin that keeps the dev engine object makes a cycle, as Vite's plugins do: the JS dev engine keeps the native engine, and the native engine keeps the plugins.
 - A build that the user never closes never releases its callbacks. If JS keeps a native object that keeps its options alive, the GC never frees its plugins. An example of such an object is the `BindingPluginContext` of `this` in a hook. Without such an object, the GC frees the callbacks with the build object.
 - The watcher event listener is not an option callback, so the release does not cover it.
 
@@ -497,8 +499,8 @@ Rust keeps the JS functions of the bundler options only while their owner is ope
 - `packages/rolldown/tests/dev/dev-close.test.ts`:
   - a `closeBundle` hook that awaits `engine.close()`,
   - a second dev engine close while `closeBundle` runs,
-  - the error after the release.
-- `packages/rolldown/tests/watch/watch.test.ts`: a rebuild after an event result close, and a watcher close while an event result close runs `closeBundle`.
+  - the error of a kept plugin context after the close.
+- `packages/rolldown/tests/watch/watch.test.ts`: a rebuild after an event result close, a watcher close while an event result close runs `closeBundle`, and the error after the release.
 
 ## Synchronous hook returns
 

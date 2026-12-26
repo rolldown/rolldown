@@ -1,0 +1,53 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+// a.js
+const A = 1;
+export { A };
+
+```
+
+## m-w.js
+
+```js
+import { t as P } from "./p.js";
+// m-w.js
+const W = P;
+export { W };
+
+```
+
+## main.js
+
+```js
+// main.js
+const { W } = await import("./m-w.js");
+const { load } = await import("./z.js");
+const { A } = await load();
+if (!(W === "Pq" && A === 1)) throw new Error("bad " + W);
+
+```
+
+## p.js
+
+```js
+// p.js
+const P = "P" + (globalThis.QV ?? "q");
+export { P as t };
+
+```
+
+## z.js
+
+```js
+import "./p.js";
+// z.js
+const load = () => import("./a.js");
+export { load };
+
+```

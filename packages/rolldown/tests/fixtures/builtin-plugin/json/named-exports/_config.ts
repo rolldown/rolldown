@@ -4,6 +4,7 @@ import { expect } from 'vitest';
 
 export default defineTest({
   config: {
+    experimental: { importAttributes: true },
     plugins: [viteJsonPlugin({ stringify: false, minify: true, namedExports: true })],
   },
   async afterTest(output) {

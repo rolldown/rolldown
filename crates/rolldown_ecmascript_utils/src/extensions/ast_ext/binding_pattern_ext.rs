@@ -174,7 +174,7 @@ mod tests {
       ast::{
         ArrayExpressionElement, AssignmentOperator, Expression, ObjectPropertyKind, Statement,
       },
-      builder::AstBuilder,
+      builder::DummyAstBuilder,
     },
     codegen::Codegen,
     parser::Parser,
@@ -191,7 +191,7 @@ mod tests {
       unreachable!("expected a variable declaration")
     };
     let pattern = decl.declarations[0].id.clone_in(allocator);
-    pattern.into_expression(&AstBuilder::new(allocator))
+    pattern.into_expression(&DummyAstBuilder::new(allocator))
   }
 
   #[test]
@@ -238,7 +238,7 @@ mod tests {
   /// as the finalizer does for a wrapped module, and prints the result.
   fn declaration_into_assignment(source: &str) -> String {
     let allocator = Allocator::default();
-    let builder = AstBuilder::new(&allocator);
+    let builder = DummyAstBuilder::new(&allocator);
     let mut program = Parser::new(&allocator, source, SourceType::default()).parse().program;
     let Some(Statement::VariableDeclaration(decl)) = program.body.first() else {
       unreachable!("expected a variable declaration")

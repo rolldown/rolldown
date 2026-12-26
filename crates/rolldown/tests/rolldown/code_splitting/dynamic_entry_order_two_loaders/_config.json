@@ -1,0 +1,11 @@
+{
+  "_comment": "`a.js` can only be loaded through `z2.js`, and `z2.js` only through `z1.js`. `a.js` imports both, through `m1.js` and `m2.js`, so both are walked before it, outermost first as they run: `z1.js`, then `z2.js`. Each cycle then runs `m1.js` or `m2.js` first, as at runtime. `z2.js` could not be walked first: `z1.js`, which it does not dominate, imports `m1.js`.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ]
+  }
+}

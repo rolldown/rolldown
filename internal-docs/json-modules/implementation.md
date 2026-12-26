@@ -14,7 +14,18 @@ Before semantic analysis, the fallback normalizes object properties to JSON sema
 
 The core JSON lazy-export pass handles the resulting expression as usual. Keys containing lone surrogates remain on the default export, since such keys cannot be ECMAScript export names.
 
-The builtin Vite JSON plugin uses the same fallback for its ESM conversion. It emits named bindings only when `namedExports` is enabled and reuses each binding on the default object, keeping object identity intact. In stringify mode it validates the exceptional input and keeps its raw JSON text for the runtime `JSON.parse`, including when minification was requested.
+### Spec JSON modules (`with { type: 'json' }`) vs. legacy `.json` imports
+
+Per the TC39 JSON modules specification, a `ModuleType::Json` module imported with `{ type: 'json' }` (`NormalModule::is_default_only_json_module`, active under `experimental.importAttributes`) exposes only a `default` export — no named exports for top-level keys. Bare `.json` imports without `{ type: 'json' }` keep legacy named exports.
+
+To preserve tree-shaking of `import data from './x.json' with { type: 'json' }; data.foo` without leaking named exports:
+
+- `json_object_expr_to_esm` still splits top-level object properties into internal `var` bindings for default-only JSON modules, but skips emitting `export { ... }`, does not add keys to `module.named_exports`, and instead stores the key-to-symbol map in `LinkingMetadata::json_property_symbols`.
+- `resolve_member_expr_refs` resolves default-import property reads (`data.foo`) against `json_property_symbols` only when the canonical target is the JSON module's `default_export_ref` (not its namespace re-exported as `default` via `export * as default`), while named imports (`import { foo }`), namespace reads (`ns.foo`), `export *`, and `__exportAll` consult only `resolved_exports` (which contains only `"default"`). Property splitting is skipped when `preserveModules` is enabled or the JSON module is an entry (including dynamic entries), so private per-key bindings never become cross-chunk exports on a preserved or entry namespace.
+- `LinkingMetadata::inlines_json_keys` stays enabled for unwrapped default-only JSON modules even when `namespace_included` is `true`, because `__exportAll` only references `default`, allowing unreferenced keys to fold back into the default object literal.
+- When `codeSplitting` is disabled, `determine_module_exports_kind` marks a dynamically imported default-only JSON module as `WrapKind::Esm` (instead of promoting it to CommonJS, whose `__toESM` interop would copy top-level keys), and `generate_lazy_export` keeps that lazy ESM wrapper so the JSON payload allocates on the first `import()` call rather than at bundle startup.
+
+The builtin Vite JSON plugin uses the same fallback for its ESM conversion. It emits named bindings only when `namedExports` is enabled and the module has no `type: 'json'` attribute and reuses each binding on the default object, keeping object identity intact. In stringify mode it validates the exceptional input and keeps its raw JSON text for the runtime `JSON.parse`, including when minification was requested.
 
 ## Files
 

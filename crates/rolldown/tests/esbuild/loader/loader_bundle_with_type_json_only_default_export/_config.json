@@ -1,10 +1,16 @@
 {
+  "_comment": "JSON modules imported with { type: 'json' } only expose a default export, so the named import `foo` on line 2 of entry.js is expected to fail with MISSING_EXPORT (matching compile-log.txt).",
   "config": {
     "input": [
       {
         "name": "entry",
         "import": "entry.js"
       }
-    ]
-  }
+    ],
+    "experimental": {
+      "importAttributes": true
+    }
+  },
+  "expectError": true,
+  "expectExecuted": false
 }

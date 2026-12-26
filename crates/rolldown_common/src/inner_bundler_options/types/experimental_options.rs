@@ -102,6 +102,12 @@ impl ExperimentalOptions {
     self.incremental_build.unwrap_or(false)
   }
 
+  /// The chunk import map keeps importers unchanged when a chunk they import changes, so the
+  /// export names they hold must not depend on the other exports of that chunk.
+  pub fn uses_stable_export_names(&self) -> bool {
+    self.chunk_import_map.is_some()
+  }
+
   pub fn is_attach_debug_info_full(&self) -> bool {
     self.attach_debug_info.is_some_and(|info| info.is_full())
   }

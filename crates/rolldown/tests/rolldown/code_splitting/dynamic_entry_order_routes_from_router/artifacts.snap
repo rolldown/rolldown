@@ -1,0 +1,64 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+const { server_exports } = await import("./server2.js");
+const r = await server_exports.default();
+if (!(r.join() === "1:router(ctx),2:router(ctx)")) throw new Error("bad " + r);
+
+```
+
+## route-1.js
+
+```js
+import { r as getRouter } from "./server.js";
+// route-1.js
+const A = () => "1:" + getRouter();
+export { A };
+
+```
+
+## route-2.js
+
+```js
+import { r as getRouter } from "./server.js";
+// route-2.js
+const A = () => "2:" + getRouter();
+export { A };
+
+```
+
+## server.js
+
+```js
+// router.js
+var __exportAll = (all) => {
+	const target = {};
+	for (const name in all) Object.defineProperty(target, name, {
+		get: all[name],
+		enumerable: true
+	});
+	return target;
+};
+const getRouter = () => `router(${getStartContext()})`;
+const loadRoutes = async () => (await Promise.all([import("./route-1.js"), import("./route-2.js")])).map((r) => r.A());
+// server.js
+function getStartContext() {
+	return "ctx";
+}
+const server_exports = /* @__PURE__ */ __exportAll({ default: () => loadRoutes });
+export { server_exports as n, getRouter as r, getStartContext as t };
+
+```
+
+## server2.js
+
+```js
+export { n as server_exports } from "./server.js";
+
+```

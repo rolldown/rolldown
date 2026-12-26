@@ -80,6 +80,7 @@ import {
   assertReadyPortFree,
   describeReady,
   freshCacheDir,
+  parseExec,
   parseReadySpec,
   runEnv,
 } from './lib/node/launch.mjs';
@@ -3663,7 +3664,7 @@ function nodeRunOptsFactory(target, { timeoutMs = 60_000 } = {}) {
   const slug = targetSlug(target.entry);
   const shared = target.cache === 'warm' ? freshCacheDir(STATE_DIR, `${slug}-warm`) : null;
   return (index) => ({
-    execPath: target.exec,
+    ...parseExec(target.exec),
     entry: target.entry,
     args: target.args,
     cwd: target.cwd,
@@ -3722,7 +3723,7 @@ async function cmdNodeMeasure(argv) {
 async function runNodeTiming(target, { runs, warmup, timeoutMs }) {
   const runOptsFor = nodeRunOptsFactory(target, { timeoutMs });
   process.stderr.write(`boot floor (empty script on this runtime)...\n`);
-  const floor = await measureBootFloor({ execPath: target.exec });
+  const floor = await measureBootFloor(parseExec(target.exec));
   const samples = await gatherStartupSamples(runOptsFor, {
     runs,
     warmup,
@@ -4806,7 +4807,7 @@ function printWorkerLeads(report, cov, prof, graph, top, handlers = null) {
   }
 
   if (!graph) {
-    const cause = reportSupportNote(ctx.appDir, CLI);
+    const cause = reportSupportNote(report.worker.app, CLI);
     console.log(
       cause
         ? `\n(no module-graph.json for this worker)\n${cause}`
@@ -5686,8 +5687,8 @@ server startup mode (node/deno - a process coming up, not a page loading):
   --cache cold|warm|off     V8 compile cache. cold (default) gives every run an empty cache,
                             which is what a new container pays; warm shares one primed dir.
                             Measuring warm by accident measures the cache, not the bundle.
-  --args "..." --exec <bin> --cwd <dir>    argv for the entry / the runtime binary (deno,
-                            an older node) / working directory
+  --args "..." --exec "..." --cwd <dir>    argv for the entry / the runtime and its own
+                            arguments ("deno run -A", an older node) / working directory
   graph | what-if | cut | graph-diff       work unchanged on a server build - pass
                             --dist <builtDir> or --report <dir>. A top-level import and a
                             render-blocking import are the same edge in the module graph.

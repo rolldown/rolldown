@@ -40,5 +40,5 @@ assert.deepStrictEqual(run(), [[2, "number"], "function"]);
 ### main.js
 
 ```js
-var e=/* @__PURE__ */ ((e,t)=>()=>(t||(e((t={exports:{}}).exports,t,t.exports),e=null),t.exports))(((e,t)=>{t.exports=function(){let e=[];try{throw 0}catch(require$1){var require$1=1;{function require$1(){return 2}e.push(require$1())}e.push(typeof require$1)}return[e,typeof require$1]}}));const t=require("node:assert/strict"),n=e();t.deepStrictEqual(n(),[[2,`number`],`function`]);
+var e=/* @__PURE__ */ ((e,t)=>()=>{if(!t)try{e((t={exports:{}}).exports,t,t.exports),e=null}finally{e&&(t=void 0)}return t.exports})(((e,t)=>{t.exports=function(){let e=[];try{throw 0}catch(require$1){var require$1=1;{function require$1(){return 2}e.push(require$1())}e.push(typeof require$1)}return[e,typeof require$1]}}));const t=require("node:assert/strict"),n=e();t.deepStrictEqual(n(),[[2,`number`],`function`]);
 ```

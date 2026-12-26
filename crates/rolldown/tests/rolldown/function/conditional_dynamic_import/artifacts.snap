@@ -1,0 +1,17 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+const ignored = () => import(
+	/* @vite-ignore */
+	globalThis.c ? "./p.js" : "./q.js"
+);
+const source = () => globalThis.c ? import.source("x.wasm") : import.source("y.wasm");
+export { ignored, source };
+
+```

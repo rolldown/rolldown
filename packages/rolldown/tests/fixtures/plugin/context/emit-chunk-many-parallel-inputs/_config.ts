@@ -44,7 +44,6 @@ for (let i = 0; i < EMIT_COUNT; i++) {
 let transformCount = 0;
 
 export default defineTest({
-  sequential: true,
   config: {
     input: inputs,
     plugins: [

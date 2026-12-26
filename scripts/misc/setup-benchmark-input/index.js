@@ -15,4 +15,3 @@ await import('./threejs.js');
 await import('./threejs-10x.js');
 await import('./rome.js');
 await import('./rolldown-benchcases.js');
-await import('./antd.js');

@@ -9,9 +9,9 @@ use std::{
 use arcstr::ArcStr;
 use async_lock::Mutex;
 use rolldown_common::{HmrUpdate, ScanMode, WatcherChangeKind};
-use rolldown_utils::{dashmap::FxDashSet, indexmap::FxIndexMap};
+use rolldown_utils::indexmap::FxIndexMap;
 
-use rolldown::{Bundler, HmrScanWarningsOutcome, ScanWarningsMode};
+use rolldown::{Bundler, HmrScanWarningsOutcome, ScanWarningsMode, plugin::WatchFiles};
 
 use crate::{
   BundleOutput, HmrUpdatesHandled,
@@ -45,7 +45,7 @@ pub struct BundlingTask {
   full_reload_reason: Option<&'static str>,
   /// The watch list the HMR stage added its loaded files to, kept when the rebuild that
   /// followed replaced it. See `rebuild`.
-  hmr_stage_watch_files: Option<Arc<FxDashSet<ArcStr>>>,
+  hmr_stage_watch_files: Option<Arc<WatchFiles>>,
   /// Scan-stage warning outcome from `generate_hmr_updates`, used by a follow-up `rebuild()`
   /// in the same `HmrRebuild` task to avoid emitting the same warnings twice or overwriting a
   /// scan reverted when `on_log` threw.
@@ -308,6 +308,16 @@ impl BundlingTask {
     if let Err(err) = &hmr_result {
       tracing::error!("[BundlingTask] failed to generate HMR updates: {:?}", err);
       self.hmr_errored = true;
+    }
+
+    // A follow-up rebuild scans again and emits the failed scan's warnings there. Without one,
+    // emit them before reporting the original HMR error; an `on_log` error does not replace it.
+    let will_rebuild = self.input.requires_rebuild() && (succeeded || has_callback);
+    if !will_rebuild
+      && let HmrScanWarningsOutcome::FailedScan(warnings) =
+        std::mem::take(&mut self.hmr_scan_warnings_outcome)
+    {
+      let _ = rolldown::emit_warnings(&warnings, &options).await;
     }
 
     // Deliver any assets emitted while computing this update (e.g. an image newly

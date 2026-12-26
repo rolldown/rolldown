@@ -8,12 +8,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // a.js
-const a = require("./b-BK-U6TSe.cjs").import_value.x;
+const a = require("./b-C3J-uXGu.cjs").import_value.x;
 exports.a = a;
 
 ```
 
-## b-BK-U6TSe.cjs
+## b-C3J-uXGu.cjs
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
@@ -42,12 +42,12 @@ Object.defineProperty(exports, "import_value", {
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-const require_b = require("./b-BK-U6TSe.cjs");
+const require_b = require("./b-C3J-uXGu.cjs");
 exports.b = require_b.b;
 Object.defineProperty(exports, "x", {
 	enumerable: true,
 	get: function() {
-		return import_value.x;
+		return require_b.import_value.x;
 	}
 });
 

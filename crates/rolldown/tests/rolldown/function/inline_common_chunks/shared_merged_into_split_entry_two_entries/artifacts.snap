@@ -1,0 +1,168 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## admin.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as lib2, t as init_big2 } from "./big2.js";
+// admin.js
+function init_admin() {
+	return (init_admin = __esmMin((() => {
+		init_big2();
+		globalThis.events.push("admin " + lib2());
+	})))();
+}
+init_admin();
+
+```
+
+## big2.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// big2.js
+function lib2() {
+	let total = 0;
+	for (const word of words) total += word.length;
+	return words[total % words.length];
+}
+var words;
+function init_big2() {
+	return (init_big2 = __esmMin((() => {
+		words = "orchid pepper quartz raven saffron thistle umber violet willow zephyr acorn birch cedar dogwood elm fir ginkgo hazel ironwood juniper larch maple nutmeg oak pine quince redwood spruce teak walnut arctic boreal coastal desert estuary forest glacier highland inland jungle karst lowland mesa nival oasis prairie quagmire ravine savanna tundra atoll bayou canyon esker fen gorge heath inlet jetty knoll ledge marsh notch outcrop plateau quarry reef shoal tor upland".split(" ");
+	})))();
+}
+export { lib2 as n, init_big2 as t };
+
+```
+
+## main.js
+
+```js
+import { t as init_main } from "./main2.js";
+init_main();
+
+```
+
+## main2.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as lib2, t as init_big2 } from "./big2.js";
+// big.js
+function lib() {
+	let total = 0;
+	for (const word of words$1) total += word.length;
+	return words$1[total % words$1.length];
+}
+var words$1;
+function init_big() {
+	return (init_big = __esmMin((() => {
+		words$1 = "alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu amber basalt cobalt dune ember fjord granite harbor island jasper kestrel lagoon meadow nectar orchid pepper quartz raven saffron thistle umber violet willow zephyr acorn birch cedar dogwood elm fir ginkgo hazel ironwood juniper larch maple nutmeg oak pine quince redwood spruce teak walnut".split(" ");
+	})))();
+}
+// simple.js
+function simple() {
+	return "simple+" + lib();
+}
+function init_simple() {
+	return (init_simple = __esmMin((() => {
+		init_big();
+	})))();
+}
+// big3.js
+function lib3() {
+	let total = 0;
+	for (const word of words) total += word.length;
+	return words[total % words.length];
+}
+var words;
+function init_big3() {
+	return (init_big3 = __esmMin((() => {
+		words = "karst lowland mesa nival oasis prairie quagmire ravine savanna tundra atoll bayou canyon esker fen gorge heath inlet jetty knoll ledge marsh notch outcrop plateau quarry reef shoal tor upland vale wadi xeric yardang zawn beige cerise denim ebony fawn gold henna indigo jade khaki lilac mauve navy ochre peach russet sepia taupe vanilla wheat alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar".split(" ");
+	})))();
+}
+// editor.js
+function init_editor() {
+	return (init_editor = __esmMin((() => {
+		init_big();
+		init_simple();
+		init_big2();
+		init_big3();
+		globalThis.events.push("editor " + lib() + " " + simple() + " " + lib2() + " " + lib3());
+	})))();
+}
+// main.js
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_editor();
+		globalThis.loadModeA = () => import("./mode-a.js");
+		globalThis.loadModeB = () => import("./mode-b.js");
+		globalThis.loadRoute = () => import("./route.js");
+	})))();
+}
+export { init_simple as a, lib as c, lib3 as i, init_editor as n, simple as o, init_big3 as r, init_big as s, init_main as t };
+
+```
+
+## mode-a.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { a as init_simple, c as lib, o as simple, s as init_big } from "./main2.js";
+// mode-a.js
+function init_mode_a() {
+	return (init_mode_a = __esmMin((() => {
+		init_simple();
+		init_big();
+		globalThis.events.push("mode-a " + simple() + " " + lib());
+	})))();
+}
+init_mode_a();
+
+```
+
+## mode-b.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { c as lib, s as init_big } from "./main2.js";
+// mode-b.js
+function init_mode_b() {
+	return (init_mode_b = __esmMin((() => {
+		init_big();
+		globalThis.events.push("mode-b " + lib());
+	})))();
+}
+init_mode_b();
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as t };
+
+```
+
+## route.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { i as lib3, r as init_big3 } from "./main2.js";
+import { n as lib2, t as init_big2 } from "./big2.js";
+// route.js
+function init_route() {
+	return (init_route = __esmMin((() => {
+		init_big2();
+		init_big3();
+		globalThis.events.push("route " + lib2() + " " + lib3());
+	})))();
+}
+init_route();
+
+```

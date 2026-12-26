@@ -6,6 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## entry.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 var node_fs = require("node:fs");
 Object.keys(node_fs).forEach(function(k) {
 	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
@@ -21,6 +22,7 @@ Object.keys(node_fs).forEach(function(k) {
 ## entry2.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./entry.js");
 var node_fs = require("node:fs");
 Object.keys(node_fs).forEach(function(k) {

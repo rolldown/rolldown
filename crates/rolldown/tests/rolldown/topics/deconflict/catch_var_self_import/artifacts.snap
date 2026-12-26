@@ -244,6 +244,8 @@ import e from"node:assert/strict";var t,n,t=1;t++;const r=[];try{throw 0}catch(d
 ```js
 import assert from "node:assert/strict";
 // HIDDEN [\0rolldown/runtime.js]
+// self.js
+direct, results, onlyCatch;
 function init_self() {
 	return (init_self = __esmMin((() => {
 		init_self();

@@ -1,0 +1,84 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+
+// lib.js
+const events = [];
+function record(value) {
+	events.push(value);
+	return value;
+}
+const first = record(1), { missing = record(2) } = {}, unusedEffect = record(3), last = () => first + record(4);
+const [value] = [last], read = () => value();
+
+// main.js
+assert.deepEqual(events, [
+	1,
+	2,
+	3
+]);
+assert.equal(read(), 5);
+assert.deepEqual(events, [
+	1,
+	2,
+	3,
+	4
+]);
+
+```
+
+# Variant: [treeshake: Boolean(false)]
+
+## Assets
+
+### dead.js
+
+```js
+// dead.js
+var dead_default = "unused dynamic entry";
+
+export { dead_default as default };
+```
+
+### main.js
+
+```js
+import assert from "node:assert/strict";
+
+// pure.js
+function pureCall() {}
+
+// lib.js
+const events = [];
+function record(value) {
+	events.push(value);
+	return value;
+}
+const unusedFirst = /* @__PURE__ */ pureCall(), first = record(1), unusedMiddle = () => import("./dead.js"), { missing = record(2) } = {}, unusedEffect = record(3), last = () => first + record(4), unusedLast = /* @__PURE__ */ pureCall();
+const a = () => b(), b = () => a(), First = class {
+	next = Second;
+}, Second = class {
+	next = First;
+}, [value] = [last], read = () => value();
+
+// main.js
+assert.deepEqual(events, [
+	1,
+	2,
+	3
+]);
+assert.equal(read(), 5);
+assert.deepEqual(events, [
+	1,
+	2,
+	3,
+	4
+]);
+
+```

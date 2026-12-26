@@ -35,13 +35,14 @@ export { init_a };
 ## b.js
 
 ```js
-import "./_virtual/_rolldown/runtime.js";
+import { __toESM } from "./_virtual/_rolldown/runtime.js";
 import { require_x } from "./x.js";
 import "./a.js";
 import "./_virtual/a.init.js";
 import "./y.js";
-require_x();
-globalThis.__initLog.push("b:1");
+// b.js
+var import_x = /* @__PURE__ */ __toESM(require_x());
+globalThis.__initLog.push("b:" + import_x.p);
 
 ```
 
@@ -113,12 +114,13 @@ Object.defineProperty(exports, "init_a", {
 ### b.js
 
 ```js
-require("./_virtual/_rolldown/runtime.js");
+const require_runtime = require("./_virtual/_rolldown/runtime.js");
 const require_x$1 = require("./x.js");
 require("./a.js").init_a();
 require("./y.js");
-require_x$1.default;
-globalThis.__initLog.push("b:1");
+// b.js
+var import_x = /* @__PURE__ */ require_runtime.__toESM(require_x$1.default);
+globalThis.__initLog.push("b:" + import_x.p);
 
 ```
 

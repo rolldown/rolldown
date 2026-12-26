@@ -1,0 +1,5 @@
+{
+  "used": "ok",
+  "default": "inner-default",
+  "unused": "should-be-shaken"
+}

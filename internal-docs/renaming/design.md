@@ -61,7 +61,8 @@ A binding that a `require()` call initializes stays a local of the CJS closure, 
 5. **The renamer checks the name that the finalizer prints.** The finalizer prints an import that the code reads through a namespace binding as `node_path.join` or `import_x.default`. Thus a local with the name `node_path` captures the import, although the name of the import is `join`.
 
 6. **A fixed name always resolves to its global or host binding.** Some names that the finalizer prints are not bindings that the renamer gives names to. They are global or host bindings that the output uses:
-   - `Promise` and `Object`, for a lowered `import()`;
+   - `Promise`, `Object`, and (in CJS with `generatedCode.symbols`) `Symbol`, for a lowered `import()`;
+   - `TypeError` and `Proxy`, for lowered deferred namespace writes;
    - `URL`, for `import.meta.ROLLDOWN_FILE_URL_*`;
    - `Symbol` and `Object`, in the export code;
    - `require`, `__filename` and `__dirname`, under CJS output.
@@ -72,7 +73,7 @@ A binding that a `require()` call initializes stays a local of the CJS closure, 
 
    One list tells which rewrite prints each fixed name, and which module contents cause the rewrite. Both levels use this list. The renamer renames a binding only in a module that can print the fixed name in the scope of the binding. Thus `var Promise = require('bluebird')` keeps its name in all other modules.
 
-   For `Promise` and `Object`, the list counts each module that has an `import()`, also when the finalizer keeps that `import()` native. The finalizer decides from the chunk graph and the options if it lowers an `import()`, and a copy of these conditions in the renamer could become different from the finalizer. Thus a `Promise` or `Object` binding in such a module can get a `$N` suffix that it does not need. This cost is deliberate, like the costs of principle 2.
+   For `Promise` and `Object`, the list counts each module that has an `import()`, also when the finalizer keeps that `import()` native. For `Symbol`, the list counts only an `import()` that has an import record, because the rewrite of an `import(expr)` does not print `Symbol`. The finalizer decides from the chunk graph and the options if it lowers an `import()`, and a copy of these conditions in the renamer could become different from the finalizer. Thus a `Promise`, `Object`, or `Symbol` binding in such a module can get a `$N` suffix that it does not need. This cost is deliberate, like the costs of principle 2.
 
    Rolldown prints no other name that it cannot change. The finalizer prints the top-level `this` of a CJS-wrapped module as a parameter of the CJS closure (`this$1`). The renamer gives this parameter its name, and the runtime passes the initial exports object of the module to it. The parameter is a synthesized binding, so invariant S keeps all bindings of the chunk off its name.
 

@@ -1,0 +1,14 @@
+{
+  "_comment": "In CJS output, an ES module chunk loaded by `import()` gets `Symbol.toStringTag` when it has exports",
+  "snapshot": false,
+  "config": {
+    "external": ["node:path"],
+    "format": "cjs",
+    "entryFilenames": "[name].cjs",
+    "chunkFilenames": "[name].cjs"
+  },
+  "configVariants": [
+    { "_configName": "preserve-modules", "preserveModules": true },
+    { "_configName": "no-symbols", "generatedCode": { "symbols": false } }
+  ]
+}

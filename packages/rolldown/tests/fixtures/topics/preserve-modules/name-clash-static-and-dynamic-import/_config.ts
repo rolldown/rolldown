@@ -8,7 +8,6 @@ import { expect } from 'vitest';
 // `item.js?static`, which `static.js` imports, gets `item.mjs`, and `item.js?dynamic`, which the
 // dynamically imported `dynamic.js` imports, gets `item2.mjs`. Rollup gives the same file names.
 export default defineTest({
-  sequential: true,
   config: {
     output: {
       dir: 'dist',

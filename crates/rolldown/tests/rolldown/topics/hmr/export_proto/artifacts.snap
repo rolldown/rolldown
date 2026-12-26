@@ -1,0 +1,107 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+__rolldown_runtime__.registerGraph({
+	ids: [
+		"dep.js",
+		"hmr.js",
+		"main.js"
+	],
+	localCount: 3,
+	edges: [
+		[],
+		[0],
+		[1]
+	],
+	nums: [
+		0,
+		1,
+		2
+	],
+	epoch: 1,
+	entries: [2]
+});
+// dep.js
+var dep_exports = /* @__PURE__ */ __exportAll({ ["__proto__"]: () => "v0" });
+__rolldown_runtime__.createModuleHotContext("dep.js");
+__rolldown_runtime__.registerModule("dep.js", { exports: dep_exports });
+// hmr.js
+var hmr_exports = /* @__PURE__ */ __exportAll({});
+const hmr_hot = __rolldown_runtime__.createModuleHotContext("hmr.js");
+__rolldown_runtime__.registerModule("hmr.js", { exports: hmr_exports });
+assert.ok(Object.hasOwn(dep_exports, "__proto__"), "ns should have an own `__proto__` export");
+assert.match("v0", /^v[01]$/);
+hmr_hot.accept();
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({});
+__rolldown_runtime__.createModuleHotContext("main.js");
+__rolldown_runtime__.registerModule("main.js", { exports: main_exports });
+
+```
+
+# HMR Step 0
+
+## Meta
+
+- update type: changed
+- gen: 1
+
+### Changed Ids
+
+- dep.js
+
+### Stale Ids
+
+- dep.js
+
+## Pull 0
+
+- g: 1
+- update: dep.js, hmr.js
+- executed: main.js
+- factories: (none)
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(1, 1);
+__rolldown_payload__.registerGraph({ids:["dep.js","hmr.js"],localCount:2,edges:[[],[0]],nums:[0,1]});
+//#region dep.js
+__rolldown_payload__.registerFactory("dep.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ ["__proto__"]: () => __proto__ });
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_dep = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		const __proto__ = "v1";
+	} finally {}
+}));
+
+//#endregion
+//#region hmr.js
+import * as import$hmr$2ejs_0_node_assert from "node:assert";
+__rolldown_payload__.registerFactory("hmr.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		__rolldown_runtime__.initModule("dep.js");
+		var import_dep_1 = __rolldown_runtime__.loadExports("dep.js");
+		const hot_hmr = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		import$hmr$2ejs_0_node_assert.default.ok(Object.hasOwn(import_dep_1, "__proto__"), "ns should have an own `__proto__` export");
+		import$hmr$2ejs_0_node_assert.default.match(import_dep_1.__proto__, /^v[01]$/);
+		hot_hmr.accept();
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Client
+
+- result: applied

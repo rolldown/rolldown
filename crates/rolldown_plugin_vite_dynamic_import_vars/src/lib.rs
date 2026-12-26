@@ -118,6 +118,7 @@ impl Plugin for ViteDynamicImportVarsPlugin {
               import.first_quasi_len,
               &id[..index],
               &id,
+              import.defer,
             );
           }
         }

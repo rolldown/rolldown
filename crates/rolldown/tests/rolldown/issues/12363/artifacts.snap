@@ -1,0 +1,23 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// lib/process-shim.js
+var process_shim_default;
+var init_process_shim = __esmMin((() => {
+	process_shim_default = { env: { FOO: "shim" } };
+}));
+// main.js
+var import_lib = /* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports) => {
+	init_process_shim();
+	exports.foo = process_shim_default.env.FOO;
+})))());
+assert.strictEqual(import_lib.foo, "shim");
+
+```

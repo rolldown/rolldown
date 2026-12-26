@@ -129,7 +129,7 @@ impl<'a> EcmaGenerator<'a> {
     let mut sourcemap_broken_warnings = Vec::new();
     let mut rendered_modules: FxHashMap<ModuleId, RenderedModule> =
       FxHashMap::with_capacity_and_hasher(ctx.chunk.modules.len(), rustc_hash::FxBuildHasher);
-    let mut rendered_module_sources: RenderedModuleSources = ctx
+    let rendered_module_sources: RenderedModuleSources = ctx
       .chunk
       .modules
       .iter()
@@ -147,14 +147,6 @@ impl<'a> EcmaGenerator<'a> {
         Some(RenderedModuleSource::new(idx, render.sources, render.group_split))
       })
       .collect();
-    if !ctx.options.is_strict_execution_order_enabled() && ctx.order_wrap_state.has_order_wrappers()
-    {
-      rendered_module_sources.sort_by_key(|source| {
-        source.module_idx != ctx.link_output.runtime.id()
-          && !ctx.order_wrap_state.has_order_wrapper(source.module_idx)
-      });
-    }
-
     // The inline common chunk records this file carries were finalized and printed for it; their
     // modules are part of this file like its own.
     let carried_renders = std::mem::take(&mut ctx.carried_renders);

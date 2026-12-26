@@ -1,0 +1,11 @@
+{
+  "_comment": "As in `dynamic_entry_order_routes_from_router`, but `server.js` also loads `router.js` lazily, so `router.js` is a dynamic entry between `server.js` and the routes. `server.js`, the outermost entry they can only be loaded through, is walked first, and the `server.js`/`router.js` cycle runs `router.js` first, as at runtime.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ]
+  }
+}

@@ -1,0 +1,157 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## c.js
+
+```js
+import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
+// e.js
+function init_e() {
+	return (init_e = __esmMin((() => {
+		globalThis.events.push("e");
+		globalThis.loads.push(import("./page.js"));
+	})))();
+}
+// b.js
+function init_b() {
+	return (init_b = __esmMin((() => {
+		init_c();
+		init_e();
+		globalThis.events.push("b");
+	})))();
+}
+// a.js
+var a_exports = /* @__PURE__ */ __exportAll({ a: () => a });
+function a() {
+	let total = 0;
+	for (const word of words) total += word.length;
+	return words[total % words.length];
+}
+var words;
+function init_a() {
+	return (init_a = __esmMin((() => {
+		init_b();
+		words = "orchid pepper quartz raven saffron thistle umber violet willow zephyr acorn birch cedar dogwood elm fir ginkgo hazel ironwood juniper larch maple nutmeg oak pine quince redwood spruce teak walnut arctic boreal coastal desert estuary forest glacier highland inland jungle karst lowland mesa nival oasis prairie quagmire ravine savanna tundra atoll bayou canyon esker fen gorge heath inlet jetty knoll ledge marsh notch outcrop plateau quarry reef shoal tor upland".split(" ");
+		globalThis.events.push("a " + a());
+	})))();
+}
+// d.js
+var d_exports = /* @__PURE__ */ __exportAll({});
+function init_d() {
+	return (init_d = __esmMin((() => {
+		init_a();
+		globalThis.events.push("d");
+		setTimeout(() => globalThis.events.push("d reads " + a()), 0);
+	})))();
+}
+// c.js
+var c_exports = /* @__PURE__ */ __exportAll({});
+function init_c() {
+	return (init_c = __esmMin((() => {
+		init_d();
+		globalThis.events.push("c");
+		globalThis.loads.push(import("./main.js"));
+	})))();
+}
+export { a_exports as a, init_d as i, init_c as n, init_a as o, d_exports as r, c_exports as t };
+
+```
+
+## main.js
+
+```js
+import { a as __share_require } from "./rolldown-runtime.js";
+import { t as init_main } from "./main2.js";
+import "./c.js";
+__share_require("shared-ZmCA4nrZ");
+init_main();
+
+```
+
+## main2.js
+
+```js
+import { a as __share_require, i as __share_export, r as __share, t as __esmMin } from "./rolldown-runtime.js";
+import { n as init_c } from "./c.js";
+__share("shared-ZmCA4nrZ", ((exports) => {
+	// shared.js
+	function init_shared() {
+		return (init_shared = __esmMin((() => {
+			globalThis.events.push("shared");
+			globalThis.loads.push(import("./c.js").then((n) => (n.i(), n.r)));
+		})))();
+	}
+	__share_export(exports, { t: () => init_shared });
+}));
+var share_shared = __share_require("shared-ZmCA4nrZ");
+// table.js
+var words, total;
+function init_table() {
+	return (init_table = __esmMin((() => {
+		words = "alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu amber basalt cobalt dune ember fjord granite harbor island jasper kestrel lagoon meadow nectar orchid pepper quartz raven saffron thistle umber violet willow zephyr acorn birch cedar dogwood elm fir ginkgo hazel ironwood juniper larch maple nutmeg oak pine quince redwood spruce teak walnut".split(" ");
+		total = 0;
+		for (const word of words) total += word.length;
+		globalThis.events.push("table " + words[total % words.length]);
+		globalThis.loads.push(import("./c.js").then((n) => (n.n(), n.t)));
+	})))();
+}
+// main.js
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_table();
+		init_c();
+		share_shared.t();
+		globalThis.events.push("main");
+		globalThis.loads.push(import("./c.js").then((n) => (n.o(), n.a)).then((ns) => ns.a()));
+	})))();
+}
+export { init_table as n, init_main as t };
+
+```
+
+## page.js
+
+```js
+import { a as __share_require, i as __share_export, r as __share, t as __esmMin } from "./rolldown-runtime.js";
+import { i as init_d } from "./c.js";
+__share("shared-ZmCA4nrZ", ((exports) => {
+	// shared.js
+	function init_shared() {
+		return (init_shared = __esmMin((() => {
+			globalThis.events.push("shared");
+			globalThis.loads.push(import("./c.js").then((n) => (n.i(), n.r)));
+		})))();
+	}
+	__share_export(exports, { t: () => init_shared });
+}));
+var share_shared = __share_require("shared-ZmCA4nrZ");
+// page.js
+function init_page() {
+	return (init_page = __esmMin((() => {
+		init_d();
+		share_shared.t();
+		globalThis.events.push("page");
+		globalThis.loads.push(import("./table.js"));
+	})))();
+}
+init_page();
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __share_require as a, __share_export as i, __exportAll as n, __share as r, __esmMin as t };
+
+```
+
+## table.js
+
+```js
+import { n as init_table } from "./main2.js";
+init_table();
+
+```

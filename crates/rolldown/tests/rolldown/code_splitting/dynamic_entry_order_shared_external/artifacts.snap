@@ -1,0 +1,68 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+const lazy = () => import("./w.js");
+const { serverExports } = await import("./server2.js");
+const routes = await serverExports.loadRoutes();
+export { lazy, routes };
+
+```
+
+## routes.js
+
+```js
+import { suffix } from "ext-pkg";
+import { r as getRouter } from "./server.js";
+// routes.js
+const route = () => `route(${getRouter()})${suffix}`;
+export { route };
+
+```
+
+## server.js
+
+```js
+// router.js
+var toNamespace = (all) => {
+	const target = {};
+	for (const key in all) Object.defineProperty(target, key, {
+		value: all[key],
+		enumerable: true
+	});
+	return target;
+};
+const getRouter = () => `router(${getContext()})`;
+// server.js
+function getContext() {
+	return "context";
+}
+async function loadRoutes() {
+	return [(await import("./routes.js")).route(), getRouter()];
+}
+const serverExports = toNamespace({ loadRoutes });
+export { serverExports as n, getRouter as r, getContext as t };
+
+```
+
+## server2.js
+
+```js
+export { n as serverExports } from "./server.js";
+
+```
+
+## w.js
+
+```js
+import { suffix } from "ext-pkg";
+// w.js
+const w = suffix;
+export { w };
+
+```

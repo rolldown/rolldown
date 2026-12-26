@@ -6,12 +6,12 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## dynamic_star_only.js
 
 ```js
-import { n as __hasOwnProp, t as __commonJSMin } from "./rolldown-runtime.js";
+import { n as __commonJSMin, t as __cjsExport } from "./rolldown-runtime.js";
 // dynamic_star_only.js
 var import_dynamic_star_only_dep = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	(globalThis.evaluated ??= []).push("dynamic_star_only_dep");
 	exports.answer = 42;
-})))(), answer = __hasOwnProp.call(import_dynamic_star_only_dep, "answer") ? import_dynamic_star_only_dep.answer : void 0;
+})))(), answer = __cjsExport(import_dynamic_star_only_dep, "answer");
 export { answer };
 
 ```
@@ -19,7 +19,7 @@ export { answer };
 ## main.js
 
 ```js
-import { t as __commonJSMin } from "./rolldown-runtime.js";
+import { n as __commonJSMin } from "./rolldown-runtime.js";
 import assert from "node:assert";
 // mixed_barrel.js
 (/* @__PURE__ */ __commonJSMin(((exports) => {
@@ -44,6 +44,6 @@ assert.deepStrictEqual(globalThis.evaluated, [
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __toESM as i, __hasOwnProp as n, __reExport as r, __commonJSMin as t };
+export { __toESM as i, __commonJSMin as n, __reExport as r, __cjsExport as t };
 
 ```

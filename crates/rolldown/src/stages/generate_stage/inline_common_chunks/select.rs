@@ -417,7 +417,7 @@ impl GenerateStage<'_> {
     chunk_graph: &ChunkGraph,
   ) -> Vec<Vec<ChunkIdx>> {
     let mut record_cycles = vec![];
-    for component in petgraph::algo::tarjan_scc(graph) {
+    for component in rolldown_utils::tarjan_scc(graph) {
       let selected =
         component.iter().copied().filter(|chunk_idx| candidates.contains(chunk_idx)).collect_vec();
       if selected.is_empty() {
@@ -532,6 +532,7 @@ impl GenerateStage<'_> {
       }
       if order_state.esm_init_target(module_idx, meta).is_none()
         && !matches!(meta.wrap_kind(), WrapKind::Cjs)
+        && !self.is_order_wrap_exempt(module_idx)
       {
         return Some("member has no wrapper");
       }
@@ -613,6 +614,11 @@ impl GenerateStage<'_> {
       return Some("member matches `exclude`");
     }
     let meta = &self.link_output.metas[module_idx];
+    // `rewrite_dynamic_import_of_defer_target` reads the deferred namespace from the
+    // imported file. A record loader only registers the factory.
+    if meta.dynamic_defer_target {
+      return Some("target of import.defer()");
+    }
     if meta.is_tla_or_contains_tla_dependency {
       return Some("member uses top-level await");
     }

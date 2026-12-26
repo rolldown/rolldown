@@ -24,6 +24,7 @@ export { x };
 ## mod2.js
 
 ```js
+import "./mod1.js";
 // mod2.js
 const y = 2;
 export { y };

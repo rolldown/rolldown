@@ -10,7 +10,7 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "vue": "catalog:",
-    "vue-router": "^5.5.0"
+    "vue-router": "^5.7.0"
   },
   "devDependencies": {
     "@oxc-node/cli": "catalog:",

@@ -3,7 +3,7 @@ use std::{fmt, path::Path};
 use arcstr::ArcStr;
 use cow_utils::CowUtils;
 use oxc::{
-  ast::ast::{Expression, ObjectPropertyKind, Program},
+  ast::ast::{Expression, ImportPhase, ObjectPropertyKind, Program},
   ast_visit::{VisitJs, walk_js},
   span::{GetSpan, Span},
 };
@@ -22,28 +22,38 @@ use super::dynamic_import_to_glob::{
 struct DynamicImportRequest<'a> {
   pub query: Option<&'a str>,
   pub import: bool,
-  pub attributes: Option<&'a str>,
+  pub attributes: Vec<&'a str>,
+  pub defer: bool,
 }
 
 fn format_glob_options<'a, 'b: 'a>(
   request: &'b DynamicImportRequest<'a>,
 ) -> impl fmt::Display + 'a {
   fmt::from_fn(move |formatter| {
-    if request.query.is_none() && request.attributes.is_none() {
+    if request.query.is_none() && request.attributes.is_empty() && !request.defer {
       return Ok(());
     }
     formatter.write_str(", { ")?;
+    let mut need_comma = false;
     if let Some(query) = request.query {
       write!(formatter, "query: {}", to_string_literal(query))?;
       if request.import {
         formatter.write_str(", import: \"*\"")?;
       }
+      need_comma = true;
     }
-    if let Some(attributes) = request.attributes {
-      if request.query.is_some() {
+    if !request.attributes.is_empty() {
+      if need_comma {
         formatter.write_str(", ")?;
       }
-      write!(formatter, "with: {attributes}")?;
+      write!(formatter, "with: {{ {} }}", request.attributes.join(", "))?;
+      need_comma = true;
+    }
+    if request.defer {
+      if need_comma {
+        formatter.write_str(", ")?;
+      }
+      formatter.write_str("phase: \"defer\"")?;
     }
     formatter.write_str(" }")
   })
@@ -51,7 +61,7 @@ fn format_glob_options<'a, 'b: 'a>(
 
 #[derive(Default)]
 pub struct ImportOptions {
-  attributes_span: Option<Span>,
+  attributes: Vec<Span>,
   assert_span: Option<Span>,
   invalid_attributes: Vec<(Span, InvalidImportAttributeKind)>,
 }
@@ -98,21 +108,20 @@ fn import_options(options: Option<&Expression<'_>>, validate: bool) -> ImportOpt
     }
     return result;
   };
-  result.attributes_span = Some(object.span);
 
-  // Validate against the glob plugin's attribute rules while the original spans are available.
+  // Only valid attributes are forwarded, because the glob plugin rejects the others.
   // See internal-docs/import-attributes/implementation.md.
-  if validate {
-    for property in &object.properties {
-      let valid = property.as_property().is_some_and(|property| {
-        property.key.literal_name().is_some()
-          && matches!(property.value.get_inner_expression(), Expression::StringLiteral(_))
-      });
-      if !valid {
-        result
-          .invalid_attributes
-          .push((property.span(), InvalidImportAttributeKind::DynamicImportAttribute));
-      }
+  for property in &object.properties {
+    let valid = property.as_property().is_some_and(|property| {
+      property.key.literal_name().is_some()
+        && matches!(property.value.get_inner_expression(), Expression::StringLiteral(_))
+    });
+    if valid {
+      result.attributes.push(property.span());
+    } else if validate {
+      result
+        .invalid_attributes
+        .push((property.span(), InvalidImportAttributeKind::DynamicImportAttribute));
     }
   }
   result
@@ -130,6 +139,7 @@ pub struct AsyncImport {
   pub source_span: Span,
   pub options: ImportOptions,
   pub first_quasi_len: usize,
+  pub defer: bool,
 }
 
 pub struct DynamicImportVarsVisit<'a> {
@@ -167,6 +177,10 @@ impl DynamicImportVarsVisit<'_> {
     if let Expression::ImportExpression(import_expr) = expr
       && let Expression::TemplateLiteral(source) = &import_expr.source
     {
+      if matches!(import_expr.phase, Some(ImportPhase::Source)) {
+        return true;
+      }
+
       // Respects @vite-ignore comment (e.g., import(/* @vite-ignore */ `..`))
       if self.vite_ignored_starts.contains(&source.span.start) {
         return false;
@@ -195,6 +209,7 @@ impl DynamicImportVarsVisit<'_> {
         && bundler_options.experimental.is_import_attributes_enabled()
         && bundler_options.checks.contains(EventKindSwitcher::InvalidImportAttribute);
       let options = import_options(import_expr.options.as_ref(), validate);
+      let defer = matches!(import_expr.phase, Some(ImportPhase::Defer));
       if glob.as_bytes()[0] != b'.' && glob.as_bytes()[0] != b'/' {
         self.async_imports.push(AsyncImport {
           glob: glob.into_owned(),
@@ -202,20 +217,22 @@ impl DynamicImportVarsVisit<'_> {
           source_span: source.span,
           options,
           first_quasi_len,
+          defer,
         });
         return false;
       }
 
       let prefix = to_usv_str(source.quasis[0].value.cooked.expect("untagged template literal"));
-      self.rewrite(import_expr.span, source.span, &options, first_quasi_len, &prefix, &glob);
+      self.rewrite(import_expr.span, source.span, &options, first_quasi_len, &prefix, &glob, defer);
       return false;
     }
     true
   }
 
-  /// Rewrites the `import(...)` at `span` into a glob import. `source_span` is the span of its
-  /// template literal, `first_quasi_len` is the source byte length of its first quasi, and
-  /// `prefix` is the cooked or resolved static runtime path prefix.
+  /// Rewrites the `import(...)` / `import.defer(...)` at `span` into a glob import.
+  /// `source_span` is the span of its template literal, `first_quasi_len` is the source byte
+  /// length of its first quasi, and `prefix` is the cooked or resolved static runtime path prefix.
+  #[expect(clippy::too_many_arguments)]
   pub fn rewrite(
     &mut self,
     span: Span,
@@ -224,6 +241,7 @@ impl DynamicImportVarsVisit<'_> {
     first_quasi_len: usize,
     prefix: &str,
     glob: &str,
+    defer: bool,
   ) {
     let raw = source_span.shrink(1).source_text(self.source_text);
     let base = Path::new(self.id).parent().unwrap_or(self.root);
@@ -267,7 +285,12 @@ impl DynamicImportVarsVisit<'_> {
         DynamicImportRequest {
           query,
           import: query.is_some_and(has_special_query_param),
-          attributes: options.attributes_span.map(|span| span.source_text(self.source_text)),
+          attributes: options
+            .attributes
+            .iter()
+            .map(|span| span.source_text(self.source_text))
+            .collect(),
+          defer,
         },
       )
     };

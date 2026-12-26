@@ -1,0 +1,70 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// data.json
+var data_default = { value: "json" };
+// lib.js
+var lib_exports = /* @__PURE__ */ __exportAll({
+	data: () => data_default,
+	value: () => "esm"
+});
+var init_lib = __esmMin((() => {}));
+// lib.cjs
+var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.value = "cjs";
+}));
+// d.js
+assert.strictEqual(f().value, "esm");
+assert.strictEqual(f().data.value, "json");
+assert.strictEqual(g().value, "cjs");
+// c.js
+function f() {
+	return init_lib(), __requireESM(lib_exports);
+}
+function g() {
+	return require_lib();
+}
+
+```
+
+# Variant: [on_demand_wrapping: true] [strict_execution_order: true]
+
+## Assets
+
+### main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// data.json
+var data_default = { value: "json" };
+// lib.js
+var lib_exports = /* @__PURE__ */ __exportAll({
+	data: () => data_default,
+	value: () => "esm"
+});
+var init_lib = __esmMin((() => {}));
+// lib.cjs
+var require_lib = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.value = "cjs";
+}));
+// d.js
+assert.strictEqual(f().value, "esm");
+assert.strictEqual(f().data.value, "json");
+assert.strictEqual(g().value, "cjs");
+// c.js
+function f() {
+	return init_lib(), __requireESM(lib_exports);
+}
+function g() {
+	return require_lib();
+}
+
+```

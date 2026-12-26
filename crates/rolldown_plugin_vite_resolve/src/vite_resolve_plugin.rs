@@ -290,6 +290,7 @@ impl Plugin for ViteResolvePlugin {
   ) -> HookResolveIdReturn {
     let scan =
       args.custom.get(&ResolveIdOptionsScan).is_some_and(|v| *v) || self.resolve_options.scan;
+    let importer = args.importer_raw_id.or(args.importer);
 
     if args.specifier.starts_with('\0')
       || args.specifier.starts_with("virtual:")
@@ -337,7 +338,7 @@ impl Plugin for ViteResolvePlugin {
 
     if args.specifier.starts_with('#')
       && let Some(resolved_imports) =
-        (self.resolve_subpath_imports)(&id, args.importer, args.kind == ImportKind::Require, scan)
+        (self.resolve_subpath_imports)(&id, importer, args.kind == ImportKind::Require, scan)
           .await?
     {
       id = Cow::Owned(resolved_imports);
@@ -346,8 +347,7 @@ impl Plugin for ViteResolvePlugin {
         .get(&rolldown_plugin_utils::constants::ViteImportGlob)
         .is_some_and(|v| v.is_sub_imports_pattern())
       {
-        let base_dir = args
-          .importer
+        let base_dir = importer
           .and_then(|importer| Path::new(importer).parent())
           .unwrap_or(Path::new(&self.resolve_options.root));
         let joined = base_dir.join(id.as_ref());
@@ -412,7 +412,7 @@ impl Plugin for ViteResolvePlugin {
       self.resolve_options.is_require.unwrap_or(args.kind == ImportKind::Require),
       self.resolve_options.prefer_relative
         || args.is_entry
-        || args.importer.is_some_and(|i| i.ends_with(".html")),
+        || importer.is_some_and(|i| i.ends_with(".html")),
     );
     let resolver = self.resolvers.get(additional_options);
 
@@ -424,7 +424,7 @@ impl Plugin for ViteResolvePlugin {
     // real file.
     if self.resolve_options.tsconfig_paths
       && args.custom.get(&rolldown_plugin_utils::constants::ViteImportGlob).is_some()
-      && let Some(importer) = args.importer
+      && let Some(importer) = importer
     {
       let mut candidates = resolver.resolve_tsconfig_path_alias(importer, specifier)?;
       if candidates.len() > 1 {
@@ -451,10 +451,10 @@ impl Plugin for ViteResolvePlugin {
     if is_bare_import(&id) {
       let external = self.resolve_options.is_build
         && self.environment_consumer == "server"
-        && self.external_decider.is_external(&id, args.importer);
+        && self.external_decider.is_external(&id, importer);
       let result = resolver.resolve_bare_import(
         &id,
-        args.importer,
+        importer,
         external,
         &self.dedupe,
         self.legacy_inconsistent_cjs_interop,
@@ -469,12 +469,17 @@ impl Plugin for ViteResolvePlugin {
           return Ok(Some(self.resolve_builtin_for_server(args, &id)));
         }
 
-        if !scan
-          && result.id.as_path().is_in_node_modules()
-          && let Some(finalized) =
-            self.finalize_bare_specifier(ctx, &result.id, &id, args.importer).await?
-        {
-          result.id = finalized.into();
+        if !scan && result.id.as_path().is_in_node_modules() {
+          // dependency optimizer only tracks plain entries. Finalize attributed imports
+          // like direct source URLs so both paths receive the same version query.
+          let finalized = if args.attributes.is_empty() {
+            self.finalize_bare_specifier(ctx, &result.id, &id, importer).await?
+          } else {
+            self.finalize_other_specifiers(ctx, &result.id, &id).await?
+          };
+          if let Some(finalized) = finalized {
+            result.id = finalized.into();
+          }
         }
 
         self.debug_log(ctx, || format!("[bare] {} -> {}", id.cyan(), result.id.dimmed())).await?;
@@ -563,10 +568,10 @@ impl Plugin for ViteResolvePlugin {
 
     let resolved = resolver.normalize_oxc_resolver_result(
       specifier,
-      args.importer,
+      importer,
       &self.dedupe,
       self.legacy_inconsistent_cjs_interop,
-      &resolver.resolve_raw(specifier, args.importer, false),
+      &resolver.resolve_raw(specifier, importer, false),
     )?;
     if let Some(mut resolved) = resolved {
       if !scan

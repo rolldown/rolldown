@@ -27,8 +27,6 @@ function expectReadable(hook: string, bundle: OutputBundle): void {
 }
 
 export default defineTest({
-  // Module-level state shared between the hooks and `afterTest`.
-  sequential: true,
   config: {
     input: entry,
     output: {

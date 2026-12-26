@@ -6,7 +6,6 @@ import { expect, vi } from 'vitest';
 const fn = vi.fn();
 
 export default defineTest({
-  sequential: true,
   config: {
     input: ['main.js', 'entry.js'],
     output: {
@@ -27,7 +26,7 @@ export default defineTest({
       },
     ],
   },
-  afterTest: (output) => {
+  afterTest: (output, { expect }) => {
     expect(fn).toHaveBeenCalledTimes(2);
     const chunks = getOutputChunk(output);
     for (const chunk of chunks) {

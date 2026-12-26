@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## a.js
 
 ```js
-import { r as load } from "./dyn.js";
+import { t as load } from "./dyn.js";
 // a.js
 (globalThis.log ??= []).push("a");
 const targetPromise = load();
@@ -39,7 +39,7 @@ function init_target() {
 		(globalThis.log ??= []).push("target");
 	})))();
 }
-export { target_exports as n, load as r, init_target as t };
+export { load as t };
 
 ```
 
@@ -51,7 +51,7 @@ export { target_exports as n, load as r, init_target as t };
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-import { i as load, r as init_loader } from "./dyn.js";
+import { n as load, t as init_loader } from "./dyn.js";
 // a.js
 var targetPromise;
 function init_a() {
@@ -102,7 +102,7 @@ function init_target() {
 		(globalThis.log ??= []).push("target");
 	})))();
 }
-export { load as i, target_exports as n, init_loader as r, init_target as t };
+export { load as n, init_loader as t };
 
 ```
 

@@ -5,9 +5,10 @@ use oxc_index::{IndexVec, index_vec};
 #[cfg(debug_assertions)]
 use rolldown_common::common_debug_symbol_ref;
 use rolldown_common::{
-  ConstExportMeta, DependedRuntimeHelperMap, EntryPoint, EntryPointKind, FlatOptions, ImportKind,
-  ModuleIdx, ModuleTable, PreserveEntrySignatures, RetainedExportSymbols, RuntimeModuleBrief,
-  StmtInfoIdx, SymbolRef, SymbolRefDb, UsedExternalSymbols, UsedSymbolRefsBuilder,
+  ConstExportMeta, DependedRuntimeHelperMap, EcmaViewMeta, EntryPoint, EntryPointKind, FlatOptions,
+  ImportKind, ImportRecordIdx, ImportRecordMeta, Module, ModuleIdx, ModuleTable,
+  PreserveEntrySignatures, RetainedExportSymbols, RuntimeModuleBrief, StmtInfoIdx, SymbolRef,
+  SymbolRefDb, UsedExternalSymbols, UsedSymbolRefsBuilder,
   dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_error::Diagnostics;
@@ -26,7 +27,7 @@ use crate::{
   type_alias::{IndexEcmaAst, IndexStmtInfos},
   types::{
     linking_metadata::{LinkingMetadata, LinkingMetadataVec},
-    member_read_star_reexport_path::MemberReadStarReexportPath,
+    member_read_star_reexport_path::{MemberReadStarReexportPath, StarReexportPath},
   },
 };
 
@@ -67,6 +68,9 @@ pub struct LinkStageOutput {
   pub module_table: ModuleTable,
   pub entries: FxIndexMap<ModuleIdx, Vec<EntryPoint>>,
   pub sorted_modules: Vec<ModuleIdx>,
+  /// Through an import cycle, a module can reach a module with a higher `exec_order`. Only the
+  /// modules from this `exec_order` on can reach the module. `u32::MAX`: no such cycle.
+  pub reachable_since: IndexVec<ModuleIdx, u32>,
   pub metas: LinkingMetadataVec,
   pub symbol_db: SymbolRefDb,
   /// Per-module statement-info table; see `LinkStage.stmt_infos`.
@@ -79,6 +83,7 @@ pub struct LinkStageOutput {
   pub dynamic_import_exports_usage_map: FxHashMap<ModuleIdx, DynamicImportExportsUsage>,
   pub safely_merge_cjs_ns_map: FxHashMap<ModuleIdx, SafelyMergeCjsNsInfo>,
   pub external_import_namespace_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
+  pub external_import_source_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   /// https://rollupjs.org/plugin-development/#this-emitfile
   /// Used to store `preserveSignature` specified with `this.emitFile` in plugins.
   pub overrode_preserve_entry_signature_map: FxHashMap<ModuleIdx, PreserveEntrySignatures>,
@@ -86,14 +91,17 @@ pub struct LinkStageOutput {
   pub entry_point_to_reference_ids: FxHashMap<EntryPoint, Vec<ArcStr>>,
   pub global_constant_symbol_map: FxHashMap<SymbolRef, ConstExportMeta>,
   pub normal_symbol_exports_chain_map: FxHashMap<SymbolRef, Vec<SymbolRef>>,
-  pub star_reexport_records_by_imported_symbol:
-    FxHashMap<SymbolRef, Vec<Vec<(ModuleIdx, rolldown_common::ImportRecordIdx)>>>,
+  pub star_reexport_records_by_imported_symbol: FxHashMap<SymbolRef, Vec<StarReexportPath>>,
   pub member_read_star_reexport_paths: Vec<MemberReadStarReexportPath>,
   /// See `IncludeContext::kept_inlined_constant_reads`.
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
   /// See `IncludeContext::inlined_constant_folded_owners`.
   pub inlined_constant_folded_owners: FxHashMap<SymbolRef, FxIndexSet<ModuleIdx>>,
   pub user_defined_entry_modules: FxHashSet<ModuleIdx>,
+  /// Redirected dynamic `import.source()` calls `(importer_idx, rec_idx)` → original builtin
+  /// `preserve`/`default-import` wrapper module `ModuleIdx`.
+  /// See internal-docs/source-phase-imports/implementation.md.
+  pub direct_wasm_source_dynamic_imports: FxHashMap<(ModuleIdx, ImportRecordIdx), ModuleIdx>,
   /// True if any module has enum member values to inline. Computed once to avoid
   /// repeated full module table scans.
   pub has_enum_inlining: bool,
@@ -117,6 +125,7 @@ pub struct LinkStage<'a> {
   pub stmt_infos: IndexStmtInfos,
   pub runtime: RuntimeModuleBrief,
   pub sorted_modules: Vec<ModuleIdx>,
+  pub reachable_since: IndexVec<ModuleIdx, u32>,
   pub metas: LinkingMetadataVec,
   pub diagnostics: Diagnostics,
   pub ast_table: IndexEcmaAst,
@@ -127,13 +136,13 @@ pub struct LinkStage<'a> {
   /// Filled in by `create_exports_for_ecma_modules`.
   pub dynamic_import_exports_usage_map: FxHashMap<ModuleIdx, DynamicImportExportsUsage>,
   pub normal_symbol_exports_chain_map: FxHashMap<SymbolRef, Vec<SymbolRef>>,
-  pub star_reexport_records_by_imported_symbol:
-    FxHashMap<SymbolRef, Vec<Vec<(ModuleIdx, rolldown_common::ImportRecordIdx)>>>,
+  pub star_reexport_records_by_imported_symbol: FxHashMap<SymbolRef, Vec<StarReexportPath>>,
   pub member_read_star_reexport_paths: Vec<MemberReadStarReexportPath>,
   pub kept_inlined_constant_reads: FxHashSet<SymbolRef>,
   /// See `IncludeContext::inlined_constant_folded_owners`.
   pub inlined_constant_folded_owners: FxHashMap<SymbolRef, FxIndexSet<ModuleIdx>>,
   pub external_import_namespace_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
+  pub external_import_source_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   pub overrode_preserve_entry_signature_map: FxHashMap<ModuleIdx, PreserveEntrySignatures>,
   pub async_fallback_importers: Vec<ModuleIdx>,
   pub entry_point_to_reference_ids: FxHashMap<EntryPoint, Vec<ArcStr>>,
@@ -142,6 +151,7 @@ pub struct LinkStage<'a> {
   pub lazy_barrel_uncertain_bindings: Vec<SymbolRef>,
   pub flat_options: FlatOptions,
   pub user_defined_entry_modules: FxHashSet<ModuleIdx>,
+  pub direct_wasm_source_dynamic_imports: FxHashMap<(ModuleIdx, ImportRecordIdx), ModuleIdx>,
   pub tla_module_count: usize,
   /// Centralized map of modules that use top-level `await` → span of the
   /// first TLA keyword. Populated during the scan stage.
@@ -180,6 +190,16 @@ impl<'a> LinkStage<'a> {
     } else {
       FxHashMap::default()
     };
+
+    // Redirect live `import.source()` calls targeting untouched builtin `preserve` /
+    // `default-import` wasm wrappers directly to the wrapper's external asset placeholder, so
+    // code splitting does not emit an extra wrapper chunk and `codeSplitting: false` does not
+    // hoist a static `import source` / `import` declaration to the importer's top level.
+    // See internal-docs/source-phase-imports/implementation.md.
+    let direct_wasm_source_dynamic_imports = redirect_builtin_wasm_source_dynamic_imports(
+      &mut scan_stage_output.module_table,
+      &mut scan_stage_output.entry_points,
+    );
 
     // We need to preserve the original order of user defined entry points.
     let mut rest = scan_stage_output
@@ -254,6 +274,7 @@ impl<'a> LinkStage<'a> {
 
     Self {
       sorted_modules: Vec::new(),
+      reachable_since: index_vec![u32::MAX; module_count],
       scan_time_side_effects,
       relaxed_side_effect_modules: FxHashSet::default(),
       import_cycles: refine_stmt_side_effects::ImportCycles::default(),
@@ -291,12 +312,14 @@ impl<'a> LinkStage<'a> {
       inlined_constant_folded_owners: FxHashMap::default(),
       lazy_barrel_uncertain_bindings: Vec::new(),
       external_import_namespace_merger: FxHashMap::default(),
+      external_import_source_merger: FxHashMap::default(),
       overrode_preserve_entry_signature_map: scan_stage_output
         .overrode_preserve_entry_signature_map,
       async_fallback_importers: scan_stage_output.async_fallback_importers,
       entry_point_to_reference_ids: scan_stage_output.entry_point_to_reference_ids,
       flat_options: scan_stage_output.flat_options,
       user_defined_entry_modules: scan_stage_output.user_defined_entry_modules,
+      direct_wasm_source_dynamic_imports,
       tla_module_count: scan_stage_output.tla_module_count,
       tla_keyword_span_map: scan_stage_output.tla_keyword_span_map,
       has_enum_inlining: false,
@@ -356,6 +379,7 @@ impl<'a> LinkStage<'a> {
         module_table: self.module_table,
         entries: self.entries,
         sorted_modules: self.sorted_modules,
+        reachable_since: self.reachable_since,
         metas: self.metas,
         symbol_db: self.symbols,
         stmt_infos: self.stmt_infos,
@@ -366,6 +390,7 @@ impl<'a> LinkStage<'a> {
         dynamic_import_exports_usage_map: self.dynamic_import_exports_usage_map,
         safely_merge_cjs_ns_map: self.safely_merge_cjs_ns_map,
         external_import_namespace_merger: self.external_import_namespace_merger,
+        external_import_source_merger: self.external_import_source_merger,
         overrode_preserve_entry_signature_map: self.overrode_preserve_entry_signature_map,
         async_fallback_importers: self.async_fallback_importers,
         entry_point_to_reference_ids: self.entry_point_to_reference_ids,
@@ -376,6 +401,7 @@ impl<'a> LinkStage<'a> {
         kept_inlined_constant_reads: self.kept_inlined_constant_reads,
         inlined_constant_folded_owners: self.inlined_constant_folded_owners,
         user_defined_entry_modules: self.user_defined_entry_modules,
+        direct_wasm_source_dynamic_imports: self.direct_wasm_source_dynamic_imports,
         has_enum_inlining: self.has_enum_inlining,
       },
       self.ast_table,
@@ -391,4 +417,59 @@ impl<'a> LinkStage<'a> {
   pub fn debug_symbol_ref(&self, symbol_ref: SymbolRef) -> String {
     common_debug_symbol_ref(symbol_ref, &self.module_table.modules, &self.symbols)
   }
+}
+
+/// Redirects dynamic `import.source()` records targeting untouched builtin `preserve` /
+/// `default-import` wasm wrapper modules to their external asset placeholder modules, and drops
+/// dynamic entry points that are only kept alive by those redirected calls.
+fn redirect_builtin_wasm_source_dynamic_imports(
+  module_table: &mut ModuleTable,
+  entry_points: &mut Vec<EntryPoint>,
+) -> FxHashMap<(ModuleIdx, ImportRecordIdx), ModuleIdx> {
+  let wrapper_to_external: FxHashMap<ModuleIdx, ModuleIdx> = module_table
+    .modules
+    .iter()
+    .filter_map(Module::as_normal)
+    .filter(|module| module.meta.contains(EcmaViewMeta::BuiltinWasmSourceWrapper))
+    .filter_map(|module| {
+      let ext_idx = module.import_records.first()?.resolved_module?;
+      module_table[ext_idx].is_external().then_some((module.idx, ext_idx))
+    })
+    .collect();
+
+  if wrapper_to_external.is_empty() {
+    return FxHashMap::default();
+  }
+
+  let mut redirected = FxHashMap::default();
+  for module in module_table.modules.iter_mut().filter_map(Module::as_normal_mut) {
+    let importer_idx = module.idx;
+    for (rec_idx, rec) in module.import_records.iter_mut_enumerated() {
+      if rec.kind == ImportKind::DynamicImport
+        && rec.is_source_phase()
+        && let Some(wrapper_idx) = rec.resolved_module
+        && let Some(&ext_idx) = wrapper_to_external.get(&wrapper_idx)
+      {
+        rec.resolved_module = Some(ext_idx);
+        rec.meta.insert(ImportRecordMeta::DirectWasmSourceDynamicImport);
+        redirected.insert((importer_idx, rec_idx), wrapper_idx);
+      }
+    }
+  }
+
+  if !redirected.is_empty() {
+    entry_points.retain_mut(|entry| {
+      if entry.kind != EntryPointKind::DynamicImport
+        || !wrapper_to_external.contains_key(&entry.idx)
+      {
+        return true;
+      }
+      entry.related_stmt_infos.retain(|(importer_idx, _, _, rec_idx)| {
+        !redirected.contains_key(&(*importer_idx, *rec_idx))
+      });
+      !entry.related_stmt_infos.is_empty()
+    });
+  }
+
+  redirected
 }

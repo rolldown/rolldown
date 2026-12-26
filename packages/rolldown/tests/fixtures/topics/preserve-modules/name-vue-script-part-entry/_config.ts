@@ -9,7 +9,6 @@ const compId = path.join(import.meta.dirname, 'Comp.vue');
 const scriptId = `${compId}?vue&type=script&setup=true&lang.ts`;
 
 export default defineTest({
-  sequential: true,
   config: {
     input: './Comp.vue',
     output: {

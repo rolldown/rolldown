@@ -1,0 +1,11 @@
+{
+  "_comment": "`a.js` can only be loaded through `y.js`, and `y.js` only through `z.js`. `a.js` imports `z.js`, through `store.js`, but not `y.js`, so `z.js` is walked before `a.js` and the `z.js`/`store.js` cycle runs `store.js` first, as at runtime.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ]
+  }
+}

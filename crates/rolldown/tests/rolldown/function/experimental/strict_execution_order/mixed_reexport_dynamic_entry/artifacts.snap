@@ -172,6 +172,7 @@ const e=require("./rolldown-runtime.js"),t=require("./lazy.js");var n;function r
 ### lazy.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // b.js
 const B = { value: "b" };
 // lazy.js

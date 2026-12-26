@@ -1,0 +1,10 @@
+{
+  "config": {
+    "input": [
+      { "name": "lib", "import": "lib.js" },
+      { "name": "a", "import": "a.js" },
+      { "name": "shared", "import": "shared.js" },
+      { "name": "c", "import": "c.js" }
+    ]
+  }
+}

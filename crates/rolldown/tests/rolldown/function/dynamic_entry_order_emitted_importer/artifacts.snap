@@ -1,0 +1,46 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+import { t as P } from "./z.js";
+// a.js
+const A = P;
+export { A };
+
+```
+
+## e.js
+
+```js
+// e.js
+const load = () => import("./a.js");
+export { load };
+
+```
+
+## main.js
+
+```js
+// main.js
+const load = async () => {
+	const { later } = await import("./z.js");
+	return later();
+};
+export { load };
+
+```
+
+## z.js
+
+```js
+// p.js
+const P = "Pq";
+// z.js
+const later = () => import("./a.js");
+export { later, P as t };
+
+```

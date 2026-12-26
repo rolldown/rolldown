@@ -35,6 +35,7 @@ globalThis.order.push("o2");
 ### e.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./o2.js");
 var ext0 = require("ext0");
 Object.keys(ext0).forEach(function(k) {
@@ -51,6 +52,7 @@ Object.keys(ext0).forEach(function(k) {
 ### f.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./o2.js");
 var ext0 = require("ext0");
 Object.keys(ext0).forEach(function(k) {

@@ -38,8 +38,8 @@
       return;
     }
     link.ep = true;
-    // pre populate the load record
+    // only warms the HTTP cache; the real module load reports failures
     const fetchOpts = getFetchOpts(link);
-    fetch(link.href, fetchOpts);
+    fetch(link.href, fetchOpts).catch(() => {});
   }
 })();

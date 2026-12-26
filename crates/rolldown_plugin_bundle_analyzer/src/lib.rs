@@ -1,7 +1,7 @@
 use std::{borrow::Cow, path::Path, sync::Arc};
 
 use arcstr::ArcStr;
-use rolldown_common::{EmittedAsset, Output, OutputChunk};
+use rolldown_common::{EmittedAsset, Modules, Output, OutputChunk};
 use rolldown_plugin::{HookNoopReturn, HookUsage, Plugin, PluginContext};
 use rolldown_std_utils::relative_path_to_slash;
 use rolldown_utils::rustc_hash::FxHashMapExt;
@@ -52,6 +52,8 @@ pub(crate) struct ChunkData {
   pub(crate) chunk_type: ChunkType,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) module_indices: Option<Vec<usize>>,
+  #[serde(skip)]
+  pub(crate) rendered_modules: Vec<(usize, usize)>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) entry_module: Option<usize>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,7 +90,10 @@ pub(crate) enum ImportType {
 pub(crate) struct ModuleData {
   pub(crate) id: String,
   pub(crate) path: String,
-  pub(crate) size: usize,
+  #[serde(rename = "size")]
+  pub(crate) source_size: usize,
+  #[serde(skip)]
+  pub(crate) rendered_size: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) importers: Option<Vec<usize>>,
 }
@@ -108,9 +113,8 @@ impl Plugin for BundleAnalyzerPlugin {
     args: &mut rolldown_plugin::HookGenerateBundleArgs<'_>,
   ) -> HookNoopReturn {
     let analyze_data = self.build_analyze_data(ctx, args.bundle);
-    let is_markdown = self.format.as_deref() == Some("md");
 
-    let (content, default_filename) = if is_markdown {
+    let (content, default_filename) = if self.is_markdown() {
       (render_markdown(&analyze_data), arcstr::literal!("analyze-data.md"))
     } else {
       (serde_json::to_string_pretty(&analyze_data)?, arcstr::literal!("analyze-data.json"))
@@ -129,6 +133,10 @@ impl Plugin for BundleAnalyzerPlugin {
 }
 
 impl BundleAnalyzerPlugin {
+  fn is_markdown(&self) -> bool {
+    self.format.as_deref() == Some("md")
+  }
+
   fn build_analyze_data(&self, ctx: &PluginContext, bundle: &[Output]) -> AnalyzeData {
     let cwd = ctx.cwd();
 
@@ -155,15 +163,11 @@ impl BundleAnalyzerPlugin {
           let idx = modules_data.len();
           module_id_to_idx.insert(module_id.as_str(), idx);
 
-          // Get module info for size and other data
-          let module_info = ctx.get_module_info(module_id.as_str());
-          let size =
-            module_info.as_ref().and_then(|info| info.code.as_ref().map(|c| c.len())).unwrap_or(0);
-
           modules_data.push(ModuleData {
             id: format!("mod-{idx}"),
             path: stabilize_module_id(module_id, cwd),
-            size,
+            source_size: 0,
+            rendered_size: 0,
             importers: None, // Will be filled in later
           });
         }
@@ -176,6 +180,8 @@ impl BundleAnalyzerPlugin {
 
     for (module_id, &module_idx) in &module_id_to_idx {
       if let Some(info) = ctx.get_module_info(module_id) {
+        modules_data[module_idx].source_size = info.code.as_ref().map_or(0, ArcStr::len);
+
         // Static importers
         for importer_id in info.importers.iter() {
           if let Some(&importer_idx) = module_id_to_idx.get(importer_id.as_str()) {
@@ -215,12 +221,16 @@ impl BundleAnalyzerPlugin {
         ChunkType::Common
       };
 
-      // Module indices in this chunk
-      let module_indices: Vec<usize> = chunk
-        .module_ids
-        .iter()
-        .filter_map(|id| module_id_to_idx.get(id.as_str()).copied())
-        .collect();
+      let (module_indices, rendered_modules) = if self.is_markdown() {
+        (None, collect_rendered_modules(&chunk.modules, &module_id_to_idx, &mut modules_data))
+      } else {
+        let indices: Vec<usize> = chunk
+          .module_ids
+          .iter()
+          .filter_map(|id| module_id_to_idx.get(id.as_str()).copied())
+          .collect();
+        ((!indices.is_empty()).then_some(indices), Vec::new())
+      };
 
       // Entry module index (for entry chunks)
       let entry_module =
@@ -269,7 +279,8 @@ impl BundleAnalyzerPlugin {
         name: chunk.filename.to_string(),
         size: chunk.code.len(),
         chunk_type,
-        module_indices: if module_indices.is_empty() { None } else { Some(module_indices) },
+        module_indices,
+        rendered_modules,
         entry_module,
         imports: if imports.is_empty() { None } else { Some(imports) },
         reachable_module_indices,
@@ -349,6 +360,22 @@ impl BundleAnalyzerPlugin {
 
     visited.into_iter().collect()
   }
+}
+
+fn collect_rendered_modules(
+  rendered: &Modules,
+  module_id_to_idx: &FxHashMap<&str, usize>,
+  modules: &mut [ModuleData],
+) -> Vec<(usize, usize)> {
+  let mut sizes = Vec::with_capacity(rendered.keys.len());
+  for (id, module) in rendered.keys.iter().zip(&rendered.values) {
+    if let Some(&idx) = module_id_to_idx.get(id.as_str()) {
+      let bytes = module.rendered_byte_length();
+      modules[idx].rendered_size += bytes;
+      sizes.push((idx, bytes));
+    }
+  }
+  sizes
 }
 
 /// Stabilize a module ID by converting absolute paths to relative paths from cwd.

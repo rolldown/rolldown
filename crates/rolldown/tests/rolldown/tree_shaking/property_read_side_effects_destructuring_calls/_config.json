@@ -1,0 +1,8 @@
+{
+  "_comment": "With `propertyReadSideEffects: false`, an unused object destructuring is removed only when its default values and computed keys run no code.",
+  "config": {
+    "treeshake": {
+      "propertyReadSideEffects": "false"
+    }
+  }
+}

@@ -1,0 +1,35 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## local.js
+
+```js
+// local.js
+const early = later, later = 42;
+export { later };
+
+```
+
+## main.js
+
+```js
+// noop.js
+function noop() {}
+// lib.js
+var before = after, after = 42;
+if (before !== void 0 || after !== 42) throw new Error("unexpected var initialization");
+const ready = () => 1, early = noop(later), later = () => 2;
+export { later, ready };
+
+```
+
+## second.js
+
+```js
+// direct.js
+const early = later, later = 42;
+export { later };
+
+```

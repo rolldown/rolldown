@@ -1,0 +1,217 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## IMPORT_IS_UNDEFINED
+
+```text
+[IMPORT_IS_UNDEFINED] Import `foo` will always be undefined because there is no matching export in 'barrel_ns.json?attributes=%7B%22type%22%3A%22json%22%7D'
+    ╭─[ main.js:36:14 ]
+    │
+ 36 │ assert.equal(barrelNs.foo, undefined);
+    │              ──────┬─────  
+    │                    ╰─────── 
+────╯
+
+```
+
+## IMPORT_IS_UNDEFINED
+
+```text
+[IMPORT_IS_UNDEFINED] Import `foo` will always be undefined because there is no matching export in 'foo.json?attributes=%7B%22type%22%3A%22json%22%7D'
+    ╭─[ main.js:14:14 ]
+    │
+ 14 │ assert.equal(foo.foo, undefined);
+    │              ───┬───  
+    │                 ╰───── 
+────╯
+
+```
+
+# Assets
+
+## dyn.js
+
+```js
+// dyn.json with { type: "json" }
+var dyn_default = { a: 1 };
+export { dyn_default as default };
+
+```
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+import { t as shared_default } from "./shared2.js";
+// HIDDEN [\0rolldown/runtime.js]
+// foo.json with { type: "json" }
+var foo_exports$1 = /* @__PURE__ */ __exportAll({ default: () => foo_default$1 });
+var foo_default$1 = { foo: "bar" };
+// foo.json
+var foo_exports = /* @__PURE__ */ __exportAll({
+	default: () => foo_default,
+	foo: () => foo$1
+});
+var foo$1 = "bar";
+var foo_default = { foo: foo$1 };
+// picked.json with { type: "json" }
+var used = "ok";
+var _default$1 = "inner-default";
+// arr.json with { type: "json" }
+var arr_default = [1, 2];
+// barrel.js
+var barrel_exports = /* @__PURE__ */ __exportAll({});
+// barrel_ns.json with { type: "json" }
+var barrel_ns_default = {
+	"default": 1,
+	foo: 2
+};
+// main.js
+assert.deepEqual(Object.keys(foo_exports$1), ["default"]);
+assert.equal(false, false);
+assert.equal(true, true);
+assert.equal(void 0, void 0);
+assert.deepEqual(foo_default$1, { foo: "bar" });
+assert.deepEqual(Object.keys(foo_exports).sort(), ["default", "foo"]);
+assert.equal(foo$1, "bar");
+assert.deepEqual(foo_default, { foo: "bar" });
+assert.equal(used, "ok");
+assert.equal(_default$1, "inner-default");
+assert.equal(arr_default[0], 1);
+assert.equal(arr_default.default, void 0);
+assert.deepEqual(Object.keys(barrel_exports), []);
+assert.deepEqual(barrel_ns_default, {
+	default: 1,
+	foo: 2
+});
+assert.equal(barrel_ns_default.default, 1);
+assert.equal(void 0, void 0);
+const dyn = await import("./dyn.js");
+assert.deepEqual(Object.keys(dyn), ["default"]);
+assert.deepEqual(dyn.default, { a: 1 });
+const sharedNs = await import("./shared.js");
+assert.equal(shared_default.default, 1);
+assert.deepEqual(Object.keys(sharedNs), ["default"]);
+assert.equal(sharedNs.default, shared_default);
+
+```
+
+## shared.js
+
+```js
+export { t as default } from "./shared2.js";
+
+```
+
+## shared2.js
+
+```js
+// shared.json with { type: "json" }
+var shared_default = { "default": 1 };
+export { shared_default as t };
+
+```
+
+# Variant: [code_splitting: disabled]
+
+## warnings
+
+### IMPORT_IS_UNDEFINED
+
+```text
+[IMPORT_IS_UNDEFINED] Import `foo` will always be undefined because there is no matching export in 'barrel_ns.json?attributes=%7B%22type%22%3A%22json%22%7D'
+    ╭─[ main.js:36:14 ]
+    │
+ 36 │ assert.equal(barrelNs.foo, undefined);
+    │              ──────┬─────  
+    │                    ╰─────── 
+────╯
+
+```
+
+### IMPORT_IS_UNDEFINED
+
+```text
+[IMPORT_IS_UNDEFINED] Import `foo` will always be undefined because there is no matching export in 'foo.json?attributes=%7B%22type%22%3A%22json%22%7D'
+    ╭─[ main.js:14:14 ]
+    │
+ 14 │ assert.equal(foo.foo, undefined);
+    │              ───┬───  
+    │                 ╰───── 
+────╯
+
+```
+
+## Assets
+
+### main.js
+
+```js
+import assert from "node:assert/strict";
+// HIDDEN [\0rolldown/runtime.js]
+// foo.json with { type: "json" }
+var foo_exports$1 = /* @__PURE__ */ __exportAll({ default: () => foo_default$1 });
+var foo_default$1 = { foo: "bar" };
+// foo.json
+var foo_exports = /* @__PURE__ */ __exportAll({
+	default: () => foo_default,
+	foo: () => foo$1
+});
+var foo$1 = "bar";
+var foo_default = { foo: foo$1 };
+// picked.json with { type: "json" }
+var used = "ok";
+var _default$1 = "inner-default";
+// arr.json with { type: "json" }
+var arr_default = [1, 2];
+// shared.json with { type: "json" }
+var shared_exports = /* @__PURE__ */ __exportAll({ default: () => shared_default });
+var shared_default;
+var init_shared = __esmMin((() => {
+	shared_default = { "default": 1 };
+}));
+// barrel.js
+init_shared();
+var barrel_exports = /* @__PURE__ */ __exportAll({});
+// barrel_ns.json with { type: "json" }
+var barrel_ns_default = {
+	"default": 1,
+	foo: 2
+};
+// dyn.json with { type: "json" }
+var dyn_exports = /* @__PURE__ */ __exportAll({ default: () => dyn_default });
+var dyn_default;
+var init_dyn = __esmMin((() => {
+	dyn_default = { "a": 1 };
+}));
+// main.js
+assert.deepEqual(Object.keys(foo_exports$1), ["default"]);
+assert.equal(false, false);
+assert.equal(true, true);
+assert.equal(void 0, void 0);
+assert.deepEqual(foo_default$1, { foo: "bar" });
+assert.deepEqual(Object.keys(foo_exports).sort(), ["default", "foo"]);
+assert.equal(foo$1, "bar");
+assert.deepEqual(foo_default, { foo: "bar" });
+assert.equal(used, "ok");
+assert.equal(_default$1, "inner-default");
+assert.equal(arr_default[0], 1);
+assert.equal(arr_default.default, void 0);
+assert.deepEqual(Object.keys(barrel_exports), []);
+assert.deepEqual(barrel_ns_default, {
+	default: 1,
+	foo: 2
+});
+assert.equal(barrel_ns_default.default, 1);
+assert.equal(void 0, void 0);
+const dyn = await Promise.resolve().then(() => (init_dyn(), dyn_exports));
+assert.deepEqual(Object.keys(dyn), ["default"]);
+assert.deepEqual(dyn.default, { a: 1 });
+const sharedNs = await Promise.resolve().then(() => (init_shared(), shared_exports));
+assert.equal(shared_default.default, 1);
+assert.deepEqual(Object.keys(sharedNs), ["default"]);
+assert.equal(sharedNs.default, shared_default);
+
+```

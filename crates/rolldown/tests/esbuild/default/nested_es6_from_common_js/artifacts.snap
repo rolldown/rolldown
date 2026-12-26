@@ -15,7 +15,7 @@ var import_foo = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	};
 })))();
 (() => {
-	assert.equal((0, import_foo.fn)(), 123);
+	assert.equal(import_foo.fn(), 123);
 })();
 
 ```

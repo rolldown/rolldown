@@ -26,6 +26,7 @@ exports.loadOther = loadOther;
 ## other.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_rolldown_runtime = require("./rolldown-runtime.js");
 let node_https = require("node:https");
 node_https = require_rolldown_runtime.__toESMCached("node:https", node_https);

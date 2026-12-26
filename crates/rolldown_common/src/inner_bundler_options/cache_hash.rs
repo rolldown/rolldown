@@ -1300,8 +1300,9 @@ impl CacheHash for CompilerAssumptions {
 
 impl CacheHash for DecoratorOptions {
   fn cache_hash(&self, h: &mut Xxh3) {
-    let Self { legacy, emit_decorator_metadata, strict_null_checks } = self;
+    let Self { legacy, lower, emit_decorator_metadata, strict_null_checks } = self;
     legacy.cache_hash(h);
+    lower.cache_hash(h);
     emit_decorator_metadata.cache_hash(h);
     strict_null_checks.cache_hash(h);
   }

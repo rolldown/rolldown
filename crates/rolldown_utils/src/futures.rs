@@ -80,6 +80,10 @@ where
   F: FnOnce() -> R + Send + 'static,
   R: Send + 'static,
 {
+  // Emscripten has no threads for Tokio's blocking pool; run it as a task on the loop.
+  #[cfg(target_os = "emscripten")]
+  return tokio::spawn(async move { f() });
+  #[cfg(not(target_os = "emscripten"))]
   tokio::task::spawn_blocking(f)
 }
 

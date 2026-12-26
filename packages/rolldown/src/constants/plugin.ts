@@ -17,6 +17,7 @@ const ENUMERATED_OUTPUT_PLUGIN_HOOK_NAMES = [
   'augmentChunkHash',
   'outputOptions',
   'renderChunk',
+  'renderBundle',
   'renderStart',
   'renderError',
   'writeBundle',
@@ -92,4 +93,5 @@ export const DEFINED_HOOK_NAMES: DefinedHookNames = {
   [ENUMERATED_PLUGIN_HOOK_NAMES[21]]: ENUMERATED_PLUGIN_HOOK_NAMES[21],
   [ENUMERATED_PLUGIN_HOOK_NAMES[22]]: ENUMERATED_PLUGIN_HOOK_NAMES[22],
   [ENUMERATED_PLUGIN_HOOK_NAMES[23]]: ENUMERATED_PLUGIN_HOOK_NAMES[23],
+  [ENUMERATED_PLUGIN_HOOK_NAMES[24]]: ENUMERATED_PLUGIN_HOOK_NAMES[24],
 } as const;

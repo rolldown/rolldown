@@ -1,0 +1,9 @@
+{
+  "_comment": "`re.js` imports `cjs.cjs` before its `export *` with a binding that nothing uses, so tree shaking removes that `import` (`moduleSideEffects: false`). The synthesized exports are declared at the first `import` of `cjs.cjs` that the bundle keeps, which is the `export *`.",
+  "config": {
+    "input": [{ "name": "entry", "import": "./entry.js" }],
+    "platform": "node",
+    "treeshake": { "moduleSideEffects": false }
+  },
+  "snapshot": false
+}

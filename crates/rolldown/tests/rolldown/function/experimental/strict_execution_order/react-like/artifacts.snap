@@ -25,7 +25,7 @@ function test() {
 }
 // main.js
 var import_commonjs = /* @__PURE__ */ __toESM(require_commonjs());
-assert.equal(import_commonjs.createReactElement(), "div");
+assert.equal(import_commonjs.default.createReactElement(), "div");
 assert.equal(1 .toString(), "1");
 assert.equal(test().toString(), "1");
 
@@ -66,7 +66,7 @@ function init_main() {
 	return (init_main = __esmMin((() => {
 		import_commonjs = /* @__PURE__ */ __toESM(require_commonjs());
 		init_lib();
-		assert.equal(import_commonjs.createReactElement(), "div");
+		assert.equal(import_commonjs.default.createReactElement(), "div");
 		assert.equal(1 .toString(), "1");
 		assert.equal(test().toString(), "1");
 	})))();

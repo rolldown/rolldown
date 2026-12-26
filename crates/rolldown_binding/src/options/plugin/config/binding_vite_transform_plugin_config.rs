@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use oxc_transform_napi::TransformOptions;
 use rolldown_plugin_vite_transform::ViteTransformPlugin;
+use rolldown_utils::dashmap::FxDashSet;
 use sugar_path::SugarPath;
 
 use crate::{
@@ -53,6 +54,7 @@ impl From<BindingViteTransformPluginConfig> for ViteTransformPlugin {
         value.yarn_pnp.unwrap_or_default(),
         value.tsconfig.map(PathBuf::from),
       ),
+      watched_tsconfig_paths: FxDashSet::default(),
     }
   }
 }

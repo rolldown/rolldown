@@ -70,6 +70,28 @@ test(`emit data for devtool`, async () => {
   ).toBe(true);
   const chunkById = new Map(chunkGraphReady.chunks.map((chunk) => [chunk.chunk_id, chunk]));
 
+  const renderChunkStarts = logs.filter((event) => event.action === 'HookRenderChunkStart');
+  const renderChunkEnds = new Map(
+    logs
+      .filter((event) => event.action === 'HookRenderChunkEnd')
+      .map((event) => [event.call_id, event]),
+  );
+  for (const start of renderChunkStarts) {
+    expect(chunkById.has(start.chunk_id)).toBe(true);
+    expect(renderChunkEnds.get(start.call_id)?.chunk_id).toBe(start.chunk_id);
+  }
+  const assetsReady = logs.find((event) => event.action === 'AssetsReady');
+  const renderedChunkIds = assetsReady.assets
+    .map((asset) => asset.chunk_id)
+    .filter((chunkId) => chunkId !== null);
+  expect(renderedChunkIds.length).toBeGreaterThan(1);
+  expect(
+    renderChunkStarts
+      .filter((event) => event.plugin_name === 'test')
+      .map((event) => event.chunk_id)
+      .sort((a, b) => a - b),
+  ).toEqual(renderedChunkIds.sort((a, b) => a - b));
+
   const packageGraphReady = logs.find((event) => event.action === 'PackageGraphReady');
   expect(packageGraphReady).toBeDefined();
 

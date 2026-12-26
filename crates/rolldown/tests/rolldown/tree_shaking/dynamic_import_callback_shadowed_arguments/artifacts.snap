@@ -16,6 +16,7 @@ module.exports = () => Promise.resolve().then(() => require("./shadowed-argument
 ## shadowed-arguments.cjs
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // shadowed-arguments.js
 const value = "expected";
 exports.value = value;

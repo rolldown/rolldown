@@ -1,16 +1,17 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
 ---
-# Assets
+# Errors
 
-## entry.js
+## PARSE_ERROR
 
-```js
-// HIDDEN [\0rolldown/runtime.js]
-// entry.js
-var require_entry = /* @__PURE__ */ __commonJSMin((async () => {
-	return await foo;
-}));
-export default require_entry();
+```text
+[PARSE_ERROR] A 'return' statement can only be used within a function body.
+   ╭─[ entry.js:2:1 ]
+   │
+ 2 │ return await foo;
+   │ ───┬──  
+   │    ╰──── 
+───╯
 
 ```

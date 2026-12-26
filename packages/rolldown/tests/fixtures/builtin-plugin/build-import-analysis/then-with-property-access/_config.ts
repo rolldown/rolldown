@@ -25,7 +25,7 @@ export default defineTest({
     output.output.forEach((item) => {
       if (item.type === 'chunk' && item.name === 'main') {
         // Should transform await import().then() pattern
-        expect(item.code).to.include('__vitePreload');
+        expect(item.code).to.include('__vitePreloadThunk(');
       }
       if (item.type === 'chunk' && item.name === 'lib') {
         // Verify tree-shaking: unused export should not be in the lib chunk

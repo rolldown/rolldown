@@ -4,7 +4,6 @@ import { expect } from 'vitest';
 let calls = 0;
 
 export default defineTest({
-  sequential: true,
   config: {
     output: {
       sourcemap: false,

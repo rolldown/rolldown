@@ -1,4 +1,8 @@
-use std::{borrow::Cow, collections::BTreeMap, sync::OnceLock};
+use std::{
+  borrow::Cow,
+  collections::BTreeMap,
+  sync::{Arc, OnceLock},
+};
 
 use oxc::{
   codegen::{CodegenOptions, CommentOptions, LegalComment},
@@ -7,7 +11,7 @@ use oxc::{
 };
 use oxc_allocator::AllocatorPool;
 use rolldown_common::{InstantiatedChunk, MinifyOptions, NormalizedBundlerOptions, Output};
-use rolldown_ecmascript::EcmaCompiler;
+use rolldown_ecmascript::{EcmaCompiler, MinifyMode};
 use rolldown_error::{BuildDiagnostic, BuildResult, Diagnostics, InvalidOptionType};
 use rolldown_sourcemap::{SourceMap, collapse_two_sourcemaps_owned};
 use rolldown_utils::rayon::current_num_threads;
@@ -17,7 +21,7 @@ use crate::type_alias::IndexInstantiatedChunks;
 use super::GenerateStage;
 
 /// Everything needed to minify ECMAScript chunks, computed once per build. It owns its options,
-/// so `render_chunks` can hand each chunk to the rayon pool as soon as its `renderChunk` hooks
+/// so `render_chunks` can hand each chunk to the rayon pool as soon as its rendering hooks
 /// return.
 pub struct ChunkMinifier {
   compress: bool,
@@ -90,16 +94,25 @@ impl ChunkMinifier {
   /// Minifies one chunk's code, returning the new code and its map chained onto `map`. With
   /// `keep_imports`, no import declaration loses a binding, even an unused one.
   #[tracing::instrument(level = "debug", skip_all)]
+  #[expect(clippy::rc_buffer, reason = "Share the code with unread renderBundle getters")]
   pub fn minify(
     &self,
-    content: String,
+    content: Arc<String>,
     map: Option<SourceMap>,
     filename: &str,
     keep_imports: bool,
+    preserve_tdz: bool,
   ) -> BuildResult<(String, Option<SourceMap>)> {
     let has_map = map.is_some();
     let allocator_guard = self.allocator_pool.get();
     let mut minify_options = self.minify_options.clone();
+    let mode = if preserve_tdz {
+      MinifyMode::PreserveTdz
+    } else if self.compress {
+      MinifyMode::Compress
+    } else {
+      MinifyMode::Dce
+    };
     if keep_imports && let Some(compress) = &mut minify_options.compress {
       // oxc reads this flag only to keep the bindings of an import declaration.
       compress.treeshake.invalid_import_side_effects = true;
@@ -112,7 +125,7 @@ impl ChunkMinifier {
         self.source_type,
         has_map,
         filename,
-        self.compress,
+        mode,
         minify_options,
         self.codegen_options.clone(),
       )?;
@@ -135,7 +148,7 @@ impl ChunkMinifier {
     }
     let collapsed_map = map
       .zip(detached_new_map)
-      .map(|(origin_map, new_map)| collapse_two_sourcemaps_owned(origin_map, &new_map));
+      .map(|(origin_map, new_map)| collapse_two_sourcemaps_owned(origin_map, new_map));
     Ok((minified_content, collapsed_map))
   }
 

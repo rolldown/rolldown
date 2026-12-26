@@ -1,0 +1,11 @@
+{
+  "_comment": "`route-1.js` and `route-2.js` are loaded by `router.js`, which only `server.js` imports, so they can only be loaded through `server.js`, and they import it through `router.js`. `server.js` is walked before them, and the `server.js`/`router.js` cycle runs `router.js` first, as at runtime.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ]
+  }
+}

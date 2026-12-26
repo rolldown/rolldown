@@ -38,6 +38,7 @@ globalThis.libLoaded = true;
 ### e1.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./lib.js");
 var ext = require("ext");
 Object.keys(ext).forEach(function(k) {
@@ -54,6 +55,7 @@ Object.keys(ext).forEach(function(k) {
 ### e2.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./lib.js");
 var ext = require("ext");
 Object.keys(ext).forEach(function(k) {

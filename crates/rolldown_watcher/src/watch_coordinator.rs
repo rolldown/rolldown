@@ -1,21 +1,34 @@
-use crate::event::WatchEvent;
-use crate::file_change_event::FileChangeEvent;
-use crate::handler::WatcherEventHandler;
-use crate::watch_task::{BuildOutcome, WatchTask, WatchTaskIdx};
-use crate::watcher::WatcherConfig;
-use crate::watcher_msg::WatcherMsg;
-use crate::watcher_state::WatcherState;
+use std::{
+  future::Future,
+  mem,
+  path::Path,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
+  time::Duration,
+};
+
 use event_listener::Event;
-use futures::channel::mpsc;
-use futures::{FutureExt, StreamExt, pin_mut, select_biased};
+use futures::{FutureExt, StreamExt, channel::mpsc, pin_mut, select_biased};
 use oxc_index::IndexVec;
 use rolldown_common::WatcherChangeKind;
+use rolldown_fs::{FileStat, FileSystem as _, OsFileSystem, OxcResolverFileSystem as _};
 use rolldown_utils::indexmap::FxIndexMap;
-use std::future::Future;
-use std::mem;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+
+use crate::{
+  event::WatchEvent,
+  file_change_event::FileChangeEvent,
+  handler::WatcherEventHandler,
+  watch_task::{BuildOutcome, WatchTask, WatchTaskIdx},
+  watcher::WatcherConfig,
+  watcher_msg::WatcherMsg,
+  watcher_state::WatcherState,
+};
+
+/// The wait after a change that finds the file empty. Most tools save a file by emptying it and then
+/// writing it, and the OS can report the two steps apart. The next change ends the wait.
+const EMPTY_FILE_DEBOUNCE: Duration = Duration::from_millis(10);
 
 enum DebounceWaitResult {
   Message(Option<WatcherMsg>),
@@ -37,6 +50,10 @@ async fn wait_for_debounce_input(
   }
 }
 
+fn stat_file(fs: &OsFileSystem, path: &str) -> Option<FileStat> {
+  fs.stat(Path::new(path)).ok().flatten()
+}
+
 /// The coordinator actor that owns all state and runs the event loop.
 pub struct WatchCoordinator<H: WatcherEventHandler> {
   rx: mpsc::UnboundedReceiver<WatcherMsg>,
@@ -44,6 +61,7 @@ pub struct WatchCoordinator<H: WatcherEventHandler> {
   state: WatcherState,
   debounce_duration: Duration,
   tasks: IndexVec<WatchTaskIdx, WatchTask>,
+  fs: OsFileSystem,
   closed: Arc<AtomicBool>,
   close_notify: Arc<Event>,
 }
@@ -63,6 +81,7 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
       state: WatcherState::Idle,
       debounce_duration: config.debounce_duration(),
       tasks,
+      fs: OsFileSystem::new(false),
       closed,
       close_notify,
     }
@@ -171,6 +190,11 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
   /// 6. handler.on_event(End)
   /// 7. drain_buffered_events
   async fn run_build_sequence(&mut self, changes: FxIndexMap<String, WatcherChangeKind>) -> bool {
+    // Before the hooks, which can read the files too.
+    let built_changes: Arc<FxIndexMap<String, FileStat>> = Arc::new(
+      changes.keys().filter_map(|path| Some((path.clone(), stat_file(&self.fs, path)?))).collect(),
+    );
+
     // Step 1 & 2: Notify handler and plugin hooks for each change
     for (path, kind) in &changes {
       if !self.dispatch_change(path.as_str(), *kind).await {
@@ -206,6 +230,7 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
       }
 
       let task = &mut self.tasks[task_index];
+      task.built_changes = Arc::clone(&built_changes);
       match task.build(task_index).await {
         Ok(BuildOutcome::Success(data)) => {
           if !self.dispatch_event(WatchEvent::BundleEnd(data)).await {
@@ -280,18 +305,24 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
 
   /// Process file changes: call on_invalidate per file, mark task for rebuild,
   /// then batch all changes into a single state transition.
+  /// See "One Save, Two Events" in `internal-docs/watch-mode/implementation.md`.
   async fn process_file_changes(
     &mut self,
     task_index: WatchTaskIdx,
     changes: Vec<FileChangeEvent>,
   ) {
     let mut effective_changes: Vec<FileChangeEvent> = Vec::new();
+    let mut debounce_duration = self.debounce_duration;
 
     if let Some(task) = self.tasks.get_mut(task_index) {
       for change in changes {
-        if task.mark_needs_rebuild(&change.path) {
+        let stat = stat_file(&self.fs, &change.path);
+        if task.mark_needs_rebuild(&change, stat) {
           task.call_on_invalidate(&change.path).await;
           effective_changes.push(change);
+          if stat.is_some_and(|stat| stat.len == 0) {
+            debounce_duration = debounce_duration.max(EMPTY_FILE_DEBOUNCE);
+          }
         }
       }
     }
@@ -300,8 +331,7 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
       return;
     }
 
-    self.state =
-      mem::take(&mut self.state).on_file_changes(effective_changes, self.debounce_duration);
+    self.state = mem::take(&mut self.state).on_file_changes(effective_changes, debounce_duration);
   }
 
   /// Drain buffered fs events that arrived during a build.
@@ -350,15 +380,18 @@ impl<H: WatcherEventHandler> WatchCoordinator<H> {
 
 #[cfg(test)]
 mod tests {
-  use super::*;
-  use crate::task_fs_event_handler::TaskFsEventHandler;
-  use crate::watcher::WatcherConfig;
+  use std::{
+    sync::{Mutex, atomic::AtomicUsize},
+    time::{Instant, UNIX_EPOCH},
+  };
+
   use rolldown::{BundlerConfig, BundlerOptions};
   use rolldown_common::{OnInvalidate, WatchOption};
   use rolldown_fs_watcher::FsWatcherConfig;
   use rolldown_workspace::TestDir;
-  use std::sync::Mutex;
-  use std::sync::atomic::AtomicUsize;
+
+  use super::*;
+  use crate::task_fs_event_handler::TaskFsEventHandler;
 
   #[test]
   fn queued_message_wins_over_due_deadline() {
@@ -394,7 +427,7 @@ mod tests {
       match event {
         WatchEvent::BundleEnd(data) if !self.rebuilt() => {
           let watched: Vec<String> =
-            data.bundle_handle.watch_files().iter().map(|file| file.to_string()).collect();
+            data.bundle_handle.watch_files().files().iter().map(ToString::to_string).collect();
           let [entry] = watched.as_slice() else {
             panic!("expected one watched file: {watched:?}")
           };
@@ -421,6 +454,44 @@ mod tests {
     async fn on_close(&self) {}
   }
 
+  /// A coordinator with no build delay. Fs watching is off: only the changes a test hands over
+  /// reach it.
+  fn coordinator<H: WatcherEventHandler>(
+    dir: &TestDir,
+    entry: &Path,
+    watch: WatchOption,
+    handler: impl FnOnce(mpsc::UnboundedSender<WatcherMsg>) -> H,
+  ) -> WatchCoordinator<H> {
+    let bundler_config = BundlerConfig::new(
+      BundlerOptions {
+        cwd: Some(dir.path().to_path_buf()),
+        input: Some(vec![entry.to_string_lossy().into_owned().into()]),
+        watch: Some(watch),
+        ..Default::default()
+      },
+      vec![],
+    );
+    let (tx, rx) = mpsc::unbounded();
+    let closed = Arc::new(AtomicBool::new(false));
+    let task = WatchTask::new(
+      bundler_config,
+      TaskFsEventHandler { task_index: WatchTaskIdx::from_usize(0), tx: tx.clone() },
+      &FsWatcherConfig { enabled: false, ..Default::default() },
+      &closed,
+    )
+    .unwrap_or_else(|errors| panic!("create watch task: {errors:?}"));
+    let mut tasks = IndexVec::new();
+    tasks.push(task);
+    WatchCoordinator::new(
+      rx,
+      handler(tx),
+      tasks,
+      &WatcherConfig { debounce: Some(Duration::ZERO) },
+      closed,
+      Arc::new(Event::new()),
+    )
+  }
+
   #[tokio::test]
   async fn zero_build_delay_builds_queued_changes_together() {
     let dir = TestDir::new("rolldown-watcher-zero-delay");
@@ -433,42 +504,95 @@ mod tests {
     let on_invalidate = OnInvalidate::new(Arc::new(move |_path: &str| {
       counter.fetch_add(1, Ordering::SeqCst);
     }));
-    let bundler_config = BundlerConfig::new(
-      BundlerOptions {
-        cwd: Some(dir.path().to_path_buf()),
-        input: Some(vec![entry.to_string_lossy().into_owned().into()]),
-        watch: Some(WatchOption { on_invalidate: Some(on_invalidate), ..Default::default() }),
-        ..Default::default()
-      },
-      vec![],
-    );
-
-    let (tx, rx) = mpsc::unbounded();
-    let closed = Arc::new(AtomicBool::new(false));
-    // Fs watching is off: only the messages the recorder queues reach the coordinator.
-    let task = WatchTask::new(
-      bundler_config,
-      TaskFsEventHandler { task_index: WatchTaskIdx::from_usize(0), tx: tx.clone() },
-      &FsWatcherConfig { enabled: false, ..Default::default() },
-      &closed,
-    )
-    .unwrap_or_else(|errors| panic!("create watch task: {errors:?}"));
-    let mut tasks = IndexVec::new();
-    tasks.push(task);
-
     let taken_at_restart = Arc::new(Mutex::new(Vec::new()));
-    let recorder = Recorder { tx, invalidations, taken_at_restart: Arc::clone(&taken_at_restart) };
-    let coordinator = WatchCoordinator::new(
-      rx,
-      recorder,
-      tasks,
-      &WatcherConfig { debounce: Some(Duration::ZERO) },
-      closed,
-      Arc::new(Event::new()),
+    let coordinator = coordinator(
+      &dir,
+      &entry,
+      WatchOption { on_invalidate: Some(on_invalidate), ..Default::default() },
+      |tx| Recorder { tx, invalidations, taken_at_restart: Arc::clone(&taken_at_restart) },
     );
     coordinator.run().await;
 
     // One rebuild, started only after all three messages were taken.
     assert_eq!(*taken_at_restart.lock().unwrap(), vec![3]);
+  }
+
+  struct NoopHandler;
+
+  impl WatcherEventHandler for NoopHandler {
+    async fn on_event(&self, _event: WatchEvent) {}
+    async fn on_change(&self, _path: &str, _kind: WatcherChangeKind) {}
+    async fn on_restart(&self) {}
+    async fn on_close(&self) {}
+  }
+
+  /// A coordinator after its first build, and the entry as the module graph names it.
+  async fn built_coordinator(dir: &TestDir) -> (WatchCoordinator<NoopHandler>, String) {
+    let entry = dunce::canonicalize(dir.path()).unwrap().join("main.js");
+    std::fs::write(&entry, "export const value = 1;\n").unwrap();
+    let mut coordinator = coordinator(dir, &entry, WatchOption::default(), |_| NoopHandler);
+    assert!(coordinator.run_initial_build().await);
+    (coordinator, entry.to_string_lossy().into_owned())
+  }
+
+  async fn report_update(coordinator: &mut WatchCoordinator<NoopHandler>, path: &str) {
+    let changes = vec![FileChangeEvent::new(path.to_string(), WatcherChangeKind::Update)];
+    coordinator.process_file_changes(WatchTaskIdx::from_usize(0), changes).await;
+  }
+
+  async fn build_reported(coordinator: &mut WatchCoordinator<NoopHandler>) {
+    let (state, changes) = mem::take(&mut coordinator.state).on_debounce_timeout();
+    coordinator.state = state;
+    assert!(coordinator.run_build_sequence(changes.expect("the change starts a build")).await);
+  }
+
+  #[tokio::test]
+  async fn late_event_of_a_built_change_starts_no_build() {
+    let dir = TestDir::new("rolldown-watcher-late-event");
+    let (mut coordinator, entry) = built_coordinator(&dir).await;
+
+    std::fs::write(&entry, "export const value = 22;\n").unwrap();
+    report_update(&mut coordinator, &entry).await;
+    build_reported(&mut coordinator).await;
+
+    report_update(&mut coordinator, &entry).await;
+    assert!(coordinator.state.is_idle());
+
+    std::fs::write(&entry, "export const value = 333;\n").unwrap();
+    report_update(&mut coordinator, &entry).await;
+    assert!(coordinator.state.is_debouncing());
+  }
+
+  /// With a whole-second `mtime`, the same stat can be another save.
+  #[tokio::test]
+  async fn whole_second_change_always_starts_a_build() {
+    let dir = TestDir::new("rolldown-watcher-whole-second");
+    let (mut coordinator, entry) = built_coordinator(&dir).await;
+
+    let file = std::fs::File::options().write(true).open(&entry).unwrap();
+    file.set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap();
+    drop(file);
+    report_update(&mut coordinator, &entry).await;
+    build_reported(&mut coordinator).await;
+
+    report_update(&mut coordinator, &entry).await;
+    assert!(coordinator.state.is_debouncing());
+  }
+
+  #[tokio::test]
+  async fn empty_file_waits_for_its_content() {
+    let dir = TestDir::new("rolldown-watcher-empty-file");
+    let (mut coordinator, entry) = built_coordinator(&dir).await;
+
+    std::fs::write(&entry, "").unwrap();
+    let before = Instant::now();
+    report_update(&mut coordinator, &entry).await;
+    let empty_deadline = coordinator.state.debounce_deadline().unwrap();
+    assert!(empty_deadline >= before + EMPTY_FILE_DEBOUNCE);
+
+    std::fs::write(&entry, "export const value = 2;\n").unwrap();
+    report_update(&mut coordinator, &entry).await;
+    let after = Instant::now();
+    assert!(coordinator.state.debounce_deadline().unwrap() < after + EMPTY_FILE_DEBOUNCE);
   }
 }

@@ -1,0 +1,10 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./a.mjs" },
+      { "name": "order", "import": "./order.mjs" },
+      { "name": "star", "import": "./star.mjs" }
+    ]
+  },
+  "snapshot": false
+}

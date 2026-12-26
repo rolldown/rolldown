@@ -6,6 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## dynamic.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_main = require("./main.js");
 // dynamic.js
 var ddd;
@@ -31,7 +32,7 @@ var import_lib = (/* @__PURE__ */ __commonJSMin(((exports) => {
 	exports.defaultProvider = remoteProvider;
 })))();
 (async () => {
-	const mod = await (0, import_lib.defaultProvider)();
+	const mod = await import_lib.defaultProvider();
 	(0, node_assert.default)(mod.ddd === 100);
 })();
 exports.__esmMin = __esmMin;

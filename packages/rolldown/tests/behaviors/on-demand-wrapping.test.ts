@@ -42,11 +42,11 @@ test.each([
   { label: 'false', output: { strictExecutionOrder: false } },
   {
     label: 'omitted and an inline common chunks size of 0',
-    output: { codeSplitting: { experimentalInlineCommonChunks: { maxSize: 0 } } },
+    output: { codeSplitting: { inlineChunks: { maxSize: 0 } } },
   },
   {
     label: 'omitted and inline common chunks without a size',
-    output: { codeSplitting: { experimentalInlineCommonChunks: {} } },
+    output: { codeSplitting: { inlineChunks: {} } },
   },
 ])(
   'warns with strict execution order $label and leaves the output unchanged',
@@ -81,7 +81,7 @@ test('warns only for the output with strict execution order disabled', async () 
 });
 
 test('retains the inline common chunks error when the size limit enables strict execution order', async () => {
-  const output = { codeSplitting: { experimentalInlineCommonChunks: { maxSize: 100 } } };
+  const output = { codeSplitting: { inlineChunks: { maxSize: 100 } } };
   const { bundle, warnings } = await createBundle(true);
   await using current = bundle;
 

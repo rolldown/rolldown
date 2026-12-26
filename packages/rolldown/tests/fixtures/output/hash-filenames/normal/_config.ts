@@ -2,12 +2,10 @@ import path from 'node:path';
 import type { RenderedChunk } from 'rolldown';
 import { defineTest } from 'rolldown-tests';
 import { getOutputChunk } from 'rolldown-tests/utils';
-import { expect } from 'vitest';
 
 const renderChunks: RenderedChunk[] = [];
 
 export default defineTest({
-  sequential: true,
   config: {
     input: ['main.js', 'entry.js'],
     optimization: {
@@ -26,7 +24,7 @@ export default defineTest({
       },
     ],
   },
-  afterTest: (output) => {
+  afterTest: (output, { expect }) => {
     // The `RenderChunk` should has file names hash placeholder.
     for (const chunk of renderChunks) {
       switch (chunk.facadeModuleId) {

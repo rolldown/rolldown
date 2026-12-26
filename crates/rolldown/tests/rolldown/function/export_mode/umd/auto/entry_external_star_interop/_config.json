@@ -1,0 +1,13 @@
+{
+  "configName": "umd",
+  "config": {
+    "exports": "auto",
+    "format": "umd",
+    "name": "Lib",
+    "external": ["ext"],
+    "globals": {
+      "ext": "Ext"
+    }
+  },
+  "configVariants": [{ "_configName": "iife", "format": "iife" }]
+}

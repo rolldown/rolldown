@@ -34,6 +34,14 @@ This difference is one-way: wrap-all may create more inert wrappers, but it must
 execute more user code. Link-stage statement and binding liveness is final before either plan is
 lowered, so wrap-all and on-demand preserve the same tree-shaking result.
 
+In both modes a module with no code (an empty file, or only `export {}`) is not eligible, because a
+wrapper would have nothing to delay (`is_order_wrap_exempt`). Vite turns each CSS file into such a
+module. When several importers share one, it gets its own chunk, and Vite removes that chunk if it
+has no code and no exports. A wrapper would make it export an `init_*` that no chunk imports
+(#12576). Importers still load the chunk with a bare import. Without code, two kinds of modules stay
+eligible: an entry, whose `init_*()` call is its trigger, and any module in dev mode, whose wrapper
+holds its HMR header.
+
 ## Conservative decisions
 
 These are the main places where strict output deliberately accepts extra wrappers for certainty:
@@ -107,12 +115,10 @@ in source, where importing a module never exposes a sibling's exports.
 
 The defense splits by who owns the export name:
 
-- **Bundler-owned names are never `then`.** `deconflict_exported_names` reserves it before naming
-  internal exports — a source symbol named `then` deconflicts to `then$1` like any collision — and
-  the minified-name generator skips the literal `then` (it would otherwise appear at value
-  443,179). An `emitFile`-promised export keeps `then` only when `then` is the promised name
-  itself; #10500 tracks routing those through the predefined-names path, which removes that
-  carve-out.
+- **Bundler-owned names are never `then`.** `deconflict_exported_names` writes the public names
+  first: the entry signature and the names an `emitFile` consumer relies on. It then reserves them
+  and `then`, and names the internal exports with what is left. A source symbol named `then`
+  becomes `then$1` like any collision, and minified and hashed names skip the literal `then`.
 - **User-observable names cannot be renamed, so the collapse is refused instead**: an entry's own
   public exports, `emitFile`-promised names, and whatever an `export * from` chain reaching an
   external module supplies at runtime. `order_wrap_host_can_expose_then_export` guards the restore

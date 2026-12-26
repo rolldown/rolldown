@@ -1589,6 +1589,50 @@ test(
   },
 );
 
+// In an object literal, a plain `__proto__:` key sets the prototype instead of adding a property.
+test.for([
+  { name: 'export const', code: `export const __proto__ = 42;\n` },
+  { name: 'export with a string name', code: `const x = 42;\nexport { x as '__proto__' };\n` },
+])(
+  'a lazily loaded namespace keeps an export named __proto__: $name',
+  { timeout: TEST_TIMEOUT },
+  async ({ code }, { onTestFinished }) => {
+    const uniqueId = crypto.randomUUID().slice(0, 8);
+    const dir = path.join(import.meta.dirname, 'temp', `dev-lazy-proto-${uniqueId}`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'main.js'), `import('./lazy.js');\n`);
+    fs.writeFileSync(path.join(dir, 'lazy.js'), code);
+
+    const engine = await dev(
+      {
+        input: path.join(dir, 'main.js'),
+        experimental: { devMode: { lazy: true, implement: '' } },
+      },
+      { dir: path.join(dir, 'dist'), format: 'esm' },
+      {},
+    );
+
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    await engine.run();
+    const chunk = await compileChunk(engine, await lazyQuery(readBuild(dir), 'lazy.js'));
+
+    const runtime = await createDevRuntime();
+    runInRuntime(chunk.code, runtime);
+
+    const realId = /registerFactory\("([^"]*lazy\.js)"/.exec(chunk.code)![1];
+    // The payload already ran above.
+    const ns = await runtime.requestLazy(realId);
+    expect(Object.hasOwn(ns, '__proto__')).toBe(true);
+    expect(ns.__proto__).toBe(42);
+  },
+);
+
 // Resident module (no fetch): the view is still built, per importer, on top of the memoized run.
 test('requestLazy applies CommonJS interop per importer, on top of the memoized run', async () => {
   const runtime = await createDevRuntime();

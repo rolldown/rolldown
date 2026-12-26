@@ -1,0 +1,14 @@
+{
+  "configVariants": [
+    {
+      "_configName": "minified",
+      "minify": true,
+      "_snapshot": false
+    },
+    {
+      "_configName": "inline-const-disabled",
+      "inlineConst": false,
+      "_snapshot": false
+    }
+  ]
+}

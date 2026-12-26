@@ -1,4 +1,5 @@
 import defer * as ns from 'ext';
+import defer * as unused from 'ext5';
 import './eager.js';
 import { both } from './both.js';
 

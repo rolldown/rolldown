@@ -1,0 +1,4 @@
+{
+  "configVariants": [{ "format": "cjs" }, { "minifyInternalExports": false }],
+  "snapshot": false
+}

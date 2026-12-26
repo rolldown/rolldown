@@ -154,7 +154,10 @@ pub struct BindingTsconfigResult {
 
 impl From<TsConfig> for BindingTsconfigResult {
   fn from(tsconfig: TsConfig) -> Self {
-    let tsconfig_file_paths = vec![tsconfig.path.to_string_lossy().to_string()];
+    let tsconfig_file_paths = std::iter::once(&tsconfig.path)
+      .chain(tsconfig.extended_paths())
+      .map(|path| path.to_string_lossy().into_owned())
+      .collect();
     Self { tsconfig: tsconfig.into(), tsconfig_file_paths }
   }
 }

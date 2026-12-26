@@ -126,24 +126,12 @@ serving. What the harness does own lives in `src/vite-server.ts`:
   fails with a "run `just setup-vite`" hint.
 - **Test instrumentation** (`createHarnessPlugin`): the `/_dev/status`
   middleware; `buildSeq` counts `buildStart` plus broadcast
-  `update`/`full-reload` payloads and deliberately **not** `error` payloads
-  (the server replays the cached error to every fresh client, and the
-  conservative-rebuild specs assert a refresh on a broken build does not move
-  `buildSeq`); `moduleRegistrationSeq` counts `vite:module-loaded` events;
-  bundle state is read live from `bundledDev.devEngine.getBundleState()`.
-- **Workarounds for upstream gaps**, each commented `WORKAROUND` in the code
-  and deletable once fixed in Vite:
-  - _Recovery reload_: upstream only full-reloads after a successful build
-    when a reload was already pending from HMR, so clients on the error
-    overlay or the fallback page never learn an errored → ok build succeeded.
-    The plugin observes broadcast `error` payloads and, on the next successful
-    `generateBundle`, clears the cached error and reloads after
-    `ensureLatestBuildOutput()`.
-  - _Stale-error replay guard_: upstream clears `lastBuildError` only in
-    `onOutput`, and the client hard-reloads when its first update meets an
-    existing overlay — the reconnect would get a stale error replayed. A
-    `vite:client:connect` listener (registered before Vite's own replay
-    listener) drops the stale error when the tracked build state is healthy.
+  `update`/`full-reload` payloads and deliberately **not**
+  `bundled-dev-state` payloads (every fresh client gets one, with the cached
+  error if there is one, and the conservative-rebuild specs assert a refresh
+  on a broken build does not move `buildSeq`); `moduleRegistrationSeq` counts
+  `vite:module-loaded` events; bundle state is read live from
+  `bundledDev.devEngine.getBundleState()`.
 
 **The checkout stays unpatched.** No Vite source edits on the rolldown side.
 Fixes and test adjustments belong on the vitejs/vite `rolldown-canary` branch,
@@ -299,10 +287,6 @@ in the `tests` workspace.
 
 ## Open follow-ups
 
-- **Upstream the two Vite bundled-dev fixes.** The recovery reload and the
-  stale-error replay (see [The Vite backend](#the-vite-backend)) are genuine
-  upstream gaps; once the fixes land on vitejs/vite `rolldown-canary`, delete
-  the `WORKAROUND` blocks in `src/vite-server.ts`.
 - **Client-reconnect gate after reloads.** Add
   `untilBrowserLogAfter(() => page.reload(), [/\[vite\] connected\./])` so an
   edit fired after a reload can't be lost to a not-yet-reattached websocket —

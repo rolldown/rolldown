@@ -1,0 +1,12 @@
+{
+  "_comment": "`routes.js` can only be loaded through `server.js` and imports it through `router.js`. It also imports the external `ext-pkg`, which `w.js` imports too, without going through `server.js`. An external imports no bundled module, so this does not keep `server.js` from being walked first, and the `server.js`/`router.js` cycle runs `router.js` first, as at runtime.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ],
+    "external": ["ext-pkg"]
+  }
+}

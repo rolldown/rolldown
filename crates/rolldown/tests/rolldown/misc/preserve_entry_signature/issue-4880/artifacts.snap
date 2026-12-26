@@ -32,7 +32,7 @@ export { foo_default as default };
 //! User-defined Entry: [Entry-Module-Id: foo2.js] [Name: foo2]
 // foo2.js
 var foo2_default = "foo2";
-export { foo2_default as default };
+export { foo2_default as t };
 
 ```
 
@@ -41,7 +41,7 @@ export { foo2_default as default };
 ```js
 //! User-defined Entry: [Entry-Module-Id: main.js] [Name: main]
 import assert from "node:assert";
-import foo2_default from "./foo2.js";
+import { t as foo2_default } from "./foo2.js";
 // main.js
 assert.strictEqual(foo2_default, "foo2");
 

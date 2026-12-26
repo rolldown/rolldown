@@ -19,12 +19,17 @@ assert.strictEqual(bar, "vendor-bar");
 ## libs.js
 
 ```js
+// HIDDEN [\0rolldown/runtime.js]
 // vendor.js
 const bar = "vendor-bar";
 // lib1.js
+var import_vendor_lib = (/* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.baz = "vendor-baz";
+})))();
 const value1 = "lib1-value";
 // lib2.js
 const value2 = "lib2-value";
-export { bar, value1, value2 };
+var baz = import_vendor_lib.baz;
+export { bar, bar as bar2, baz, import_vendor_lib as t, value1, value2 };
 
 ```

@@ -18,4 +18,12 @@
     "name": "main",
     "src": "main.js",
   },
+  "same-a.txt": {
+    "file": "same-a.txt",
+    "src": "same-a.txt",
+  },
+  "same-b.txt": {
+    "file": "same-a.txt",
+    "src": "same-a.txt",
+  },
 }

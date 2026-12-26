@@ -1,0 +1,39 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+// HIDDEN [\0rolldown/runtime.js]
+// runtime.cjs
+var require_runtime = /* @__PURE__ */ __commonJSMin(((exports) => {
+	function jsxProd(type) {
+		return type;
+	}
+	exports.jsx = jsxProd;
+	exports.jsxs = jsxProd;
+	exports.useState = function(initial) {
+		return [initial];
+	};
+	exports.receiver = function() {
+		"use strict";
+		return () => this;
+	};
+}));
+// main.js
+var import__12296 = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_runtime();
+})))();
+assert.equal(import__12296.jsx("span"), "span");
+assert.equal(import__12296.jsxs("div"), "div");
+assert.equal(import__12296.useState(42)[0], 42);
+assert.equal((0, import__12296.receiver)()(), void 0);
+assert.equal((0, import__12296.receiver)?.()(), void 0);
+const bound = (0, import__12296.receiver)?.();
+assert.equal(bound(), void 0);
+assert.equal((0, import__12296.receiver)`tag`(), void 0);
+
+```

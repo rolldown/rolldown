@@ -2,7 +2,7 @@ use super::Bundler;
 use crate::SharedOptions;
 use arcstr::ArcStr;
 use rolldown_common::Module;
-use rolldown_utils::dashmap::FxDashSet;
+use rolldown_plugin::WatchFiles;
 use std::sync::{Arc, LazyLock};
 use sugar_path::SugarPath;
 
@@ -21,6 +21,12 @@ impl Bundler {
   /// build picks up tsconfig edits.
   pub fn clear_transform_tsconfig_cache(&self) {
     self.bundle_factory.options.transform_options.clear_transform_tsconfig_cache();
+  }
+
+  /// Makes the watch files of later builds keep stamps, so a change made between a read and the
+  /// watch can be found. See `WatchFiles::change_since_added`.
+  pub fn stamp_watch_files(&mut self) {
+    self.bundle_factory.plugin_driver_factory.stamp_watch_files = true;
   }
 
   /// See `Bundler::lost_hmr_update`.
@@ -84,9 +90,8 @@ impl Bundler {
     self.bundle_factory.module_side_effects_overrides()
   }
 
-  pub fn watch_files(&self) -> &Arc<FxDashSet<ArcStr>> {
-    static EMPTY_SET: LazyLock<Arc<FxDashSet<ArcStr>>> =
-      LazyLock::new(|| Arc::new(FxDashSet::default()));
+  pub fn watch_files(&self) -> &Arc<WatchFiles> {
+    static EMPTY_SET: LazyLock<Arc<WatchFiles>> = LazyLock::new(Arc::default);
     if let Some(last_bundle_handle) = &self.last_bundle_handle {
       &last_bundle_handle.plugin_driver.watch_files
     } else {

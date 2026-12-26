@@ -7,8 +7,8 @@ of imports at `transform` time. That object is a snapshot of the filesystem. In 
 be refreshed when a matching file appears or disappears. Otherwise a new route, locale or content
 file stays invisible until the server restarts.
 
-This doc records why the refresh works the way it does. The machinery is in
-[implementation.md](./implementation.md).
+This doc records why the refresh works the way it does, and where the argument checks depart from
+vite. The machinery is in [implementation.md](./implementation.md).
 
 The refresh runs through the `hotUpdate` hook, which is off by default. See
 [Unresolved questions](#unresolved-questions).
@@ -90,6 +90,26 @@ must implement `hotUpdate`. See [rolldown#10059](https://github.com/rolldown/rol
 7. **The hook adds to the affected set, it does not replace it.** Same as vite's
    `[...oldModules, ...modules]`. A file can be both a glob match and a module of its own. The glob
    owner joining the update must not push the file's own update out of it.
+
+## Argument validation
+
+The `import.meta.glob` arguments are checked like vite's JS plugin checks them, so a call that fails
+in unbundled dev also fails in the build, instead of being transformed wrongly. These departures
+from vite are deliberate:
+
+- **A glob that does not resolve to an absolute path is a warning**, and the call is left as is,
+  where vite's `toAbsoluteGlob` throws. tsdown enables this plugin by default, and libraries in the
+  wild carry such globs, like `import.meta.glob('*.js')` from
+  [rolldown#6033](https://github.com/rolldown/rolldown/issues/6033).
+  [rolldown#6106](https://github.com/rolldown/rolldown/pull/6106) made it a warning so those builds
+  don't fail.
+- **Only literals are static.** Vite `evalValue`s the options object. Rolldown reads literals, and
+  `!` or `-` on one, since minifiers write `true` as `!0`. An expression vite can evaluate, like
+  `'?' + 'raw'`, is an error here.
+- **TypeScript syntax is skipped**, like `{ eager: true } as const`, because tsdown runs the plugin
+  on TypeScript source.
+- **Errors name `null`, arrays and regexps**, where vite reports their `typeof`. Otherwise
+  `query: null` would be rejected as "expected object or string, but got object".
 
 ## Unresolved questions
 

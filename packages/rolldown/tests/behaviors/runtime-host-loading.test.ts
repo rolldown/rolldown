@@ -5,6 +5,54 @@ import path from 'node:path';
 
 import { rolldown } from 'rolldown';
 import { expect, test } from 'vitest';
+import { buildCase, runRoot, runRoots } from '../src/inline-common-chunks/harness';
+
+// Loading read for __exportAll would capture the global before setup assigns it,
+// even though evaluating read has no side effects.
+test('keeps a side-effect-free runtime host from reading state before setup', async () => {
+  const built = await buildCase('runtime-host-early-read', 'off', {
+    input: { a: 'a', b: 'b' },
+    inputOptions: { preserveEntrySignatures: 'exports-only' },
+    output: { strictExecutionOrder: false },
+    modules: {
+      a: "import * as ns from 'barrel'; globalThis.__chain = import('read').then(m => __log(m.value));",
+      b: "export { value } from 'barrel';",
+      barrel: "export * from 'mid'; export { value } from 'read';",
+      mid: "import 'setup';",
+      setup: "import * as tools from 'tools'; globalThis.ready = tools;",
+      tools: 'export const tool = 1;',
+      read: "export const value = typeof ready === 'object' ? 'ready' : 'unset';",
+    },
+  });
+  expect(runRoot(built, 'a.js')).toMatchObject({ error: null, logs: ['ready:string'] });
+});
+
+// Facade elimination makes log a runtime consumer. Both dynamic entries start
+// from c, after ns has run, so log can get its helpers from ns.
+test('keeps the runtime in the namespace chunk for a late consumer', async () => {
+  const built = await buildCase('late-runtime-consumer', 'off', {
+    input: { c: 'c', d: 'd' },
+    inputOptions: { preserveEntrySignatures: 'strict' },
+    output: { strictExecutionOrder: false },
+    modules: {
+      c: `import * as ns from 'ns';
+          export const c = ns;
+          export const load = () => Promise.all([import('log'), import('x')]);
+          globalThis.__chain = load().then(([l, x]) => __log(l.log('test'), x.l2));`,
+      d: "import * as ns from 'ns'; export const d = ns;",
+      ns: "__log('ns'); export const value = 'ns';",
+      log: "export function log(m) { return 'log ' + m; }",
+      x: "import { log2 } from 'mid'; export const l2 = log2('l2');",
+      mid: "import { log } from 'log'; log('mid'); export const log2 = log;",
+    },
+  });
+  expect(built.chunks).toHaveLength(5);
+  expect(built.chunks.find((chunk) => chunk.fileName === 'log.js')?.imports).toEqual(['ns.js']);
+  expect(runRoots(built, ['c.js', 'd.js'])).toMatchObject({
+    error: null,
+    logs: ['ns:string', 'log test:string log l2:string'],
+  });
+});
 
 // Compare source execution with bundled output in fresh processes. A comparison of two bundled
 // configurations can miss a runtime-placement bug shared by both configurations.

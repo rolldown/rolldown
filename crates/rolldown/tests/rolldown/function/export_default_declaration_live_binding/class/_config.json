@@ -1,0 +1,12 @@
+{
+  "configName": "cjs",
+  "config": {
+    "format": "cjs",
+    "name": "lib",
+    "exports": "named"
+  },
+  "configVariants": [
+    { "_configName": "iife", "format": "iife" },
+    { "_configName": "umd", "format": "umd" }
+  ]
+}

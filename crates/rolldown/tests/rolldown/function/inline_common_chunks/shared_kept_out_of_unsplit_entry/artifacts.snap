@@ -1,0 +1,113 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+import { i as __share_require, t as __esmMin } from "./rolldown-runtime.js";
+import "./x.js";
+var share_p = __share_require("p-o10x-zYC");
+// a.js
+function init_a() {
+	return (init_a = __esmMin((() => {
+		share_p.t();
+		globalThis.events.push("a");
+	})))();
+}
+init_a();
+
+```
+
+## b.js
+
+```js
+import { i as __share_require, t as __esmMin } from "./rolldown-runtime.js";
+import "./x.js";
+var share_q = __share_require("q-OlseGAmn");
+// b.js
+function init_b() {
+	return (init_b = __esmMin((() => {
+		share_q.t();
+		globalThis.events.push("b q");
+	})))();
+}
+init_b();
+
+```
+
+## main.js
+
+```js
+import { i as __share_require, n as __share, r as __share_export, t as __esmMin } from "./rolldown-runtime.js";
+import { t as init_x } from "./x.js";
+__share("p-o10x-zYC", ((exports) => {
+	// p.js
+	function init_p() {
+		return (init_p = __esmMin((() => {
+			init_x();
+			globalThis.events.push("p");
+		})))();
+	}
+	__share_export(exports, { t: () => init_p });
+}));
+__share("q-OlseGAmn", ((exports) => {
+	// q.js
+	function init_q() {
+		return (init_q = __esmMin((() => {
+			init_x();
+		})))();
+	}
+	__share_export(exports, { t: () => init_q });
+}));
+var share_p = __share_require("p-o10x-zYC");
+var share_q = __share_require("q-OlseGAmn");
+// editor.js
+function init_editor() {
+	return (init_editor = __esmMin((() => {
+		share_p.t();
+		share_q.t();
+		globalThis.events.push("editor q");
+	})))();
+}
+// main.js
+var version;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_editor();
+		version = 1;
+		globalThis.loadA = () => import("./a.js");
+		globalThis.loadB = () => import("./b.js");
+	})))();
+}
+init_main();
+export { version };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __share_require as i, __share as n, __share_export as r, __esmMin as t };
+
+```
+
+## x.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// x.js
+var words, total;
+function init_x() {
+	return (init_x = __esmMin((() => {
+		words = "alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu amber basalt cobalt dune ember fjord granite harbor island jasper kestrel lagoon meadow nectar orchid pepper quartz raven saffron thistle umber violet willow zephyr acorn birch cedar dogwood elm fir ginkgo hazel ironwood juniper larch maple nutmeg oak pine quince redwood spruce teak walnut".split(" ");
+		total = 0;
+		for (const word of words) total += word.length;
+		globalThis.events.push("x " + words[total % words.length]);
+	})))();
+}
+export { init_x as t };
+
+```

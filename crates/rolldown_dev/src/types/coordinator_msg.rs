@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
-use arcstr::ArcStr;
+use rolldown::plugin::WatchFiles;
 use rolldown_fs_watcher::FsEvent;
-use rolldown_utils::dashmap::FxDashSet;
 
 use crate::type_aliases::{EnsureLatestBundleOutputSender, GetStateSender, LazyCompiledSender};
 #[cfg(feature = "testing")]
@@ -21,7 +20,7 @@ pub enum CoordinatorMsg {
     has_generated_bundle_output: bool,
     /// The watch list the task's HMR stage added its loaded files to, when the task's
     /// rebuild then replaced it with a new list. See `BundlingTask::rebuild`.
-    hmr_stage_watch_files: Option<Arc<FxDashSet<ArcStr>>>,
+    hmr_stage_watch_files: Option<Arc<WatchFiles>>,
   },
   #[cfg(feature = "testing")]
   ScheduleBuildIfStale {
@@ -43,7 +42,7 @@ pub enum CoordinatorMsg {
   LazyCompiled {
     /// The watch list of the latest build. It holds the files that the lazy scans since that
     /// build started loaded.
-    watch_files: Arc<FxDashSet<ArcStr>>,
+    watch_files: Arc<WatchFiles>,
     /// Whether a lost HMR update is pending. Then the coordinator queues the task that reloads
     /// every client onto a full build (`BundleCoordinator::queue_lost_update_recovery`).
     recover_lost_update: bool,

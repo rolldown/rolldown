@@ -1,5 +1,6 @@
 use rolldown_common::{
-  Module, ModuleSideEffectsOverrides, WrittenSideEffects, side_effects::DeterminedSideEffects,
+  EcmaViewMeta, Module, ModuleSideEffectsOverrides, WrittenSideEffects,
+  side_effects::{DeterminedSideEffects, HookSideEffects},
 };
 use rolldown_error::{BuildDiagnostic, BuildResult};
 
@@ -34,7 +35,13 @@ pub async fn apply_module_side_effects_overrides(
         )
         .await
         {
-          Ok(side_effects) => normal.ecma_view.side_effects = side_effects,
+          Ok(side_effects) => {
+            normal.ecma_view.side_effects = side_effects;
+            normal.meta.set(
+              EcmaViewMeta::PluginSetModuleSideEffectsFalse,
+              matches!(written, Some(HookSideEffects::False)),
+            );
+          }
           Err(error) => errors.extend(error.into_vec()),
         }
       }

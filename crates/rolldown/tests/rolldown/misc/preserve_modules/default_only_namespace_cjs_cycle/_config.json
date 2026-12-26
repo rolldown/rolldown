@@ -1,0 +1,12 @@
+{
+  "config": {
+    "input": [
+      { "name": "hello", "import": "./hello.js" },
+      { "name": "impl", "import": "./impl.js" }
+    ],
+    "format": "cjs",
+    "entryFilenames": "[name].cjs",
+    "preserveModules": true
+  },
+  "snapshot": false
+}

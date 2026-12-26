@@ -24,7 +24,7 @@ const browser = () => ({
 
 // Each suite tests a different thing from different fixtures, so they stay separate projects:
 // `--project <name>` never pulls in another suite's globalSetup or its build inputs. The first two
-// drive a browser; `webcontainer-fallback` is plain Node.
+// run in a browser; the other two run in Node, and `source-phase-imports` launches Chrome itself.
 export default defineConfig({
   test: {
     projects: [
@@ -80,6 +80,17 @@ export default defineConfig({
           globalSetup: ['./scripts/check-fixture-freshness.mjs'],
           // two registry installs, then the wasm binding boots in a child process
           testTimeout: 120_000,
+        },
+      },
+      {
+        test: {
+          name: 'source-phase-imports',
+          include: ['tests/source-phase-imports/*.test.ts'],
+          // CI loads the WASI binding (ROLLDOWN_BROWSER_TESTS_USE_WASI), which spawns worker
+          // threads; forks keeps process teardown clean just like packages/rolldown/tests.
+          pool: 'forks',
+          testTimeout: 60_000,
+          hookTimeout: 60_000,
         },
       },
     ],

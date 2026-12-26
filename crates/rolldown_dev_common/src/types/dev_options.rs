@@ -4,11 +4,6 @@ use rolldown_error::BuildResult;
 use rolldown_utils::pattern_filter::StringOrRegex;
 use std::{future::Future, pin::Pin, sync::Arc};
 
-#[cfg(feature = "deserialize_dev_options")]
-use schemars::JsonSchema;
-#[cfg(feature = "deserialize_dev_options")]
-use serde::Deserialize;
-
 use super::bundle_output::BundleOutput;
 use super::dev_watch_options::DevWatchOptions;
 use super::rebuild_strategy::RebuildStrategy;
@@ -31,20 +26,12 @@ pub type OnOutputCallback = Arc<dyn Fn(BuildResult<BundleOutput>) + Send + Sync>
 pub type OnAdditionalAssetsCallback = Arc<dyn Fn(BundleOutput) + Send + Sync>;
 
 #[derive(Debug, Default)]
-#[cfg_attr(feature = "deserialize_dev_options", derive(Deserialize, JsonSchema))]
-#[cfg_attr(
-  feature = "deserialize_dev_options",
-  serde(rename_all = "camelCase", deny_unknown_fields)
-)]
 pub struct DevOptions {
   #[debug(skip)]
-  #[cfg_attr(feature = "deserialize_dev_options", serde(skip))]
   pub on_hmr_updates: Option<OnHmrUpdatesCallback>,
   #[debug(skip)]
-  #[cfg_attr(feature = "deserialize_dev_options", serde(skip))]
   pub on_output: Option<OnOutputCallback>,
   #[debug(skip)]
-  #[cfg_attr(feature = "deserialize_dev_options", serde(skip))]
   pub on_additional_assets: Option<OnAdditionalAssetsCallback>,
   pub rebuild_strategy: Option<RebuildStrategy>,
   pub watch: Option<DevWatchOptions>,

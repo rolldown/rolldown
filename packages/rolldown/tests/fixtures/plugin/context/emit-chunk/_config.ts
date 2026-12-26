@@ -8,7 +8,6 @@ const emittedChunkPreliminaryFilenames: string[] = [],
   emittedChunkFilenames: string[] = [];
 
 export default defineTest({
-  sequential: true,
   config: {
     output: {
       entryFileNames: '[name].[hash].js',
@@ -44,7 +43,7 @@ export default defineTest({
       },
     ],
   },
-  afterTest: (_output) => {
+  afterTest: (_output, { expect }) => {
     expect(emittedChunkPreliminaryFilenames).toMatchInlineSnapshot(`
       [
         "main-with-name-!~{001}~.js",

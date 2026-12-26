@@ -180,6 +180,7 @@ export interface PartialResolvedId
    *
    * - If `true`, absolute ids will be converted to relative ids based on the user's choice for the {@linkcode InputOptions.makeAbsoluteExternalsRelative | makeAbsoluteExternalsRelative} option.
    * - If `'relative'`, absolute ids will always be converted to relative ids.
+   *   As with {@linkcode InputOptions.makeAbsoluteExternalsRelative | makeAbsoluteExternalsRelative} set to `true`, the path is relative to the common parent directory of all entry points, adjusted for the chunk's subdirectory; `output.dir` and `output.file` are not taken into account.
    * - If `'absolute'`, absolute ids will always be kept as absolute ids.
    */
   external?: boolean | 'absolute' | 'relative';
@@ -410,6 +411,15 @@ export type RenderedChunkMeta = {
    */
   magicString?: RolldownMagicString;
 };
+
+/**
+ * A snapshot of the rendered chunks keyed by their preliminary file names. Treat the
+ * snapshot as read-only. If several chunks share a file name, the bundle exposes the
+ * same chunk as the `renderChunk` graph.
+ *
+ * @category Plugin APIs
+ */
+export type RenderedBundle = Record<string, RenderedChunk & { code: string }>;
 
 /** @category Plugin APIs */
 export interface FunctionPluginHooks {
@@ -704,6 +714,33 @@ export interface FunctionPluginHooks {
       };
 
   /**
+   * Called once per output after all {@linkcode renderChunk} hooks and before minification
+   * and hashing. Use this hook when editing one chunk requires inspecting the rendered code
+   * of others, for example to inject a list of files to preload for a dynamic import.
+   *
+   * Return a map of edits keyed by preliminary file name. Mutating `bundle` or its chunks
+   * directly has no effect on the output. Later `renderBundle` hooks see the edited code
+   * and may change it again.
+   *
+   * - Do not add, remove, or redirect imports (including dynamic imports) or change exports.
+   *   Rolldown does not recompute chunk metadata from edited code.
+   * - Keep hash placeholders intact when embedding preliminary file names in code so Rolldown
+   *   can resolve them during hashing. Use {@linkcode generateBundle} if you need final file names.
+   *
+   * @experimental
+   *
+   * @kind async sequential
+   * @group Output Generation Hooks
+   */
+  [DEFINED_HOOK_NAMES.renderBundle]: (
+    this: PluginContext,
+    outputOptions: NormalizedOutputOptions,
+    bundle: RenderedBundle,
+  ) =>
+    | NullValue
+    | ReadonlyMap<string, { code: string | RolldownMagicString; map?: SourceMapInput }>;
+
+  /**
    * Can be used to augment the hash of individual chunks. Called for each Rolldown output chunk.
    *
    * Returning a falsy value will not modify the hash.
@@ -796,6 +833,9 @@ export interface FunctionPluginHooks {
    * {@linkcode PluginContextMeta.watchMode | this.meta.watchMode} in this hook and perform
    * the necessary cleanup for watch mode in closeWatcher.
    *
+   * An error thrown in this hook does not replace the error of a failed build. After a successful
+   * build, {@linkcode RolldownBuild.close | bundle.close()} throws the error of this hook.
+   *
    * @kind async parallel
    * @group Output Generation Hooks
    */
@@ -881,6 +921,7 @@ type SequentialPluginHooks = DefinedHookNames[
   | 'onLog'
   | 'options'
   | 'outputOptions'
+  | 'renderBundle'
   | 'renderChunk'
   | 'transform'];
 
@@ -919,6 +960,7 @@ type OutputPluginHooks = DefinedHookNames[
   | 'augmentChunkHash'
   | 'generateBundle'
   | 'outputOptions'
+  | 'renderBundle'
   | 'renderChunk'
   // | 'renderDynamicImport'
   | 'renderError'

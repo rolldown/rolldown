@@ -1,8 +1,9 @@
 import { BindingBundler, shutdownAsyncRuntime, startAsyncRuntime } from '../binding.cjs';
 import type { InputOptions } from '../options/input-options';
-import { PluginDriver } from '../plugin/plugin-driver';
+import { logOptionWarnings, PluginDriver } from '../plugin/plugin-driver';
 import { createBundlerOptions } from '../utils/create-bundler-option';
 import { unwrapBindingResult } from '../utils/error';
+import { noop } from '../utils/misc';
 import { validateOption } from '../utils/validator';
 
 /**
@@ -24,10 +25,13 @@ export const scan = async (
   rawInputOptions: InputOptions,
   rawOutputOptions = {},
 ): Promise<Promise<void>> => {
-  validateOption('input', rawInputOptions);
-  validateOption('output', rawOutputOptions);
+  const optionWarnings = [
+    ...validateOption('input', rawInputOptions),
+    ...validateOption('output', rawOutputOptions),
+  ];
 
   const inputOptions = await PluginDriver.callOptionsHook(rawInputOptions);
+  await logOptionWarnings(inputOptions, optionWarnings);
 
   const bundlerOptions = await createBundlerOptions(inputOptions, rawOutputOptions, false);
 
@@ -53,7 +57,7 @@ export const scan = async (
     const result = await bundler.scan(bundlerOptions);
     unwrapBindingResult(result);
   } catch (err) {
-    await cleanup();
+    await cleanup().catch(noop);
     throw err;
   } finally {
     cleanupPromise = cleanup();

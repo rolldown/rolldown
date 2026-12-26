@@ -5,7 +5,6 @@ import { expect } from 'vitest';
 const virtualId = path.join(import.meta.dirname, 'a:b.js');
 
 export default defineTest({
-  sequential: true,
   config: {
     input: './entry.js',
     output: {

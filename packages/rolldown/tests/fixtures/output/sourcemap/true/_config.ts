@@ -1,9 +1,7 @@
 import { defineTest } from 'rolldown-tests';
 import { getOutputFileNames } from 'rolldown-tests/utils';
-import { expect } from 'vitest';
 
 export default defineTest({
-  sequential: true,
   config: {
     input: ['main.js'],
     output: {
@@ -13,7 +11,7 @@ export default defineTest({
       inlineConst: false,
     },
   },
-  afterTest: function (output) {
+  afterTest: function (output, { expect }) {
     expect(getOutputFileNames(output)).toStrictEqual(['main.js', 'main.js.map']);
     // include map comment
     expect(output.output[0].code).contains('//# sourceMappingURL=main.js.map');

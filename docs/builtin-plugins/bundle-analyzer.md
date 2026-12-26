@@ -96,29 +96,33 @@ When `format` is `'json'` (the default), the emitted file contains a structured 
 }
 ```
 
+`chunks[].size` measures output chunk code in bytes. `modules[].size` measures the module source available to Rolldown after plugin transforms, before tree-shaking and chunk minification. It is zero when source is unavailable.
+
 The JSON output can be uploaded to community visualizers such as [chunk-visualize](https://iwanabethatguy.github.io/chunk-visualize/), or processed by custom scripts to track bundle metrics over time.
 
 ## Markdown Format
 
 When `format: 'md'` is set, the plugin emits a structured markdown report instead of JSON. The report is designed to be consumed by LLM-based coding agents, so you can pipe it directly into a prompt for review and refactoring suggestions.
 
+Unlike the JSON source sizes, **rendered sizes** measure module code after tree-shaking, before `renderChunk` hooks and chunk minification. The largest modules table divides each module's rendered bytes by the total rendered module bytes, not the final output size. If a module appears in multiple chunks, the table counts every copy. Each entry's breakdown counts only the copy in that chunk.
+
 The report is organized into the following sections:
 
-| Section                                    | Description                                                                                                           |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| **Quick Summary**                          | Total output size, input module count, entry points, and number of code-split (common) chunks.                        |
-| **Largest Modules by Output Contribution** | All modules sorted by size, with each module's percentage share of the total output.                                  |
-| **Entry Point Analysis**                   | For each entry: its output filename, bundle size, the chunks it loads, and the modules it bundles.                    |
-| **Dependency Chains**                      | Modules imported by multiple files, useful for understanding why a module ends up in the bundle.                      |
-| **Optimization Suggestions**               | Actionable suggestions with severity levels (see below).                                                              |
-| **Full Module Graph**                      | Complete per-module dependency information (imports, imported-by, size).                                              |
-| **Raw Data for Searching**                 | Grep-friendly lines using `[MODULE:]`, `[OUTPUT_BYTES:]`, `[IMPORT:]`, `[IMPORTED_BY:]`, `[ENTRY:]`, `[CHUNK:]` tags. |
+| Section                              | Description                                                                                                             |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| **Quick Summary**                    | Total output size, rendered module size, input module count, entry points, and code-split (common) chunk count.         |
+| **Largest Modules by Rendered Size** | All modules sorted by rendered size, with each module's share of total rendered module bytes.                           |
+| **Entry Point Analysis**             | For each entry: its output filename, bundle size, the chunks it loads, and the modules it bundles.                      |
+| **Dependency Chains**                | Modules imported by multiple files, useful for understanding why a module ends up in the bundle.                        |
+| **Optimization Suggestions**         | Actionable suggestions with severity levels (see below).                                                                |
+| **Full Module Graph**                | Complete per-module dependency information (imports, imported-by, size).                                                |
+| **Raw Data for Searching**           | Grep-friendly lines using `[MODULE:]`, `[RENDERED_BYTES:]`, `[IMPORT:]`, `[IMPORTED_BY:]`, `[ENTRY:]`, `[CHUNK:]` tags. |
 
 ### Optimization Suggestions
 
 The suggestions section identifies modules that live in **shared common chunks** but are only reachable from a **single static entry**. Such modules are unnecessarily shared and could be moved closer to their entry point by enabling [`entriesAware: true`](../reference/TypeAlias.CodeSplittingGroup.md#entriesaware) on your [`output.codeSplitting`](../reference/OutputOptions.codeSplitting.md) groups, which is the same fix the report's own optimization tip recommends.
 
-Each suggestion is tagged with a severity level based on the proportion of single-entry-reachable module size within the common chunk:
+Each suggestion is tagged with a severity level based on the proportion of rendered module bytes in the common chunk reachable from only one entry:
 
 - `[HIGH]`: greater than 50%
 - `[MEDIUM]`: between 30% and 50%

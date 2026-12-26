@@ -8,12 +8,13 @@ use petgraph::{
 };
 use rolldown_common::{
   ConstExportMeta, ConstantValue, ExportsKind, GetLocalDb, IndexModules, ModuleIdx, Specifier,
-  StmtEvalFlags, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
+  StmtEvalFlags, StmtInfoIdx, StmtInfoMeta, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
 };
 use rolldown_utils::{IndexBitSet, index_vec_ext::IndexVecExt as _, rayon::ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
+  ast_scanner::StmtInfoSource,
   ast_scanner::stmt_eval_analyzer::{ConstantSymbolLookup, StmtEvalAnalyzer},
   type_alias::IndexStmtInfos,
 };
@@ -211,6 +212,7 @@ impl LinkStage<'_> {
           .iter_enumerated_without_namespace_stmt()
           .filter(|(_, stmt_info)| {
             stmt_info.eval_flags.contains(StmtEvalFlags::UnknownSideEffect)
+              && !stmt_info.meta.contains(StmtInfoMeta::MayReadUninitializedBinding)
               && stmt_info.referenced_symbols.iter().any(|referenced| match referenced {
                 SymbolOrMemberExprRef::Symbol(symbol_ref) => {
                   module_lookup.is_imported_constant(*symbol_ref)
@@ -240,8 +242,8 @@ impl LinkStage<'_> {
         let refined = candidates
           .into_iter()
           .filter_map(|stmt_idx| {
-            // `stmt_infos[0]` is the namespace statement. The program body starts at index 1.
-            let stmt = &program.body[stmt_idx.index() - 1];
+            let (body_idx, offset) = self.stmt_infos[module.idx].source_position(stmt_idx);
+            let stmt = StmtInfoSource::iter(&program.body[body_idx]).nth(offset).unwrap();
             let constants = lookup_for_stmt(stmt_idx);
             let flags = StmtEvalAnalyzer::new(
               ast_scopes,

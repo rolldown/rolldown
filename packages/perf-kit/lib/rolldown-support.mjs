@@ -18,7 +18,7 @@ export const CHECKOUT_ROLLDOWN = /[\\/]node_modules[\\/]/.test(KIT_DIR)
   : path.resolve(KIT_DIR, '..', 'rolldown');
 // What a built package carries (the npm tarball leaves dist/*.node out; the install keeps it,
 // because the loader tries dist/rolldown-binding.<platform>.node before the binding package).
-const PACKAGE_PARTS = ['dist', 'bin', 'cli', 'package.json', 'LICENSE'];
+const PACKAGE_PARTS = ['dist', 'bin', 'package.json', 'LICENSE'];
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const REPORT_MODE = /mode\?:\s*['"]full['"]\s*\|\s*['"]report['"]/;

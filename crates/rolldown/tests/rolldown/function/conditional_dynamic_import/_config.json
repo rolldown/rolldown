@@ -1,0 +1,5 @@
+{
+  "config": {
+    "external": ["x.wasm", "y.wasm"]
+  }
+}

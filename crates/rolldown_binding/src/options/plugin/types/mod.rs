@@ -21,6 +21,7 @@ pub mod binding_module_meta_entry;
 pub mod binding_plugin_context_load_options;
 pub mod binding_plugin_context_resolve_options;
 pub mod binding_plugin_transform_extra_args;
+pub mod binding_render_bundle;
 pub mod binding_render_chunk_meta_chunks;
 pub mod binding_resolved_external;
 pub mod binding_shared_string;

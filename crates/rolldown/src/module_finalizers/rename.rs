@@ -1,7 +1,7 @@
-use oxc::ast::ast::{self, Expression, IdentifierReference, MemberExpression};
+use oxc::ast::ast::{self, Expression, IdentifierReference};
 use oxc::span::GetSpanMut;
 use rolldown_common::SymbolRef;
-use rolldown_ecmascript_utils::{ExpressionExt, MemberExpressionFactoryExt as _};
+use rolldown_ecmascript_utils::ExpressionExt;
 
 use super::ScopeHoistingFinalizer;
 
@@ -34,11 +34,19 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     let symbol_id = self.scope.symbol_id_for(reference_id)?;
 
     let symbol_ref: SymbolRef = (self.ctx.idx, symbol_id).into();
+    // A symbol of a nested scope is always a plain identifier.
+    if !symbol_ref.is_declared_in_root_scope(self.ctx.symbol_db)
+      && id_ref.name == self.canonical_name_for(symbol_ref)
+    {
+      return None;
+    }
     let (mut expr, _) = self.finalized_expr_for_symbol_ref(symbol_ref, is_callee, false);
+    // Keep comments on the whole replacement. See internal-docs/ast-mutation/implementation.md.
+    expr.set_node_id(id_ref.node_id());
 
     // See https://github.com/oxc-project/oxc/issues/4606
 
-    // A namespace member used as a callee is wrapped as `(0, namespace.member)` to avoid
+    // A namespace member used as a callee may be wrapped as `(0, namespace.member)` to avoid
     // binding `this`. Apply the original identifier's span to the member expression inside
     // that wrapper so codegen can map the generated callee back to the import reference.
     match finalized_reference_expr_mut(&mut expr) {
@@ -79,19 +87,7 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     // we will hit this branch if the reference points to a global variable
     let symbol_id = self.scope.symbol_id_for(reference_id)?;
 
-    let symbol_ref: SymbolRef = (self.ctx.idx, symbol_id).into();
-    let canonical_ref = self.ctx.symbol_db.canonical_ref_for(symbol_ref);
-    let symbol = self.ctx.symbol_db.get(canonical_ref);
-
-    if let Some(ns_alias) = &symbol.namespace_alias {
-      let canonical_ns_name = self.canonical_name_for(ns_alias.namespace_ref);
-      let prop_name = &ns_alias.property_name;
-      let access_expr = MemberExpression::new_member_access(canonical_ns_name, prop_name, self);
-
-      return Some(ast::SimpleAssignmentTarget::from(access_expr));
-    }
-
-    let canonical_name = self.canonical_name_for(canonical_ref);
+    let canonical_name = self.canonical_name_for((self.ctx.idx, symbol_id).into());
     if id_ref.name != canonical_name {
       return Some(ast::SimpleAssignmentTarget::new_assignment_target_identifier(
         id_ref.span,
@@ -126,41 +122,16 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     &self,
     target: &mut ast::SimpleAssignmentTarget<'ast>,
   ) -> Option<()> {
-    match target {
-      // Some `IdentifierReference`s constructed by bundler don't have `ReferenceId` and we just ignore them.
-      ast::SimpleAssignmentTarget::AssignmentTargetIdentifier(target_id_ref) => {
-        let reference_id = target_id_ref.reference_id.get()?;
-        let symbol_id = self.scope.symbol_id_for(reference_id)?;
+    // Some `IdentifierReference`s constructed by bundler don't have `ReferenceId` and we just ignore them.
+    if let ast::SimpleAssignmentTarget::AssignmentTargetIdentifier(target_id_ref) = target {
+      let reference_id = target_id_ref.reference_id.get()?;
+      let symbol_id = self.scope.symbol_id_for(reference_id)?;
 
-        let symbol_ref = (self.ctx.idx, symbol_id).into();
-        let canonical_ref = self.ctx.symbol_db.canonical_ref_for(symbol_ref);
-        let symbol = self.ctx.symbol_db.get(canonical_ref);
-
-        if let Some(ns_alias) = &symbol.namespace_alias {
-          *target = ast::SimpleAssignmentTarget::from(MemberExpression::new_member_access(
-            self.canonical_name_for(ns_alias.namespace_ref),
-            &ns_alias.property_name,
-            self,
-          ));
-        } else {
-          let canonical_name = self.canonical_name_for(canonical_ref);
-          if target_id_ref.name != canonical_name {
-            target_id_ref.name = oxc::ast::ast::Str::from_str_in(canonical_name, self).into();
-          }
-          target_id_ref.reference_id.take();
-        }
+      let canonical_name = self.canonical_name_for((self.ctx.idx, symbol_id).into());
+      if target_id_ref.name != canonical_name {
+        target_id_ref.name = oxc::ast::ast::Str::from_str_in(canonical_name, self).into();
       }
-      // Handle member expression assignment targets like `import_src.log = value`
-      // When the object is a default import from CJS (has namespace_alias with property_name "default"),
-      // we need to rewrite `import_src.log = value` to `import_src.default.log = value`
-      // because __toESM creates getter-only properties that can't be assigned to.
-      ast::SimpleAssignmentTarget::StaticMemberExpression(_)
-      | ast::SimpleAssignmentTarget::ComputedMemberExpression(_) => {
-        if let Some(new_target) = self.try_rewrite_cjs_member_expr_assignment_target(target) {
-          *target = new_target;
-        }
-      }
-      _ => {}
+      target_id_ref.reference_id.take();
     }
     None
   }

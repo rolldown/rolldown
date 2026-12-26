@@ -1,10 +1,10 @@
 #[cfg(debug_assertions)]
 use rolldown_common::{ChunkIdx, ChunkKind};
 use rolldown_common::{
-  OutputFormat, PostChunkOptimizationOperation, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
+  ImportRecordMeta, ModuleIdx, OutputFormat, PostChunkOptimizationOperation, UsedSymbolRefsBuilder,
+  UsedSymbolRefsView, WrapKind,
 };
 use rolldown_error::BuildResult;
-#[cfg(debug_assertions)]
 use rustc_hash::FxHashSet;
 
 use crate::{
@@ -25,11 +25,72 @@ pub(super) struct FinalizedChunkPlan {
 }
 
 impl GenerateStage<'_> {
+  /// Records redirected builtin `preserve` / `default-import` dynamic `import.source()` calls
+  /// whose original wrapper module is already statically included in the same chunk and emits a
+  /// hoisted top-level static import of the `.wasm` asset (`import source wasm` / `import wasm`).
+  /// Reusing that hoisted import binding (`Promise.resolve().then(() => wasm)`) avoids emitting a
+  /// redundant dynamic import (including under `strictExecutionOrder`) and is always initialized
+  /// before any module body or sibling top-level `await` runs.
+  fn record_same_chunk_direct_wasm_source_defaults(
+    &self,
+    chunk_graph: &mut ChunkGraph,
+    used_symbol_refs: UsedSymbolRefsView<'_>,
+  ) {
+    if self.link_output.direct_wasm_source_dynamic_imports.is_empty() {
+      return;
+    }
+    let symbol_db = &self.link_output.symbol_db;
+    for (&(importer_idx, rec_idx), &wrapper_idx) in
+      &self.link_output.direct_wasm_source_dynamic_imports
+    {
+      let importer_meta = &self.link_output.metas[importer_idx];
+      let Some(importer) = self.link_output.module_table[importer_idx].as_normal() else {
+        continue;
+      };
+      let rec = &importer.import_records[rec_idx];
+      let Some(host_chunk) = chunk_graph.module_to_chunk[importer_idx] else {
+        continue;
+      };
+      if !importer_meta.is_included
+        || rec.meta.contains(ImportRecordMeta::DeadDynamicImport)
+        || rec
+          .dynamic_import_expr_info
+          .as_ref()
+          .is_some_and(|info| !importer_meta.stmt_info_included.has_bit(info.stmt_info_idx))
+        || chunk_graph.module_to_chunk[wrapper_idx] != Some(host_chunk)
+        || !self.link_output.metas[wrapper_idx].is_included
+      {
+        continue;
+      }
+      let Some(wrapper) = self.link_output.module_table[wrapper_idx].as_normal() else {
+        continue;
+      };
+      let Some((&imported_as, _)) = wrapper.named_imports.iter().next() else {
+        continue;
+      };
+      let canonical_ref = symbol_db.canonical_ref_for(imported_as);
+      let is_live_import = if self.link_output.module_table[canonical_ref.owner].is_external() {
+        used_symbol_refs.contains(&imported_as)
+          && self.link_output.used_external_symbols.contains(&canonical_ref)
+      } else {
+        chunk_graph.module_to_chunk[canonical_ref.owner] == Some(host_chunk)
+          && used_symbol_refs.contains(&canonical_ref)
+      };
+      if !is_live_import {
+        continue;
+      }
+      chunk_graph
+        .direct_wasm_source_same_chunk_defaults
+        .insert((importer_idx, rec_idx), imported_as);
+    }
+  }
+
   /// Finalize entry facades, runtime liveness and the links for the completed chunk layout.
   pub(super) fn finalize_chunk_plan(
     &mut self,
     chunk_graph: &mut ChunkGraph,
     used_symbol_refs_builder: &mut UsedSymbolRefsBuilder,
+    cyclic_modules: &FxHashSet<ModuleIdx>,
   ) -> BuildResult<FinalizedChunkPlan> {
     // The order analysis reuses cross-chunk linking logic, which reads finalized namespace and
     // external-export facts. Prepare those inputs on the provisional topology first.
@@ -87,6 +148,7 @@ impl GenerateStage<'_> {
       chunk_graph,
       used_symbol_refs_builder.view(),
       &order_state,
+      cyclic_modules,
     );
 
     // The runtime sweep must observe the final namespace/external facts above. Order wrappers
@@ -102,6 +164,9 @@ impl GenerateStage<'_> {
         chunk_graph.rebuild_sorted_chunk_idx_vec(true);
       }
     }
+
+    self
+      .record_same_chunk_direct_wasm_source_defaults(chunk_graph, used_symbol_refs_builder.view());
 
     let (mut final_esm_init_metadata, mut link_state) =
       self.compute_final_chunk_links(chunk_graph, used_symbol_refs_builder.view(), &order_state);

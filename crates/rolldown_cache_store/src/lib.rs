@@ -16,7 +16,10 @@ use std::{
   fs::{self, File},
   io,
   path::{Path, PathBuf},
-  sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
+  sync::{
+    Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
+    atomic::{AtomicBool, Ordering},
+  },
   time::Duration,
 };
 
@@ -40,6 +43,14 @@ const SMALL_SEGMENT_BYTES: u64 = 4 * 1024 * 1024;
 /// Temp files older than this come from interrupted writes.
 const TEMP_FILE_MAX_AGE_MS: u64 = 60 * 60 * 1000;
 
+/// Number of shards used by `CacheReader` to buffer `max_age` usage marks concurrently.
+const MARK_SHARDS: usize = 16;
+/// A reader keeps at most this many segment files open, so that a cache with many segments does
+/// not use up the open file limit of the process (256 by default on macOS). An open that fails
+/// for that reason makes valid entries count as damaged.
+#[cfg(any(unix, windows))]
+const MAX_OPEN_SEGMENTS: usize = 64;
+
 pub struct StoreOptions {
   pub dir: PathBuf,
   /// Entries not used for longer than this are removed. `None` removes nothing.
@@ -52,6 +63,9 @@ pub struct CacheStore {
   index: RwLock<Index>,
   /// Lock order: never take `pending` while holding `index`.
   pending: Mutex<Pending>,
+  /// `true` while `pending.current` or `pending.flushing` holds any lists or results.
+  /// Lets readers skip locking `pending` on the common warm-read path.
+  has_pending_entries: AtomicBool,
   flush_lock: Mutex<()>,
   #[cfg(test)]
   test_now_ms: std::sync::atomic::AtomicU64,
@@ -106,12 +120,27 @@ impl CacheStore {
       max_age_ms: options.max_age.map(|age| u64::try_from(age.as_millis()).unwrap_or(u64::MAX)),
       index: RwLock::default(),
       pending: Mutex::default(),
+      has_pending_entries: AtomicBool::new(false),
       flush_lock: Mutex::default(),
       #[cfg(test)]
       test_now_ms: std::sync::atomic::AtomicU64::new(0),
     };
     store.refresh();
     store
+  }
+
+  /// Opens a short-lived reader that caches open segment file handles and buffers usage marks for
+  /// one scan. Call [`CacheReader::finish`] or drop it before flushing so handles are closed
+  /// before maintenance removes merged or expired segments.
+  pub fn reader(self: &Arc<Self>) -> CacheReader {
+    CacheReader {
+      store: Arc::clone(self),
+      #[cfg(any(unix, windows))]
+      files: RwLock::default(),
+      #[cfg(any(unix, windows))]
+      max_open_segments: MAX_OPEN_SEGMENTS,
+      marks: std::array::from_fn(|_| Mutex::default()),
+    }
   }
 
   /// Loads segments that appeared in the dir since open/last refresh (written by other
@@ -186,12 +215,13 @@ impl CacheStore {
     }
   }
 
-  /// Dependency lists saved under key1, newest first. Includes entries put() in this process.
-  pub fn dependency_lists(&self, key1: Key) -> Vec<Arc<[String]>> {
+  fn dependency_lists_inner(&self, key1: Key) -> (Vec<Arc<[String]>>, bool) {
     let mut out = Vec::new();
-    for batch in self.lock_pending().batches() {
-      if let Some(lists) = batch.lists.get(&key1) {
-        out.extend(lists.iter().rev().map(Arc::clone));
+    if self.has_pending_entries.load(Ordering::Acquire) {
+      for batch in self.lock_pending().batches() {
+        if let Some(lists) = batch.lists.get(&key1) {
+          out.extend(lists.iter().rev().map(Arc::clone));
+        }
       }
     }
     let found_on_disk = {
@@ -201,53 +231,32 @@ impl CacheStore {
         true
       })
     };
-    if found_on_disk && self.max_age_ms.is_some() {
-      self.lock_pending().current.list_marks.insert(key1);
-    }
-    out
+    (out, found_on_disk)
   }
 
-  /// The value saved under (key1, key2). None if absent, damaged, or its file was removed.
-  /// Checks the checksum.
-  pub fn get(&self, key1: Key, key2: Key) -> Option<Vec<u8>> {
-    let key = (key1, key2);
-    {
-      let pending = self.lock_pending();
-      if let Some(value) = pending.batches().find_map(|batch| batch.results.get(&key)) {
-        return Some(value.clone());
-      }
+  fn get_pending(&self, key: (Key, Key)) -> Option<Vec<u8>> {
+    if !self.has_pending_entries.load(Ordering::Acquire) {
+      return None;
     }
-    for attempt in 0..2 {
-      let (loc, path) = {
-        let index = self.read_index();
-        let loc = *index.results.get(&key)?;
-        (loc, Arc::clone(&index.segments.get(&loc.segment)?.path))
-      };
-      let read = File::open(&path)
-        .and_then(|file| file::read_value(&file, loc.offset, loc.len, loc.checksum));
-      match read {
-        Ok(Some(value)) => {
-          if self.max_age_ms.is_some() {
-            self.lock_pending().current.result_marks.insert(key);
-          }
-          return Some(value);
-        }
-        // Another process may have merged the segment into a new one and removed it.
-        Err(err) if err.kind() == io::ErrorKind::NotFound && attempt == 0 => self.refresh(),
-        Ok(None) | Err(_) => {
-          // Forget the damaged entry, so that a later put() can save it again.
-          let mut index = self.write_index();
-          if index.results.get(&key).is_some_and(|current| current.same_place(&loc)) {
-            index.results.remove(&key);
-          }
-          return None;
-        }
-      }
-    }
-    None
+    let pending = self.lock_pending();
+    pending.batches().find_map(|batch| batch.results.get(&key).cloned())
   }
 
-  /// Adds an entry. Visible to dependency_lists/get in this process at once. Written by the next
+  fn lookup_location(&self, key: (Key, Key)) -> Option<(index::Location, Arc<Path>)> {
+    let index = self.read_index();
+    let loc = *index.results.get(&key)?;
+    Some((loc, Arc::clone(&index.segments.get(&loc.segment)?.path)))
+  }
+
+  fn forget_damaged(&self, key: (Key, Key), loc: index::Location) {
+    // Forget the damaged entry, so that a later put() can save it again.
+    let mut index = self.write_index();
+    if index.results.get(&key).is_some_and(|current| current.same_place(&loc)) {
+      index.results.remove(&key);
+    }
+  }
+
+  /// Adds an entry. Visible to the readers of this store at once. Written by the next
   /// flush. An identical dependency list under key1 is stored once; an existing (key1,key2) is
   /// not added again.
   pub fn put(&self, key1: Key, dependency_list: Arc<[String]>, key2: Key, value: Vec<u8>) {
@@ -265,12 +274,14 @@ impl CacheStore {
       )
     };
 
+    let mut added_entry = false;
     if list_on_disk {
       if track_usage {
         pending.current.list_marks.insert(key1);
       }
     } else if !pending.batches().any(|batch| batch.has_list(key1, &dependency_list)) {
       pending.current.lists.entry(key1).or_default().push(dependency_list);
+      added_entry = true;
     }
 
     if result_on_disk {
@@ -279,6 +290,10 @@ impl CacheStore {
       }
     } else if !pending.batches().any(|batch| batch.results.contains_key(&key)) {
       pending.current.results.insert(key, value);
+      added_entry = true;
+    }
+    if added_entry {
+      self.has_pending_entries.store(true, Ordering::Release);
     }
   }
 
@@ -315,7 +330,13 @@ impl CacheStore {
     }
     // On failure the batch is dropped too. Keeping it for the next flush would let memory grow
     // without limit in watch mode when the dir stays unwritable.
-    self.lock_pending().flushing = None;
+    {
+      let mut pending = self.lock_pending();
+      pending.flushing = None;
+      if pending.current.lists.is_empty() && pending.current.results.is_empty() {
+        self.has_pending_entries.store(false, Ordering::Release);
+      }
+    }
     written?;
 
     self.maintain(now)
@@ -570,5 +591,172 @@ fn remove_files<'a>(paths: impl IntoIterator<Item = &'a Arc<Path>>) {
     // Can fail on Windows while another process reads the file, or when another process has
     // already removed it. Leaving the file only costs disk space.
     let _ = fs::remove_file(path);
+  }
+}
+
+#[derive(Default)]
+struct PendingMarks {
+  list_marks: FxHashSet<Key>,
+  result_marks: FxHashSet<(Key, Key)>,
+}
+
+/// A short-lived reader for one scan, caching open segment file handles and buffering `max_age`
+/// usage marks until [`Self::finish`] or drop.
+pub struct CacheReader {
+  store: Arc<CacheStore>,
+  /// Position-independent reads (`pread` on Unix, `seek_read` on Windows) allow one open `File`
+  /// handle per segment to serve concurrent lookups safely. Targets without positional reads fall
+  /// back to opening per read.
+  #[cfg(any(unix, windows))]
+  files: RwLock<FxHashMap<SegmentId, Arc<File>>>,
+  /// `MAX_OPEN_SEGMENTS`, lower in tests.
+  #[cfg(any(unix, windows))]
+  max_open_segments: usize,
+  marks: [Mutex<PendingMarks>; MARK_SHARDS],
+}
+
+impl std::fmt::Debug for CacheReader {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("CacheReader").field("store", &self.store).finish_non_exhaustive()
+  }
+}
+
+impl CacheReader {
+  /// Dependency lists saved under `key1`, newest first. Includes entries `put()` in this process.
+  pub fn dependency_lists(&self, key1: Key) -> Vec<Arc<[String]>> {
+    let (out, found_on_disk) = self.store.dependency_lists_inner(key1);
+    if found_on_disk && self.store.max_age_ms.is_some() {
+      self.mark_shard(key1).list_marks.insert(key1);
+    }
+    out
+  }
+
+  /// The value saved under `(key1, key2)`. `None` if absent, damaged, or its file was removed.
+  /// Checks the checksum.
+  pub fn get(&self, key1: Key, key2: Key) -> Option<Vec<u8>> {
+    let key = (key1, key2);
+    if let Some(value) = self.store.get_pending(key) {
+      return Some(value);
+    }
+    for attempt in 0..2 {
+      let (loc, path) = self.store.lookup_location(key)?;
+      let read = self.read_from_segment(loc.segment, &path, loc.offset, loc.len, loc.checksum);
+      match read {
+        Ok(Some(value)) => {
+          if self.store.max_age_ms.is_some() {
+            self.mark_shard(key1).result_marks.insert(key);
+          }
+          return Some(value);
+        }
+        // Another process may have merged the segment into a new one and removed it. Only
+        // opening a file gives `NotFound`, so this read used no cached handle.
+        Err(err) if err.kind() == io::ErrorKind::NotFound && attempt == 0 => self.store.refresh(),
+        Ok(None) | Err(_) => {
+          self.evict_segment(loc.segment);
+          self.store.forget_damaged(key, loc);
+          return None;
+        }
+      }
+    }
+    None
+  }
+
+  /// Releases all cached segment file handles and flushes buffered usage marks into the store.
+  pub fn finish(&self) {
+    #[cfg(any(unix, windows))]
+    {
+      self.files.write().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+    if self.store.max_age_ms.is_none() {
+      return;
+    }
+    let mut drained_lists = Vec::new();
+    let mut drained_results = Vec::new();
+    for shard in &self.marks {
+      let mut guard = shard.lock().unwrap_or_else(PoisonError::into_inner);
+      if !guard.list_marks.is_empty() {
+        drained_lists.push(std::mem::take(&mut guard.list_marks));
+      }
+      if !guard.result_marks.is_empty() {
+        drained_results.push(std::mem::take(&mut guard.result_marks));
+      }
+    }
+    if drained_lists.is_empty() && drained_results.is_empty() {
+      return;
+    }
+    let mut pending = self.store.lock_pending();
+    for marks in drained_lists {
+      pending.current.list_marks.extend(marks);
+    }
+    for marks in drained_results {
+      pending.current.result_marks.extend(marks);
+    }
+  }
+
+  fn mark_shard(&self, key1: Key) -> MutexGuard<'_, PendingMarks> {
+    let idx = usize::from(key1.to_le_bytes()[0]) & (MARK_SHARDS - 1);
+    self.marks[idx].lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  fn read_from_segment(
+    &self,
+    segment: SegmentId,
+    path: &Path,
+    offset: u64,
+    len: u64,
+    checksum: u64,
+  ) -> io::Result<Option<Vec<u8>>> {
+    #[cfg(any(unix, windows))]
+    {
+      let file = self.open_segment(segment, path)?;
+      file::read_value(&file, offset, len, checksum)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+      let _ = segment;
+      let file = File::open(path)?;
+      file::read_value(&file, offset, len, checksum)
+    }
+  }
+
+  #[cfg(any(unix, windows))]
+  fn open_segment(&self, segment: SegmentId, path: &Path) -> io::Result<Arc<File>> {
+    // Past the limit, the file is closed after this read.
+    let full = {
+      let files = self.files.read().unwrap_or_else(PoisonError::into_inner);
+      if let Some(file) = files.get(&segment) {
+        return Ok(Arc::clone(file));
+      }
+      files.len() >= self.max_open_segments
+    };
+    let file = Arc::new(File::open(path)?);
+    if full {
+      return Ok(file);
+    }
+    let mut files = self.files.write().unwrap_or_else(PoisonError::into_inner);
+    if let Some(cached) = files.get(&segment) {
+      return Ok(Arc::clone(cached));
+    }
+    if files.len() < self.max_open_segments {
+      files.insert(segment, Arc::clone(&file));
+    }
+    Ok(file)
+  }
+
+  fn evict_segment(&self, segment: SegmentId) {
+    #[cfg(any(unix, windows))]
+    {
+      self.files.write().unwrap_or_else(PoisonError::into_inner).remove(&segment);
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+      let _ = segment;
+    }
+  }
+}
+
+impl Drop for CacheReader {
+  fn drop(&mut self) {
+    self.finish();
   }
 }

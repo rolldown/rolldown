@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::{fmt::Display, str::FromStr};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum ImportKind {
@@ -28,10 +28,10 @@ impl ImportKind {
   }
 }
 
-impl TryFrom<&str> for ImportKind {
-  type Error = String;
+impl FromStr for ImportKind {
+  type Err = String;
 
-  fn try_from(value: &str) -> Result<Self, Self::Error> {
+  fn from_str(value: &str) -> Result<Self, Self::Err> {
     Ok(match value {
       "import-statement" => Self::Import,
       "dynamic-import" => Self::DynamicImport,

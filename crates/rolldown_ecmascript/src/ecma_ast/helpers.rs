@@ -54,12 +54,9 @@ impl EcmaAst {
 
   /// Returns the ID of a directly awaited dynamic import without options in a top-level
   /// initializer, assignment or expression statement.
-  pub fn top_level_awaited_import(&self, stmt_idx: usize) -> Option<NodeId> {
+  pub fn top_level_awaited_import(&self, stmt_idx: usize, offset: usize) -> Option<NodeId> {
     let expr = match self.program.program().body.get(stmt_idx)? {
-      Statement::VariableDeclaration(decl) => {
-        let [decl] = decl.declarations.as_slice() else { return None };
-        decl.init.as_ref()?
-      }
+      Statement::VariableDeclaration(decl) => decl.declarations.get(offset)?.init.as_ref()?,
       Statement::ExpressionStatement(stmt) => match stmt.expression.get_inner_expression() {
         Expression::AssignmentExpression(assign)
           if assign.operator.is_assign()

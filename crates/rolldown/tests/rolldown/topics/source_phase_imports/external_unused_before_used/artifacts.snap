@@ -1,0 +1,18 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import source used from "ext";
+// unused.js
+function keep() {
+	return 1;
+}
+// main.js
+console.log(keep(), used);
+export { used };
+
+```

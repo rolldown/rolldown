@@ -29,7 +29,7 @@ export { init_a as t };
 ```js
 import "./a.js";
 import "./a.init.js";
-import { seen } from "./y.js";
+import { t as seen } from "./y.js";
 // b.js
 const value = seen;
 export { value };
@@ -66,7 +66,7 @@ export { read };
 // y.js
 globalThis.__initLog.push("y");
 const seen = globalThis.__initLog.includes("a");
-export { seen };
+export { seen as t };
 
 ```
 
@@ -95,6 +95,7 @@ Object.defineProperty(exports, "init_a", {
 ### b.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./a.js").init_a();
 // b.js
 const value = require("./y.js").seen;
@@ -120,6 +121,7 @@ exports.access = access;
 ### r.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_a = require("./a.js");
 // r.js
 const read = () => (require_a.init_a(true), "a");
@@ -130,6 +132,7 @@ exports.read = read;
 ### y.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // y.js
 globalThis.__initLog.push("y");
 const seen = globalThis.__initLog.includes("a");

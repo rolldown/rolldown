@@ -1,0 +1,95 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+Object.defineProperties(exports, {
+	__esModule: { value: true },
+	[Symbol.toStringTag]: { value: "Module" }
+});
+// main.js
+function foo() {
+	return 1;
+}
+function reset() {
+	foo = function() {
+		return 2;
+	};
+}
+Object.defineProperty(exports, "default", {
+	enumerable: true,
+	get: function() {
+		return foo;
+	}
+});
+exports.reset = reset;
+
+```
+
+# Variant: iife: [format: Iife]
+
+## Assets
+
+### main.js
+
+```js
+var lib = (function(exports) {
+	Object.defineProperties(exports, {
+		__esModule: { value: true },
+		[Symbol.toStringTag]: { value: "Module" }
+	});
+	// main.js
+	function foo() {
+		return 1;
+	}
+	function reset() {
+		foo = function() {
+			return 2;
+		};
+	}
+	Object.defineProperty(exports, "default", {
+		enumerable: true,
+		get: () => foo
+	});
+	exports.reset = reset;
+	return exports;
+})({});
+
+```
+
+# Variant: umd: [format: Umd]
+
+## Assets
+
+### main.js
+
+```js
+(function(global, factory) {
+	typeof exports === "object" && typeof module !== "undefined" ? factory(exports) : typeof define === "function" && define.amd ? define(["exports"], factory) : (global = typeof globalThis !== "undefined" ? globalThis : global || self, factory(global.lib = {}));
+})(this, function(exports) {
+	Object.defineProperties(exports, {
+		__esModule: { value: true },
+		[Symbol.toStringTag]: { value: "Module" }
+	});
+	// main.js
+	function foo() {
+		return 1;
+	}
+	function reset() {
+		foo = function() {
+			return 2;
+		};
+	}
+	Object.defineProperty(exports, "default", {
+		enumerable: true,
+		get: function() {
+			return foo;
+		}
+	});
+	exports.reset = reset;
+});
+
+```

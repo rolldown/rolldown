@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { rolldown, type Plugin } from 'rolldown';
 import { viteResolvePlugin } from 'rolldown/experimental';
-import { expect, test } from 'vitest';
+import { stringifyModuleId } from 'rolldown/utils';
+import { expect, test, vi } from 'vitest';
 
 // `@rolldown/test-dual-format` maps `import` to `index.mjs` and `require` to
 // `index.cjs` in its `exports` field.
@@ -25,6 +26,8 @@ type CallableResolveIdHook = (
     kind?: string;
     scan?: boolean;
     custom?: Record<string, unknown>;
+    attributes?: Record<string, string>;
+    importerRawId?: string;
   },
 ) => Promise<
   | {
@@ -47,6 +50,8 @@ function createViteResolvePlugin({
   noExternal = true,
   root = import.meta.dirname,
   tsconfigPaths = false,
+  finalizeBareSpecifier,
+  finalizeOtherSpecifiers,
   onWarn,
 }: {
   isBuild?: boolean;
@@ -58,6 +63,8 @@ function createViteResolvePlugin({
   noExternal?: true | string[];
   root?: string;
   tsconfigPaths?: boolean;
+  finalizeBareSpecifier?: Parameters<typeof viteResolvePlugin>[0]['finalizeBareSpecifier'];
+  finalizeOtherSpecifiers?: Parameters<typeof viteResolvePlugin>[0]['finalizeOtherSpecifiers'];
   onWarn?: (message: string) => void;
 } = {}) {
   return viteResolvePlugin({
@@ -86,6 +93,8 @@ function createViteResolvePlugin({
     dedupe: [],
     legacyInconsistentCjsInterop: false,
     resolveSubpathImports: () => undefined,
+    finalizeBareSpecifier,
+    finalizeOtherSpecifiers,
     onWarn,
   });
 }
@@ -181,6 +190,44 @@ test('resolveId forwards `options.kind` to the native resolver', async () => {
     kind: 'import-statement',
   });
   expect(importStatement?.id).toMatch(/index\.mjs$/);
+});
+
+test('resolveId finalizes attributed bare imports as source URLs', async () => {
+  const root = nodePath.join(import.meta.dirname, 'fixtures/vite-resolve-attributes');
+  const rawImporter = nodePath.join(root, 'main.js');
+  const importerId = stringifyModuleId(rawImporter, { kind: 'importer' });
+  const finalizeBareSpecifier = vi.fn(() => '/optimized.js');
+  const finalizeOtherSpecifiers = vi.fn((id: string) => id + '?v=source');
+  const resolveId = createResolveIdHook({
+    root,
+    finalizeBareSpecifier,
+    finalizeOtherSpecifiers,
+  });
+
+  const plain = await resolveId('fixture-dep', importerId);
+  expect(plain?.id).toBe('/optimized.js');
+  expect(finalizeBareSpecifier).toHaveBeenCalledExactlyOnceWith(
+    expect.stringMatching(/fixture-dep[\\/]index\.js$/),
+    'fixture-dep',
+    rawImporter,
+  );
+
+  const attributed = await resolveId('fixture-dep', importerId, {
+    attributes: { kind: 'fixture' },
+  });
+  expect(attributed?.id).toMatch(/fixture-dep[\\/]index\.js\?v=source$/);
+  expect(finalizeBareSpecifier).toHaveBeenCalledTimes(1);
+  expect(finalizeOtherSpecifiers).toHaveBeenCalledExactlyOnceWith(
+    expect.stringMatching(/fixture-dep[\\/]index\.js$/),
+    'fixture-dep',
+  );
+
+  const direct = await resolveId(
+    './node_modules/fixture-dep/index.js',
+    nodePath.join(root, 'virtual', 'main.js'),
+    { importerRawId: rawImporter },
+  );
+  expect(direct?.id).toBe(attributed?.id);
 });
 
 test('resolveId defaults to the `import` kind when `options.kind` is absent', async () => {

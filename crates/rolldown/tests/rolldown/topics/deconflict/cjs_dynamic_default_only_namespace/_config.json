@@ -1,0 +1,19 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "hello", "import": "./hello.js" },
+      { "name": "self", "import": "./self.js" },
+      { "name": "freeze_shim", "import": "./freeze_shim.js" }
+    ],
+    "format": "cjs",
+    "entryFilenames": "[name].cjs"
+  },
+  "configVariants": [
+    { "_configName": "preserve-modules", "preserveModules": true },
+    { "_configName": "minify-false", "minify": false },
+    { "_configName": "minified", "minify": true },
+    { "_configName": "no-symbols", "generatedCode": { "symbols": false } }
+  ],
+  "snapshot": false
+}

@@ -26,6 +26,7 @@ assert.equal(a$1, "a$1");
 (0:0) "const " --> (2:0) "const "
 (0:6) "a = " --> (2:6) "a$2 = "
 (0:10) "'shared.js';\n" --> (2:12) "\"shared.js\";\n"
+(0:10) "'shared.js';\n" --> (3:0) "// main.js\n"
 - ../main.js
 (2:0) "const " --> (4:0) "const "
 (2:6) "a = " --> (4:6) "a = "

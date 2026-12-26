@@ -24,6 +24,7 @@ export enum HookUsageKind {
   outro = 1 << 19,
   resolveFileUrl = 1 << 20,
   hotUpdate = 1 << 21,
+  renderBundle = 1 << 22,
 }
 
 export class HookUsage {
@@ -132,6 +133,10 @@ export function extractHookUsage(plugin: PluginWithInternalHooks): HookUsage {
 
   if (plugin.hotUpdate) {
     hookUsage.union(HookUsageKind.hotUpdate);
+  }
+
+  if (plugin.renderBundle) {
+    hookUsage.union(HookUsageKind.renderBundle);
   }
 
   return hookUsage;

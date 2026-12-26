@@ -4,7 +4,6 @@ import type {
   BindingPluginContextResolvedId,
   BindingPluginContextResolveOptions,
   BindingVitePluginCustom,
-  ParserOptions,
 } from '../binding.cjs';
 import type { LogHandler } from '../log/log-handler';
 import { LOG_LEVEL_WARN } from '../log/logging';
@@ -32,6 +31,7 @@ import {
   stringifyModuleId,
   type UniqueModuleId,
 } from '../utils/module-id';
+import type { ParserOptions } from '../utils/parse';
 import type { BindingifyPluginArgs } from './bindingify-plugin';
 import { fsModule, type RolldownFsModule } from './fs';
 import type { CustomPluginOptions, ModuleOptions, ResolvedId } from './index';
@@ -189,7 +189,9 @@ export interface PluginContextResolveOptions {
    * The value for {@linkcode ResolveIdExtraOptions.isEntry | isEntry} passed to
    * {@linkcode Plugin.resolveId | resolveId} hooks.
    *
-   * @default `false` if there's an importer, `true` otherwise.
+   * Unlike Rollup, it defaults to `false` even when no importer is passed.
+   *
+   * @default false
    */
   isEntry?: boolean;
   /**

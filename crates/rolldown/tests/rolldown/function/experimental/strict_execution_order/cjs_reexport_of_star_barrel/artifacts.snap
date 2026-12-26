@@ -1,0 +1,54 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// leaf.js
+var value;
+var init_leaf = __esmMin((() => {
+	value = "value";
+}));
+// barrel.js
+var barrel_exports = /* @__PURE__ */ __exportAll({ value: () => value });
+var init_barrel = __esmMin((() => {
+	init_leaf();
+}));
+// main.cjs
+var require_main = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = (init_barrel(), __requireESM(barrel_exports));
+}));
+export default require_main();
+export { value };
+
+```
+
+# Variant: on-demand: [on_demand_wrapping: true]
+
+## Assets
+
+### main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// leaf.js
+var value;
+var init_leaf = __esmMin((() => {
+	value = "value";
+}));
+// barrel.js
+var barrel_exports = /* @__PURE__ */ __exportAll({ value: () => value });
+var init_barrel = __esmMin((() => {
+	init_leaf();
+}));
+// main.cjs
+var require_main = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = (init_barrel(), __requireESM(barrel_exports));
+}));
+export default require_main();
+export { value };
+
+```

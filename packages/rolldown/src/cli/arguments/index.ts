@@ -168,14 +168,20 @@ export function parseCliArguments(): NormalizedCliOptions & {
     delete parsedOptions[short];
   }
 
+  // Like Rollup, `--silent` also drops the warnings about the CLI arguments themselves.
+  const silent = parsedOptions.silent === true;
+
   // Unknown option detection + warning
   const unknownKeys = Object.keys(parsedOptions).filter((k) => !knownKeys.has(k));
+  // Like in Rollup, `--config*` is left for config functions to read.
+  // See internal-docs/cli/implementation.md.
+  const warningKeys = unknownKeys.filter((k) => !k.startsWith('config'));
 
-  if (unknownKeys.length > 0) {
-    unknownKeys.sort();
-    const single = unknownKeys.length === 1;
+  if (warningKeys.length > 0 && !silent) {
+    warningKeys.sort();
+    const single = warningKeys.length === 1;
     logger.warn(
-      `Option \`${unknownKeys.join(',')}\` ${single ? 'is' : 'are'} unrecognized. ` +
+      `Option \`${warningKeys.join(',')}\` ${single ? 'is' : 'are'} unrecognized. ` +
         `We will ignore ${single ? 'this' : 'those'} option${single ? '' : 's'}.`,
     );
   }
@@ -194,12 +200,17 @@ export function parseCliArguments(): NormalizedCliOptions & {
   for (const [key, value] of Object.entries(parsedOptions)) {
     const type = schemaInfo[key]?.type;
     if (Array.isArray(value)) {
-      if (type !== 'array' && type !== 'object') {
+      if (type !== 'array' && type !== 'object' && key !== 'environment') {
         parsedOptions[key] = value[value.length - 1];
       }
     } else if (type === 'array' && typeof value === 'string') {
       parsedOptions[key] = [value];
     }
+  }
+  if (Array.isArray(parsedOptions.external)) {
+    parsedOptions.external = parsedOptions.external.flatMap((id) =>
+      typeof id === 'string' ? id.split(',') : id,
+    );
   }
 
   // Object option parsing — parse "key:val,key:val" strings (Rollup-compatible)
@@ -242,7 +253,7 @@ export function parseCliArguments(): NormalizedCliOptions & {
         result[k] = val;
       }
     }
-    if (usedDeprecatedSyntax) {
+    if (usedDeprecatedSyntax && !silent) {
       const optionName = camelCaseToKebabCase(schemaKey);
       logger.warn(
         `Using \`key=value\` syntax for \`--${optionName}\` is deprecated. Use \`key:value\` instead.`,

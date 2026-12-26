@@ -1,14 +1,12 @@
 import { defineTest } from 'rolldown-tests';
-import { expect } from 'vitest';
 
 export default defineTest({
-  sequential: true,
   config: {
     treeshake: {
       unknownGlobalSideEffects: false,
     },
   },
-  afterTest: (output) => {
+  afterTest: (output, { expect }) => {
     let code = output.output[0].code;
 
     expect(code).toMatchInlineSnapshot(`

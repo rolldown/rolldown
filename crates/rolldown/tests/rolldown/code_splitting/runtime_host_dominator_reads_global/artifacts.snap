@@ -1,0 +1,63 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## e0.js
+
+```js
+import "./p0.js";
+
+```
+
+## e1.js
+
+```js
+import { n as v2 } from "./p2.js";
+// e1.js
+const e1 = v2;
+export { e1 };
+
+```
+
+## e2.js
+
+```js
+import { t as __exportAll } from "./rolldown-runtime.js";
+import "./p0.js";
+// n2.js
+var n2_exports = /* @__PURE__ */ __exportAll({ a: () => "a" });
+// e2.js
+const e2 = "v0";
+const names = Object.keys(n2_exports);
+const load = () => import("./p2.js").then((n) => n.t).then((m) => m.v2);
+export { e2, load, names };
+
+```
+
+## p0.js
+
+```js
+// p0.js
+globalThis.ready = true;
+
+```
+
+## p2.js
+
+```js
+import { t as __exportAll } from "./rolldown-runtime.js";
+// p2.js
+var p2_exports = /* @__PURE__ */ __exportAll({ v2: () => v2 });
+const v2 = typeof ready !== "undefined" ? "ready" : "unset";
+export { v2 as n, p2_exports as t };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __exportAll as t };
+
+```

@@ -24,7 +24,11 @@ const buildMeta = (function makeBuildMeta() {
 
   type TargetRolldownPkgWasi = 'rolldown-pkg-wasi';
 
-  const target: TargetBrowserPkg | TargetRolldownPkg | TargetRolldownPkgWasi =
+  // Refer to `@rolldown/workerd` package: the entries of `rolldown` on the
+  // single-thread Emscripten binding, for workerd, web pages and Node.js (used in StackBlitz).
+  type TargetWorkerdPkg = 'workerd-pkg';
+
+  const target: TargetBrowserPkg | TargetRolldownPkg | TargetRolldownPkgWasi | TargetWorkerdPkg =
     (function determineTarget() {
       switch (process.env.TARGET) {
         case undefined:
@@ -34,13 +38,20 @@ const buildMeta = (function makeBuildMeta() {
           return 'browser-pkg';
         case 'rolldown-wasi':
           return 'rolldown-pkg-wasi';
+        case 'workerd':
+          return 'workerd-pkg';
         default:
           console.warn(`Unknown target: ${process.env.TARGET}, defaulting to 'rolldown-pkg'`);
           return 'rolldown-pkg';
       }
     })();
 
-  const pkgRoot = target === 'browser-pkg' ? nodePath.resolve(__dirname, '../browser') : __dirname;
+  const pkgRoot =
+    target === 'browser-pkg'
+      ? nodePath.resolve(__dirname, '../browser')
+      : target === 'workerd-pkg'
+        ? nodePath.resolve(__dirname, '../workerd')
+        : __dirname;
 
   return {
     isCI: !!process.env.CI,
@@ -56,6 +67,31 @@ const buildMeta = (function makeBuildMeta() {
 const bindingFile = nodePath.resolve('src/binding.cjs');
 const bindingFileWasi = nodePath.resolve('src/rolldown-binding.wasi.cjs');
 const bindingFileWasiBrowser = nodePath.resolve('src/rolldown-binding.wasi-browser.js');
+// The Emscripten binding for web pages and workers (`build-binding --target wasm32-unknown-emscripten`).
+const emscriptenWebDir = nodePath.resolve('src/emscripten-web');
+// Its JavaScript glue for Node.js, which uses the real file system (`link-emscripten.mjs`).
+const emscriptenNodeGlue = nodePath.resolve('src/emscripten-node/rolldown_binding.mjs');
+// The entries of `@rolldown/workerd`: those of `rolldown` that work without Node.js.
+const workerdEntries: Record<string, string> = {
+  index: 'src/workerd/index.ts',
+  'experimental-index': 'src/experimental-index.ts',
+  'parse-ast-index': 'src/parse-ast-index.ts',
+  'utils-index': 'src/utils-index.ts',
+  'filter-index': 'src/filter-index.ts',
+  'plugins-index': 'src/plugins-index.ts',
+  'get-log-filter': 'src/get-log-filter.ts',
+};
+// Those that call the binding. Each has a file per platform, which starts the default instance first:
+// `workerd/[name].mjs`, `node/[name].mjs` and, for web pages, `[name].mjs`.
+const workerdBindingEntries = [
+  'index',
+  'experimental-index',
+  'parse-ast-index',
+  'plugins-index',
+  'utils-index',
+];
+const defaultInstancePrefix = '\0default-instance:';
+
 const threadedWasiLoaderArtifactDir = nodePath.resolve('artifacts/threaded-wasi-loaders');
 const threadedWasiFiles = {
   binding: nodePath.resolve('src/rolldown-binding.wasi.cjs'),
@@ -111,6 +147,19 @@ if (buildMeta.target === 'browser-pkg') {
   // clean up unused files that may be left from previous builds
   fs.rmSync(buildMeta.buildOutputDir, { recursive: true, force: true });
   fs.mkdirSync(buildMeta.buildOutputDir, { recursive: true });
+
+  if (buildMeta.target === 'workerd-pkg') {
+    await bundleWorkerdEntries();
+    fs.copyFileSync(
+      nodePath.join(emscriptenWebDir, 'rolldown-binding.wasm32-emscripten.wasm'),
+      nodePath.join(buildMeta.buildOutputDir, 'rolldown-binding.wasm32-emscripten.wasm'),
+    );
+    fs.copyFileSync(
+      nodePath.resolve('src/workerd/wasm.d.ts'),
+      nodePath.join(buildMeta.buildOutputDir, 'workerd-wasm.d.ts'),
+    );
+    return;
+  }
 
   for (const config of configs) {
     await build(config);
@@ -171,6 +220,7 @@ function withShared({
       target: 'node22',
       define: {
         'import.meta.browserBuild': String(isBrowserBuild),
+        'import.meta.workerdBuild': 'false',
         __RUNTIME_STRING__: JSON.stringify(readDefaultDevRuntimeSource()),
       },
     },
@@ -280,6 +330,213 @@ function resolveWasiBinding(isBrowserBuild?: boolean): Plugin {
   };
 }
 
+// `@rolldown/workerd` has no runtime dependencies, so the deferred loader, the
+// Emscripten glue and `@emnapi/runtime` are inlined. The entries of a platform
+// share chunks, so they share one binding proxy and one default instance.
+// See internal-docs/workerd-managed-instance/implementation.md.
+async function bundleWorkerdEntries() {
+  const bindingEntries = (platform: 'workerd' | 'web' | 'node', dir: string) =>
+    Object.fromEntries(
+      workerdBindingEntries.map((name) => [
+        dir + name,
+        withDefaultInstance(platform, workerdEntries[name]),
+      ]),
+    );
+  const output = {
+    dir: buildMeta.buildOutputDir,
+    format: 'esm',
+    entryFileNames: '[name].mjs',
+    chunkFileNames: 'shared/[name]-[hash].mjs',
+  } as const;
+  // When it is evaluated, `setup.ts` calls the binding, which is not ready then, and `signal-exit`
+  // reads `process`, which workerd does not have.
+  const treeshake = {
+    moduleSideEffects: [{ test: /\/signal-exit\/|[\\/]src[\\/]setup\.ts$/, sideEffects: false }],
+  };
+  await build({
+    input: {
+      ...workerdEntries,
+      ...bindingEntries('web', ''),
+      ...bindingEntries('workerd', 'workerd/'),
+    },
+    platform: 'browser',
+    external: ['@rolldown/workerd/rolldown.wasm'],
+    output,
+    plugins: [
+      defaultInstanceModules(),
+      aliasWorkerdPipelineModules(),
+      removeGlueWasmUrl(),
+      removeBuiltModules(),
+    ],
+    treeshake,
+    transform: {
+      target: 'es2022',
+      define: {
+        'import.meta.browserBuild': 'true',
+        'import.meta.workerdBuild': 'true',
+        // workerd has no `process`, and the logger init reads this flag.
+        'process.env.ROLLDOWN_TEST': 'false',
+        __RUNTIME_STRING__: JSON.stringify(readDefaultDevRuntimeSource()),
+      },
+    },
+  });
+  await build({
+    input: {
+      ...bindingEntries('node', 'node/'),
+      'node/config': withDefaultInstance('node', 'src/config.ts'),
+      'node/cli': 'src/cli/index.ts',
+    },
+    platform: 'node',
+    output: { ...output, chunkFileNames: 'node/shared/[name]-[hash].mjs' },
+    plugins: [
+      workerdNodeModules(),
+      defaultInstanceModules(),
+      aliasWorkerdPipelineModules(),
+      removeGlueWasmUrl(),
+    ],
+    treeshake,
+    transform: {
+      target: 'node22',
+      define: {
+        'import.meta.browserBuild': 'false',
+        'import.meta.workerdBuild': 'false',
+        __RUNTIME_STRING__: JSON.stringify(readDefaultDevRuntimeSource()),
+      },
+    },
+  });
+  await build({
+    input: { ...workerdEntries, 'node/config': 'src/config.ts' },
+    output,
+    plugins: [dts({ dtsOnly: true }), removeIncludeTagsFromDts()],
+  });
+}
+
+/** A module that starts the default instance of `platform`, then re-exports `file`. */
+function withDefaultInstance(platform: 'workerd' | 'web' | 'node', file: string): string {
+  return `${defaultInstancePrefix}${platform}:${file}`;
+}
+
+function defaultInstanceModules(): Plugin {
+  return {
+    name: 'default-instance-modules',
+    resolveId: {
+      filter: { id: /^\0default-instance:/ },
+      handler: (id) => id,
+    },
+    load: {
+      filter: { id: /^\0default-instance:/ },
+      handler(id) {
+        const [platform, file] = id.slice(defaultInstancePrefix.length).split(':');
+        const start = nodePath.resolve(`src/workerd/start-default-instance-${platform}.ts`);
+        return `import ${JSON.stringify(start)};\nexport * from ${JSON.stringify(nodePath.resolve(file))};\n`;
+      },
+    },
+  };
+}
+
+function workerdNodeModules(): Plugin {
+  const stat = 'var st = fs.fstatSync(i);';
+  return {
+    name: 'workerd-node-modules',
+    resolveId: {
+      filter: { id: /^\.\/(?:rolldown-binding\.wasm32-emscripten\.mjs|commands\/bundle)$/ },
+      handler: (id) =>
+        // The CLI sets the variables of `--environment` first, and the instance reads them once.
+        id === './commands/bundle'
+          ? withDefaultInstance('node', 'src/cli/commands/bundle.ts')
+          : emscriptenNodeGlue,
+    },
+    transform: {
+      filter: { id: /[\\/]rolldown_binding\.mjs$/ },
+      handler(code) {
+        if (!code.includes(stat)) this.error(`The Emscripten glue has no \`${stat}\``);
+        // WebContainer has no `fstat` for stdin, stdout and stderr. They are character devices.
+        return code.replace(
+          stat,
+          'var st; try { st = fs.fstatSync(i); } catch { st = { ino: i, mode: 0o20666 }; }',
+        );
+      },
+    },
+  };
+}
+
+// The names the generated Emscripten loader exports from the binding.
+function readEmscriptenWebExports(): string[] {
+  const loader = nodePath.join(emscriptenWebDir, 'rolldown-binding.emscripten.mjs');
+  const names = [
+    ...fs.readFileSync(loader, 'utf8').matchAll(/^const __napiExport\d+ = __napiExports\.(\w+)$/gm),
+  ].map((match) => match[1]);
+  if (names.length === 0) throw new Error(`${loader} exports no binding names`);
+  return names;
+}
+
+// The workerd bundle must not touch a binding when it is evaluated: each call
+// uses the instance that `withInstance()` entered, or the default instance.
+// - `src/binding.cjs` -> `src/workerd/binding-proxy.ts`; the `transform` hook
+//   appends one `lazyExport` per binding export that the proxy does not define,
+//   marked pure so the unused ones tree-shake away
+// - `src/binding-magic-string.ts` -> `src/workerd/magic-string-stub.ts` (the
+//   real module changes a binding prototype when it is evaluated)
+// - `src/utils/notify.ts` -> `src/workerd/notify-stub.ts` and
+//   `src/api/watch/index.ts` -> `src/workerd/watch-stub.ts` (the binding has no
+//   file watcher)
+// The dts-only build omits this plugin so declarations keep coming from the
+// real modules.
+function aliasWorkerdPipelineModules(): Plugin {
+  const proxyFile = nodePath.resolve('src/workerd/binding-proxy.ts');
+  const aliases = new Map([
+    [bindingFile, proxyFile],
+    [
+      nodePath.resolve('src/binding-magic-string.ts'),
+      nodePath.resolve('src/workerd/magic-string-stub.ts'),
+    ],
+    [nodePath.resolve('src/utils/notify.ts'), nodePath.resolve('src/workerd/notify-stub.ts')],
+    [nodePath.resolve('src/api/watch/index.ts'), nodePath.resolve('src/workerd/watch-stub.ts')],
+  ]);
+  return {
+    name: 'alias-workerd-pipeline-modules',
+    resolveId: {
+      filter: { id: /binding|notify|watch/ },
+      async handler(id, importer, options) {
+        const resolution = await this.resolve(id, importer, options);
+        if (!resolution) return resolution;
+        const target = aliases.get(resolution.id);
+        if (target) return { id: target };
+        return resolution;
+      },
+    },
+    transform: {
+      filter: { id: /[\\/]workerd[\\/]binding-proxy\.ts$/ },
+      handler(code) {
+        const defined = new Set(
+          [...code.matchAll(/^export (?:function|const) (\w+)/gm)].map((m) => m[1]),
+        );
+        const lazyExports = readEmscriptenWebExports()
+          .filter((name) => !defined.has(name))
+          .map(
+            (name) => `export const ${name} = /* @__PURE__ */ lazyExport(${JSON.stringify(name)});`,
+          );
+        return `${code}\n${lazyExports.join('\n')}\n`;
+      },
+    },
+  };
+}
+
+// This URL is never used here, but bundlers resolve it at build time, and the file is not there.
+function removeGlueWasmUrl(): Plugin {
+  const wasmUrl = /new URL\('[^']+\.wasm', import\.meta\.url\)\.href/;
+  return {
+    name: 'remove-glue-wasm-url',
+    transform: {
+      filter: { id: /[\\/]rolldown(?:-binding\.wasm32-emscripten|_binding)\.mjs$/ },
+      handler(code) {
+        if (!wasmUrl.test(code)) this.error('The Emscripten glue has no `.wasm` URL');
+        return code.replace(wasmUrl, 'undefined');
+      },
+    },
+  };
+}
+
 function removeBuiltModules(): Plugin {
   return {
     name: 'remove-built-modules',
@@ -325,13 +582,6 @@ function patchBindingJs(): Plugin {
 if (!nativeBinding && globalThis.process?.versions?.["webcontainer"]) {
   try {
     nativeBinding = require('./webcontainer-fallback.cjs');
-    // The fallback loads a generated WASI loader, which reports its own
-    // flavor; adopt it the same way upstream's NAPI_RS_NATIVE_LIBRARY_PATH
-    // branch does, or this loader would misreport the artifact as native.
-    __napiLoadedBindingTarget =
-      typeof nativeBinding.__napiBindingTarget === 'string'
-        ? nativeBinding.__napiBindingTarget
-        : 'native';
   } catch (err) {
     loadErrors.push(err)
   }

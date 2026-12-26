@@ -1,0 +1,36 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## lib.js
+
+```js
+// b.js
+var B = class {};
+// c.js
+var C = class extends B {};
+export { C as t };
+
+```
+
+## lib2.js
+
+```js
+import { t as C } from "./lib.js";
+// a.js
+const c = new C();
+export { c as t };
+
+```
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+import { t as c } from "./lib2.js";
+// main.js
+assert.strictEqual(c.constructor.name, "C");
+assert.strictEqual(Object.getPrototypeOf(c.constructor).name, "B");
+
+```

@@ -98,7 +98,11 @@ pub struct NormalizedBundlerOptions {
   pub manual_code_splitting: Option<ManualCodeSplittingOptions>,
   /// See internal-docs/inline-common-chunks/implementation.md.
   pub inline_common_chunks: Option<NormalizedInlineCommonChunksOptions>,
-  pub checks: EventKindSwitcher,
+  /// Kinds whose emissions fire at warning severity. Disjoint from `error_checks`.
+  /// Non-user-controllable kinds stay set so `filter_out_disabled_diagnostics` passes them through.
+  pub warn_checks: EventKindSwitcher,
+  /// Kinds whose emissions are promoted to hard build errors. Disjoint from `warn_checks`.
+  pub error_checks: EventKindSwitcher,
   pub profiler_names: bool,
   pub watch: WatchOption,
   pub legal_comments: LegalComments,
@@ -182,7 +186,8 @@ impl Default for NormalizedBundlerOptions {
       dynamic_import_in_cjs: true,
       manual_code_splitting: Default::default(),
       inline_common_chunks: Default::default(),
-      checks: Default::default(),
+      warn_checks: EventKindSwitcher::all(),
+      error_checks: EventKindSwitcher::empty(),
       profiler_names: Default::default(),
       watch: Default::default(),
       legal_comments: LegalComments::None,
@@ -218,6 +223,12 @@ pub type SharedNormalizedBundlerOptions = Arc<NormalizedBundlerOptions>;
 impl NormalizedBundlerOptions {
   pub fn is_sourcemap_enabled(&self) -> bool {
     self.sourcemap.is_some()
+  }
+
+  /// Whether the given check is enabled at either warn or error severity.
+  #[inline]
+  pub fn is_check_enabled(&self, kind: EventKindSwitcher) -> bool {
+    self.warn_checks.contains(kind) || self.error_checks.contains(kind)
   }
 
   pub fn is_esm_format_with_node_platform(&self) -> bool {

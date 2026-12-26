@@ -19,7 +19,9 @@ use rolldown_common::{
   SymbolRefDb,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
-use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, Severity};
+use rolldown_error::{
+  BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, EventKindSwitcher, Severity,
+};
 use rolldown_fs::{FileSystem, OsFileSystem};
 use rolldown_plugin::{
   HookBuildEndArgs, HookCloseBundleArgs, HookRenderErrorArgs, SharedPluginDriver,
@@ -250,6 +252,16 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
 
     self.warnings.append(&mut scan_stage_output.warnings);
 
+    let promoted = self.take_promoted_errors(&mut Vec::new());
+    if !promoted.is_empty() {
+      self.repair_cache_after_failed_build(
+        is_full_scan_mode,
+        fetched_resolved_ids,
+        Some(scan_stage_output.symbol_ref_db),
+      );
+      return Err(self.handle_build_error(promoted.into()).await);
+    }
+
     if let Err(errors) = self.end_build_phase(&mut scan_stage_output).await {
       self.repair_cache_after_failed_build(
         is_full_scan_mode,
@@ -380,13 +392,14 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
 
     if self.options.clean_dir && self.options.file.is_none() {
       if let Err(err) = clean_dir(&self.fs, &dist_dir) {
-        self.setup_warnings.push(
-          BuildDiagnostic::could_not_clean_directory(
-            dist_dir.display().to_string(),
-            err.to_string(),
-          )
-          .with_severity_warning(),
+        let diag = BuildDiagnostic::could_not_clean_directory(
+          dist_dir.display().to_string(),
+          err.to_string(),
         );
+        if self.options.error_checks.contains(EventKindSwitcher::CouldNotCleanDirectory) {
+          return Err(self.handle_render_error(vec![diag].into()).await);
+        }
+        self.setup_warnings.push(diag.with_severity_warning());
       }
     }
 
@@ -492,8 +505,49 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     if let Ok(output) = &mut result {
       output.warnings.append(&mut self.warnings);
       output.warnings.append(&mut self.setup_warnings);
+      if !self.options.error_checks.is_empty() {
+        let (remaining, promoted) = rolldown_error::promote_warnings_to_errors(
+          std::mem::take(&mut output.warnings),
+          &self.options.error_checks,
+        );
+        if !promoted.is_empty() {
+          self.warnings = remaining;
+          return Err(self.handle_render_error(promoted.into()).await);
+        }
+        output.warnings = remaining;
+      }
     }
     result
+  }
+
+  /// Partition `extra_warnings`, `self.warnings`, and `self.setup_warnings` by
+  /// `options.error_checks`, leaving non-promoted warnings in place and returning
+  /// any diagnostics promoted to `Severity::Error`.
+  fn take_promoted_errors(
+    &mut self,
+    extra_warnings: &mut Vec<BuildDiagnostic>,
+  ) -> Vec<BuildDiagnostic> {
+    if self.options.error_checks.is_empty() {
+      return Vec::new();
+    }
+    let (remaining_extra, mut promoted) = rolldown_error::promote_warnings_to_errors(
+      std::mem::take(extra_warnings),
+      &self.options.error_checks,
+    );
+    *extra_warnings = remaining_extra;
+    let (remaining_warnings, promoted_warnings) = rolldown_error::promote_warnings_to_errors(
+      std::mem::take(&mut self.warnings),
+      &self.options.error_checks,
+    );
+    self.warnings = remaining_warnings;
+    promoted.extend(promoted_warnings);
+    let (remaining_setup, promoted_setup) = rolldown_error::promote_warnings_to_errors(
+      std::mem::take(&mut self.setup_warnings),
+      &self.options.error_checks,
+    );
+    self.setup_warnings = remaining_setup;
+    promoted.extend(promoted_setup);
+    promoted
   }
 
   /// A plugin may read `chunk.code` in `generateBundle` or `writeBundle` before a later hook fails, so the
@@ -619,6 +673,12 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
             .into(),
         );
       }
+    }
+
+    let promoted = self.take_promoted_errors(&mut output.warnings);
+    if !promoted.is_empty() {
+      self.warnings.append(&mut output.warnings);
+      return Err(self.handle_render_error(promoted.into()).await);
     }
 
     Self::trace_action_output_chunk_graph_ready(&output.assets);

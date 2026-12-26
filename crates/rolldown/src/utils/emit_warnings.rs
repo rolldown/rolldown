@@ -110,7 +110,7 @@ pub async fn emit_warnings(
   let warnings: Vec<&BuildDiagnostic> = warnings
     .iter()
     .filter(|d| {
-      options.checks.contains(EventKindSwitcher::from_bits_truncate(1 << d.kind() as u32))
+      options.warn_checks.contains(EventKindSwitcher::from_bits_truncate(1 << d.kind() as u32))
     })
     .collect();
   if warnings.is_empty() {

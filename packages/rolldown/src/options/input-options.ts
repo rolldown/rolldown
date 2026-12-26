@@ -933,7 +933,11 @@ export interface InputOptions {
    */
   watch?: WatcherOptions | false;
   /**
-   * Controls which warnings are emitted during the build process. Each option can be set to `true` (emit warning) or `false` (suppress warning).
+   * Controls which checks are enabled during the build process and their severity. Each option accepts:
+   *
+   * - `false` — suppress the check.
+   * - `true` or `'warn'` — emit a warning (the default for most checks).
+   * - `'error'` — promote the check to a hard build error that fails the build.
    */
   checks?: ChecksOptions;
   /**

@@ -404,16 +404,20 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     // The threshold targets only the real outliers (large icon packs); normal
     // component and utility barrels stay well below it.
     if barrel_info.is_some()
-      && self.ctx.options.checks.contains(EventKindSwitcher::LargeBarrelModules)
+      && self.ctx.options.is_check_enabled(EventKindSwitcher::LargeBarrelModules)
     {
       const LARGE_BARREL_IMPORT_THRESHOLD: usize = 5000;
       let import_record_count = raw_import_records.len();
       if import_record_count > LARGE_BARREL_IMPORT_THRESHOLD {
+        let diag =
+          BuildDiagnostic::large_barrel_modules(module.id.to_string(), import_record_count);
+        if self.ctx.options.error_checks.contains(EventKindSwitcher::LargeBarrelModules) {
+          return Err(diag.into());
+        }
         if let Some(on_log) = self.ctx.options.on_log.as_ref() {
-          let event =
-            BuildDiagnostic::large_barrel_modules(module.id.to_string(), import_record_count)
-              .with_severity(rolldown_error::Severity::Info)
-              .to_diagnostic_with(&DiagnosticOptions { cwd: self.ctx.options.cwd.clone() });
+          let event = diag
+            .with_severity(rolldown_error::Severity::Info)
+            .to_diagnostic_with(&DiagnosticOptions { cwd: self.ctx.options.cwd.clone() });
           on_log
             .call(
               rolldown_common::LogLevel::Info,

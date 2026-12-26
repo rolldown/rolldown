@@ -42,8 +42,9 @@ export const options: {
       if (config?.abbreviation) {
         result.short = config.abbreviation;
       }
-      if (config?.hint) {
-        result.hint = config.hint;
+      const hint = config?.hint ?? defaultHintFor(key);
+      if (hint) {
+        result.hint = hint;
       }
 
       // Display options in camelCase (aligns with Rollup and Vite). The parser still
@@ -110,10 +111,11 @@ export function parseCliArguments(): NormalizedCliOptions & {
     }
 
     if (info.type !== 'boolean' && !config?.reverse) {
+      const hint = config?.hint ?? defaultHintFor(key) ?? key;
       if (config?.requireValue) {
-        rawName += ` <${config?.hint ?? key}>`;
+        rawName += ` <${hint}>`;
       } else {
-        rawName += ` [${config?.hint ?? key}]`;
+        rawName += ` [${hint}]`;
       }
     }
 
@@ -262,6 +264,28 @@ export function parseCliArguments(): NormalizedCliOptions & {
     parent[leafKey] = result;
   }
 
+  // Coerce CLI string boolean literals and take the last repeated value for `checks.*`.
+  // `cac` parses `--checks.eval false` as the string `"false"`, while the schema expects
+  // `boolean | 'warn' | 'error'`.
+  if (parsedOptions.checks && typeof parsedOptions.checks === 'object') {
+    const checks = parsedOptions.checks as Record<string, unknown>;
+    for (const [checkKey, checkValue] of Object.entries(checks)) {
+      const resolved = Array.isArray(checkValue) ? checkValue[checkValue.length - 1] : checkValue;
+      if (resolved === 'true') {
+        checks[checkKey] = true;
+      } else if (resolved === 'false') {
+        checks[checkKey] = false;
+      } else {
+        checks[checkKey] = resolved;
+      }
+    }
+  }
+
   const normalizedOptions = normalizeCliOptions(parsedOptions as CliOptions, parsedInput);
   return { ...normalizedOptions, rawArgs };
+}
+
+function defaultHintFor(key: string): string | undefined {
+  if (key.startsWith('checks.')) return 'boolean|warn|error';
+  return undefined;
 }

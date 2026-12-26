@@ -88,3 +88,42 @@ test('option names cannot pollute prototypes', () => {
     delete (Array.prototype as unknown as Record<string, unknown>).polluted;
   }
 });
+
+test.each([
+  {
+    args: ['entry.js', '--checks.unresolved-import', 'error'],
+    expected: { unresolvedImport: 'error' },
+  },
+  {
+    args: ['entry.js', '--checks.unresolved-import=warn'],
+    expected: { unresolvedImport: 'warn' },
+  },
+  {
+    args: ['entry.js', '--checks.unresolved-import', 'false'],
+    expected: { unresolvedImport: false },
+  },
+  {
+    args: ['entry.js', '--checks.unresolved-import', 'true'],
+    expected: { unresolvedImport: true },
+  },
+  {
+    args: ['entry.js', '--checks.circular-dependency'],
+    expected: { circularDependency: true },
+  },
+  {
+    args: ['entry.js', '--no-checks.eval'],
+    expected: { eval: false },
+  },
+  {
+    args: ['entry.js', '--checks.eval', 'warn', '--checks.eval', 'error'],
+    expected: { eval: 'error' },
+  },
+])('parses checks severity CLI flags: $args', ({ args, expected }) => {
+  const originalArgv = process.argv;
+  try {
+    process.argv = ['node', 'rolldown', ...args];
+    expect(parseCliArguments().input.checks).toEqual(expected);
+  } finally {
+    process.argv = originalArgv;
+  }
+});

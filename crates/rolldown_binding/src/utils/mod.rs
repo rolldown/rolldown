@@ -1,5 +1,6 @@
 mod normalize_binding_transform_options;
 
+pub mod checks_severity;
 pub mod collapse_sourcemaps;
 pub mod create_bundler_config_from_binding_options;
 pub mod minify_options_conversion;
@@ -96,7 +97,7 @@ pub async fn handle_warnings(
   };
 
   let warnings: Vec<BuildDiagnostic> =
-    filter_out_disabled_diagnostics(warnings, &options.checks).collect();
+    filter_out_disabled_diagnostics(warnings, &options.warn_checks).collect();
   if warnings.is_empty() {
     return Ok(());
   }

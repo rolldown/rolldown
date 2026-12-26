@@ -3539,7 +3539,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       && self.ctx.linking_info.import_defer_tracked_deps.is_some();
     let mut user_body_start = None;
     let warns_dropped_import_attributes =
-      self.ctx.options.checks.contains(EventKindSwitcher::DroppedImportAttribute)
+      self.ctx.options.is_check_enabled(EventKindSwitcher::DroppedImportAttribute)
         && !self.ctx.options.format.keep_esm_import_export_syntax();
 
     let mut legal_comments =

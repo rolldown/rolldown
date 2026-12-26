@@ -520,7 +520,7 @@ impl LinkStage<'_> {
       meta.sorted_and_non_ambiguous_resolved_exports =
         FxIndexMap::from_iter(sorted_and_non_ambiguous_resolved_exports);
     });
-    if self.options.checks.contains(EventKindSwitcher::NamespaceConflict) {
+    if self.options.is_check_enabled(EventKindSwitcher::NamespaceConflict) {
       self.detect_namespace_conflicts();
     }
     self.record_namespace_consumed_star_reexport_paths();
@@ -1140,7 +1140,7 @@ impl LinkStage<'_> {
         &mut self.metas[idx],
         &mut self.symbols,
         &mut self.diagnostics,
-        self.options.checks.contains(EventKindSwitcher::ShimmedExport),
+        self.options.is_check_enabled(EventKindSwitcher::ShimmedExport),
       );
     }
     self.register_shimmed_exports();
@@ -2971,7 +2971,7 @@ impl BindImportsAndExportsContext<'_> {
               self.symbol_db,
               &mut self.diagnostics,
               self.options.shim_missing_exports
-                && self.options.checks.contains(EventKindSwitcher::ShimmedExport),
+                && self.options.is_check_enabled(EventKindSwitcher::ShimmedExport),
             );
             return MatchImportKind::Normal(MatchImportKindNormal {
               symbol: shimmed_symbol_ref,

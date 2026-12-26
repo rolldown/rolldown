@@ -2,6 +2,7 @@ pub mod asset;
 pub mod asset_meta;
 pub mod ast_scopes;
 pub mod bundle_mode;
+pub mod check_setting;
 pub mod chunk_idx;
 pub mod chunk_kind;
 pub mod concatenate_wrapped_module;

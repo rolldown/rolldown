@@ -639,7 +639,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
   fn add_with_clause(&mut self, record_idx: ImportRecordIdx, with_clause: &ast::WithClause) {
     if matches!(with_clause.keyword, ast::WithClauseKeyword::Assert)
-      && self.immutable_ctx.options.checks.contains(EventKindSwitcher::DeprecatedImportAssertion)
+      && self.immutable_ctx.options.is_check_enabled(EventKindSwitcher::DeprecatedImportAssertion)
     {
       // The span of the clause starts at its `{`, so widen it to the keyword.
       let source = self.immutable_ctx.source;

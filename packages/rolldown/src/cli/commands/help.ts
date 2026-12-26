@@ -73,7 +73,7 @@ export function generateHelpText(): string {
           optionStr += `-${short}, `;
         }
         if (type === 'string') {
-          optionStr += `<${hint ?? option}>`;
+          optionStr += `<${hint ?? option}> `;
         }
         if (description && description.length > 0) {
           description = description[0].toUpperCase() + description.slice(1);

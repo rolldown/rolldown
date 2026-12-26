@@ -106,7 +106,8 @@ function getErrorMessage(e: RolldownError): string {
   if (e.plugin) {
     s += `[plugin ${e.plugin}]`;
   }
-  const id = e.id ?? e.loc?.file;
+  // The position belongs to `loc.file`, which can differ from the transformed module in `id`.
+  const id = e.loc?.file || e.id;
   if (id) {
     s += ' ' + id;
     if (e.loc) {

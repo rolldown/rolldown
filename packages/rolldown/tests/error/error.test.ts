@@ -1,3 +1,4 @@
+import nodePath from 'node:path';
 import type { InputOptions, OutputOptions, Plugin, RolldownLog } from 'rolldown';
 import { build as rolldownBuild, rolldown } from 'rolldown';
 import { viteReporterPlugin } from 'rolldown/experimental';
@@ -451,6 +452,22 @@ test.skipIf(isWasiTest)('includes the url of a plugin error in the message', asy
   // Same as Rollup, the error object itself keeps the url out of its message.
   expect(error.errors[0].message).toBe('transform hook error');
   expect(error.errors[0].url).toBe('https://example.com/docs');
+});
+
+test('shows the file of `loc` for a plugin error in another file', async () => {
+  const mainId = nodePath.join(import.meta.dirname, 'main.js');
+  const error: any = await buildWithPlugin({
+    name: 'test',
+    transform(_code, id) {
+      if (id !== mainId) return;
+      throw Object.assign(new Error('transform hook error'), {
+        loc: { file: '/imported.css', line: 4, column: 13 },
+      });
+    },
+  });
+  expect(error.message).toContain('[plugin test] /imported.css:4:13\n');
+  // Same as Rollup, `id` is the module being transformed.
+  expect(error.errors[0].id).toBe(mainId);
 });
 
 test('prints the url of a plugin warning', async () => {

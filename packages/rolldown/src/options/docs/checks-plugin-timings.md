@@ -1,7 +1,8 @@
 When you enable this check, Rolldown measures the execution time for each plugin hook and each option callback.
 Rolldown warns you if these operations use a significant part of the build time.
 
-When both `checks.bundlerTimings` and the deprecated `checks.pluginTimings` are set, `checks.bundlerTimings` takes priority. The warning code is `PLUGIN_TIMINGS`.
+When both `checks.bundlerTimings` and the deprecated `checks.pluginTimings` are set, `checks.bundlerTimings` takes priority. The diagnostic code is `PLUGIN_TIMINGS`.
+With `bundlerTimings: 'error'`, the report rejects `close()` after the output has already been generated or written.
 
 **How it works:**
 

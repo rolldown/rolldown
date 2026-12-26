@@ -205,9 +205,10 @@ impl DynamicImportVarsVisit<'_> {
       // Oxc turns CRLF into LF in `raw`, so take the length from the span.
       let first_quasi_len = source.quasis[0].span.size() as usize;
       let bundler_options = self.ctx.options();
-      let validate = bundler_options.on_log.is_some()
-        && bundler_options.experimental.is_import_attributes_enabled()
-        && bundler_options.checks.contains(EventKindSwitcher::InvalidImportAttribute);
+      let validate = bundler_options.experimental.is_import_attributes_enabled()
+        && (bundler_options.error_checks.contains(EventKindSwitcher::InvalidImportAttribute)
+          || (bundler_options.on_log.is_some()
+            && bundler_options.checks.contains(EventKindSwitcher::InvalidImportAttribute)));
       let options = import_options(import_expr.options.as_ref(), validate);
       let defer = matches!(import_expr.phase, Some(ImportPhase::Defer));
       if glob.as_bytes()[0] != b'.' && glob.as_bytes()[0] != b'/' {

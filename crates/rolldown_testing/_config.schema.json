@@ -1581,194 +1581,327 @@
       "type": "object",
       "properties": {
         "circularDependency": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "eval": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "missingGlobalName": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "missingNameOptionForIifeExport": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "invalidAnnotation": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "mixedExports": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "unresolvedEntry": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "unresolvedImport": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "filenameConflict": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "moduleLevelDirective": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "commonJsVariableInEsm": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "importIsUndefined": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "emptyImportMeta": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "toleratedTransform": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "cannotCallNamespace": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "configurationFieldConflict": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "preferBuiltinFeature": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "couldNotCleanDirectory": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "bundlerTimings": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "pluginTimings": {
           "description": "Deprecated alias for `bundlerTimings`. Rolldown uses `bundlerTimings` if both options have values.",
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "duplicateShebang": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "unsupportedTsconfigOption": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "ineffectiveDynamicImport": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "largeBarrelModules": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "sourcemapBroken": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "namespaceConflict": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "shimmedExport": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "deprecatedImportAssertion": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "invalidImportAttribute": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "droppedImportAttribute": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "ineffectiveChunkOptimization": {
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSetting"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
       "additionalProperties": false
+    },
+    "CheckSetting": {
+      "description": "Per-check configuration. `false` disables the check, `true` or `'warn'` emits a warning, and `'error'` fails the build.",
+      "enum": [
+        false,
+        true,
+        "warn",
+        "error"
+      ]
     },
     "WatchOption": {
       "type": "object",

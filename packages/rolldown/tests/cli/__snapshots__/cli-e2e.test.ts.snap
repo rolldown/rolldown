@@ -25,37 +25,37 @@ OPTIONS
   --assetFileNames <name>     Name pattern for asset files.
   --banner <banner>           Code to insert the top of the bundled file (outside the wrapper function).
   --charset <charset>         Character set to use in generated JavaScript (ascii, utf8).
-  --checks.bundlerTimings     Whether to emit warnings when plugins and option callbacks take significant time during the build process.
-  --checks.cannotCallNamespace Whether to emit warnings when a namespace is called as a function.
-  --checks.circularDependency Whether to emit warnings when detecting circular dependency.
-  --checks.commonJsVariableInEsm Whether to emit warnings when a CommonJS variable is used in an ES module.
-  --checks.configurationFieldConflict Whether to emit warnings when a config value is overridden by another config value with a higher priority.
-  --checks.couldNotCleanDirectory Whether to emit warnings when Rolldown could not clean the output directory.
-  --checks.deprecatedImportAssertion Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
-  --checks.droppedImportAttribute Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
-  --checks.duplicateShebang   Whether to emit warnings when both the code and postBanner contain shebang.
-  --checks.emptyImportMeta    Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
-  --checks.eval               Whether to emit warnings when detecting uses of direct \`eval\`s.
-  --checks.filenameConflict   Whether to emit warnings when files generated have the same name with different contents.
-  --checks.importIsUndefined  Whether to emit warnings when an imported variable is not exported.
-  --checks.ineffectiveChunkOptimization Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
-  --checks.ineffectiveDynamicImport Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
-  --checks.invalidAnnotation  Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
-  --checks.invalidImportAttribute Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
-  --checks.largeBarrelModules Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
-  --checks.missingGlobalName  Whether to emit warnings when the \`output.globals\` option is missing when needed.
-  --checks.missingNameOptionForIifeExport Whether to emit warnings when the \`output.name\` option is missing when needed.
-  --checks.mixedExports       Whether to emit warnings when the way to export values is ambiguous.
-  --checks.moduleLevelDirective Whether to emit warnings for module-level directives other than \`use strict\`.
-  --checks.namespaceConflict  Whether to emit warnings when multiple star re-exports provide the same name from different modules.
-  --checks.pluginTimings      Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
-  --checks.preferBuiltinFeature Whether to emit warnings when a plugin that is covered by a built-in feature is used.
-  --checks.shimmedExport      Whether to emit warnings when a missing export is replaced with an undefined binding.
-  --checks.sourcemapBroken    Whether to emit warnings when a plugin transforms code without generating a sourcemap.
-  --checks.toleratedTransform Whether to emit warnings when detecting tolerated transform.
-  --checks.unresolvedEntry    Whether to emit warnings when an entrypoint cannot be resolved.
-  --checks.unresolvedImport   Whether to emit warnings when an import cannot be resolved.
-  --checks.unsupportedTsconfigOption Whether to emit warnings when a tsconfig option or combination of options is not supported.
+  --checks.bundlerTimings [boolean|warn|error] Whether to emit warnings when plugins and option callbacks take significant time during the build process.
+  --checks.cannotCallNamespace [boolean|warn|error] Whether to emit warnings when a namespace is called as a function.
+  --checks.circularDependency [boolean|warn|error] Whether to emit warnings when detecting circular dependency.
+  --checks.commonJsVariableInEsm [boolean|warn|error] Whether to emit warnings when a CommonJS variable is used in an ES module.
+  --checks.configurationFieldConflict [boolean|warn|error] Whether to emit warnings when a config value is overridden by another config value with a higher priority.
+  --checks.couldNotCleanDirectory [boolean|warn|error] Whether to emit warnings when Rolldown could not clean the output directory.
+  --checks.deprecatedImportAssertion [boolean|warn|error] Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
+  --checks.droppedImportAttribute [boolean|warn|error] Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
+  --checks.duplicateShebang [boolean|warn|error] Whether to emit warnings when both the code and postBanner contain shebang.
+  --checks.emptyImportMeta [boolean|warn|error] Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
+  --checks.eval [boolean|warn|error] Whether to emit warnings when detecting uses of direct \`eval\`s.
+  --checks.filenameConflict [boolean|warn|error] Whether to emit warnings when files generated have the same name with different contents.
+  --checks.importIsUndefined [boolean|warn|error] Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization [boolean|warn|error] Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
+  --checks.ineffectiveDynamicImport [boolean|warn|error] Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
+  --checks.invalidAnnotation [boolean|warn|error] Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
+  --checks.invalidImportAttribute [boolean|warn|error] Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
+  --checks.largeBarrelModules [boolean|warn|error] Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
+  --checks.missingGlobalName [boolean|warn|error] Whether to emit warnings when the \`output.globals\` option is missing when needed.
+  --checks.missingNameOptionForIifeExport [boolean|warn|error] Whether to emit warnings when the \`output.name\` option is missing when needed.
+  --checks.mixedExports [boolean|warn|error] Whether to emit warnings when the way to export values is ambiguous.
+  --checks.moduleLevelDirective [boolean|warn|error] Whether to emit warnings for module-level directives other than \`use strict\`.
+  --checks.namespaceConflict [boolean|warn|error] Whether to emit warnings when multiple star re-exports provide the same name from different modules.
+  --checks.pluginTimings [boolean|warn|error] Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
+  --checks.preferBuiltinFeature [boolean|warn|error] Whether to emit warnings when a plugin that is covered by a built-in feature is used.
+  --checks.shimmedExport [boolean|warn|error] Whether to emit warnings when a missing export is replaced with an undefined binding.
+  --checks.sourcemapBroken [boolean|warn|error] Whether to emit warnings when a plugin transforms code without generating a sourcemap.
+  --checks.toleratedTransform [boolean|warn|error] Whether to emit warnings when detecting tolerated transform.
+  --checks.unresolvedEntry [boolean|warn|error] Whether to emit warnings when an entrypoint cannot be resolved.
+  --checks.unresolvedImport [boolean|warn|error] Whether to emit warnings when an import cannot be resolved.
+  --checks.unsupportedTsconfigOption [boolean|warn|error] Whether to emit warnings when a tsconfig option or combination of options is not supported.
   --chunkFileNames <name>     Name pattern for emitted secondary chunks.
   --cleanDir                  Clean output directory before emitting output.
   --codeSplitting <codeSplitting>Code splitting options. Enabled by default; use \`--no-codeSplitting\` to disable, or \`--codeSplitting.minSize\` / \`--codeSplitting.minShareCount\` to configure.
@@ -181,37 +181,37 @@ OPTIONS
   --assetFileNames <name>     Name pattern for asset files.
   --banner <banner>           Code to insert the top of the bundled file (outside the wrapper function).
   --charset <charset>         Character set to use in generated JavaScript (ascii, utf8).
-  --checks.bundlerTimings     Whether to emit warnings when plugins and option callbacks take significant time during the build process.
-  --checks.cannotCallNamespace Whether to emit warnings when a namespace is called as a function.
-  --checks.circularDependency Whether to emit warnings when detecting circular dependency.
-  --checks.commonJsVariableInEsm Whether to emit warnings when a CommonJS variable is used in an ES module.
-  --checks.configurationFieldConflict Whether to emit warnings when a config value is overridden by another config value with a higher priority.
-  --checks.couldNotCleanDirectory Whether to emit warnings when Rolldown could not clean the output directory.
-  --checks.deprecatedImportAssertion Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
-  --checks.droppedImportAttribute Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
-  --checks.duplicateShebang   Whether to emit warnings when both the code and postBanner contain shebang.
-  --checks.emptyImportMeta    Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
-  --checks.eval               Whether to emit warnings when detecting uses of direct \`eval\`s.
-  --checks.filenameConflict   Whether to emit warnings when files generated have the same name with different contents.
-  --checks.importIsUndefined  Whether to emit warnings when an imported variable is not exported.
-  --checks.ineffectiveChunkOptimization Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
-  --checks.ineffectiveDynamicImport Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
-  --checks.invalidAnnotation  Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
-  --checks.invalidImportAttribute Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
-  --checks.largeBarrelModules Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
-  --checks.missingGlobalName  Whether to emit warnings when the \`output.globals\` option is missing when needed.
-  --checks.missingNameOptionForIifeExport Whether to emit warnings when the \`output.name\` option is missing when needed.
-  --checks.mixedExports       Whether to emit warnings when the way to export values is ambiguous.
-  --checks.moduleLevelDirective Whether to emit warnings for module-level directives other than \`use strict\`.
-  --checks.namespaceConflict  Whether to emit warnings when multiple star re-exports provide the same name from different modules.
-  --checks.pluginTimings      Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
-  --checks.preferBuiltinFeature Whether to emit warnings when a plugin that is covered by a built-in feature is used.
-  --checks.shimmedExport      Whether to emit warnings when a missing export is replaced with an undefined binding.
-  --checks.sourcemapBroken    Whether to emit warnings when a plugin transforms code without generating a sourcemap.
-  --checks.toleratedTransform Whether to emit warnings when detecting tolerated transform.
-  --checks.unresolvedEntry    Whether to emit warnings when an entrypoint cannot be resolved.
-  --checks.unresolvedImport   Whether to emit warnings when an import cannot be resolved.
-  --checks.unsupportedTsconfigOption Whether to emit warnings when a tsconfig option or combination of options is not supported.
+  --checks.bundlerTimings [boolean|warn|error] Whether to emit warnings when plugins and option callbacks take significant time during the build process.
+  --checks.cannotCallNamespace [boolean|warn|error] Whether to emit warnings when a namespace is called as a function.
+  --checks.circularDependency [boolean|warn|error] Whether to emit warnings when detecting circular dependency.
+  --checks.commonJsVariableInEsm [boolean|warn|error] Whether to emit warnings when a CommonJS variable is used in an ES module.
+  --checks.configurationFieldConflict [boolean|warn|error] Whether to emit warnings when a config value is overridden by another config value with a higher priority.
+  --checks.couldNotCleanDirectory [boolean|warn|error] Whether to emit warnings when Rolldown could not clean the output directory.
+  --checks.deprecatedImportAssertion [boolean|warn|error] Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
+  --checks.droppedImportAttribute [boolean|warn|error] Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
+  --checks.duplicateShebang [boolean|warn|error] Whether to emit warnings when both the code and postBanner contain shebang.
+  --checks.emptyImportMeta [boolean|warn|error] Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
+  --checks.eval [boolean|warn|error] Whether to emit warnings when detecting uses of direct \`eval\`s.
+  --checks.filenameConflict [boolean|warn|error] Whether to emit warnings when files generated have the same name with different contents.
+  --checks.importIsUndefined [boolean|warn|error] Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization [boolean|warn|error] Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
+  --checks.ineffectiveDynamicImport [boolean|warn|error] Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
+  --checks.invalidAnnotation [boolean|warn|error] Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
+  --checks.invalidImportAttribute [boolean|warn|error] Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
+  --checks.largeBarrelModules [boolean|warn|error] Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
+  --checks.missingGlobalName [boolean|warn|error] Whether to emit warnings when the \`output.globals\` option is missing when needed.
+  --checks.missingNameOptionForIifeExport [boolean|warn|error] Whether to emit warnings when the \`output.name\` option is missing when needed.
+  --checks.mixedExports [boolean|warn|error] Whether to emit warnings when the way to export values is ambiguous.
+  --checks.moduleLevelDirective [boolean|warn|error] Whether to emit warnings for module-level directives other than \`use strict\`.
+  --checks.namespaceConflict [boolean|warn|error] Whether to emit warnings when multiple star re-exports provide the same name from different modules.
+  --checks.pluginTimings [boolean|warn|error] Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
+  --checks.preferBuiltinFeature [boolean|warn|error] Whether to emit warnings when a plugin that is covered by a built-in feature is used.
+  --checks.shimmedExport [boolean|warn|error] Whether to emit warnings when a missing export is replaced with an undefined binding.
+  --checks.sourcemapBroken [boolean|warn|error] Whether to emit warnings when a plugin transforms code without generating a sourcemap.
+  --checks.toleratedTransform [boolean|warn|error] Whether to emit warnings when detecting tolerated transform.
+  --checks.unresolvedEntry [boolean|warn|error] Whether to emit warnings when an entrypoint cannot be resolved.
+  --checks.unresolvedImport [boolean|warn|error] Whether to emit warnings when an import cannot be resolved.
+  --checks.unsupportedTsconfigOption [boolean|warn|error] Whether to emit warnings when a tsconfig option or combination of options is not supported.
   --chunkFileNames <name>     Name pattern for emitted secondary chunks.
   --cleanDir                  Clean output directory before emitting output.
   --codeSplitting <codeSplitting>Code splitting options. Enabled by default; use \`--no-codeSplitting\` to disable, or \`--codeSplitting.minSize\` / \`--codeSplitting.minShareCount\` to configure.
@@ -337,37 +337,37 @@ OPTIONS
   --assetFileNames <name>     Name pattern for asset files.
   --banner <banner>           Code to insert the top of the bundled file (outside the wrapper function).
   --charset <charset>         Character set to use in generated JavaScript (ascii, utf8).
-  --checks.bundlerTimings     Whether to emit warnings when plugins and option callbacks take significant time during the build process.
-  --checks.cannotCallNamespace Whether to emit warnings when a namespace is called as a function.
-  --checks.circularDependency Whether to emit warnings when detecting circular dependency.
-  --checks.commonJsVariableInEsm Whether to emit warnings when a CommonJS variable is used in an ES module.
-  --checks.configurationFieldConflict Whether to emit warnings when a config value is overridden by another config value with a higher priority.
-  --checks.couldNotCleanDirectory Whether to emit warnings when Rolldown could not clean the output directory.
-  --checks.deprecatedImportAssertion Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
-  --checks.droppedImportAttribute Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
-  --checks.duplicateShebang   Whether to emit warnings when both the code and postBanner contain shebang.
-  --checks.emptyImportMeta    Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
-  --checks.eval               Whether to emit warnings when detecting uses of direct \`eval\`s.
-  --checks.filenameConflict   Whether to emit warnings when files generated have the same name with different contents.
-  --checks.importIsUndefined  Whether to emit warnings when an imported variable is not exported.
-  --checks.ineffectiveChunkOptimization Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
-  --checks.ineffectiveDynamicImport Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
-  --checks.invalidAnnotation  Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
-  --checks.invalidImportAttribute Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
-  --checks.largeBarrelModules Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
-  --checks.missingGlobalName  Whether to emit warnings when the \`output.globals\` option is missing when needed.
-  --checks.missingNameOptionForIifeExport Whether to emit warnings when the \`output.name\` option is missing when needed.
-  --checks.mixedExports       Whether to emit warnings when the way to export values is ambiguous.
-  --checks.moduleLevelDirective Whether to emit warnings for module-level directives other than \`use strict\`.
-  --checks.namespaceConflict  Whether to emit warnings when multiple star re-exports provide the same name from different modules.
-  --checks.pluginTimings      Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
-  --checks.preferBuiltinFeature Whether to emit warnings when a plugin that is covered by a built-in feature is used.
-  --checks.shimmedExport      Whether to emit warnings when a missing export is replaced with an undefined binding.
-  --checks.sourcemapBroken    Whether to emit warnings when a plugin transforms code without generating a sourcemap.
-  --checks.toleratedTransform Whether to emit warnings when detecting tolerated transform.
-  --checks.unresolvedEntry    Whether to emit warnings when an entrypoint cannot be resolved.
-  --checks.unresolvedImport   Whether to emit warnings when an import cannot be resolved.
-  --checks.unsupportedTsconfigOption Whether to emit warnings when a tsconfig option or combination of options is not supported.
+  --checks.bundlerTimings [boolean|warn|error] Whether to emit warnings when plugins and option callbacks take significant time during the build process.
+  --checks.cannotCallNamespace [boolean|warn|error] Whether to emit warnings when a namespace is called as a function.
+  --checks.circularDependency [boolean|warn|error] Whether to emit warnings when detecting circular dependency.
+  --checks.commonJsVariableInEsm [boolean|warn|error] Whether to emit warnings when a CommonJS variable is used in an ES module.
+  --checks.configurationFieldConflict [boolean|warn|error] Whether to emit warnings when a config value is overridden by another config value with a higher priority.
+  --checks.couldNotCleanDirectory [boolean|warn|error] Whether to emit warnings when Rolldown could not clean the output directory.
+  --checks.deprecatedImportAssertion [boolean|warn|error] Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
+  --checks.droppedImportAttribute [boolean|warn|error] Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
+  --checks.duplicateShebang [boolean|warn|error] Whether to emit warnings when both the code and postBanner contain shebang.
+  --checks.emptyImportMeta [boolean|warn|error] Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
+  --checks.eval [boolean|warn|error] Whether to emit warnings when detecting uses of direct \`eval\`s.
+  --checks.filenameConflict [boolean|warn|error] Whether to emit warnings when files generated have the same name with different contents.
+  --checks.importIsUndefined [boolean|warn|error] Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization [boolean|warn|error] Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
+  --checks.ineffectiveDynamicImport [boolean|warn|error] Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
+  --checks.invalidAnnotation [boolean|warn|error] Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
+  --checks.invalidImportAttribute [boolean|warn|error] Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
+  --checks.largeBarrelModules [boolean|warn|error] Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
+  --checks.missingGlobalName [boolean|warn|error] Whether to emit warnings when the \`output.globals\` option is missing when needed.
+  --checks.missingNameOptionForIifeExport [boolean|warn|error] Whether to emit warnings when the \`output.name\` option is missing when needed.
+  --checks.mixedExports [boolean|warn|error] Whether to emit warnings when the way to export values is ambiguous.
+  --checks.moduleLevelDirective [boolean|warn|error] Whether to emit warnings for module-level directives other than \`use strict\`.
+  --checks.namespaceConflict [boolean|warn|error] Whether to emit warnings when multiple star re-exports provide the same name from different modules.
+  --checks.pluginTimings [boolean|warn|error] Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
+  --checks.preferBuiltinFeature [boolean|warn|error] Whether to emit warnings when a plugin that is covered by a built-in feature is used.
+  --checks.shimmedExport [boolean|warn|error] Whether to emit warnings when a missing export is replaced with an undefined binding.
+  --checks.sourcemapBroken [boolean|warn|error] Whether to emit warnings when a plugin transforms code without generating a sourcemap.
+  --checks.toleratedTransform [boolean|warn|error] Whether to emit warnings when detecting tolerated transform.
+  --checks.unresolvedEntry [boolean|warn|error] Whether to emit warnings when an entrypoint cannot be resolved.
+  --checks.unresolvedImport [boolean|warn|error] Whether to emit warnings when an import cannot be resolved.
+  --checks.unsupportedTsconfigOption [boolean|warn|error] Whether to emit warnings when a tsconfig option or combination of options is not supported.
   --chunkFileNames <name>     Name pattern for emitted secondary chunks.
   --cleanDir                  Clean output directory before emitting output.
   --codeSplitting <codeSplitting>Code splitting options. Enabled by default; use \`--no-codeSplitting\` to disable, or \`--codeSplitting.minSize\` / \`--codeSplitting.minShareCount\` to configure.
@@ -493,37 +493,37 @@ OPTIONS
   --assetFileNames <name>     Name pattern for asset files.
   --banner <banner>           Code to insert the top of the bundled file (outside the wrapper function).
   --charset <charset>         Character set to use in generated JavaScript (ascii, utf8).
-  --checks.bundlerTimings     Whether to emit warnings when plugins and option callbacks take significant time during the build process.
-  --checks.cannotCallNamespace Whether to emit warnings when a namespace is called as a function.
-  --checks.circularDependency Whether to emit warnings when detecting circular dependency.
-  --checks.commonJsVariableInEsm Whether to emit warnings when a CommonJS variable is used in an ES module.
-  --checks.configurationFieldConflict Whether to emit warnings when a config value is overridden by another config value with a higher priority.
-  --checks.couldNotCleanDirectory Whether to emit warnings when Rolldown could not clean the output directory.
-  --checks.deprecatedImportAssertion Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
-  --checks.droppedImportAttribute Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
-  --checks.duplicateShebang   Whether to emit warnings when both the code and postBanner contain shebang.
-  --checks.emptyImportMeta    Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
-  --checks.eval               Whether to emit warnings when detecting uses of direct \`eval\`s.
-  --checks.filenameConflict   Whether to emit warnings when files generated have the same name with different contents.
-  --checks.importIsUndefined  Whether to emit warnings when an imported variable is not exported.
-  --checks.ineffectiveChunkOptimization Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
-  --checks.ineffectiveDynamicImport Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
-  --checks.invalidAnnotation  Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
-  --checks.invalidImportAttribute Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
-  --checks.largeBarrelModules Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
-  --checks.missingGlobalName  Whether to emit warnings when the \`output.globals\` option is missing when needed.
-  --checks.missingNameOptionForIifeExport Whether to emit warnings when the \`output.name\` option is missing when needed.
-  --checks.mixedExports       Whether to emit warnings when the way to export values is ambiguous.
-  --checks.moduleLevelDirective Whether to emit warnings for module-level directives other than \`use strict\`.
-  --checks.namespaceConflict  Whether to emit warnings when multiple star re-exports provide the same name from different modules.
-  --checks.pluginTimings      Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
-  --checks.preferBuiltinFeature Whether to emit warnings when a plugin that is covered by a built-in feature is used.
-  --checks.shimmedExport      Whether to emit warnings when a missing export is replaced with an undefined binding.
-  --checks.sourcemapBroken    Whether to emit warnings when a plugin transforms code without generating a sourcemap.
-  --checks.toleratedTransform Whether to emit warnings when detecting tolerated transform.
-  --checks.unresolvedEntry    Whether to emit warnings when an entrypoint cannot be resolved.
-  --checks.unresolvedImport   Whether to emit warnings when an import cannot be resolved.
-  --checks.unsupportedTsconfigOption Whether to emit warnings when a tsconfig option or combination of options is not supported.
+  --checks.bundlerTimings [boolean|warn|error] Whether to emit warnings when plugins and option callbacks take significant time during the build process.
+  --checks.cannotCallNamespace [boolean|warn|error] Whether to emit warnings when a namespace is called as a function.
+  --checks.circularDependency [boolean|warn|error] Whether to emit warnings when detecting circular dependency.
+  --checks.commonJsVariableInEsm [boolean|warn|error] Whether to emit warnings when a CommonJS variable is used in an ES module.
+  --checks.configurationFieldConflict [boolean|warn|error] Whether to emit warnings when a config value is overridden by another config value with a higher priority.
+  --checks.couldNotCleanDirectory [boolean|warn|error] Whether to emit warnings when Rolldown could not clean the output directory.
+  --checks.deprecatedImportAssertion [boolean|warn|error] Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
+  --checks.droppedImportAttribute [boolean|warn|error] Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
+  --checks.duplicateShebang [boolean|warn|error] Whether to emit warnings when both the code and postBanner contain shebang.
+  --checks.emptyImportMeta [boolean|warn|error] Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
+  --checks.eval [boolean|warn|error] Whether to emit warnings when detecting uses of direct \`eval\`s.
+  --checks.filenameConflict [boolean|warn|error] Whether to emit warnings when files generated have the same name with different contents.
+  --checks.importIsUndefined [boolean|warn|error] Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization [boolean|warn|error] Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
+  --checks.ineffectiveDynamicImport [boolean|warn|error] Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
+  --checks.invalidAnnotation [boolean|warn|error] Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
+  --checks.invalidImportAttribute [boolean|warn|error] Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
+  --checks.largeBarrelModules [boolean|warn|error] Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
+  --checks.missingGlobalName [boolean|warn|error] Whether to emit warnings when the \`output.globals\` option is missing when needed.
+  --checks.missingNameOptionForIifeExport [boolean|warn|error] Whether to emit warnings when the \`output.name\` option is missing when needed.
+  --checks.mixedExports [boolean|warn|error] Whether to emit warnings when the way to export values is ambiguous.
+  --checks.moduleLevelDirective [boolean|warn|error] Whether to emit warnings for module-level directives other than \`use strict\`.
+  --checks.namespaceConflict [boolean|warn|error] Whether to emit warnings when multiple star re-exports provide the same name from different modules.
+  --checks.pluginTimings [boolean|warn|error] Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
+  --checks.preferBuiltinFeature [boolean|warn|error] Whether to emit warnings when a plugin that is covered by a built-in feature is used.
+  --checks.shimmedExport [boolean|warn|error] Whether to emit warnings when a missing export is replaced with an undefined binding.
+  --checks.sourcemapBroken [boolean|warn|error] Whether to emit warnings when a plugin transforms code without generating a sourcemap.
+  --checks.toleratedTransform [boolean|warn|error] Whether to emit warnings when detecting tolerated transform.
+  --checks.unresolvedEntry [boolean|warn|error] Whether to emit warnings when an entrypoint cannot be resolved.
+  --checks.unresolvedImport [boolean|warn|error] Whether to emit warnings when an import cannot be resolved.
+  --checks.unsupportedTsconfigOption [boolean|warn|error] Whether to emit warnings when a tsconfig option or combination of options is not supported.
   --chunkFileNames <name>     Name pattern for emitted secondary chunks.
   --cleanDir                  Clean output directory before emitting output.
   --codeSplitting <codeSplitting>Code splitting options. Enabled by default; use \`--no-codeSplitting\` to disable, or \`--codeSplitting.minSize\` / \`--codeSplitting.minShareCount\` to configure.

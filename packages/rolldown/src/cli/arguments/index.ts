@@ -140,7 +140,7 @@ export function parseCliArguments(): NormalizedCliOptions & {
   });
 
   try {
-    cli.parse(process.argv, { run: true });
+    cli.parse(normalizeCheckFlags(process.argv), { run: true });
   } catch (err: any) {
     if (err?.name === 'CACError') {
       const match = err.message.match(/option `(.+?)` value is missing/);
@@ -262,6 +262,31 @@ export function parseCliArguments(): NormalizedCliOptions & {
     parent[leafKey] = result;
   }
 
+  // Keep the last value of a repeated check, without mutating the raw config arguments.
+  if (parsedOptions.checks && typeof parsedOptions.checks === 'object') {
+    const checks: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(parsedOptions.checks)) {
+      const last = Array.isArray(value) ? value.at(-1) : value;
+      checks[key] = last === 'true' || last === 'false' ? last === 'true' : last;
+    }
+    parsedOptions.checks = checks;
+  }
+
   const normalizedOptions = normalizeCliOptions(parsedOptions as CliOptions, parsedInput);
   return { ...normalizedOptions, rawArgs };
+}
+
+// cac consumes the next positional for options with optional values. Keep the old
+// `--checks.eval entry.js` form, even with multiple inputs. See internal-docs/cli/implementation.md.
+function normalizeCheckFlags(argv: string[]): string[] {
+  const args = argv.slice();
+  for (let i = 2; i < args.length && args[i] !== '--'; i++) {
+    const arg = args[i];
+    if (!arg.startsWith('--checks.') || arg.includes('=')) continue;
+    const next = args[i + 1];
+    if (next && !next.startsWith('-') && !['true', 'false', 'warn', 'error'].includes(next)) {
+      args[i] = `${arg}=true`;
+    }
+  }
+  return args;
 }

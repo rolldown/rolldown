@@ -884,7 +884,7 @@ pub fn normalize_binding_options(
       &callbacks,
     )?,
     dynamic_import_in_cjs: output_options.dynamic_import_in_cjs,
-    checks: input_options.checks.map(Into::into),
+    checks: input_options.checks.map(TryInto::try_into).transpose()?,
     profiler_names: input_options.profiler_names,
     watch: input_options.watch.map(|watch| watch.into_watch_option(&callbacks)),
     legal_comments: output_options

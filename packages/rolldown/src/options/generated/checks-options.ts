@@ -10,7 +10,7 @@ export interface ChecksOptions {
    * {@include ../docs/checks-circular-dependency.md}
    * @default false
    * */
-  circularDependency?: boolean;
+  circularDependency?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when detecting uses of direct `eval`s.
@@ -18,7 +18,7 @@ export interface ChecksOptions {
    * See [Avoiding Direct `eval` in Troubleshooting page](https://rolldown.rs/guide/troubleshooting#avoiding-direct-eval) for more details.
    * @default true
    * */
-  eval?: boolean;
+  eval?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when the `output.globals` option is missing when needed.
@@ -26,7 +26,7 @@ export interface ChecksOptions {
    * See [`output.globals`](https://rolldown.rs/reference/OutputOptions.globals).
    * @default true
    * */
-  missingGlobalName?: boolean;
+  missingGlobalName?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when the `output.name` option is missing when needed.
@@ -34,7 +34,7 @@ export interface ChecksOptions {
    * See [`output.name`](https://rolldown.rs/reference/OutputOptions.name).
    * @default true
    * */
-  missingNameOptionForIifeExport?: boolean;
+  missingNameOptionForIifeExport?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when a `#__PURE__` / `@__PURE__` annotation has no effect due to its position.
@@ -47,7 +47,7 @@ export interface ChecksOptions {
    * `node_modules`. Set this option to `false` to disable the warning entirely.
    * @default true
    * */
-  invalidAnnotation?: boolean;
+  invalidAnnotation?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when the way to export values is ambiguous.
@@ -55,19 +55,19 @@ export interface ChecksOptions {
    * See [`output.exports`](https://rolldown.rs/reference/OutputOptions.exports).
    * @default true
    * */
-  mixedExports?: boolean;
+  mixedExports?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when an entrypoint cannot be resolved.
    * @default true
    * */
-  unresolvedEntry?: boolean;
+  unresolvedEntry?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when an import cannot be resolved.
    * @default true
    * */
-  unresolvedImport?: boolean;
+  unresolvedImport?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when files generated have the same name with different contents.
@@ -75,13 +75,13 @@ export interface ChecksOptions {
    * {@include ../docs/checks-filename-conflict.md}
    * @default true
    * */
-  filenameConflict?: boolean;
+  filenameConflict?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings for module-level directives other than `use strict`.
    * @default true
    * */
-  moduleLevelDirective?: boolean;
+  moduleLevelDirective?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when a CommonJS variable is used in an ES module.
@@ -91,7 +91,7 @@ export interface ChecksOptions {
    * {@include ../docs/checks-commonjs-variable-in-esm.md}
    * @default true
    * */
-  commonJsVariableInEsm?: boolean;
+  commonJsVariableInEsm?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when an imported variable is not exported.
@@ -101,7 +101,7 @@ export interface ChecksOptions {
    * {@include ../docs/checks-import-is-undefined.md}
    * @default true
    * */
-  importIsUndefined?: boolean;
+  importIsUndefined?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when `import.meta` is not supported with the output format and is replaced with an empty object (`{}`).
@@ -109,13 +109,13 @@ export interface ChecksOptions {
    * See [`import.meta` in Non-ESM Output Formats page](https://rolldown.rs/in-depth/non-esm-output-formats#import-meta) for more details.
    * @default true
    * */
-  emptyImportMeta?: boolean;
+  emptyImportMeta?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when detecting tolerated transform.
    * @default true
    * */
-  toleratedTransform?: boolean;
+  toleratedTransform?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when a namespace is called as a function.
@@ -125,7 +125,7 @@ export interface ChecksOptions {
    * {@include ../docs/checks-cannot-call-namespace.md}
    * @default true
    * */
-  cannotCallNamespace?: boolean;
+  cannotCallNamespace?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when a config value is overridden by another config value with a higher priority.
@@ -133,7 +133,7 @@ export interface ChecksOptions {
    * {@include ../docs/checks-configuration-field-conflict.md}
    * @default true
    * */
-  configurationFieldConflict?: boolean;
+  configurationFieldConflict?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when a plugin that is covered by a built-in feature is used.
@@ -141,7 +141,7 @@ export interface ChecksOptions {
    * Using built-in features is generally more performant than using plugins.
    * @default true
    * */
-  preferBuiltinFeature?: boolean;
+  preferBuiltinFeature?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when Rolldown could not clean the output directory.
@@ -149,7 +149,7 @@ export interface ChecksOptions {
    * See [`output.cleanDir`](https://rolldown.rs/reference/OutputOptions.cleanDir).
    * @default true
    * */
-  couldNotCleanDirectory?: boolean;
+  couldNotCleanDirectory?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when plugins and option callbacks take significant time during the build process.
@@ -157,12 +157,12 @@ export interface ChecksOptions {
    * {@include ../docs/checks-plugin-timings.md}
    * @default true
    * */
-  bundlerTimings?: boolean;
+  bundlerTimings?: boolean | 'warn' | 'error';
 
   /**
    * @deprecated Use {@linkcode bundlerTimings}. If `bundlerTimings` and `pluginTimings` have values, Rolldown uses `bundlerTimings`.
    */
-  pluginTimings?: boolean;
+  pluginTimings?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when both the code and postBanner contain shebang
@@ -170,19 +170,19 @@ export interface ChecksOptions {
    * Having multiple shebangs in a file is a syntax error.
    * @default true
    * */
-  duplicateShebang?: boolean;
+  duplicateShebang?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when a tsconfig option or combination of options is not supported.
    * @default true
    * */
-  unsupportedTsconfigOption?: boolean;
+  unsupportedTsconfigOption?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
    * @default true
    * */
-  ineffectiveDynamicImport?: boolean;
+  ineffectiveDynamicImport?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
@@ -194,37 +194,37 @@ export interface ChecksOptions {
    * See [Large barrel modules](https://rolldown.rs/in-depth/lazy-barrel-optimization#large-barrel-modules) for more details.
    * @default true
    * */
-  largeBarrelModules?: boolean;
+  largeBarrelModules?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when a plugin transforms code without generating a sourcemap.
    * @default true
    * */
-  sourcemapBroken?: boolean;
+  sourcemapBroken?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when multiple star re-exports provide the same name from different modules.
    * @default true
    * */
-  namespaceConflict?: boolean;
+  namespaceConflict?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when a missing export is replaced with an undefined binding.
    * @default true
    * */
-  shimmedExport?: boolean;
+  shimmedExport?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when an import uses the legacy `assert` keyword instead of `with`.
    * @default true
    * */
-  deprecatedImportAssertion?: boolean;
+  deprecatedImportAssertion?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when the options of a dynamic import are not statically analyzable while `experimental.importAttributes` is on.
    * @default true
    * */
-  invalidImportAttribute?: boolean;
+  invalidImportAttribute?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
@@ -232,7 +232,7 @@ export interface ChecksOptions {
    * See [Import attributes in Non-ESM Output Formats page](https://rolldown.rs/in-depth/non-esm-output-formats#import-attributes) for more details.
    * @default true
    * */
-  droppedImportAttribute?: boolean;
+  droppedImportAttribute?: boolean | 'warn' | 'error';
 
   /**
    * Whether to emit warnings when `experimental.chunkOptimization.avoidRedundantChunkLoads` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
@@ -242,5 +242,5 @@ export interface ChecksOptions {
    * {@include ../docs/checks-ineffective-chunk-optimization.md}
    * @default true
    * */
-  ineffectiveChunkOptimization?: boolean;
+  ineffectiveChunkOptimization?: boolean | 'warn' | 'error';
 }

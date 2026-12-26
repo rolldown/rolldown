@@ -15,12 +15,15 @@ const cases: [InputOptions['checks'], boolean][] = [
   [undefined, true],
   [{}, true],
   [{ bundlerTimings: true }, true],
+  [{ bundlerTimings: 'warn' }, true],
   [{ bundlerTimings: false }, false],
   [{ pluginTimings: true }, true],
+  [{ pluginTimings: 'warn' }, true],
   [{ pluginTimings: false }, false],
   [{ bundlerTimings: true, pluginTimings: true }, true],
   [{ bundlerTimings: true, pluginTimings: false }, true],
   [{ bundlerTimings: false, pluginTimings: true }, false],
+  [{ bundlerTimings: false, pluginTimings: 'error' }, false],
   [{ bundlerTimings: false, pluginTimings: false }, false],
 ];
 
@@ -115,7 +118,69 @@ describe('checks.bundlerTimings alias', () => {
   );
 
   it.each(['bundlerTimings', 'pluginTimings'] as const)(
-    'rejects non-boolean values for %s',
+    'promotes %s to an error on close() when set to "error"',
+    async (option) => {
+      const checks = { [option]: 'error' } as InputOptions['checks'];
+      expect(validateCliOptions({ checks })[1]).toBeUndefined();
+      const onLog = vi.fn();
+      let beforeLinkStartedAt = 0;
+      const bundlerOptions = await createBundlerOptions(
+        {
+          input: 'entry',
+          checks,
+          onLog,
+          plugins: [
+            {
+              name: 'timing-check',
+              resolveId: () => '\0entry',
+              load: () => 'export default 1',
+              buildEnd() {
+                beforeLinkStartedAt = performance.now();
+              },
+              async renderStart() {
+                const linkStageUpperBoundMs = performance.now() - beforeLinkStartedAt;
+                await setTimeout(Math.max(3_100, Math.ceil(linkStageUpperBoundMs * 110)));
+              },
+            },
+          ],
+        },
+        {},
+        false,
+        true,
+      );
+      expect(typeof bundlerOptions.inputOptions.pluginTimings === 'function').toBe(true);
+      bundlerOptions.inputOptions.pluginTimings = vi.fn(() => ({
+        busyMs: 4_000,
+        rows: [
+          {
+            owner: 'timing-check',
+            kind: 'plugin' as const,
+            hook: 'renderStart',
+            calls: 1,
+            ms: 4_000,
+            maxMs: 4_000,
+            maxInFlight: 1,
+            overlapMs: 0,
+            rankable: true,
+          },
+        ],
+      }));
+
+      const bundler = new BindingBundler();
+      startAsyncRuntime();
+      try {
+        unwrapBindingResult(await bundler.generate(bundlerOptions));
+        await expect(bundler.close()).rejects.toThrow(/PLUGIN_TIMINGS/);
+      } finally {
+        shutdownAsyncRuntime();
+      }
+      expect(onLog).not.toHaveBeenCalled();
+    },
+    60_000,
+  );
+
+  it.each(['bundlerTimings', 'pluginTimings'] as const)(
+    'rejects invalid string values for %s',
     (option) => {
       expect(validateCliOptions({ checks: { [option]: 'true' } })[1]).toEqual([
         expect.stringContaining(`checks ${option}`),

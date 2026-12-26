@@ -39,6 +39,17 @@ pub struct DevContext {
 }
 
 impl DevContext {
+  /// Both lazy compilation and HMR flush files after the scan. As in a failed build,
+  /// report the other warnings but keep the check errors if a log handler throws.
+  pub async fn emit_asset_warnings(
+    output: &mut crate::BundleOutput,
+    options: &rolldown::NormalizedBundlerOptions,
+  ) -> rolldown_error::BuildResult<()> {
+    let errors = options.take_check_errors(&mut output.warnings);
+    let logged = rolldown::emit_warnings(&output.warnings, options).await;
+    if errors.is_empty() { logged.map_err(Into::into) } else { Err(errors.into()) }
+  }
+
   pub fn new(options: NormalizedDevOptions, coordinator_tx: CoordinatorSender) -> Self {
     Self {
       options,

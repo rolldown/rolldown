@@ -153,61 +153,78 @@ fn generate_check_inner_options_and_binding(
   variant_and_number_pairs: &Vec<EventKindInfo>,
   generator: &CheckOptionsGenerator,
 ) -> (TokenStream, TokenStream) {
-  let mut struct_fields = vec![];
+  let mut binding_struct_fields = vec![];
+  let mut inner_struct_fields = vec![];
   let mut field_initializer_list = vec![];
-  let mut event_kind_switcher_initializer = vec![];
+  let mut settings = vec![];
   for event in variant_and_number_pairs {
     let variant = &event.variant;
     if variant.ends_with("Error") {
       continue;
     }
     let (name, alias) = event.check_names();
+    let camel_case = name.to_lower_camel_case();
     let snake_case = quote::format_ident!("{}", name.to_snake_case());
     let ident = quote::format_ident!("{}", variant);
-    let default_status = !generator.disabled_event.contains(&variant.as_str());
-    struct_fields.push(quote! {
-      pub #snake_case: Option<bool>,
+    let default_setting = if generator.disabled_event.contains(&variant.as_str()) {
+      quote! { Off }
+    } else {
+      quote! { Warn }
+    };
+    binding_struct_fields.push(quote! {
+      #[napi(ts_type = "boolean | 'warn' | 'error'")]
+      pub #snake_case: Option<napi::Either<bool, String>>,
+    });
+    inner_struct_fields.push(quote! {
+      pub #snake_case: Option<crate::CheckSetting>,
     });
     field_initializer_list.push(quote! {
-      #snake_case: value.#snake_case,
+      #snake_case: check_setting(#camel_case, value.#snake_case)?,
     });
     let resolved_value = if let Some(alias) = alias {
       let alias_ident = quote::format_ident!("{}", alias.to_snake_case());
       // The doc comment is reused verbatim by the JSON schema and the NAPI typings, where
       // serde and napi rename every field to camelCase. Name the camelCase spelling, which
       // is the one two of those three surfaces actually use.
-      let camel_case = name.to_lower_camel_case();
       let description = format!(
         " Deprecated alias for `{camel_case}`. Rolldown uses `{camel_case}` if both options have values."
       );
-      struct_fields.push(quote! {
+      binding_struct_fields.push(quote! {
         #[doc = #description]
-        pub #alias_ident: Option<bool>,
+        #[napi(ts_type = "boolean | 'warn' | 'error'")]
+        pub #alias_ident: Option<napi::Either<bool, String>>,
+      });
+      inner_struct_fields.push(quote! {
+        #[doc = #description]
+        pub #alias_ident: Option<crate::CheckSetting>,
       });
       field_initializer_list.push(quote! {
-        #alias_ident: value.#alias_ident,
+        #alias_ident: check_setting(#alias, value.#alias_ident)?,
       });
       quote! { value.#snake_case.or(value.#alias_ident) }
     } else {
       quote! { value.#snake_case }
     };
-    event_kind_switcher_initializer.push(quote! {
-        flag.set(rolldown_error::EventKindSwitcher::#ident, #resolved_value.unwrap_or(#default_status));
+    settings.push(quote! {
+      set(EventKindSwitcher::#ident, #resolved_value.unwrap_or(CheckSetting::#default_setting));
     });
   }
   let check_options_struct = quote! {
     #[napi_derive::napi(object, object_to_js = false)]
     #[derive(Debug, Default)]
     pub struct BindingChecksOptions {
-      #(#struct_fields)*
+      #(#binding_struct_fields)*
     }
   };
   let check_options_impl = quote! {
-    impl From<BindingChecksOptions> for rolldown_common::ChecksOptions {
-      fn from(value: BindingChecksOptions) -> Self {
-        Self {
+    impl TryFrom<BindingChecksOptions> for rolldown_common::ChecksOptions {
+      type Error = napi::Error;
+
+      fn try_from(value: BindingChecksOptions) -> napi::Result<Self> {
+        use crate::utils::checks_severity::check_setting;
+        Ok(Self {
           #(#field_initializer_list)*
-        }
+        })
       }
     }
   };
@@ -229,13 +246,22 @@ fn generate_check_inner_options_and_binding(
       serde(rename_all = "camelCase", deny_unknown_fields)
     )]
     pub struct ChecksOptions {
-      #(#struct_fields)*
+      #(#inner_struct_fields)*
     }
-    impl From<ChecksOptions> for rolldown_error::EventKindSwitcher {
+    /// The enabled checks and the subset that should fail the build.
+    impl From<ChecksOptions> for (rolldown_error::EventKindSwitcher, rolldown_error::EventKindSwitcher) {
       fn from(value: ChecksOptions) -> Self {
-        let mut flag = rolldown_error::EventKindSwitcher::all();
-        #(#event_kind_switcher_initializer)*
-        flag
+        use crate::CheckSetting;
+        use rolldown_error::EventKindSwitcher;
+        // Leave diagnostics without a user-configurable check enabled.
+        let mut checks = EventKindSwitcher::all();
+        let mut error_checks = EventKindSwitcher::empty();
+        let mut set = |kind, setting| {
+          checks.set(kind, setting != CheckSetting::Off);
+          error_checks.set(kind, setting == CheckSetting::Error);
+        };
+        #(#settings)*
+        (checks, error_checks)
       }
     }
   };
@@ -269,7 +295,7 @@ fn generate_check_options(
      * {related_comments}
      * @default {default_value}
      * */
-    {camel_case}?: boolean",
+    {camel_case}?: boolean | 'warn' | 'error'",
     ));
     if let Some(alias) = alias {
       fields.push(format!(
@@ -277,7 +303,7 @@ fn generate_check_options(
     /**
      * @deprecated Use {{@linkcode {camel_case}}}. If `{camel_case}` and `{alias}` have values, Rolldown uses `{camel_case}`.
      */
-    {alias}?: boolean",
+    {alias}?: boolean | 'warn' | 'error'",
       ));
     }
   }
@@ -317,7 +343,7 @@ fn generate_validate_check_options(
     let quote_kind = '"';
     fields.push(format!(
       r"{camel_case}: v.pipe(
-    v.optional(v.boolean()),
+    setting,
     v.description(
       {quote_kind}{related_comments}{quote_kind},
     ),
@@ -326,7 +352,7 @@ fn generate_validate_check_options(
     if let Some(alias) = alias {
       fields.push(format!(
         r#"{alias}: v.pipe(
-    v.optional(v.boolean()),
+    setting,
     v.description("Deprecated alias for {camel_case}. Rolldown uses {camel_case} if both options have values."),
   ),"#,
       ));
@@ -334,10 +360,12 @@ fn generate_validate_check_options(
   }
   let replaced_code = format!(
     r"
-const createChecksOptionsSchema = () =>
-  v.strictObject({{
+const createChecksOptionsSchema = () => {{
+  const setting = v.optional(v.union([v.boolean(), v.picklist(['warn', 'error'])]));
+  return v.strictObject({{
     {}
   }});
+}};
       ",
     fields.join("\n    ")
   )

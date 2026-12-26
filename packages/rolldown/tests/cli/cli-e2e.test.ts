@@ -116,6 +116,35 @@ describe('cli options for bundling', () => {
     expect(status.stderr).not.toContain('Unknown');
   });
 
+  it('supports --checks.eval error/warn/false/true on CLI', async () => {
+    const cwd = cliFixturesDir('cli-silent');
+    const errRun = await execa('rolldown', ['index.js', '--checks.eval', 'error'], {
+      cwd,
+      reject: false,
+    });
+    expect(errRun.exitCode).toBe(1);
+    expect(errRun.stdout + errRun.stderr).toContain('[EVAL]');
+
+    const warnRun = await execa('rolldown', ['index.js', '--checks.eval', 'warn'], { cwd });
+    expect(warnRun.exitCode).toBe(0);
+    expect(warnRun.stderr).toContain('[EVAL]');
+
+    const trueRun = await execa('rolldown', ['index.js', '--checks.eval', 'true'], { cwd });
+    expect(trueRun.exitCode).toBe(0);
+    expect(trueRun.stderr).toContain('[EVAL]');
+
+    const falseRun = await execa('rolldown', ['index.js', '--checks.eval', 'false'], { cwd });
+    expect(falseRun.exitCode).toBe(0);
+    expect(falseRun.stderr).not.toContain('[EVAL]');
+
+    const invalidRun = await execa('rolldown', ['index.js', '--checks.eval=invalid'], {
+      cwd,
+      reject: false,
+    });
+    expect(invalidRun.exitCode).toBe(1);
+    expect(invalidRun.stdout + invalidRun.stderr).toContain('Invalid value for option checks eval');
+  });
+
   it.each([{ args: ['1.ts', '--input', './2.js'] }, { args: ['--input', '1.ts', '--', '2.js'] }])(
     'should error when `--input` and positional args are both used: $args',
     async ({ args }) => {

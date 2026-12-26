@@ -748,9 +748,14 @@ impl IntegrationTest {
 
     // The test harness disables bundler timings by default to reduce snapshot noise.
     if let Some(checks) = &mut options.checks {
-      checks.bundler_timings.get_or_insert(checks.plugin_timings.unwrap_or(false));
+      checks
+        .bundler_timings
+        .get_or_insert(checks.plugin_timings.unwrap_or(rolldown_common::CheckSetting::Off));
     } else {
-      options.checks = Some(ChecksOptions { bundler_timings: Some(false), ..Default::default() });
+      options.checks = Some(ChecksOptions {
+        bundler_timings: Some(rolldown_common::CheckSetting::Off),
+        ..Default::default()
+      });
     }
   }
 

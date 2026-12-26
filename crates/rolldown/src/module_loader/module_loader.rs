@@ -1179,6 +1179,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     self.render_new_external_paths(&user_defined_entries, &extra_entry_points);
 
     errors.append(&mut self.errors);
+    // Check before emitting warnings or committing a partial scan, including HMR and lazy scans.
+    errors.extend(self.shared_context.options.take_check_errors(&mut all_warnings));
     if !errors.is_empty() {
       // Enrich UNRESOLVED_IMPORT errors with import chain. Must run before
       // the revert below, which erases the failed scan's modules from the

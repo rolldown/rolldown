@@ -933,11 +933,14 @@ export interface InputOptions {
    */
   watch?: WatcherOptions | false;
   /**
-   * Controls which checks are enabled during the build process and their severity. Each option accepts:
+   * Controls which checks run and how Rolldown reports them.
    *
-   * - `false` — suppress the check.
-   * - `true` or `'warn'` — emit a warning (the default for most checks).
-   * - `'error'` — promote the check to a hard build error that fails the build.
+   * - `false` disables the check.
+   * - `true` or `'warn'` reports the diagnostic at its usual log level through {@linkcode onLog}.
+   * - `'error'` fails the build even with `logLevel: 'silent'`. The error bypasses `onLog` and `onwarn`.
+   *
+   * For example, `checks: { unresolvedImport: 'error' }` fails the build when a bare import cannot be resolved.
+   * Missing relative imports already fail the build regardless of this setting.
    */
   checks?: ChecksOptions;
   /**

@@ -137,7 +137,7 @@ describe('cli options for bundling', () => {
     expect(falseRun.exitCode).toBe(0);
     expect(falseRun.stderr).not.toContain('[EVAL]');
 
-    const invalidRun = await execa('rolldown', ['index.js', '--checks.eval', 'invalid'], {
+    const invalidRun = await execa('rolldown', ['index.js', '--checks.eval=invalid'], {
       cwd,
       reject: false,
     });

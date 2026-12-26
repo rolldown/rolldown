@@ -45,408 +45,112 @@ pub struct ChecksOptions {
   pub dropped_import_attribute: Option<crate::CheckSetting>,
   pub ineffective_chunk_optimization: Option<crate::CheckSetting>,
 }
-/// Resolves configured checks into two disjoint bitflags:
-/// - `warn_checks`: kinds whose emissions fire at warning severity.
-/// - `error_checks`: kinds whose emissions are promoted to hard build errors.
-///
-/// `warn_checks` starts as `all()` so non-user-controllable kinds remain visible to
-/// `filter_out_disabled_diagnostics`.
+/// The enabled checks and the subset that should fail the build.
 impl From<ChecksOptions>
   for (rolldown_error::EventKindSwitcher, rolldown_error::EventKindSwitcher)
 {
-  #[expect(clippy::too_many_lines)]
   fn from(value: ChecksOptions) -> Self {
-    let mut warn_checks = rolldown_error::EventKindSwitcher::all();
-    let mut error_checks = rolldown_error::EventKindSwitcher::empty();
-    match value.circular_dependency {
-      None | Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::CircularDependency);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::CircularDependency);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::CircularDependency);
-        error_checks.insert(rolldown_error::EventKindSwitcher::CircularDependency);
-      }
-    }
-    match value.eval {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::Eval);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::Eval);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::Eval);
-        error_checks.insert(rolldown_error::EventKindSwitcher::Eval);
-      }
-    }
-    match value.missing_global_name {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::MissingGlobalName);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::MissingGlobalName);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::MissingGlobalName);
-        error_checks.insert(rolldown_error::EventKindSwitcher::MissingGlobalName);
-      }
-    }
-    match value.missing_name_option_for_iife_export {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::MissingNameOptionForIifeExport);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::MissingNameOptionForIifeExport);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::MissingNameOptionForIifeExport);
-        error_checks.insert(rolldown_error::EventKindSwitcher::MissingNameOptionForIifeExport);
-      }
-    }
-    match value.invalid_annotation {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::InvalidAnnotation);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::InvalidAnnotation);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::InvalidAnnotation);
-        error_checks.insert(rolldown_error::EventKindSwitcher::InvalidAnnotation);
-      }
-    }
-    match value.mixed_exports {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::MixedExports);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::MixedExports);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::MixedExports);
-        error_checks.insert(rolldown_error::EventKindSwitcher::MixedExports);
-      }
-    }
-    match value.unresolved_entry {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::UnresolvedEntry);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::UnresolvedEntry);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::UnresolvedEntry);
-        error_checks.insert(rolldown_error::EventKindSwitcher::UnresolvedEntry);
-      }
-    }
-    match value.unresolved_import {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::UnresolvedImport);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::UnresolvedImport);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::UnresolvedImport);
-        error_checks.insert(rolldown_error::EventKindSwitcher::UnresolvedImport);
-      }
-    }
-    match value.filename_conflict {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::FilenameConflict);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::FilenameConflict);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::FilenameConflict);
-        error_checks.insert(rolldown_error::EventKindSwitcher::FilenameConflict);
-      }
-    }
-    match value.module_level_directive {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::ModuleLevelDirective);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::ModuleLevelDirective);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::ModuleLevelDirective);
-        error_checks.insert(rolldown_error::EventKindSwitcher::ModuleLevelDirective);
-      }
-    }
-    match value.common_js_variable_in_esm {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::CommonJsVariableInEsm);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::CommonJsVariableInEsm);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::CommonJsVariableInEsm);
-        error_checks.insert(rolldown_error::EventKindSwitcher::CommonJsVariableInEsm);
-      }
-    }
-    match value.import_is_undefined {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::ImportIsUndefined);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::ImportIsUndefined);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::ImportIsUndefined);
-        error_checks.insert(rolldown_error::EventKindSwitcher::ImportIsUndefined);
-      }
-    }
-    match value.empty_import_meta {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::EmptyImportMeta);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::EmptyImportMeta);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::EmptyImportMeta);
-        error_checks.insert(rolldown_error::EventKindSwitcher::EmptyImportMeta);
-      }
-    }
-    match value.tolerated_transform {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::ToleratedTransform);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::ToleratedTransform);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::ToleratedTransform);
-        error_checks.insert(rolldown_error::EventKindSwitcher::ToleratedTransform);
-      }
-    }
-    match value.cannot_call_namespace {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::CannotCallNamespace);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::CannotCallNamespace);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::CannotCallNamespace);
-        error_checks.insert(rolldown_error::EventKindSwitcher::CannotCallNamespace);
-      }
-    }
-    match value.configuration_field_conflict {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::ConfigurationFieldConflict);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::ConfigurationFieldConflict);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::ConfigurationFieldConflict);
-        error_checks.insert(rolldown_error::EventKindSwitcher::ConfigurationFieldConflict);
-      }
-    }
-    match value.prefer_builtin_feature {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::PreferBuiltinFeature);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::PreferBuiltinFeature);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::PreferBuiltinFeature);
-        error_checks.insert(rolldown_error::EventKindSwitcher::PreferBuiltinFeature);
-      }
-    }
-    match value.could_not_clean_directory {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::CouldNotCleanDirectory);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::CouldNotCleanDirectory);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::CouldNotCleanDirectory);
-        error_checks.insert(rolldown_error::EventKindSwitcher::CouldNotCleanDirectory);
-      }
-    }
-    match value.bundler_timings.or(value.plugin_timings) {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::PluginTimings);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::PluginTimings);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::PluginTimings);
-        error_checks.insert(rolldown_error::EventKindSwitcher::PluginTimings);
-      }
-    }
-    match value.duplicate_shebang {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::DuplicateShebang);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::DuplicateShebang);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::DuplicateShebang);
-        error_checks.insert(rolldown_error::EventKindSwitcher::DuplicateShebang);
-      }
-    }
-    match value.unsupported_tsconfig_option {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::UnsupportedTsconfigOption);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::UnsupportedTsconfigOption);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::UnsupportedTsconfigOption);
-        error_checks.insert(rolldown_error::EventKindSwitcher::UnsupportedTsconfigOption);
-      }
-    }
-    match value.ineffective_dynamic_import {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::IneffectiveDynamicImport);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::IneffectiveDynamicImport);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::IneffectiveDynamicImport);
-        error_checks.insert(rolldown_error::EventKindSwitcher::IneffectiveDynamicImport);
-      }
-    }
-    match value.large_barrel_modules {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::LargeBarrelModules);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::LargeBarrelModules);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::LargeBarrelModules);
-        error_checks.insert(rolldown_error::EventKindSwitcher::LargeBarrelModules);
-      }
-    }
-    match value.sourcemap_broken {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::SourcemapBroken);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::SourcemapBroken);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::SourcemapBroken);
-        error_checks.insert(rolldown_error::EventKindSwitcher::SourcemapBroken);
-      }
-    }
-    match value.namespace_conflict {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::NamespaceConflict);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::NamespaceConflict);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::NamespaceConflict);
-        error_checks.insert(rolldown_error::EventKindSwitcher::NamespaceConflict);
-      }
-    }
-    match value.shimmed_export {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::ShimmedExport);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::ShimmedExport);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::ShimmedExport);
-        error_checks.insert(rolldown_error::EventKindSwitcher::ShimmedExport);
-      }
-    }
-    match value.deprecated_import_assertion {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::DeprecatedImportAssertion);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::DeprecatedImportAssertion);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::DeprecatedImportAssertion);
-        error_checks.insert(rolldown_error::EventKindSwitcher::DeprecatedImportAssertion);
-      }
-    }
-    match value.invalid_import_attribute {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::InvalidImportAttribute);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::InvalidImportAttribute);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::InvalidImportAttribute);
-        error_checks.insert(rolldown_error::EventKindSwitcher::InvalidImportAttribute);
-      }
-    }
-    match value.dropped_import_attribute {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::DroppedImportAttribute);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::DroppedImportAttribute);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::DroppedImportAttribute);
-        error_checks.insert(rolldown_error::EventKindSwitcher::DroppedImportAttribute);
-      }
-    }
-    match value.ineffective_chunk_optimization {
-      None => {}
-      Some(crate::CheckSetting::Off) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::IneffectiveChunkOptimization);
-      }
-      Some(crate::CheckSetting::Warn) => {
-        warn_checks.insert(rolldown_error::EventKindSwitcher::IneffectiveChunkOptimization);
-      }
-      Some(crate::CheckSetting::Error) => {
-        warn_checks.remove(rolldown_error::EventKindSwitcher::IneffectiveChunkOptimization);
-        error_checks.insert(rolldown_error::EventKindSwitcher::IneffectiveChunkOptimization);
-      }
-    }
-    (warn_checks, error_checks)
+    use crate::CheckSetting;
+    use rolldown_error::EventKindSwitcher;
+    let mut checks = EventKindSwitcher::all();
+    let mut error_checks = EventKindSwitcher::empty();
+    let mut set = |kind, setting| {
+      checks.set(kind, setting != CheckSetting::Off);
+      error_checks.set(kind, setting == CheckSetting::Error);
+    };
+    set(
+      EventKindSwitcher::CircularDependency,
+      value.circular_dependency.unwrap_or(CheckSetting::Off),
+    );
+    set(EventKindSwitcher::Eval, value.eval.unwrap_or(CheckSetting::Warn));
+    set(
+      EventKindSwitcher::MissingGlobalName,
+      value.missing_global_name.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::MissingNameOptionForIifeExport,
+      value.missing_name_option_for_iife_export.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::InvalidAnnotation,
+      value.invalid_annotation.unwrap_or(CheckSetting::Warn),
+    );
+    set(EventKindSwitcher::MixedExports, value.mixed_exports.unwrap_or(CheckSetting::Warn));
+    set(EventKindSwitcher::UnresolvedEntry, value.unresolved_entry.unwrap_or(CheckSetting::Warn));
+    set(EventKindSwitcher::UnresolvedImport, value.unresolved_import.unwrap_or(CheckSetting::Warn));
+    set(EventKindSwitcher::FilenameConflict, value.filename_conflict.unwrap_or(CheckSetting::Warn));
+    set(
+      EventKindSwitcher::ModuleLevelDirective,
+      value.module_level_directive.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::CommonJsVariableInEsm,
+      value.common_js_variable_in_esm.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::ImportIsUndefined,
+      value.import_is_undefined.unwrap_or(CheckSetting::Warn),
+    );
+    set(EventKindSwitcher::EmptyImportMeta, value.empty_import_meta.unwrap_or(CheckSetting::Warn));
+    set(
+      EventKindSwitcher::ToleratedTransform,
+      value.tolerated_transform.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::CannotCallNamespace,
+      value.cannot_call_namespace.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::ConfigurationFieldConflict,
+      value.configuration_field_conflict.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::PreferBuiltinFeature,
+      value.prefer_builtin_feature.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::CouldNotCleanDirectory,
+      value.could_not_clean_directory.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::PluginTimings,
+      value.bundler_timings.or(value.plugin_timings).unwrap_or(CheckSetting::Warn),
+    );
+    set(EventKindSwitcher::DuplicateShebang, value.duplicate_shebang.unwrap_or(CheckSetting::Warn));
+    set(
+      EventKindSwitcher::UnsupportedTsconfigOption,
+      value.unsupported_tsconfig_option.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::IneffectiveDynamicImport,
+      value.ineffective_dynamic_import.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::LargeBarrelModules,
+      value.large_barrel_modules.unwrap_or(CheckSetting::Warn),
+    );
+    set(EventKindSwitcher::SourcemapBroken, value.sourcemap_broken.unwrap_or(CheckSetting::Warn));
+    set(
+      EventKindSwitcher::NamespaceConflict,
+      value.namespace_conflict.unwrap_or(CheckSetting::Warn),
+    );
+    set(EventKindSwitcher::ShimmedExport, value.shimmed_export.unwrap_or(CheckSetting::Warn));
+    set(
+      EventKindSwitcher::DeprecatedImportAssertion,
+      value.deprecated_import_assertion.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::InvalidImportAttribute,
+      value.invalid_import_attribute.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::DroppedImportAttribute,
+      value.dropped_import_attribute.unwrap_or(CheckSetting::Warn),
+    );
+    set(
+      EventKindSwitcher::IneffectiveChunkOptimization,
+      value.ineffective_chunk_optimization.unwrap_or(CheckSetting::Warn),
+    );
+    (checks, error_checks)
   }
 }

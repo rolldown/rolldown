@@ -156,7 +156,7 @@ fn generate_check_inner_options_and_binding(
   let mut binding_struct_fields = vec![];
   let mut inner_struct_fields = vec![];
   let mut field_initializer_list = vec![];
-  let mut match_arms = vec![];
+  let mut settings = vec![];
   for event in variant_and_number_pairs {
     let variant = &event.variant;
     if variant.ends_with("Error") {
@@ -166,7 +166,11 @@ fn generate_check_inner_options_and_binding(
     let camel_case = name.to_lower_camel_case();
     let snake_case = quote::format_ident!("{}", name.to_snake_case());
     let ident = quote::format_ident!("{}", variant);
-    let default_status = !generator.disabled_event.contains(&variant.as_str());
+    let default_setting = if generator.disabled_event.contains(&variant.as_str()) {
+      quote! { Off }
+    } else {
+      quote! { Warn }
+    };
     binding_struct_fields.push(quote! {
       #[napi(ts_type = "boolean | 'warn' | 'error'")]
       pub #snake_case: Option<napi::Either<bool, String>>,
@@ -175,10 +179,7 @@ fn generate_check_inner_options_and_binding(
       pub #snake_case: Option<crate::CheckSetting>,
     });
     field_initializer_list.push(quote! {
-      #snake_case: value
-        .#snake_case
-        .map(|v| crate::utils::checks_severity::either_to_check_setting(#camel_case, v))
-        .transpose()?,
+      #snake_case: check_setting(#camel_case, value.#snake_case)?,
     });
     let resolved_value = if let Some(alias) = alias {
       let alias_ident = quote::format_ident!("{}", alias.to_snake_case());
@@ -198,40 +199,14 @@ fn generate_check_inner_options_and_binding(
         pub #alias_ident: Option<crate::CheckSetting>,
       });
       field_initializer_list.push(quote! {
-        #alias_ident: value
-          .#alias_ident
-          .map(|v| crate::utils::checks_severity::either_to_check_setting(#alias, v))
-          .transpose()?,
+        #alias_ident: check_setting(#alias, value.#alias_ident)?,
       });
       quote! { value.#snake_case.or(value.#alias_ident) }
     } else {
       quote! { value.#snake_case }
     };
-    let none_and_off_arm = if default_status {
-      quote! {
-        None => {}
-        Some(crate::CheckSetting::Off) => {
-          warn_checks.remove(rolldown_error::EventKindSwitcher::#ident);
-        }
-      }
-    } else {
-      quote! {
-        None | Some(crate::CheckSetting::Off) => {
-          warn_checks.remove(rolldown_error::EventKindSwitcher::#ident);
-        }
-      }
-    };
-    match_arms.push(quote! {
-      match #resolved_value {
-        #none_and_off_arm
-        Some(crate::CheckSetting::Warn) => {
-          warn_checks.insert(rolldown_error::EventKindSwitcher::#ident);
-        }
-        Some(crate::CheckSetting::Error) => {
-          warn_checks.remove(rolldown_error::EventKindSwitcher::#ident);
-          error_checks.insert(rolldown_error::EventKindSwitcher::#ident);
-        }
-      }
+    settings.push(quote! {
+      set(EventKindSwitcher::#ident, #resolved_value.unwrap_or(CheckSetting::#default_setting));
     });
   }
   let check_options_struct = quote! {
@@ -246,6 +221,7 @@ fn generate_check_inner_options_and_binding(
       type Error = napi::Error;
 
       fn try_from(value: BindingChecksOptions) -> napi::Result<Self> {
+        use crate::utils::checks_severity::check_setting;
         Ok(Self {
           #(#field_initializer_list)*
         })
@@ -272,19 +248,20 @@ fn generate_check_inner_options_and_binding(
     pub struct ChecksOptions {
       #(#inner_struct_fields)*
     }
-    /// Resolves configured checks into two disjoint bitflags:
-    /// - `warn_checks`: kinds whose emissions fire at warning severity.
-    /// - `error_checks`: kinds whose emissions are promoted to hard build errors.
-    ///
-    /// `warn_checks` starts as `all()` so non-user-controllable kinds remain visible to
-    /// `filter_out_disabled_diagnostics`.
+    /// The enabled checks and the subset that should fail the build.
     impl From<ChecksOptions> for (rolldown_error::EventKindSwitcher, rolldown_error::EventKindSwitcher) {
-      #[expect(clippy::too_many_lines)]
       fn from(value: ChecksOptions) -> Self {
-        let mut warn_checks = rolldown_error::EventKindSwitcher::all();
-        let mut error_checks = rolldown_error::EventKindSwitcher::empty();
-        #(#match_arms)*
-        (warn_checks, error_checks)
+        use crate::CheckSetting;
+        use rolldown_error::EventKindSwitcher;
+        // Leave diagnostics without a user-configurable check enabled.
+        let mut checks = EventKindSwitcher::all();
+        let mut error_checks = EventKindSwitcher::empty();
+        let mut set = |kind, setting| {
+          checks.set(kind, setting != CheckSetting::Off);
+          error_checks.set(kind, setting == CheckSetting::Error);
+        };
+        #(#settings)*
+        (checks, error_checks)
       }
     }
   };
@@ -316,10 +293,6 @@ fn generate_check_options(
       r"
     /**
      * {related_comments}
-     *
-     * - `false` disables the check.
-     * - `true` or `'warn'` emits a warning.
-     * - `'error'` promotes the check to a hard build error.
      * @default {default_value}
      * */
     {camel_case}?: boolean | 'warn' | 'error'",
@@ -370,7 +343,7 @@ fn generate_validate_check_options(
     let quote_kind = '"';
     fields.push(format!(
       r"{camel_case}: v.pipe(
-    v.optional(v.union([v.boolean(), v.picklist(['warn', 'error'])])),
+    setting,
     v.description(
       {quote_kind}{related_comments}{quote_kind},
     ),
@@ -379,7 +352,7 @@ fn generate_validate_check_options(
     if let Some(alias) = alias {
       fields.push(format!(
         r#"{alias}: v.pipe(
-    v.optional(v.union([v.boolean(), v.picklist(['warn', 'error'])])),
+    setting,
     v.description("Deprecated alias for {camel_case}. Rolldown uses {camel_case} if both options have values."),
   ),"#,
       ));
@@ -387,10 +360,12 @@ fn generate_validate_check_options(
   }
   let replaced_code = format!(
     r"
-const createChecksOptionsSchema = () =>
-  v.strictObject({{
+const createChecksOptionsSchema = () => {{
+  const setting = v.optional(v.union([v.boolean(), v.picklist(['warn', 'error'])]));
+  return v.strictObject({{
     {}
   }});
+}};
       ",
     fields.join("\n    ")
   )

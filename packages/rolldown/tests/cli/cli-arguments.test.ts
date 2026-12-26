@@ -4,6 +4,7 @@ import { logger } from '../../src/cli/logger';
 
 test.each([
   { args: ['--', 'entry.js'], input: ['entry.js'] },
+  { args: ['--', '--checks.eval', 'entry.js'], input: ['--checks.eval', 'entry.js'] },
   { args: ['--', 'first.js', 'second.js'], input: ['first.js', 'second.js'] },
   { args: ['first.js', '--', 'second.js'], input: ['first.js', 'second.js'] },
   { args: ['--', '-entry.js', '--help'], input: ['-entry.js', '--help'] },
@@ -107,6 +108,14 @@ test.each([
     expected: { unresolvedImport: true },
   },
   {
+    args: ['--checks.eval', 'entry.js'],
+    expected: { eval: true },
+  },
+  {
+    args: ['--checks.unresolved-import', 'error', 'entry.js'],
+    expected: { unresolvedImport: 'error' },
+  },
+  {
     args: ['entry.js', '--checks.circular-dependency'],
     expected: { circularDependency: true },
   },
@@ -122,7 +131,9 @@ test.each([
   const originalArgv = process.argv;
   try {
     process.argv = ['node', 'rolldown', ...args];
-    expect(parseCliArguments().input.checks).toEqual(expected);
+    const { input } = parseCliArguments();
+    expect(input.checks).toEqual(expected);
+    expect(input.input).toEqual(['entry.js']);
   } finally {
     process.argv = originalArgv;
   }

@@ -42,9 +42,8 @@ export const options: {
       if (config?.abbreviation) {
         result.short = config.abbreviation;
       }
-      const hint = config?.hint ?? defaultHintFor(key);
-      if (hint) {
-        result.hint = hint;
+      if (config?.hint) {
+        result.hint = config.hint;
       }
 
       // Display options in camelCase (aligns with Rollup and Vite). The parser still
@@ -111,11 +110,10 @@ export function parseCliArguments(): NormalizedCliOptions & {
     }
 
     if (info.type !== 'boolean' && !config?.reverse) {
-      const hint = config?.hint ?? defaultHintFor(key) ?? key;
       if (config?.requireValue) {
-        rawName += ` <${hint}>`;
+        rawName += ` <${config?.hint ?? key}>`;
       } else {
-        rawName += ` [${hint}]`;
+        rawName += ` [${config?.hint ?? key}]`;
       }
     }
 
@@ -142,7 +140,7 @@ export function parseCliArguments(): NormalizedCliOptions & {
   });
 
   try {
-    cli.parse(process.argv, { run: true });
+    cli.parse(normalizeCheckFlags(process.argv), { run: true });
   } catch (err: any) {
     if (err?.name === 'CACError') {
       const match = err.message.match(/option `(.+?)` value is missing/);
@@ -264,28 +262,31 @@ export function parseCliArguments(): NormalizedCliOptions & {
     parent[leafKey] = result;
   }
 
-  // Coerce CLI string boolean literals and take the last repeated value for `checks.*`.
-  // `cac` parses `--checks.eval false` as the string `"false"`, while the schema expects
-  // `boolean | 'warn' | 'error'`.
+  // Keep the last value of a repeated check, without mutating the raw config arguments.
   if (parsedOptions.checks && typeof parsedOptions.checks === 'object') {
-    const checks = parsedOptions.checks as Record<string, unknown>;
-    for (const [checkKey, checkValue] of Object.entries(checks)) {
-      const resolved = Array.isArray(checkValue) ? checkValue[checkValue.length - 1] : checkValue;
-      if (resolved === 'true') {
-        checks[checkKey] = true;
-      } else if (resolved === 'false') {
-        checks[checkKey] = false;
-      } else {
-        checks[checkKey] = resolved;
-      }
+    const checks: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(parsedOptions.checks)) {
+      const last = Array.isArray(value) ? value.at(-1) : value;
+      checks[key] = last === 'true' || last === 'false' ? last === 'true' : last;
     }
+    parsedOptions.checks = checks;
   }
 
   const normalizedOptions = normalizeCliOptions(parsedOptions as CliOptions, parsedInput);
   return { ...normalizedOptions, rawArgs };
 }
 
-function defaultHintFor(key: string): string | undefined {
-  if (key.startsWith('checks.')) return 'boolean|warn|error';
-  return undefined;
+// cac consumes the next positional for options with optional values. Keep the old
+// `--checks.eval entry.js` form, even with multiple inputs. See internal-docs/cli/implementation.md.
+function normalizeCheckFlags(argv: string[]): string[] {
+  const args = argv.slice();
+  for (let i = 2; i < args.length && args[i] !== '--'; i++) {
+    const arg = args[i];
+    if (!arg.startsWith('--checks.') || arg.includes('=')) continue;
+    const next = args[i + 1];
+    if (next && !next.startsWith('-') && !['true', 'false', 'warn', 'error'].includes(next)) {
+      args[i] = `${arg}=true`;
+    }
+  }
+  return args;
 }

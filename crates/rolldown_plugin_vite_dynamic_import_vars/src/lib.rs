@@ -5,7 +5,7 @@ mod utils;
 use std::{borrow::Cow, pin::Pin, sync::Arc};
 
 use oxc::ast_visit::VisitJs;
-use rolldown_error::{Diagnostic, DiagnosticOptions};
+use rolldown_error::{BatchedBuildDiagnostic, Diagnostic, DiagnosticOptions};
 use rolldown_plugin::{
   HookLoadArgs, HookLoadOutput, HookLoadReturn, HookResolveIdArgs, HookResolveIdOutput,
   HookResolveIdReturn, HookTransformOutput, HookTransformOutputMap, HookUsage, LogWithoutPlugin,
@@ -125,8 +125,8 @@ impl Plugin for ViteDynamicImportVarsPlugin {
       }
 
       if let Some(mut magic_string) = visitor.magic_string {
-        let (warnings, promoted) =
-          rolldown_error::promote_warnings_to_errors(visitor.warnings, &ctx.options().error_checks);
+        let mut warnings = visitor.warnings;
+        let errors = ctx.options().take_check_errors(&mut warnings);
         if !warnings.is_empty() && ctx.options().on_log.is_some() {
           let diagnostic_options = DiagnosticOptions { cwd: ctx.cwd().clone() };
           let diagnostics: Vec<_> = warnings
@@ -139,8 +139,8 @@ impl Plugin for ViteDynamicImportVarsPlugin {
             ctx.warn(LogWithoutPlugin::from_rendered(warning, rendered));
           }
         }
-        if let Some(err) = promoted.into_iter().next() {
-          return Err(anyhow::Error::new(err));
+        if !errors.is_empty() {
+          return Err(BatchedBuildDiagnostic::new(errors).into());
         }
         if visitor.need_helper {
           magic_string.prepend(format!(

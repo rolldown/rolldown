@@ -369,22 +369,11 @@ impl DevEngine {
 
     // The assets reach the consumer also when `on_log` throws on a warning from
     // `add_additional_files`, which has already marked those assets as emitted.
-    if let Some(output) = &mut additional_output {
-      let (remaining, promoted) = rolldown_error::promote_warnings_to_errors(
-        std::mem::take(&mut output.warnings),
-        &options.error_checks,
-      );
-      output.warnings = remaining;
-      if !promoted.is_empty() {
-        let _ = rolldown::emit_warnings(&output.warnings, &options).await;
-        if result.is_ok() {
-          result = Err(promoted.into());
-        }
-      } else if let Err(err) = rolldown::emit_warnings(&output.warnings, &options).await
-        && result.is_ok()
-      {
-        result = Err(err.into());
-      }
+    if let Some(output) = &mut additional_output
+      && let Err(err) = DevContext::emit_asset_warnings(output, &options).await
+      && result.is_ok()
+    {
+      result = Err(err);
     }
     if let Some(output) = additional_output
       && !output.assets.is_empty()

@@ -128,7 +128,7 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     }
 
     self.result.hashbang_range = program.hashbang.as_ref().map(GetSpan::span);
-    if self.immutable_ctx.options.is_check_enabled(EventKindSwitcher::ModuleLevelDirective) {
+    if self.immutable_ctx.options.checks.contains(EventKindSwitcher::ModuleLevelDirective) {
       for directive in &program.directives {
         if !directive.is_use_strict() {
           self.result.warnings.push(
@@ -1199,7 +1199,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
   fn warn_deprecated_import_assertion(&mut self, span: Span) {
     let ctx = &self.immutable_ctx;
-    if ctx.options.is_check_enabled(EventKindSwitcher::DeprecatedImportAssertion) {
+    if ctx.options.checks.contains(EventKindSwitcher::DeprecatedImportAssertion) {
       self.result.warnings.push(
         BuildDiagnostic::deprecated_import_assertion(ctx.id.to_string(), ctx.source.clone(), span)
           .with_severity_warning(),
@@ -1210,7 +1210,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   fn warn_invalid_import_attribute(&mut self, kind: InvalidImportAttributeKind, span: Span) {
     let ctx = &self.immutable_ctx;
     if ctx.options.experimental.is_import_attributes_enabled()
-      && ctx.options.is_check_enabled(EventKindSwitcher::InvalidImportAttribute)
+      && ctx.options.checks.contains(EventKindSwitcher::InvalidImportAttribute)
     {
       self.result.warnings.push(
         BuildDiagnostic::invalid_import_attribute(

@@ -97,7 +97,7 @@ pub async fn handle_warnings(
   };
 
   let warnings: Vec<BuildDiagnostic> =
-    filter_out_disabled_diagnostics(warnings, &options.warn_checks).collect();
+    filter_out_disabled_diagnostics(warnings, &options.checks).collect();
   if warnings.is_empty() {
     return Ok(());
   }

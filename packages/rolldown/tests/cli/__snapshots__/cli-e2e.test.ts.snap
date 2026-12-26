@@ -20,51 +20,51 @@ OPTIONS
   --sourcemap -s, <sourcemap> Generate sourcemap (\`-s inline\` for inline, \`-s hidden\` for a \`.map\` file without a reference comment, or \`-s\` for \`.map\` file).
   --version -v,               Show version number.
   --watch -w,                 Watch files in bundle and rebuild on changes.
-  --advancedChunks.minShareCount <advancedChunks.minShareCount> Minimum share count of the chunk.
-  --advancedChunks.minSize <advancedChunks.minSize> Minimum size of the chunk.
+  --advancedChunks.minShareCount <advancedChunks.minShareCount>Minimum share count of the chunk.
+  --advancedChunks.minSize <advancedChunks.minSize>Minimum size of the chunk.
   --assetFileNames <name>     Name pattern for asset files.
   --banner <banner>           Code to insert the top of the bundled file (outside the wrapper function).
   --charset <charset>         Character set to use in generated JavaScript (ascii, utf8).
-  --checks.bundlerTimings <boolean|warn|error> Whether to emit warnings when plugins and option callbacks take significant time during the build process.
-  --checks.cannotCallNamespace <boolean|warn|error> Whether to emit warnings when a namespace is called as a function.
-  --checks.circularDependency <boolean|warn|error> Whether to emit warnings when detecting circular dependency.
-  --checks.commonJsVariableInEsm <boolean|warn|error> Whether to emit warnings when a CommonJS variable is used in an ES module.
-  --checks.configurationFieldConflict <boolean|warn|error> Whether to emit warnings when a config value is overridden by another config value with a higher priority.
-  --checks.couldNotCleanDirectory <boolean|warn|error> Whether to emit warnings when Rolldown could not clean the output directory.
-  --checks.deprecatedImportAssertion <boolean|warn|error> Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
-  --checks.droppedImportAttribute <boolean|warn|error> Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
-  --checks.duplicateShebang <boolean|warn|error> Whether to emit warnings when both the code and postBanner contain shebang.
-  --checks.emptyImportMeta <boolean|warn|error> Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
-  --checks.eval <boolean|warn|error> Whether to emit warnings when detecting uses of direct \`eval\`s.
-  --checks.filenameConflict <boolean|warn|error> Whether to emit warnings when files generated have the same name with different contents.
-  --checks.importIsUndefined <boolean|warn|error> Whether to emit warnings when an imported variable is not exported.
-  --checks.ineffectiveChunkOptimization <boolean|warn|error> Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
-  --checks.ineffectiveDynamicImport <boolean|warn|error> Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
-  --checks.invalidAnnotation <boolean|warn|error> Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
-  --checks.invalidImportAttribute <boolean|warn|error> Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
-  --checks.largeBarrelModules <boolean|warn|error> Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
-  --checks.missingGlobalName <boolean|warn|error> Whether to emit warnings when the \`output.globals\` option is missing when needed.
-  --checks.missingNameOptionForIifeExport <boolean|warn|error> Whether to emit warnings when the \`output.name\` option is missing when needed.
-  --checks.mixedExports <boolean|warn|error> Whether to emit warnings when the way to export values is ambiguous.
-  --checks.moduleLevelDirective <boolean|warn|error> Whether to emit warnings for module-level directives other than \`use strict\`.
-  --checks.namespaceConflict <boolean|warn|error> Whether to emit warnings when multiple star re-exports provide the same name from different modules.
-  --checks.pluginTimings <boolean|warn|error> Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
-  --checks.preferBuiltinFeature <boolean|warn|error> Whether to emit warnings when a plugin that is covered by a built-in feature is used.
-  --checks.shimmedExport <boolean|warn|error> Whether to emit warnings when a missing export is replaced with an undefined binding.
-  --checks.sourcemapBroken <boolean|warn|error> Whether to emit warnings when a plugin transforms code without generating a sourcemap.
-  --checks.toleratedTransform <boolean|warn|error> Whether to emit warnings when detecting tolerated transform.
-  --checks.unresolvedEntry <boolean|warn|error> Whether to emit warnings when an entrypoint cannot be resolved.
-  --checks.unresolvedImport <boolean|warn|error> Whether to emit warnings when an import cannot be resolved.
-  --checks.unsupportedTsconfigOption <boolean|warn|error> Whether to emit warnings when a tsconfig option or combination of options is not supported.
+  --checks.bundlerTimings [boolean|warn|error] Whether to emit warnings when plugins and option callbacks take significant time during the build process.
+  --checks.cannotCallNamespace [boolean|warn|error] Whether to emit warnings when a namespace is called as a function.
+  --checks.circularDependency [boolean|warn|error] Whether to emit warnings when detecting circular dependency.
+  --checks.commonJsVariableInEsm [boolean|warn|error] Whether to emit warnings when a CommonJS variable is used in an ES module.
+  --checks.configurationFieldConflict [boolean|warn|error] Whether to emit warnings when a config value is overridden by another config value with a higher priority.
+  --checks.couldNotCleanDirectory [boolean|warn|error] Whether to emit warnings when Rolldown could not clean the output directory.
+  --checks.deprecatedImportAssertion [boolean|warn|error] Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
+  --checks.droppedImportAttribute [boolean|warn|error] Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
+  --checks.duplicateShebang [boolean|warn|error] Whether to emit warnings when both the code and postBanner contain shebang.
+  --checks.emptyImportMeta [boolean|warn|error] Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
+  --checks.eval [boolean|warn|error] Whether to emit warnings when detecting uses of direct \`eval\`s.
+  --checks.filenameConflict [boolean|warn|error] Whether to emit warnings when files generated have the same name with different contents.
+  --checks.importIsUndefined [boolean|warn|error] Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization [boolean|warn|error] Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
+  --checks.ineffectiveDynamicImport [boolean|warn|error] Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
+  --checks.invalidAnnotation [boolean|warn|error] Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
+  --checks.invalidImportAttribute [boolean|warn|error] Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
+  --checks.largeBarrelModules [boolean|warn|error] Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
+  --checks.missingGlobalName [boolean|warn|error] Whether to emit warnings when the \`output.globals\` option is missing when needed.
+  --checks.missingNameOptionForIifeExport [boolean|warn|error] Whether to emit warnings when the \`output.name\` option is missing when needed.
+  --checks.mixedExports [boolean|warn|error] Whether to emit warnings when the way to export values is ambiguous.
+  --checks.moduleLevelDirective [boolean|warn|error] Whether to emit warnings for module-level directives other than \`use strict\`.
+  --checks.namespaceConflict [boolean|warn|error] Whether to emit warnings when multiple star re-exports provide the same name from different modules.
+  --checks.pluginTimings [boolean|warn|error] Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
+  --checks.preferBuiltinFeature [boolean|warn|error] Whether to emit warnings when a plugin that is covered by a built-in feature is used.
+  --checks.shimmedExport [boolean|warn|error] Whether to emit warnings when a missing export is replaced with an undefined binding.
+  --checks.sourcemapBroken [boolean|warn|error] Whether to emit warnings when a plugin transforms code without generating a sourcemap.
+  --checks.toleratedTransform [boolean|warn|error] Whether to emit warnings when detecting tolerated transform.
+  --checks.unresolvedEntry [boolean|warn|error] Whether to emit warnings when an entrypoint cannot be resolved.
+  --checks.unresolvedImport [boolean|warn|error] Whether to emit warnings when an import cannot be resolved.
+  --checks.unsupportedTsconfigOption [boolean|warn|error] Whether to emit warnings when a tsconfig option or combination of options is not supported.
   --chunkFileNames <name>     Name pattern for emitted secondary chunks.
   --cleanDir                  Clean output directory before emitting output.
-  --codeSplitting <codeSplitting> Code splitting options. Enabled by default; use \`--no-codeSplitting\` to disable, or \`--codeSplitting.minSize\` / \`--codeSplitting.minShareCount\` to configure.
+  --codeSplitting <codeSplitting>Code splitting options. Enabled by default; use \`--no-codeSplitting\` to disable, or \`--codeSplitting.minSize\` / \`--codeSplitting.minShareCount\` to configure.
   --comments <comments>       Control comments in the output.
   --configLoader <loader>     How to load the config file (bundle, native).
   --context <context>         The entity top-level \`this\` represents.
   --cwd <cwd>                 Current working directory.
-  --devtools.mode <devtools.mode> 'full' (default): write JSON-lines devtools logs. 'report': write a small build report to node_modules/.rolldown/report/ instead.
-  --devtools.sessionId <devtools.sessionId> Name of the 'full' mode log folder, node_modules/.rolldown/<sessionId>/.
+  --devtools.mode <devtools.mode>'full' (default): write JSON-lines devtools logs. 'report': write a small build report to node_modules/.rolldown/report/ instead.
+  --devtools.sessionId <devtools.sessionId>Name of the 'full' mode log folder, node_modules/.rolldown/<sessionId>/.
   --dynamicImportInCjs        Dynamic import in CJS output.
   --entryFileNames <name>     Name pattern for emitted entry chunks.
   --environment <environment> Pass additional settings to the config file via process.env.
@@ -72,15 +72,15 @@ OPTIONS
   --exports <exports>         Specify a export mode (auto, named, default, none).
   --extend                    Extend global variable defined by name in IIFE / UMD formats.
   --footer <footer>           Code to insert the bottom of the bundled file (outside the wrapper function).
-  --generatedCode.preset <generatedCode.preset> .
+  --generatedCode.preset <generatedCode.preset>.
   --generatedCode.profilerNames Whether to add readable names to internal variables for profiling purposes.
   --generatedCode.symbols     Whether to use Symbol.toStringTag for namespace objects.
-  --hashCharacters <hashCharacters> Use the specified character set for file hashes (base64, base36, hex).
+  --hashCharacters <hashCharacters>Use the specified character set for file hashes (base64, base36, hex).
   --inlineDynamicImports      Inline dynamic imports.
   --input <input>             Entry file.
   --intro <intro>             Code to insert the top of the bundled file (inside the wrapper function).
   --keepNames                 Keep function and class names after bundling.
-  --legalComments <legalComments> Control legal comments in the output.
+  --legalComments <legalComments>Control legal comments in the output.
   --logLevel <logLevel>       Log level (silent, info, debug, warn).
   --minifyInternalExports     Minify internal exports.
   --moduleTypes <types>       Module types for customized extensions.
@@ -89,21 +89,21 @@ OPTIONS
   --no-polyfillRequire        Disable require polyfill injection.
   --no-preserveEntrySignatures Avoid facade chunks for entry points.
   --no-treeshake              Disable treeshaking.
-  --optimization.inlineConst <optimization.inlineConst> Enable crossmodule constant inlining.
+  --optimization.inlineConst <optimization.inlineConst>Enable crossmodule constant inlining.
   --optimization.pifeForModuleWrappers Use PIFE pattern for module wrappers.
   --outro <outro>             Code to insert the bottom of the bundled file (inside the wrapper function).
   --paths <paths>             Maps external module IDs to paths.
   --postBanner <postBanner>   A string to prepend to the top of each chunk. Applied after the \`renderChunk\` hook and minification.
   --postFooter <postFooter>   A string to append to the bottom of each chunk. Applied after the \`renderChunk\` hook and minification.
   --preserveModules           Preserve module structure.
-  --preserveModulesRoot <preserveModulesRoot> Put preserved modules under this path at root level.
+  --preserveModulesRoot <preserveModulesRoot>Put preserved modules under this path at root level.
   --sanitizeFileName          Sanitize file name.
   --shimMissingExports        Create shim variables for missing exports.
   --silent                    Don't print warnings, logs or build summaries.
-  --sourcemapBaseUrl <sourcemapBaseUrl> Base URL used to prefix sourcemap paths.
+  --sourcemapBaseUrl <sourcemapBaseUrl>Base URL used to prefix sourcemap paths.
   --sourcemapDebugIds         Inject sourcemap debug IDs.
   --sourcemapExcludeSources   Exclude source content from sourcemaps.
-  --sourcemapFileNames <sourcemapFileNames> Name pattern for emitted sourcemaps.
+  --sourcemapFileNames <sourcemapFileNames>Name pattern for emitted sourcemaps.
   --strict <strict>           Whether to always output \`"use strict"\` directive in non-ES module outputs.
   --strictExecutionOrder      Preserve source module execution order across generated chunks.
   --topLevelVar               Rewrite top-level declarations to use \`var\`.
@@ -116,22 +116,22 @@ OPTIONS
   --transform.decorator.legacy .
   --transform.decorator.lower .
   --transform.decorator.strictNullChecks .
-  --transform.define <transform.define> Define global variables (syntax: key:value,key2:value2).
-  --transform.dropLabels <transform.dropLabels> Remove labeled statements with these label names.
-  --transform.helpers.mode <transform.helpers.mode> .
-  --transform.inject <transform.inject> Inject import statements on demand.
-  --transform.jsx <transform.jsx> .
-  --transform.plugins.styledComponents <transform.plugins.styledComponents> .
-  --transform.target <transform.target> The JavaScript target environment.
+  --transform.define <transform.define>Define global variables (syntax: key:value,key2:value2).
+  --transform.dropLabels <transform.dropLabels>Remove labeled statements with these label names.
+  --transform.helpers.mode <transform.helpers.mode>.
+  --transform.inject <transform.inject>Inject import statements on demand.
+  --transform.jsx <transform.jsx>.
+  --transform.plugins.styledComponents <transform.plugins.styledComponents>.
+  --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
-  --transform.typescript.jsxPragma <transform.typescript.jsxPragma> .
-  --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag> .
+  --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
+  --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
   --transform.typescript.removeClassFieldsWithoutInitializer .
-  --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions> .
+  --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
-  --virtualDirname <virtualDirname> .
+  --virtualDirname <virtualDirname>.
 
 EXAMPLES
 
@@ -176,51 +176,51 @@ OPTIONS
   --sourcemap -s, <sourcemap> Generate sourcemap (\`-s inline\` for inline, \`-s hidden\` for a \`.map\` file without a reference comment, or \`-s\` for \`.map\` file).
   --version -v,               Show version number.
   --watch -w,                 Watch files in bundle and rebuild on changes.
-  --advancedChunks.minShareCount <advancedChunks.minShareCount> Minimum share count of the chunk.
-  --advancedChunks.minSize <advancedChunks.minSize> Minimum size of the chunk.
+  --advancedChunks.minShareCount <advancedChunks.minShareCount>Minimum share count of the chunk.
+  --advancedChunks.minSize <advancedChunks.minSize>Minimum size of the chunk.
   --assetFileNames <name>     Name pattern for asset files.
   --banner <banner>           Code to insert the top of the bundled file (outside the wrapper function).
   --charset <charset>         Character set to use in generated JavaScript (ascii, utf8).
-  --checks.bundlerTimings <boolean|warn|error> Whether to emit warnings when plugins and option callbacks take significant time during the build process.
-  --checks.cannotCallNamespace <boolean|warn|error> Whether to emit warnings when a namespace is called as a function.
-  --checks.circularDependency <boolean|warn|error> Whether to emit warnings when detecting circular dependency.
-  --checks.commonJsVariableInEsm <boolean|warn|error> Whether to emit warnings when a CommonJS variable is used in an ES module.
-  --checks.configurationFieldConflict <boolean|warn|error> Whether to emit warnings when a config value is overridden by another config value with a higher priority.
-  --checks.couldNotCleanDirectory <boolean|warn|error> Whether to emit warnings when Rolldown could not clean the output directory.
-  --checks.deprecatedImportAssertion <boolean|warn|error> Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
-  --checks.droppedImportAttribute <boolean|warn|error> Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
-  --checks.duplicateShebang <boolean|warn|error> Whether to emit warnings when both the code and postBanner contain shebang.
-  --checks.emptyImportMeta <boolean|warn|error> Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
-  --checks.eval <boolean|warn|error> Whether to emit warnings when detecting uses of direct \`eval\`s.
-  --checks.filenameConflict <boolean|warn|error> Whether to emit warnings when files generated have the same name with different contents.
-  --checks.importIsUndefined <boolean|warn|error> Whether to emit warnings when an imported variable is not exported.
-  --checks.ineffectiveChunkOptimization <boolean|warn|error> Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
-  --checks.ineffectiveDynamicImport <boolean|warn|error> Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
-  --checks.invalidAnnotation <boolean|warn|error> Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
-  --checks.invalidImportAttribute <boolean|warn|error> Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
-  --checks.largeBarrelModules <boolean|warn|error> Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
-  --checks.missingGlobalName <boolean|warn|error> Whether to emit warnings when the \`output.globals\` option is missing when needed.
-  --checks.missingNameOptionForIifeExport <boolean|warn|error> Whether to emit warnings when the \`output.name\` option is missing when needed.
-  --checks.mixedExports <boolean|warn|error> Whether to emit warnings when the way to export values is ambiguous.
-  --checks.moduleLevelDirective <boolean|warn|error> Whether to emit warnings for module-level directives other than \`use strict\`.
-  --checks.namespaceConflict <boolean|warn|error> Whether to emit warnings when multiple star re-exports provide the same name from different modules.
-  --checks.pluginTimings <boolean|warn|error> Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
-  --checks.preferBuiltinFeature <boolean|warn|error> Whether to emit warnings when a plugin that is covered by a built-in feature is used.
-  --checks.shimmedExport <boolean|warn|error> Whether to emit warnings when a missing export is replaced with an undefined binding.
-  --checks.sourcemapBroken <boolean|warn|error> Whether to emit warnings when a plugin transforms code without generating a sourcemap.
-  --checks.toleratedTransform <boolean|warn|error> Whether to emit warnings when detecting tolerated transform.
-  --checks.unresolvedEntry <boolean|warn|error> Whether to emit warnings when an entrypoint cannot be resolved.
-  --checks.unresolvedImport <boolean|warn|error> Whether to emit warnings when an import cannot be resolved.
-  --checks.unsupportedTsconfigOption <boolean|warn|error> Whether to emit warnings when a tsconfig option or combination of options is not supported.
+  --checks.bundlerTimings [boolean|warn|error] Whether to emit warnings when plugins and option callbacks take significant time during the build process.
+  --checks.cannotCallNamespace [boolean|warn|error] Whether to emit warnings when a namespace is called as a function.
+  --checks.circularDependency [boolean|warn|error] Whether to emit warnings when detecting circular dependency.
+  --checks.commonJsVariableInEsm [boolean|warn|error] Whether to emit warnings when a CommonJS variable is used in an ES module.
+  --checks.configurationFieldConflict [boolean|warn|error] Whether to emit warnings when a config value is overridden by another config value with a higher priority.
+  --checks.couldNotCleanDirectory [boolean|warn|error] Whether to emit warnings when Rolldown could not clean the output directory.
+  --checks.deprecatedImportAssertion [boolean|warn|error] Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
+  --checks.droppedImportAttribute [boolean|warn|error] Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
+  --checks.duplicateShebang [boolean|warn|error] Whether to emit warnings when both the code and postBanner contain shebang.
+  --checks.emptyImportMeta [boolean|warn|error] Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
+  --checks.eval [boolean|warn|error] Whether to emit warnings when detecting uses of direct \`eval\`s.
+  --checks.filenameConflict [boolean|warn|error] Whether to emit warnings when files generated have the same name with different contents.
+  --checks.importIsUndefined [boolean|warn|error] Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization [boolean|warn|error] Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
+  --checks.ineffectiveDynamicImport [boolean|warn|error] Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
+  --checks.invalidAnnotation [boolean|warn|error] Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
+  --checks.invalidImportAttribute [boolean|warn|error] Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
+  --checks.largeBarrelModules [boolean|warn|error] Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
+  --checks.missingGlobalName [boolean|warn|error] Whether to emit warnings when the \`output.globals\` option is missing when needed.
+  --checks.missingNameOptionForIifeExport [boolean|warn|error] Whether to emit warnings when the \`output.name\` option is missing when needed.
+  --checks.mixedExports [boolean|warn|error] Whether to emit warnings when the way to export values is ambiguous.
+  --checks.moduleLevelDirective [boolean|warn|error] Whether to emit warnings for module-level directives other than \`use strict\`.
+  --checks.namespaceConflict [boolean|warn|error] Whether to emit warnings when multiple star re-exports provide the same name from different modules.
+  --checks.pluginTimings [boolean|warn|error] Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
+  --checks.preferBuiltinFeature [boolean|warn|error] Whether to emit warnings when a plugin that is covered by a built-in feature is used.
+  --checks.shimmedExport [boolean|warn|error] Whether to emit warnings when a missing export is replaced with an undefined binding.
+  --checks.sourcemapBroken [boolean|warn|error] Whether to emit warnings when a plugin transforms code without generating a sourcemap.
+  --checks.toleratedTransform [boolean|warn|error] Whether to emit warnings when detecting tolerated transform.
+  --checks.unresolvedEntry [boolean|warn|error] Whether to emit warnings when an entrypoint cannot be resolved.
+  --checks.unresolvedImport [boolean|warn|error] Whether to emit warnings when an import cannot be resolved.
+  --checks.unsupportedTsconfigOption [boolean|warn|error] Whether to emit warnings when a tsconfig option or combination of options is not supported.
   --chunkFileNames <name>     Name pattern for emitted secondary chunks.
   --cleanDir                  Clean output directory before emitting output.
-  --codeSplitting <codeSplitting> Code splitting options. Enabled by default; use \`--no-codeSplitting\` to disable, or \`--codeSplitting.minSize\` / \`--codeSplitting.minShareCount\` to configure.
+  --codeSplitting <codeSplitting>Code splitting options. Enabled by default; use \`--no-codeSplitting\` to disable, or \`--codeSplitting.minSize\` / \`--codeSplitting.minShareCount\` to configure.
   --comments <comments>       Control comments in the output.
   --configLoader <loader>     How to load the config file (bundle, native).
   --context <context>         The entity top-level \`this\` represents.
   --cwd <cwd>                 Current working directory.
-  --devtools.mode <devtools.mode> 'full' (default): write JSON-lines devtools logs. 'report': write a small build report to node_modules/.rolldown/report/ instead.
-  --devtools.sessionId <devtools.sessionId> Name of the 'full' mode log folder, node_modules/.rolldown/<sessionId>/.
+  --devtools.mode <devtools.mode>'full' (default): write JSON-lines devtools logs. 'report': write a small build report to node_modules/.rolldown/report/ instead.
+  --devtools.sessionId <devtools.sessionId>Name of the 'full' mode log folder, node_modules/.rolldown/<sessionId>/.
   --dynamicImportInCjs        Dynamic import in CJS output.
   --entryFileNames <name>     Name pattern for emitted entry chunks.
   --environment <environment> Pass additional settings to the config file via process.env.
@@ -228,15 +228,15 @@ OPTIONS
   --exports <exports>         Specify a export mode (auto, named, default, none).
   --extend                    Extend global variable defined by name in IIFE / UMD formats.
   --footer <footer>           Code to insert the bottom of the bundled file (outside the wrapper function).
-  --generatedCode.preset <generatedCode.preset> .
+  --generatedCode.preset <generatedCode.preset>.
   --generatedCode.profilerNames Whether to add readable names to internal variables for profiling purposes.
   --generatedCode.symbols     Whether to use Symbol.toStringTag for namespace objects.
-  --hashCharacters <hashCharacters> Use the specified character set for file hashes (base64, base36, hex).
+  --hashCharacters <hashCharacters>Use the specified character set for file hashes (base64, base36, hex).
   --inlineDynamicImports      Inline dynamic imports.
   --input <input>             Entry file.
   --intro <intro>             Code to insert the top of the bundled file (inside the wrapper function).
   --keepNames                 Keep function and class names after bundling.
-  --legalComments <legalComments> Control legal comments in the output.
+  --legalComments <legalComments>Control legal comments in the output.
   --logLevel <logLevel>       Log level (silent, info, debug, warn).
   --minifyInternalExports     Minify internal exports.
   --moduleTypes <types>       Module types for customized extensions.
@@ -245,21 +245,21 @@ OPTIONS
   --no-polyfillRequire        Disable require polyfill injection.
   --no-preserveEntrySignatures Avoid facade chunks for entry points.
   --no-treeshake              Disable treeshaking.
-  --optimization.inlineConst <optimization.inlineConst> Enable crossmodule constant inlining.
+  --optimization.inlineConst <optimization.inlineConst>Enable crossmodule constant inlining.
   --optimization.pifeForModuleWrappers Use PIFE pattern for module wrappers.
   --outro <outro>             Code to insert the bottom of the bundled file (inside the wrapper function).
   --paths <paths>             Maps external module IDs to paths.
   --postBanner <postBanner>   A string to prepend to the top of each chunk. Applied after the \`renderChunk\` hook and minification.
   --postFooter <postFooter>   A string to append to the bottom of each chunk. Applied after the \`renderChunk\` hook and minification.
   --preserveModules           Preserve module structure.
-  --preserveModulesRoot <preserveModulesRoot> Put preserved modules under this path at root level.
+  --preserveModulesRoot <preserveModulesRoot>Put preserved modules under this path at root level.
   --sanitizeFileName          Sanitize file name.
   --shimMissingExports        Create shim variables for missing exports.
   --silent                    Don't print warnings, logs or build summaries.
-  --sourcemapBaseUrl <sourcemapBaseUrl> Base URL used to prefix sourcemap paths.
+  --sourcemapBaseUrl <sourcemapBaseUrl>Base URL used to prefix sourcemap paths.
   --sourcemapDebugIds         Inject sourcemap debug IDs.
   --sourcemapExcludeSources   Exclude source content from sourcemaps.
-  --sourcemapFileNames <sourcemapFileNames> Name pattern for emitted sourcemaps.
+  --sourcemapFileNames <sourcemapFileNames>Name pattern for emitted sourcemaps.
   --strict <strict>           Whether to always output \`"use strict"\` directive in non-ES module outputs.
   --strictExecutionOrder      Preserve source module execution order across generated chunks.
   --topLevelVar               Rewrite top-level declarations to use \`var\`.
@@ -272,22 +272,22 @@ OPTIONS
   --transform.decorator.legacy .
   --transform.decorator.lower .
   --transform.decorator.strictNullChecks .
-  --transform.define <transform.define> Define global variables (syntax: key:value,key2:value2).
-  --transform.dropLabels <transform.dropLabels> Remove labeled statements with these label names.
-  --transform.helpers.mode <transform.helpers.mode> .
-  --transform.inject <transform.inject> Inject import statements on demand.
-  --transform.jsx <transform.jsx> .
-  --transform.plugins.styledComponents <transform.plugins.styledComponents> .
-  --transform.target <transform.target> The JavaScript target environment.
+  --transform.define <transform.define>Define global variables (syntax: key:value,key2:value2).
+  --transform.dropLabels <transform.dropLabels>Remove labeled statements with these label names.
+  --transform.helpers.mode <transform.helpers.mode>.
+  --transform.inject <transform.inject>Inject import statements on demand.
+  --transform.jsx <transform.jsx>.
+  --transform.plugins.styledComponents <transform.plugins.styledComponents>.
+  --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
-  --transform.typescript.jsxPragma <transform.typescript.jsxPragma> .
-  --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag> .
+  --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
+  --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
   --transform.typescript.removeClassFieldsWithoutInitializer .
-  --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions> .
+  --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
-  --virtualDirname <virtualDirname> .
+  --virtualDirname <virtualDirname>.
 
 EXAMPLES
 
@@ -332,51 +332,51 @@ OPTIONS
   --sourcemap -s, <sourcemap> Generate sourcemap (\`-s inline\` for inline, \`-s hidden\` for a \`.map\` file without a reference comment, or \`-s\` for \`.map\` file).
   --version -v,               Show version number.
   --watch -w,                 Watch files in bundle and rebuild on changes.
-  --advancedChunks.minShareCount <advancedChunks.minShareCount> Minimum share count of the chunk.
-  --advancedChunks.minSize <advancedChunks.minSize> Minimum size of the chunk.
+  --advancedChunks.minShareCount <advancedChunks.minShareCount>Minimum share count of the chunk.
+  --advancedChunks.minSize <advancedChunks.minSize>Minimum size of the chunk.
   --assetFileNames <name>     Name pattern for asset files.
   --banner <banner>           Code to insert the top of the bundled file (outside the wrapper function).
   --charset <charset>         Character set to use in generated JavaScript (ascii, utf8).
-  --checks.bundlerTimings <boolean|warn|error> Whether to emit warnings when plugins and option callbacks take significant time during the build process.
-  --checks.cannotCallNamespace <boolean|warn|error> Whether to emit warnings when a namespace is called as a function.
-  --checks.circularDependency <boolean|warn|error> Whether to emit warnings when detecting circular dependency.
-  --checks.commonJsVariableInEsm <boolean|warn|error> Whether to emit warnings when a CommonJS variable is used in an ES module.
-  --checks.configurationFieldConflict <boolean|warn|error> Whether to emit warnings when a config value is overridden by another config value with a higher priority.
-  --checks.couldNotCleanDirectory <boolean|warn|error> Whether to emit warnings when Rolldown could not clean the output directory.
-  --checks.deprecatedImportAssertion <boolean|warn|error> Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
-  --checks.droppedImportAttribute <boolean|warn|error> Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
-  --checks.duplicateShebang <boolean|warn|error> Whether to emit warnings when both the code and postBanner contain shebang.
-  --checks.emptyImportMeta <boolean|warn|error> Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
-  --checks.eval <boolean|warn|error> Whether to emit warnings when detecting uses of direct \`eval\`s.
-  --checks.filenameConflict <boolean|warn|error> Whether to emit warnings when files generated have the same name with different contents.
-  --checks.importIsUndefined <boolean|warn|error> Whether to emit warnings when an imported variable is not exported.
-  --checks.ineffectiveChunkOptimization <boolean|warn|error> Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
-  --checks.ineffectiveDynamicImport <boolean|warn|error> Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
-  --checks.invalidAnnotation <boolean|warn|error> Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
-  --checks.invalidImportAttribute <boolean|warn|error> Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
-  --checks.largeBarrelModules <boolean|warn|error> Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
-  --checks.missingGlobalName <boolean|warn|error> Whether to emit warnings when the \`output.globals\` option is missing when needed.
-  --checks.missingNameOptionForIifeExport <boolean|warn|error> Whether to emit warnings when the \`output.name\` option is missing when needed.
-  --checks.mixedExports <boolean|warn|error> Whether to emit warnings when the way to export values is ambiguous.
-  --checks.moduleLevelDirective <boolean|warn|error> Whether to emit warnings for module-level directives other than \`use strict\`.
-  --checks.namespaceConflict <boolean|warn|error> Whether to emit warnings when multiple star re-exports provide the same name from different modules.
-  --checks.pluginTimings <boolean|warn|error> Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
-  --checks.preferBuiltinFeature <boolean|warn|error> Whether to emit warnings when a plugin that is covered by a built-in feature is used.
-  --checks.shimmedExport <boolean|warn|error> Whether to emit warnings when a missing export is replaced with an undefined binding.
-  --checks.sourcemapBroken <boolean|warn|error> Whether to emit warnings when a plugin transforms code without generating a sourcemap.
-  --checks.toleratedTransform <boolean|warn|error> Whether to emit warnings when detecting tolerated transform.
-  --checks.unresolvedEntry <boolean|warn|error> Whether to emit warnings when an entrypoint cannot be resolved.
-  --checks.unresolvedImport <boolean|warn|error> Whether to emit warnings when an import cannot be resolved.
-  --checks.unsupportedTsconfigOption <boolean|warn|error> Whether to emit warnings when a tsconfig option or combination of options is not supported.
+  --checks.bundlerTimings [boolean|warn|error] Whether to emit warnings when plugins and option callbacks take significant time during the build process.
+  --checks.cannotCallNamespace [boolean|warn|error] Whether to emit warnings when a namespace is called as a function.
+  --checks.circularDependency [boolean|warn|error] Whether to emit warnings when detecting circular dependency.
+  --checks.commonJsVariableInEsm [boolean|warn|error] Whether to emit warnings when a CommonJS variable is used in an ES module.
+  --checks.configurationFieldConflict [boolean|warn|error] Whether to emit warnings when a config value is overridden by another config value with a higher priority.
+  --checks.couldNotCleanDirectory [boolean|warn|error] Whether to emit warnings when Rolldown could not clean the output directory.
+  --checks.deprecatedImportAssertion [boolean|warn|error] Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
+  --checks.droppedImportAttribute [boolean|warn|error] Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
+  --checks.duplicateShebang [boolean|warn|error] Whether to emit warnings when both the code and postBanner contain shebang.
+  --checks.emptyImportMeta [boolean|warn|error] Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
+  --checks.eval [boolean|warn|error] Whether to emit warnings when detecting uses of direct \`eval\`s.
+  --checks.filenameConflict [boolean|warn|error] Whether to emit warnings when files generated have the same name with different contents.
+  --checks.importIsUndefined [boolean|warn|error] Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization [boolean|warn|error] Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
+  --checks.ineffectiveDynamicImport [boolean|warn|error] Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
+  --checks.invalidAnnotation [boolean|warn|error] Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
+  --checks.invalidImportAttribute [boolean|warn|error] Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
+  --checks.largeBarrelModules [boolean|warn|error] Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
+  --checks.missingGlobalName [boolean|warn|error] Whether to emit warnings when the \`output.globals\` option is missing when needed.
+  --checks.missingNameOptionForIifeExport [boolean|warn|error] Whether to emit warnings when the \`output.name\` option is missing when needed.
+  --checks.mixedExports [boolean|warn|error] Whether to emit warnings when the way to export values is ambiguous.
+  --checks.moduleLevelDirective [boolean|warn|error] Whether to emit warnings for module-level directives other than \`use strict\`.
+  --checks.namespaceConflict [boolean|warn|error] Whether to emit warnings when multiple star re-exports provide the same name from different modules.
+  --checks.pluginTimings [boolean|warn|error] Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
+  --checks.preferBuiltinFeature [boolean|warn|error] Whether to emit warnings when a plugin that is covered by a built-in feature is used.
+  --checks.shimmedExport [boolean|warn|error] Whether to emit warnings when a missing export is replaced with an undefined binding.
+  --checks.sourcemapBroken [boolean|warn|error] Whether to emit warnings when a plugin transforms code without generating a sourcemap.
+  --checks.toleratedTransform [boolean|warn|error] Whether to emit warnings when detecting tolerated transform.
+  --checks.unresolvedEntry [boolean|warn|error] Whether to emit warnings when an entrypoint cannot be resolved.
+  --checks.unresolvedImport [boolean|warn|error] Whether to emit warnings when an import cannot be resolved.
+  --checks.unsupportedTsconfigOption [boolean|warn|error] Whether to emit warnings when a tsconfig option or combination of options is not supported.
   --chunkFileNames <name>     Name pattern for emitted secondary chunks.
   --cleanDir                  Clean output directory before emitting output.
-  --codeSplitting <codeSplitting> Code splitting options. Enabled by default; use \`--no-codeSplitting\` to disable, or \`--codeSplitting.minSize\` / \`--codeSplitting.minShareCount\` to configure.
+  --codeSplitting <codeSplitting>Code splitting options. Enabled by default; use \`--no-codeSplitting\` to disable, or \`--codeSplitting.minSize\` / \`--codeSplitting.minShareCount\` to configure.
   --comments <comments>       Control comments in the output.
   --configLoader <loader>     How to load the config file (bundle, native).
   --context <context>         The entity top-level \`this\` represents.
   --cwd <cwd>                 Current working directory.
-  --devtools.mode <devtools.mode> 'full' (default): write JSON-lines devtools logs. 'report': write a small build report to node_modules/.rolldown/report/ instead.
-  --devtools.sessionId <devtools.sessionId> Name of the 'full' mode log folder, node_modules/.rolldown/<sessionId>/.
+  --devtools.mode <devtools.mode>'full' (default): write JSON-lines devtools logs. 'report': write a small build report to node_modules/.rolldown/report/ instead.
+  --devtools.sessionId <devtools.sessionId>Name of the 'full' mode log folder, node_modules/.rolldown/<sessionId>/.
   --dynamicImportInCjs        Dynamic import in CJS output.
   --entryFileNames <name>     Name pattern for emitted entry chunks.
   --environment <environment> Pass additional settings to the config file via process.env.
@@ -384,15 +384,15 @@ OPTIONS
   --exports <exports>         Specify a export mode (auto, named, default, none).
   --extend                    Extend global variable defined by name in IIFE / UMD formats.
   --footer <footer>           Code to insert the bottom of the bundled file (outside the wrapper function).
-  --generatedCode.preset <generatedCode.preset> .
+  --generatedCode.preset <generatedCode.preset>.
   --generatedCode.profilerNames Whether to add readable names to internal variables for profiling purposes.
   --generatedCode.symbols     Whether to use Symbol.toStringTag for namespace objects.
-  --hashCharacters <hashCharacters> Use the specified character set for file hashes (base64, base36, hex).
+  --hashCharacters <hashCharacters>Use the specified character set for file hashes (base64, base36, hex).
   --inlineDynamicImports      Inline dynamic imports.
   --input <input>             Entry file.
   --intro <intro>             Code to insert the top of the bundled file (inside the wrapper function).
   --keepNames                 Keep function and class names after bundling.
-  --legalComments <legalComments> Control legal comments in the output.
+  --legalComments <legalComments>Control legal comments in the output.
   --logLevel <logLevel>       Log level (silent, info, debug, warn).
   --minifyInternalExports     Minify internal exports.
   --moduleTypes <types>       Module types for customized extensions.
@@ -401,21 +401,21 @@ OPTIONS
   --no-polyfillRequire        Disable require polyfill injection.
   --no-preserveEntrySignatures Avoid facade chunks for entry points.
   --no-treeshake              Disable treeshaking.
-  --optimization.inlineConst <optimization.inlineConst> Enable crossmodule constant inlining.
+  --optimization.inlineConst <optimization.inlineConst>Enable crossmodule constant inlining.
   --optimization.pifeForModuleWrappers Use PIFE pattern for module wrappers.
   --outro <outro>             Code to insert the bottom of the bundled file (inside the wrapper function).
   --paths <paths>             Maps external module IDs to paths.
   --postBanner <postBanner>   A string to prepend to the top of each chunk. Applied after the \`renderChunk\` hook and minification.
   --postFooter <postFooter>   A string to append to the bottom of each chunk. Applied after the \`renderChunk\` hook and minification.
   --preserveModules           Preserve module structure.
-  --preserveModulesRoot <preserveModulesRoot> Put preserved modules under this path at root level.
+  --preserveModulesRoot <preserveModulesRoot>Put preserved modules under this path at root level.
   --sanitizeFileName          Sanitize file name.
   --shimMissingExports        Create shim variables for missing exports.
   --silent                    Don't print warnings, logs or build summaries.
-  --sourcemapBaseUrl <sourcemapBaseUrl> Base URL used to prefix sourcemap paths.
+  --sourcemapBaseUrl <sourcemapBaseUrl>Base URL used to prefix sourcemap paths.
   --sourcemapDebugIds         Inject sourcemap debug IDs.
   --sourcemapExcludeSources   Exclude source content from sourcemaps.
-  --sourcemapFileNames <sourcemapFileNames> Name pattern for emitted sourcemaps.
+  --sourcemapFileNames <sourcemapFileNames>Name pattern for emitted sourcemaps.
   --strict <strict>           Whether to always output \`"use strict"\` directive in non-ES module outputs.
   --strictExecutionOrder      Preserve source module execution order across generated chunks.
   --topLevelVar               Rewrite top-level declarations to use \`var\`.
@@ -428,22 +428,22 @@ OPTIONS
   --transform.decorator.legacy .
   --transform.decorator.lower .
   --transform.decorator.strictNullChecks .
-  --transform.define <transform.define> Define global variables (syntax: key:value,key2:value2).
-  --transform.dropLabels <transform.dropLabels> Remove labeled statements with these label names.
-  --transform.helpers.mode <transform.helpers.mode> .
-  --transform.inject <transform.inject> Inject import statements on demand.
-  --transform.jsx <transform.jsx> .
-  --transform.plugins.styledComponents <transform.plugins.styledComponents> .
-  --transform.target <transform.target> The JavaScript target environment.
+  --transform.define <transform.define>Define global variables (syntax: key:value,key2:value2).
+  --transform.dropLabels <transform.dropLabels>Remove labeled statements with these label names.
+  --transform.helpers.mode <transform.helpers.mode>.
+  --transform.inject <transform.inject>Inject import statements on demand.
+  --transform.jsx <transform.jsx>.
+  --transform.plugins.styledComponents <transform.plugins.styledComponents>.
+  --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
-  --transform.typescript.jsxPragma <transform.typescript.jsxPragma> .
-  --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag> .
+  --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
+  --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
   --transform.typescript.removeClassFieldsWithoutInitializer .
-  --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions> .
+  --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
-  --virtualDirname <virtualDirname> .
+  --virtualDirname <virtualDirname>.
 
 EXAMPLES
 
@@ -488,51 +488,51 @@ OPTIONS
   --sourcemap -s, <sourcemap> Generate sourcemap (\`-s inline\` for inline, \`-s hidden\` for a \`.map\` file without a reference comment, or \`-s\` for \`.map\` file).
   --version -v,               Show version number.
   --watch -w,                 Watch files in bundle and rebuild on changes.
-  --advancedChunks.minShareCount <advancedChunks.minShareCount> Minimum share count of the chunk.
-  --advancedChunks.minSize <advancedChunks.minSize> Minimum size of the chunk.
+  --advancedChunks.minShareCount <advancedChunks.minShareCount>Minimum share count of the chunk.
+  --advancedChunks.minSize <advancedChunks.minSize>Minimum size of the chunk.
   --assetFileNames <name>     Name pattern for asset files.
   --banner <banner>           Code to insert the top of the bundled file (outside the wrapper function).
   --charset <charset>         Character set to use in generated JavaScript (ascii, utf8).
-  --checks.bundlerTimings <boolean|warn|error> Whether to emit warnings when plugins and option callbacks take significant time during the build process.
-  --checks.cannotCallNamespace <boolean|warn|error> Whether to emit warnings when a namespace is called as a function.
-  --checks.circularDependency <boolean|warn|error> Whether to emit warnings when detecting circular dependency.
-  --checks.commonJsVariableInEsm <boolean|warn|error> Whether to emit warnings when a CommonJS variable is used in an ES module.
-  --checks.configurationFieldConflict <boolean|warn|error> Whether to emit warnings when a config value is overridden by another config value with a higher priority.
-  --checks.couldNotCleanDirectory <boolean|warn|error> Whether to emit warnings when Rolldown could not clean the output directory.
-  --checks.deprecatedImportAssertion <boolean|warn|error> Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
-  --checks.droppedImportAttribute <boolean|warn|error> Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
-  --checks.duplicateShebang <boolean|warn|error> Whether to emit warnings when both the code and postBanner contain shebang.
-  --checks.emptyImportMeta <boolean|warn|error> Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
-  --checks.eval <boolean|warn|error> Whether to emit warnings when detecting uses of direct \`eval\`s.
-  --checks.filenameConflict <boolean|warn|error> Whether to emit warnings when files generated have the same name with different contents.
-  --checks.importIsUndefined <boolean|warn|error> Whether to emit warnings when an imported variable is not exported.
-  --checks.ineffectiveChunkOptimization <boolean|warn|error> Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
-  --checks.ineffectiveDynamicImport <boolean|warn|error> Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
-  --checks.invalidAnnotation <boolean|warn|error> Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
-  --checks.invalidImportAttribute <boolean|warn|error> Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
-  --checks.largeBarrelModules <boolean|warn|error> Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
-  --checks.missingGlobalName <boolean|warn|error> Whether to emit warnings when the \`output.globals\` option is missing when needed.
-  --checks.missingNameOptionForIifeExport <boolean|warn|error> Whether to emit warnings when the \`output.name\` option is missing when needed.
-  --checks.mixedExports <boolean|warn|error> Whether to emit warnings when the way to export values is ambiguous.
-  --checks.moduleLevelDirective <boolean|warn|error> Whether to emit warnings for module-level directives other than \`use strict\`.
-  --checks.namespaceConflict <boolean|warn|error> Whether to emit warnings when multiple star re-exports provide the same name from different modules.
-  --checks.pluginTimings <boolean|warn|error> Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
-  --checks.preferBuiltinFeature <boolean|warn|error> Whether to emit warnings when a plugin that is covered by a built-in feature is used.
-  --checks.shimmedExport <boolean|warn|error> Whether to emit warnings when a missing export is replaced with an undefined binding.
-  --checks.sourcemapBroken <boolean|warn|error> Whether to emit warnings when a plugin transforms code without generating a sourcemap.
-  --checks.toleratedTransform <boolean|warn|error> Whether to emit warnings when detecting tolerated transform.
-  --checks.unresolvedEntry <boolean|warn|error> Whether to emit warnings when an entrypoint cannot be resolved.
-  --checks.unresolvedImport <boolean|warn|error> Whether to emit warnings when an import cannot be resolved.
-  --checks.unsupportedTsconfigOption <boolean|warn|error> Whether to emit warnings when a tsconfig option or combination of options is not supported.
+  --checks.bundlerTimings [boolean|warn|error] Whether to emit warnings when plugins and option callbacks take significant time during the build process.
+  --checks.cannotCallNamespace [boolean|warn|error] Whether to emit warnings when a namespace is called as a function.
+  --checks.circularDependency [boolean|warn|error] Whether to emit warnings when detecting circular dependency.
+  --checks.commonJsVariableInEsm [boolean|warn|error] Whether to emit warnings when a CommonJS variable is used in an ES module.
+  --checks.configurationFieldConflict [boolean|warn|error] Whether to emit warnings when a config value is overridden by another config value with a higher priority.
+  --checks.couldNotCleanDirectory [boolean|warn|error] Whether to emit warnings when Rolldown could not clean the output directory.
+  --checks.deprecatedImportAssertion [boolean|warn|error] Whether to emit warnings when an import uses the legacy \`assert\` keyword instead of \`with\`.
+  --checks.droppedImportAttribute [boolean|warn|error] Whether to emit warnings when the import attributes of an external module are dropped because the output format is not ESM.
+  --checks.duplicateShebang [boolean|warn|error] Whether to emit warnings when both the code and postBanner contain shebang.
+  --checks.emptyImportMeta [boolean|warn|error] Whether to emit warnings when \`import.meta\` is not supported with the output format and is replaced with an empty object (\`{}\`).
+  --checks.eval [boolean|warn|error] Whether to emit warnings when detecting uses of direct \`eval\`s.
+  --checks.filenameConflict [boolean|warn|error] Whether to emit warnings when files generated have the same name with different contents.
+  --checks.importIsUndefined [boolean|warn|error] Whether to emit warnings when an imported variable is not exported.
+  --checks.ineffectiveChunkOptimization [boolean|warn|error] Whether to emit warnings when \`experimental.chunkOptimization.avoidRedundantChunkLoads\` cannot fold modules into the chunks that already load them, because the chunk graph it plans on has an import cycle before any fold.
+  --checks.ineffectiveDynamicImport [boolean|warn|error] Whether to emit warnings when a module is dynamically imported but also statically imported, making the dynamic import ineffective for code splitting.
+  --checks.invalidAnnotation [boolean|warn|error] Whether to emit warnings when a \`#__PURE__\` / \`@__PURE__\` annotation has no effect due to its position.
+  --checks.invalidImportAttribute [boolean|warn|error] Whether to emit warnings when the options of a dynamic import are not statically analyzable while \`experimental.importAttributes\` is on.
+  --checks.largeBarrelModules [boolean|warn|error] Whether to emit info logs when a barrel module has a very large number of re-exports (more than 5000).
+  --checks.missingGlobalName [boolean|warn|error] Whether to emit warnings when the \`output.globals\` option is missing when needed.
+  --checks.missingNameOptionForIifeExport [boolean|warn|error] Whether to emit warnings when the \`output.name\` option is missing when needed.
+  --checks.mixedExports [boolean|warn|error] Whether to emit warnings when the way to export values is ambiguous.
+  --checks.moduleLevelDirective [boolean|warn|error] Whether to emit warnings for module-level directives other than \`use strict\`.
+  --checks.namespaceConflict [boolean|warn|error] Whether to emit warnings when multiple star re-exports provide the same name from different modules.
+  --checks.pluginTimings [boolean|warn|error] Deprecated alias for bundlerTimings. Rolldown uses bundlerTimings if both options have values.
+  --checks.preferBuiltinFeature [boolean|warn|error] Whether to emit warnings when a plugin that is covered by a built-in feature is used.
+  --checks.shimmedExport [boolean|warn|error] Whether to emit warnings when a missing export is replaced with an undefined binding.
+  --checks.sourcemapBroken [boolean|warn|error] Whether to emit warnings when a plugin transforms code without generating a sourcemap.
+  --checks.toleratedTransform [boolean|warn|error] Whether to emit warnings when detecting tolerated transform.
+  --checks.unresolvedEntry [boolean|warn|error] Whether to emit warnings when an entrypoint cannot be resolved.
+  --checks.unresolvedImport [boolean|warn|error] Whether to emit warnings when an import cannot be resolved.
+  --checks.unsupportedTsconfigOption [boolean|warn|error] Whether to emit warnings when a tsconfig option or combination of options is not supported.
   --chunkFileNames <name>     Name pattern for emitted secondary chunks.
   --cleanDir                  Clean output directory before emitting output.
-  --codeSplitting <codeSplitting> Code splitting options. Enabled by default; use \`--no-codeSplitting\` to disable, or \`--codeSplitting.minSize\` / \`--codeSplitting.minShareCount\` to configure.
+  --codeSplitting <codeSplitting>Code splitting options. Enabled by default; use \`--no-codeSplitting\` to disable, or \`--codeSplitting.minSize\` / \`--codeSplitting.minShareCount\` to configure.
   --comments <comments>       Control comments in the output.
   --configLoader <loader>     How to load the config file (bundle, native).
   --context <context>         The entity top-level \`this\` represents.
   --cwd <cwd>                 Current working directory.
-  --devtools.mode <devtools.mode> 'full' (default): write JSON-lines devtools logs. 'report': write a small build report to node_modules/.rolldown/report/ instead.
-  --devtools.sessionId <devtools.sessionId> Name of the 'full' mode log folder, node_modules/.rolldown/<sessionId>/.
+  --devtools.mode <devtools.mode>'full' (default): write JSON-lines devtools logs. 'report': write a small build report to node_modules/.rolldown/report/ instead.
+  --devtools.sessionId <devtools.sessionId>Name of the 'full' mode log folder, node_modules/.rolldown/<sessionId>/.
   --dynamicImportInCjs        Dynamic import in CJS output.
   --entryFileNames <name>     Name pattern for emitted entry chunks.
   --environment <environment> Pass additional settings to the config file via process.env.
@@ -540,15 +540,15 @@ OPTIONS
   --exports <exports>         Specify a export mode (auto, named, default, none).
   --extend                    Extend global variable defined by name in IIFE / UMD formats.
   --footer <footer>           Code to insert the bottom of the bundled file (outside the wrapper function).
-  --generatedCode.preset <generatedCode.preset> .
+  --generatedCode.preset <generatedCode.preset>.
   --generatedCode.profilerNames Whether to add readable names to internal variables for profiling purposes.
   --generatedCode.symbols     Whether to use Symbol.toStringTag for namespace objects.
-  --hashCharacters <hashCharacters> Use the specified character set for file hashes (base64, base36, hex).
+  --hashCharacters <hashCharacters>Use the specified character set for file hashes (base64, base36, hex).
   --inlineDynamicImports      Inline dynamic imports.
   --input <input>             Entry file.
   --intro <intro>             Code to insert the top of the bundled file (inside the wrapper function).
   --keepNames                 Keep function and class names after bundling.
-  --legalComments <legalComments> Control legal comments in the output.
+  --legalComments <legalComments>Control legal comments in the output.
   --logLevel <logLevel>       Log level (silent, info, debug, warn).
   --minifyInternalExports     Minify internal exports.
   --moduleTypes <types>       Module types for customized extensions.
@@ -557,21 +557,21 @@ OPTIONS
   --no-polyfillRequire        Disable require polyfill injection.
   --no-preserveEntrySignatures Avoid facade chunks for entry points.
   --no-treeshake              Disable treeshaking.
-  --optimization.inlineConst <optimization.inlineConst> Enable crossmodule constant inlining.
+  --optimization.inlineConst <optimization.inlineConst>Enable crossmodule constant inlining.
   --optimization.pifeForModuleWrappers Use PIFE pattern for module wrappers.
   --outro <outro>             Code to insert the bottom of the bundled file (inside the wrapper function).
   --paths <paths>             Maps external module IDs to paths.
   --postBanner <postBanner>   A string to prepend to the top of each chunk. Applied after the \`renderChunk\` hook and minification.
   --postFooter <postFooter>   A string to append to the bottom of each chunk. Applied after the \`renderChunk\` hook and minification.
   --preserveModules           Preserve module structure.
-  --preserveModulesRoot <preserveModulesRoot> Put preserved modules under this path at root level.
+  --preserveModulesRoot <preserveModulesRoot>Put preserved modules under this path at root level.
   --sanitizeFileName          Sanitize file name.
   --shimMissingExports        Create shim variables for missing exports.
   --silent                    Don't print warnings, logs or build summaries.
-  --sourcemapBaseUrl <sourcemapBaseUrl> Base URL used to prefix sourcemap paths.
+  --sourcemapBaseUrl <sourcemapBaseUrl>Base URL used to prefix sourcemap paths.
   --sourcemapDebugIds         Inject sourcemap debug IDs.
   --sourcemapExcludeSources   Exclude source content from sourcemaps.
-  --sourcemapFileNames <sourcemapFileNames> Name pattern for emitted sourcemaps.
+  --sourcemapFileNames <sourcemapFileNames>Name pattern for emitted sourcemaps.
   --strict <strict>           Whether to always output \`"use strict"\` directive in non-ES module outputs.
   --strictExecutionOrder      Preserve source module execution order across generated chunks.
   --topLevelVar               Rewrite top-level declarations to use \`var\`.
@@ -584,22 +584,22 @@ OPTIONS
   --transform.decorator.legacy .
   --transform.decorator.lower .
   --transform.decorator.strictNullChecks .
-  --transform.define <transform.define> Define global variables (syntax: key:value,key2:value2).
-  --transform.dropLabels <transform.dropLabels> Remove labeled statements with these label names.
-  --transform.helpers.mode <transform.helpers.mode> .
-  --transform.inject <transform.inject> Inject import statements on demand.
-  --transform.jsx <transform.jsx> .
-  --transform.plugins.styledComponents <transform.plugins.styledComponents> .
-  --transform.target <transform.target> The JavaScript target environment.
+  --transform.define <transform.define>Define global variables (syntax: key:value,key2:value2).
+  --transform.dropLabels <transform.dropLabels>Remove labeled statements with these label names.
+  --transform.helpers.mode <transform.helpers.mode>.
+  --transform.inject <transform.inject>Inject import statements on demand.
+  --transform.jsx <transform.jsx>.
+  --transform.plugins.styledComponents <transform.plugins.styledComponents>.
+  --transform.target <transform.target>The JavaScript target environment.
   --transform.typescript.allowDeclareFields .
   --transform.typescript.allowNamespaces .
-  --transform.typescript.jsxPragma <transform.typescript.jsxPragma> .
-  --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag> .
+  --transform.typescript.jsxPragma <transform.typescript.jsxPragma>.
+  --transform.typescript.jsxPragmaFrag <transform.typescript.jsxPragmaFrag>.
   --transform.typescript.onlyRemoveTypeImports .
   --transform.typescript.removeClassFieldsWithoutInitializer .
-  --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions> .
+  --transform.typescript.rewriteImportExtensions <transform.typescript.rewriteImportExtensions>.
   --tsconfig <tsconfig>       Path to the tsconfig.json file.
-  --virtualDirname <virtualDirname> .
+  --virtualDirname <virtualDirname>.
 
 EXAMPLES
 

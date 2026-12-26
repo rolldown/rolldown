@@ -66,7 +66,7 @@ impl LinkStage<'_> {
             if let Some(index) = stack_indexes_of_executing_id.get(&id).copied() {
               let (root, start) = open_cycle.unwrap_or((index, next_exec_order));
               open_cycle = Some((index.min(root), start));
-              if self.options.is_check_enabled(EventKindSwitcher::CircularDependency) {
+              if self.options.checks.contains(EventKindSwitcher::CircularDependency) {
                 // Executing
                 let cycles = execution_stack[index..]
                   .iter()

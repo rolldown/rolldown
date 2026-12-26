@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use arcstr::ArcStr;
 use oxc::transformer_plugins::InjectGlobalVariablesConfig;
-use rolldown_error::EventKindSwitcher;
+use rolldown_error::{BuildDiagnostic, EventKindSwitcher, Severity};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::code_splitting_mode::CodeSplittingMode;
@@ -98,10 +98,9 @@ pub struct NormalizedBundlerOptions {
   pub manual_code_splitting: Option<ManualCodeSplittingOptions>,
   /// See internal-docs/inline-common-chunks/implementation.md.
   pub inline_common_chunks: Option<NormalizedInlineCommonChunksOptions>,
-  /// Kinds whose emissions fire at warning severity. Disjoint from `error_checks`.
-  /// Non-user-controllable kinds stay set so `filter_out_disabled_diagnostics` passes them through.
-  pub warn_checks: EventKindSwitcher,
-  /// Kinds whose emissions are promoted to hard build errors. Disjoint from `warn_checks`.
+  /// Enabled checks, including those configured as errors.
+  pub checks: EventKindSwitcher,
+  /// Subset of `checks` that fails the build before warning handlers run.
   pub error_checks: EventKindSwitcher,
   pub profiler_names: bool,
   pub watch: WatchOption,
@@ -186,7 +185,7 @@ impl Default for NormalizedBundlerOptions {
       dynamic_import_in_cjs: true,
       manual_code_splitting: Default::default(),
       inline_common_chunks: Default::default(),
-      warn_checks: EventKindSwitcher::all(),
+      checks: Default::default(),
       error_checks: EventKindSwitcher::empty(),
       profiler_names: Default::default(),
       watch: Default::default(),
@@ -225,10 +224,18 @@ impl NormalizedBundlerOptions {
     self.sourcemap.is_some()
   }
 
-  /// Whether the given check is enabled at either warn or error severity.
-  #[inline]
-  pub fn is_check_enabled(&self, kind: EventKindSwitcher) -> bool {
-    self.warn_checks.contains(kind) || self.error_checks.contains(kind)
+  /// Leave ordinary warnings in order and in their original allocation.
+  /// See internal-docs/options/design.md.
+  pub fn take_check_errors(&self, warnings: &mut Vec<BuildDiagnostic>) -> Vec<BuildDiagnostic> {
+    if self.error_checks.is_empty() {
+      return Vec::new();
+    }
+    warnings
+      .extract_if(.., |diag| {
+        self.error_checks.contains(EventKindSwitcher::from_bits_truncate(1 << diag.kind() as u32))
+      })
+      .map(|diag| diag.with_severity(Severity::Error))
+      .collect()
   }
 
   pub fn is_esm_format_with_node_platform(&self) -> bool {

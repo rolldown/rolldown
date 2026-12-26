@@ -71,152 +71,69 @@ pub struct BindingChecksOptions {
 impl TryFrom<BindingChecksOptions> for rolldown_common::ChecksOptions {
   type Error = napi::Error;
   fn try_from(value: BindingChecksOptions) -> napi::Result<Self> {
+    use crate::utils::checks_severity::check_setting;
     Ok(Self {
-      circular_dependency: value
-        .circular_dependency
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("circularDependency", v))
-        .transpose()?,
-      eval: value
-        .eval
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("eval", v))
-        .transpose()?,
-      missing_global_name: value
-        .missing_global_name
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("missingGlobalName", v))
-        .transpose()?,
-      missing_name_option_for_iife_export: value
-        .missing_name_option_for_iife_export
-        .map(|v| {
-          crate::utils::checks_severity::either_to_check_setting(
-            "missingNameOptionForIifeExport",
-            v,
-          )
-        })
-        .transpose()?,
-      invalid_annotation: value
-        .invalid_annotation
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("invalidAnnotation", v))
-        .transpose()?,
-      mixed_exports: value
-        .mixed_exports
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("mixedExports", v))
-        .transpose()?,
-      unresolved_entry: value
-        .unresolved_entry
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("unresolvedEntry", v))
-        .transpose()?,
-      unresolved_import: value
-        .unresolved_import
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("unresolvedImport", v))
-        .transpose()?,
-      filename_conflict: value
-        .filename_conflict
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("filenameConflict", v))
-        .transpose()?,
-      module_level_directive: value
-        .module_level_directive
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("moduleLevelDirective", v))
-        .transpose()?,
-      common_js_variable_in_esm: value
-        .common_js_variable_in_esm
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("commonJsVariableInEsm", v))
-        .transpose()?,
-      import_is_undefined: value
-        .import_is_undefined
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("importIsUndefined", v))
-        .transpose()?,
-      empty_import_meta: value
-        .empty_import_meta
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("emptyImportMeta", v))
-        .transpose()?,
-      tolerated_transform: value
-        .tolerated_transform
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("toleratedTransform", v))
-        .transpose()?,
-      cannot_call_namespace: value
-        .cannot_call_namespace
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("cannotCallNamespace", v))
-        .transpose()?,
-      configuration_field_conflict: value
-        .configuration_field_conflict
-        .map(|v| {
-          crate::utils::checks_severity::either_to_check_setting("configurationFieldConflict", v)
-        })
-        .transpose()?,
-      prefer_builtin_feature: value
-        .prefer_builtin_feature
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("preferBuiltinFeature", v))
-        .transpose()?,
-      could_not_clean_directory: value
-        .could_not_clean_directory
-        .map(|v| {
-          crate::utils::checks_severity::either_to_check_setting("couldNotCleanDirectory", v)
-        })
-        .transpose()?,
-      bundler_timings: value
-        .bundler_timings
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("bundlerTimings", v))
-        .transpose()?,
-      plugin_timings: value
-        .plugin_timings
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("pluginTimings", v))
-        .transpose()?,
-      duplicate_shebang: value
-        .duplicate_shebang
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("duplicateShebang", v))
-        .transpose()?,
-      unsupported_tsconfig_option: value
-        .unsupported_tsconfig_option
-        .map(|v| {
-          crate::utils::checks_severity::either_to_check_setting("unsupportedTsconfigOption", v)
-        })
-        .transpose()?,
-      ineffective_dynamic_import: value
-        .ineffective_dynamic_import
-        .map(|v| {
-          crate::utils::checks_severity::either_to_check_setting("ineffectiveDynamicImport", v)
-        })
-        .transpose()?,
-      large_barrel_modules: value
-        .large_barrel_modules
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("largeBarrelModules", v))
-        .transpose()?,
-      sourcemap_broken: value
-        .sourcemap_broken
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("sourcemapBroken", v))
-        .transpose()?,
-      namespace_conflict: value
-        .namespace_conflict
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("namespaceConflict", v))
-        .transpose()?,
-      shimmed_export: value
-        .shimmed_export
-        .map(|v| crate::utils::checks_severity::either_to_check_setting("shimmedExport", v))
-        .transpose()?,
-      deprecated_import_assertion: value
-        .deprecated_import_assertion
-        .map(|v| {
-          crate::utils::checks_severity::either_to_check_setting("deprecatedImportAssertion", v)
-        })
-        .transpose()?,
-      invalid_import_attribute: value
-        .invalid_import_attribute
-        .map(|v| {
-          crate::utils::checks_severity::either_to_check_setting("invalidImportAttribute", v)
-        })
-        .transpose()?,
-      dropped_import_attribute: value
-        .dropped_import_attribute
-        .map(|v| {
-          crate::utils::checks_severity::either_to_check_setting("droppedImportAttribute", v)
-        })
-        .transpose()?,
-      ineffective_chunk_optimization: value
-        .ineffective_chunk_optimization
-        .map(|v| {
-          crate::utils::checks_severity::either_to_check_setting("ineffectiveChunkOptimization", v)
-        })
-        .transpose()?,
+      circular_dependency: check_setting("circularDependency", value.circular_dependency)?,
+      eval: check_setting("eval", value.eval)?,
+      missing_global_name: check_setting("missingGlobalName", value.missing_global_name)?,
+      missing_name_option_for_iife_export: check_setting(
+        "missingNameOptionForIifeExport",
+        value.missing_name_option_for_iife_export,
+      )?,
+      invalid_annotation: check_setting("invalidAnnotation", value.invalid_annotation)?,
+      mixed_exports: check_setting("mixedExports", value.mixed_exports)?,
+      unresolved_entry: check_setting("unresolvedEntry", value.unresolved_entry)?,
+      unresolved_import: check_setting("unresolvedImport", value.unresolved_import)?,
+      filename_conflict: check_setting("filenameConflict", value.filename_conflict)?,
+      module_level_directive: check_setting("moduleLevelDirective", value.module_level_directive)?,
+      common_js_variable_in_esm: check_setting(
+        "commonJsVariableInEsm",
+        value.common_js_variable_in_esm,
+      )?,
+      import_is_undefined: check_setting("importIsUndefined", value.import_is_undefined)?,
+      empty_import_meta: check_setting("emptyImportMeta", value.empty_import_meta)?,
+      tolerated_transform: check_setting("toleratedTransform", value.tolerated_transform)?,
+      cannot_call_namespace: check_setting("cannotCallNamespace", value.cannot_call_namespace)?,
+      configuration_field_conflict: check_setting(
+        "configurationFieldConflict",
+        value.configuration_field_conflict,
+      )?,
+      prefer_builtin_feature: check_setting("preferBuiltinFeature", value.prefer_builtin_feature)?,
+      could_not_clean_directory: check_setting(
+        "couldNotCleanDirectory",
+        value.could_not_clean_directory,
+      )?,
+      bundler_timings: check_setting("bundlerTimings", value.bundler_timings)?,
+      plugin_timings: check_setting("pluginTimings", value.plugin_timings)?,
+      duplicate_shebang: check_setting("duplicateShebang", value.duplicate_shebang)?,
+      unsupported_tsconfig_option: check_setting(
+        "unsupportedTsconfigOption",
+        value.unsupported_tsconfig_option,
+      )?,
+      ineffective_dynamic_import: check_setting(
+        "ineffectiveDynamicImport",
+        value.ineffective_dynamic_import,
+      )?,
+      large_barrel_modules: check_setting("largeBarrelModules", value.large_barrel_modules)?,
+      sourcemap_broken: check_setting("sourcemapBroken", value.sourcemap_broken)?,
+      namespace_conflict: check_setting("namespaceConflict", value.namespace_conflict)?,
+      shimmed_export: check_setting("shimmedExport", value.shimmed_export)?,
+      deprecated_import_assertion: check_setting(
+        "deprecatedImportAssertion",
+        value.deprecated_import_assertion,
+      )?,
+      invalid_import_attribute: check_setting(
+        "invalidImportAttribute",
+        value.invalid_import_attribute,
+      )?,
+      dropped_import_attribute: check_setting(
+        "droppedImportAttribute",
+        value.dropped_import_attribute,
+      )?,
+      ineffective_chunk_optimization: check_setting(
+        "ineffectiveChunkOptimization",
+        value.ineffective_chunk_optimization,
+      )?,
     })
   }
 }

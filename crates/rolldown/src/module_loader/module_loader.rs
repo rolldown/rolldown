@@ -1179,14 +1179,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     self.render_new_external_paths(&user_defined_entries, &extra_entry_points);
 
     errors.append(&mut self.errors);
-    if !self.shared_context.options.error_checks.is_empty() {
-      let (remaining, promoted) = rolldown_error::promote_warnings_to_errors(
-        std::mem::take(&mut all_warnings),
-        &self.shared_context.options.error_checks,
-      );
-      all_warnings = remaining;
-      errors.extend(promoted);
-    }
+    // Check before emitting warnings or committing a partial scan, including HMR and lazy scans.
+    errors.extend(self.shared_context.options.take_check_errors(&mut all_warnings));
     if !errors.is_empty() {
       // Enrich UNRESOLVED_IMPORT errors with import chain. Must run before
       // the revert below, which erases the failed scan's modules from the

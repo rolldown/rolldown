@@ -54,7 +54,7 @@ describe('checks severity', () => {
       expect(suppressedLogs.map((l) => l.code)).not.toContain('UNRESOLVED_IMPORT');
     }));
 
-  test('unresolvedImport: "error" fails generate, write (without writing files), and scan', () =>
+  test('unresolvedImport: "error" fails write (without writing files) and scan', () =>
     withTempDir(async (dir) => {
       const entry = path.join(dir, 'main.js');
       const outDir = path.join(dir, 'dist');
@@ -139,6 +139,7 @@ describe('checks severity', () => {
 
       const logs: RolldownLog[] = [];
       const renderError = vi.fn();
+      const generateBundle = vi.fn();
       const writeBundle = vi.fn();
       const bundle = await rolldown({
         input: entry,
@@ -147,7 +148,7 @@ describe('checks severity', () => {
         onLog(_level, log) {
           logs.push(log);
         },
-        plugins: [{ name: 'spy', renderError, writeBundle }],
+        plugins: [{ name: 'spy', renderError, generateBundle, writeBundle }],
       });
       try {
         await expect(bundle.write({ dir: outDir })).rejects.toThrow(/CIRCULAR_DEPENDENCY/);
@@ -156,10 +157,58 @@ describe('checks severity', () => {
       }
       expect(fs.existsSync(outDir)).toBe(false);
       expect(writeBundle).not.toHaveBeenCalled();
+      expect(generateBundle).not.toHaveBeenCalled();
       expect(renderError).toHaveBeenCalledWith(expect.any(Error));
       // Remaining non-promoted warnings must still be emitted before failing.
       expect(logs.map((l) => l.code)).toContain('EVAL');
       expect(logs.map((l) => l.code)).not.toContain('CIRCULAR_DEPENDENCY');
+    }));
+
+  test('a plugin can filter ordinary warnings but cannot swallow a check error', () =>
+    withTempDir(async (cwd) => {
+      fs.writeFileSync(path.join(cwd, 'main.js'), "import 'missing-pkg'; console.log(eval('1'));");
+      const codes: (string | undefined)[] = [];
+      const onLog = vi.fn();
+      await using bundle = await rolldown({
+        cwd,
+        input: './main.js',
+        checks: { unresolvedImport: 'error', eval: 'warn' },
+        onLog,
+        plugins: [
+          {
+            name: 'filter',
+            onLog(_level, log) {
+              codes.push(log.code);
+              return false;
+            },
+          },
+        ],
+      });
+      await expect(bundle.generate({})).rejects.toThrow(/UNRESOLVED_IMPORT/);
+      expect(codes).toEqual(['EVAL']);
+      expect(onLog).not.toHaveBeenCalled();
+    }));
+
+  test('checks files emitted during generateBundle before writing', () =>
+    withTempDir(async (cwd) => {
+      fs.writeFileSync(path.join(cwd, 'main.js'), 'export default 1;');
+      await using bundle = await rolldown({
+        cwd,
+        input: './main.js',
+        checks: { filenameConflict: 'error' },
+        plugins: [
+          {
+            name: 'conflict',
+            generateBundle() {
+              for (const source of ['a', 'b']) {
+                this.emitFile({ type: 'asset', fileName: 'file.txt', source });
+              }
+            },
+          },
+        ],
+      });
+      await expect(bundle.write({ dir: 'dist' })).rejects.toThrow(/FILE_NAME_CONFLICT/);
+      expect(fs.existsSync(path.join(cwd, 'dist'))).toBe(false);
     }));
 
   test('error check still fails when logLevel is silent', () =>

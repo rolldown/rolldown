@@ -208,7 +208,7 @@ impl DynamicImportVarsVisit<'_> {
       let validate = bundler_options.experimental.is_import_attributes_enabled()
         && (bundler_options.error_checks.contains(EventKindSwitcher::InvalidImportAttribute)
           || (bundler_options.on_log.is_some()
-            && bundler_options.warn_checks.contains(EventKindSwitcher::InvalidImportAttribute)));
+            && bundler_options.checks.contains(EventKindSwitcher::InvalidImportAttribute)));
       let options = import_options(import_expr.options.as_ref(), validate);
       let defer = matches!(import_expr.phase, Some(ImportPhase::Defer));
       if glob.as_bytes()[0] != b'.' && glob.as_bytes()[0] != b'/' {
@@ -297,7 +297,7 @@ impl DynamicImportVarsVisit<'_> {
     };
 
     if let Some(span) = options.assert_span
-      && self.ctx.options().is_check_enabled(EventKindSwitcher::DeprecatedImportAssertion)
+      && self.ctx.options().checks.contains(EventKindSwitcher::DeprecatedImportAssertion)
     {
       self.warnings.push(
         BuildDiagnostic::deprecated_import_assertion(

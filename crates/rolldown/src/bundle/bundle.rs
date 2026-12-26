@@ -252,16 +252,6 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
 
     self.warnings.append(&mut scan_stage_output.warnings);
 
-    let promoted = self.take_promoted_errors(&mut Vec::new());
-    if !promoted.is_empty() {
-      self.repair_cache_after_failed_build(
-        is_full_scan_mode,
-        fetched_resolved_ids,
-        Some(scan_stage_output.symbol_ref_db),
-      );
-      return Err(self.handle_build_error(promoted.into()).await);
-    }
-
     if let Err(errors) = self.end_build_phase(&mut scan_stage_output).await {
       self.repair_cache_after_failed_build(
         is_full_scan_mode,
@@ -284,6 +274,11 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     &mut self,
     scan_stage_output: &mut NormalizedScanStageOutput,
   ) -> BuildResult<()> {
+    // ModuleLoader already checked module warnings before committing the scan.
+    let errors = self.options.take_check_errors(&mut self.setup_warnings);
+    if !errors.is_empty() {
+      return Err(self.handle_build_error(errors.into()).await);
+    }
     Self::trace_action_module_graph_ready(scan_stage_output);
     // Drain before `buildEnd` so the hook receives an error thrown by `onLog` during the scan.
     if let Err(errors) = self.merge_log_hook_errors(Ok(())).await {
@@ -306,6 +301,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     &mut self,
     mut errors: BatchedBuildDiagnostic,
   ) -> BatchedBuildDiagnostic {
+    errors.extend(self.options.take_check_errors(&mut self.setup_warnings));
     self.emit_warnings_of_failed_build().await;
     debug_assert!(errors.iter().all(|e| e.severity() == Severity::Error));
     if let Err(error) = self
@@ -397,7 +393,8 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
           err.to_string(),
         );
         if self.options.error_checks.contains(EventKindSwitcher::CouldNotCleanDirectory) {
-          return Err(self.handle_render_error(vec![diag].into()).await);
+          self.warnings.extend(scan_stage_output.warnings);
+          return Err(self.handle_render_error(diag.into()).await);
         }
         self.setup_warnings.push(diag.with_severity_warning());
       }
@@ -483,6 +480,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     }
 
     self.plugin_driver.write_bundle(&mut output.assets, &self.options, &mut self.warnings).await?;
+    self.check_emitted_files().await?;
 
     Ok(output)
   }
@@ -505,49 +503,19 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     if let Ok(output) = &mut result {
       output.warnings.append(&mut self.warnings);
       output.warnings.append(&mut self.setup_warnings);
-      if !self.options.error_checks.is_empty() {
-        let (remaining, promoted) = rolldown_error::promote_warnings_to_errors(
-          std::mem::take(&mut output.warnings),
-          &self.options.error_checks,
-        );
-        if !promoted.is_empty() {
-          self.warnings = remaining;
-          return Err(self.handle_render_error(promoted.into()).await);
-        }
-        output.warnings = remaining;
-      }
     }
     result
   }
 
-  /// Partition `extra_warnings`, `self.warnings`, and `self.setup_warnings` by
-  /// `options.error_checks`, leaving non-promoted warnings in place and returning
-  /// any diagnostics promoted to `Severity::Error`.
-  fn take_promoted_errors(
-    &mut self,
-    extra_warnings: &mut Vec<BuildDiagnostic>,
-  ) -> Vec<BuildDiagnostic> {
-    if self.options.error_checks.is_empty() {
-      return Vec::new();
+  /// Flushing files emitted by `generateBundle` or `writeBundle` can add filename conflicts.
+  async fn check_emitted_files(&mut self) -> BuildResult<()> {
+    if self.options.error_checks.contains(EventKindSwitcher::FilenameConflict) {
+      let errors = self.options.take_check_errors(&mut self.warnings);
+      if !errors.is_empty() {
+        return Err(self.handle_render_error(errors.into()).await);
+      }
     }
-    let (remaining_extra, mut promoted) = rolldown_error::promote_warnings_to_errors(
-      std::mem::take(extra_warnings),
-      &self.options.error_checks,
-    );
-    *extra_warnings = remaining_extra;
-    let (remaining_warnings, promoted_warnings) = rolldown_error::promote_warnings_to_errors(
-      std::mem::take(&mut self.warnings),
-      &self.options.error_checks,
-    );
-    self.warnings = remaining_warnings;
-    promoted.extend(promoted_warnings);
-    let (remaining_setup, promoted_setup) = rolldown_error::promote_warnings_to_errors(
-      std::mem::take(&mut self.setup_warnings),
-      &self.options.error_checks,
-    );
-    self.setup_warnings = remaining_setup;
-    promoted.extend(promoted_setup);
-    promoted
+    Ok(())
   }
 
   /// A plugin may read `chunk.code` in `generateBundle` or `writeBundle` before a later hook fails, so the
@@ -648,17 +616,27 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
 
     let mut output = match bundle_output {
       Ok(output) => output,
-      Err(errors) => return Err(self.handle_render_error(errors).await),
+      Err(mut errors) => {
+        errors.extend(self.options.take_check_errors(&mut self.warnings));
+        return Err(self.handle_render_error(errors).await);
+      }
     };
     output.hmr_generation = dev_rows.as_ref().map(DevRowsView::generation);
 
     // Add additional files from build plugins.
     self.file_emitter.add_additional_files(&mut output.assets, &mut self.warnings);
 
+    // A failed render must not reach generateBundle, which can have its own side effects.
+    let errors = self.options.take_check_errors(&mut self.warnings);
+    if !errors.is_empty() {
+      return Err(self.handle_render_error(errors.into()).await);
+    }
+
     self
       .plugin_driver
       .generate_bundle(&mut output.assets, is_write, &self.options, &mut self.warnings)
       .await?;
+    self.check_emitted_files().await?;
 
     if let Err(errors) =
       GenerateStage::validate_mangle_properties_output(&self.options, &output.assets)
@@ -673,12 +651,6 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
             .into(),
         );
       }
-    }
-
-    let promoted = self.take_promoted_errors(&mut output.warnings);
-    if !promoted.is_empty() {
-      self.warnings.append(&mut output.warnings);
-      return Err(self.handle_render_error(promoted.into()).await);
     }
 
     Self::trace_action_output_chunk_graph_ready(&output.assets);

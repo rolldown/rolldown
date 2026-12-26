@@ -384,7 +384,7 @@ impl CacheHash for NormalizedBundlerOptions {
       dynamic_import_in_cjs,
       manual_code_splitting,
       inline_common_chunks,
-      warn_checks,
+      checks,
       error_checks,
       profiler_names,
       watch,
@@ -467,7 +467,7 @@ impl CacheHash for NormalizedBundlerOptions {
     dynamic_import_in_cjs.cache_hash(h);
     manual_code_splitting.cache_hash(h);
     inline_common_chunks.cache_hash(h);
-    warn_checks.cache_hash(h);
+    checks.cache_hash(h);
     error_checks.cache_hash(h);
     profiler_names.cache_hash(h);
     watch.cache_hash(h);

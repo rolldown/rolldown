@@ -15,7 +15,7 @@ use rolldown::{Bundler, HmrScanWarningsOutcome, ScanWarningsMode, plugin::WatchF
 
 use crate::{
   BundleOutput, HmrUpdatesHandled,
-  dev_context::SharedDevContext,
+  dev_context::{DevContext, SharedDevContext},
   types::{coordinator_msg::CoordinatorMsg, error_stage::ErrorStage, task_input::TaskInput},
 };
 
@@ -294,17 +294,8 @@ impl BundlingTask {
     drop(bundler);
 
     if let Some(output) = &mut additional_output {
-      let (remaining, promoted) = rolldown_error::promote_warnings_to_errors(
-        std::mem::take(&mut output.warnings),
-        &options.error_checks,
-      );
-      output.warnings = remaining;
-      if !promoted.is_empty() {
-        let _ = rolldown::emit_warnings(&output.warnings, &options).await;
-        hmr_result = Err(promoted.into());
-        self.bundler.lock().await.mark_lost_hmr_update();
-      } else if let Err(err) = rolldown::emit_warnings(&output.warnings, &options).await {
-        hmr_result = Err(err.into());
+      if let Err(err) = DevContext::emit_asset_warnings(output, &options).await {
+        hmr_result = Err(err);
         // `compute_hmr_update_for_file_changes` already merged this edit into the graph,
         // but the update will not be sent. Mark the update as lost so the next task upgrades
         // to a full build and reloads clients.

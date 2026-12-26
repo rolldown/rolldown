@@ -35,7 +35,6 @@ pub use crate::{
   utils::ResultExt,
   utils::downcast_napi_error_diagnostics,
   utils::filter_out_disabled_diagnostics,
-  utils::promote_warnings_to_errors,
   utils::resolve_error_to_message,
 };
 

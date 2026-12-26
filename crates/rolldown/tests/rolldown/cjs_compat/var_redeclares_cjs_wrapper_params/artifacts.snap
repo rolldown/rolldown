@@ -1,0 +1,189 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// exports_fallback.cjs
+var require_exports_fallback = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports = exports || {};
+	exports.add = function(a, b) {
+		return a + b;
+	};
+}));
+// module_fallback.cjs
+var require_module_fallback = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module = module || {};
+	module.exports = { mul: function(a, b) {
+		return a * b;
+	} };
+}));
+// dep.cjs
+var require_dep = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.value = 42;
+}));
+// require_fallback.cjs
+var require_require_fallback = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.depValue = require_dep().value;
+}));
+// require_if.cjs
+var require_require_if = /* @__PURE__ */ __commonJSMin(((exports) => {
+	if (__require) exports.dep = require_dep().value;
+}));
+// exports_no_init.cjs
+var require_exports_no_init = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.ok = true;
+}));
+// exports_overwrite.cjs
+var require_exports_overwrite = /* @__PURE__ */ __commonJSMin((() => {
+	var exports = { local: true };
+	exports.x = 1;
+}));
+// exports_if.cjs
+var require_exports_if$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
+	if (exports) exports.ok = true;
+}));
+// exports_typeof.cjs
+var require_exports_typeof = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports = typeof exports === "object" ? exports : {};
+	exports.ok = true;
+}));
+// cjs_pkg/exports_if.js
+var require_exports_if = /* @__PURE__ */ __commonJSMin(((exports) => {
+	if (exports) exports.ok = true;
+}));
+// cjs_conditional.cjs
+var require_cjs_conditional = /* @__PURE__ */ __commonJSMin(((exports) => {
+	if (typeof globalThis.__never_defined__ !== "undefined") exports = {};
+	exports.condOk = true;
+}));
+// esm_with_var_exports.js
+var import_exports_fallback = /* @__PURE__ */ __toESM(require_exports_fallback());
+var import_module_fallback = /* @__PURE__ */ __toESM(require_module_fallback());
+var import_require_fallback = /* @__PURE__ */ __toESM(require_require_fallback());
+var import_require_if = /* @__PURE__ */ __toESM(require_require_if());
+require_exports_no_init();
+var import_exports_overwrite = /* @__PURE__ */ __toESM(require_exports_overwrite());
+var import_exports_if = /* @__PURE__ */ __toESM(require_exports_if$1());
+var import_exports_typeof = /* @__PURE__ */ __toESM(require_exports_typeof());
+var import_exports_if$1 = /* @__PURE__ */ __toESM(require_exports_if());
+var import_cjs_conditional = /* @__PURE__ */ __toESM(require_cjs_conditional());
+var exports$1 = exports$1 || {};
+exports$1.local = true;
+const localExports = exports$1;
+// main.js
+const results = {
+	add: import_exports_fallback.add(1, 2),
+	mul: import_module_fallback.mul(3, 4),
+	depValue: import_require_fallback.depValue,
+	requireIfDep: import_require_if.dep,
+	ok: true,
+	overwriteKeys: Object.keys(import_exports_overwrite.default),
+	ifOk: import_exports_if.ok,
+	typeofOk: import_exports_typeof.ok,
+	cjsPkgIfOk: import_exports_if$1.ok,
+	condOk: import_cjs_conditional.condOk,
+	esmA: 1,
+	esmLocalExports: localExports.local
+};
+export { results };
+
+```
+
+# Variant: cjs: [format: Cjs]
+
+## Assets
+
+### main.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+// HIDDEN [\0rolldown/runtime.js]
+// exports_fallback.cjs
+var require_exports_fallback = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports = exports || {};
+	exports.add = function(a, b) {
+		return a + b;
+	};
+}));
+// module_fallback.cjs
+var require_module_fallback = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module = module || {};
+	module.exports = { mul: function(a, b) {
+		return a * b;
+	} };
+}));
+// dep.cjs
+var require_dep = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.value = 42;
+}));
+// require_fallback.cjs
+var require_require_fallback = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.depValue = require_dep().value;
+}));
+// require_if.cjs
+var require_require_if = /* @__PURE__ */ __commonJSMin(((exports) => {
+	if (require) exports.dep = require_dep().value;
+}));
+// exports_no_init.cjs
+var require_exports_no_init = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.ok = true;
+}));
+// exports_overwrite.cjs
+var require_exports_overwrite = /* @__PURE__ */ __commonJSMin((() => {
+	var exports = { local: true };
+	exports.x = 1;
+}));
+// exports_if.cjs
+var require_exports_if$1 = /* @__PURE__ */ __commonJSMin(((exports) => {
+	if (exports) exports.ok = true;
+}));
+// exports_typeof.cjs
+var require_exports_typeof = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports = typeof exports === "object" ? exports : {};
+	exports.ok = true;
+}));
+// cjs_pkg/exports_if.js
+var require_exports_if = /* @__PURE__ */ __commonJSMin(((exports) => {
+	if (exports) exports.ok = true;
+}));
+// cjs_conditional.cjs
+var require_cjs_conditional = /* @__PURE__ */ __commonJSMin(((exports) => {
+	if (typeof globalThis.__never_defined__ !== "undefined") exports = {};
+	exports.condOk = true;
+}));
+// esm_with_var_exports.js
+var import_exports_fallback = /* @__PURE__ */ __toESM(require_exports_fallback());
+var import_module_fallback = /* @__PURE__ */ __toESM(require_module_fallback());
+var import_require_fallback = /* @__PURE__ */ __toESM(require_require_fallback());
+var import_require_if = /* @__PURE__ */ __toESM(require_require_if());
+require_exports_no_init();
+var import_exports_overwrite = /* @__PURE__ */ __toESM(require_exports_overwrite());
+var import_exports_if = /* @__PURE__ */ __toESM(require_exports_if$1());
+var import_exports_typeof = /* @__PURE__ */ __toESM(require_exports_typeof());
+var import_exports_if$1 = /* @__PURE__ */ __toESM(require_exports_if());
+var import_cjs_conditional = /* @__PURE__ */ __toESM(require_cjs_conditional());
+var exports$1 = exports$1 || {};
+exports$1.local = true;
+const localExports = exports$1;
+// main.js
+const results = {
+	add: import_exports_fallback.add(1, 2),
+	mul: import_module_fallback.mul(3, 4),
+	depValue: import_require_fallback.depValue,
+	requireIfDep: import_require_if.dep,
+	ok: true,
+	overwriteKeys: Object.keys(import_exports_overwrite.default),
+	ifOk: import_exports_if.ok,
+	typeofOk: import_exports_typeof.ok,
+	cjsPkgIfOk: import_exports_if$1.ok,
+	condOk: import_cjs_conditional.condOk,
+	esmA: 1,
+	esmLocalExports: localExports.local
+};
+exports.results = results;
+
+```

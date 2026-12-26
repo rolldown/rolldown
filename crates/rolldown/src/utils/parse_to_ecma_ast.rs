@@ -125,6 +125,7 @@ pub async fn parse_to_ecma_ast(
     ecma_ast,
     stable_id,
     &resolved_id.id,
+    resolved_id.module_def_format,
     should_warn_on_invalid_annotation,
     &parsed_type,
     *replace_global_define_config,

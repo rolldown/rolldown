@@ -1,0 +1,6 @@
+{
+  "_comment": "https://github.com/rolldown/rolldown/issues/12523: a circular export * branch resolves to null, so the name comes from the external star export.",
+  "config": {
+    "external": ["node:assert", "node:path"]
+  }
+}

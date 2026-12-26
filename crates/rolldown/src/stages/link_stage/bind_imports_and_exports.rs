@@ -218,6 +218,7 @@ pub enum ImportStatus {
     // owner: NormalModuleId,
     symbol: SymbolRef,
     potentially_ambiguous_export_star_refs: Vec<SymbolRef>,
+    cjs_conflicting_export_star_refs: Vec<SymbolRef>,
   },
 
   /// The imported file is CommonJS and has unknown exports
@@ -2533,7 +2534,11 @@ impl BindImportsAndExportsContext<'_> {
         && !self.import_cycles.imports_finish_before_evaluation(self.index_modules, importer.idx)
         && !self.import_cycles.same_cycle(self.index_modules, importer.idx, importee.idx)
       {
-        return ImportStatus::Found { symbol, potentially_ambiguous_export_star_refs: vec![] };
+        return ImportStatus::Found {
+          symbol,
+          potentially_ambiguous_export_star_refs: vec![],
+          cjs_conflicting_export_star_refs: vec![],
+        };
       }
       return ImportStatus::CommonJS;
     }
@@ -2547,6 +2552,7 @@ impl BindImportsAndExportsContext<'_> {
           .unwrap_or(importee.namespace_object_ref),
         // owner: importee_id,
         potentially_ambiguous_export_star_refs: vec![],
+        cjs_conflicting_export_star_refs: vec![],
       },
       Specifier::Literal(literal_imported) => {
         match self.metas[importee_id].resolved_exports.get(literal_imported) {
@@ -2562,6 +2568,11 @@ impl BindImportsAndExportsContext<'_> {
                 symbol: export.symbol_ref,
                 potentially_ambiguous_export_star_refs: export
                   .potentially_ambiguous_symbol_refs
+                  .as_deref()
+                  .cloned()
+                  .unwrap_or_default(),
+                cjs_conflicting_export_star_refs: export
+                  .cjs_conflicting_symbol_refs
                   .as_deref()
                   .cloned()
                   .unwrap_or_default(),
@@ -2761,6 +2772,48 @@ impl BindImportsAndExportsContext<'_> {
     }
   }
 
+  /// A cyclic branch resolves to null per `ResolveExport`, so when no ESM star branch survived,
+  /// a CommonJS conflict or a dynamic (`export *` from an external/CommonJS module) branch can
+  /// still supply the name.
+  fn apply_cycle_fallback(
+    &mut self,
+    ret: MatchImportKind,
+    cycle_in_own_frames: bool,
+    cjs_fallback: Option<(ModuleIdx, CompactStr, SymbolRef)>,
+    dynamic_fallback: Option<(ModuleIdx, CompactStr)>,
+  ) -> MatchImportKind {
+    if !matches!(ret, MatchImportKind::Cycle { .. }) {
+      return ret;
+    }
+    if let Some((module_idx, name, commonjs_symbol)) = cjs_fallback {
+      let namespace_ref = self.index_modules[module_idx]
+        .as_normal()
+        .expect("fallback module is normal")
+        .namespace_object_ref;
+      self.metas[module_idx].included_commonjs_export_symbol.insert(commonjs_symbol);
+      if cycle_in_own_frames
+        && let Some(resolved_export) = self.metas[module_idx].resolved_exports.get_mut(&name)
+      {
+        resolved_export.symbol_ref = commonjs_symbol;
+        resolved_export.came_from_commonjs = true;
+      }
+      return MatchImportKind::NormalAndNamespace { namespace_ref, alias: name };
+    }
+    if let Some((module_idx, name)) = dynamic_fallback {
+      let namespace_ref = self.index_modules[module_idx]
+        .as_normal()
+        .expect("fallback module is normal")
+        .namespace_object_ref;
+      if cycle_in_own_frames {
+        let meta = &mut self.metas[module_idx];
+        meta.resolved_exports.remove(&name);
+        meta.star_export_record_by_name.remove(&name);
+      }
+      return MatchImportKind::NormalAndNamespace { namespace_ref, alias: name };
+    }
+    ret
+  }
+
   fn match_import_with_export(
     &mut self,
     ctx: &mut MatchingContext,
@@ -2776,6 +2829,12 @@ impl BindImportsAndExportsContext<'_> {
 
     let mut ambiguous_results = vec![];
     let mut reexports = vec![];
+    // Fallbacks for a resolution that only reaches a cycle. `cjs_fallback` is a conflicting
+    // CommonJS candidate (its namespace property is read and the symbol marked included, like
+    // `DynamicFallbackWithCommonjsReference`); `dynamic_fallback` covers unknown exports from
+    // `export *` of an external or dynamic CommonJS module (like `DynamicFallback`).
+    let mut cjs_fallback: Option<(ModuleIdx, CompactStr, SymbolRef)> = None;
+    let mut dynamic_fallback: Option<(ModuleIdx, CompactStr)> = None;
     // The ambiguous-branch recursion below inherits a clone of the caller's stack, so a cycle can
     // match a frame belonging to the *outer* request. Resolving that as null is still right for
     // THIS request, but such a resolution is context-dependent and must not be persisted into the
@@ -2842,10 +2901,22 @@ impl BindImportsAndExportsContext<'_> {
             reexports,
           });
         }
-        ImportStatus::Found { symbol, potentially_ambiguous_export_star_refs } => {
+        ImportStatus::Found {
+          symbol,
+          potentially_ambiguous_export_star_refs,
+          cjs_conflicting_export_star_refs,
+        } => {
           for ambiguous_ref in &potentially_ambiguous_export_star_refs {
             let branch = self.match_star_branch(ctx, &tracker, &reexports, *ambiguous_ref);
             ambiguous_results.push(branch);
+          }
+          if let Specifier::Literal(imported_name) = &tracker.imported {
+            if let Some(&commonjs_symbol) = cjs_conflicting_export_star_refs.first() {
+              cjs_fallback = Some((tracker.importee, imported_name.clone(), commonjs_symbol));
+            }
+            if self.metas[tracker.importee].has_dynamic_exports {
+              dynamic_fallback = Some((tracker.importee, imported_name.clone()));
+            }
           }
 
           // If this is a re-export of another import, continue for another
@@ -2946,6 +3017,8 @@ impl BindImportsAndExportsContext<'_> {
     {
       resolved_export.symbol_ref = export;
     }
+
+    let ret = self.apply_cycle_fallback(ret, cycle_in_own_frames, cjs_fallback, dynamic_fallback);
 
     // The resolved `export *` candidates agree, but a skipped one may point to a different binding.
     let ret = match ret {

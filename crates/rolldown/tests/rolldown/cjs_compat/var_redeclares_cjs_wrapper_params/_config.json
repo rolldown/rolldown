@@ -2,7 +2,5 @@
   "config": {
     "input": [{ "name": "main", "import": "./main.js" }]
   },
-  "configVariants": [
-    { "_configName": "cjs", "format": "cjs" }
-  ]
+  "configVariants": [{ "_configName": "cjs", "format": "cjs" }]
 }

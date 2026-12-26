@@ -3,9 +3,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { results } =
-  globalThis.__configName === 'cjs'
-    ? require('./dist/main.js')
-    : await import('./dist/main.js');
+  globalThis.__configName === 'cjs' ? require('./dist/main.js') : await import('./dist/main.js');
 
 assert.equal(results.add, require('./exports_fallback.cjs').add(1, 2));
 assert.equal(results.mul, require('./module_fallback.cjs').mul(3, 4));

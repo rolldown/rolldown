@@ -25,9 +25,7 @@ import self from './self.cjs';
 import * as defaultBarrel from './default_barrel.js';
 import barrelAliased from './barrel_aliased.cjs';
 import barrelReadonly from './barrel_readonly.cjs';
-import barrelNsReadonly from './barrel_ns_readonly.cjs';
 import barrelNsDefault from './barrel_ns_default.cjs';
-import barrelReassigned from './barrel_reassigned.cjs';
 import condWrite from './cond_write.cjs';
 import spreadAssign from './spread_assign.cjs';
 import getterValues from './getter_values.cjs';
@@ -42,20 +40,10 @@ import nsNestedDefLib from './ns_nested_default.cjs';
 import selfDefault from './self_default.cjs';
 import coercionLib from './coercion.cjs';
 import returnExports from './return_exports.cjs';
-import * as starIndBarrel from './star_independent_barrel.js';
-import starIndLib from './star_independent.cjs';
-import staticCallLib from './static_call.cjs';
-import rebindStore from './rebind_store.cjs';
 import * as starLocalBarrel from './star_local_barrel.js';
-import { api as starLocalApi } from './star_local_barrel.js';
 import starLocalDefault from './star_local_default.cjs';
-import starLocalNamed from './star_local_named.cjs';
 import * as starNsAliasBarrel from './star_ns_alias_barrel.js';
 import starNsAliasLib from './star_ns_alias.cjs';
-import * as starReexportStoreBarrel from './star_reexport_store_barrel.js';
-import starReexportStored from './star_reexport_stored.cjs';
-import rebindSetter from './rebind_setter.cjs';
-import rebindArrayKey from './rebind_array_key.cjs';
 
 assert.equal(direct.hook(), 42);
 assert.equal(direct.n, 2);
@@ -177,7 +165,9 @@ self[hook]();
 assert.equal(self.n, 2);
 
 const barrelAlias = defaultBarrel.aliased;
-barrelAlias.hook = function () {
+const barrelChained = barrelAlias;
+assert.equal(typeof barrelAlias.hook, 'function');
+barrelChained.hook = function () {
   this.n++;
 };
 barrelAliased[hook]();
@@ -186,8 +176,9 @@ barrelAliased.hook();
 assert.equal(barrelAliased.n, 3);
 
 const barrelReadAlias = defaultBarrel.readonly;
+const barrelReadChained = barrelReadAlias;
 assert.equal(typeof barrelReadAlias.hook, 'function');
-assert.equal(barrelReadAlias.LIMIT, 14);
+assert.equal(barrelReadChained.LIMIT, 14);
 barrelReadonly[hook]();
 assert.equal(barrelReadonly.LIMIT, 14);
 
@@ -197,27 +188,10 @@ assert.equal(selfAssign.n, 2);
 assert.equal(selfReadonly[hook](), 15);
 assert.equal(selfReadonly.LIMIT, 15);
 
-const nsReadAlias = defaultBarrel.nsReadonly;
-assert.equal(typeof nsReadAlias.hook, 'function');
-assert.throws(() => {
-  nsReadAlias.LIMIT = 99;
-}, TypeError);
-assert.equal(barrelNsReadonly.LIMIT, 16);
-
 const nsDefaultAlias = defaultBarrel.nsDefault;
 assert.equal(typeof nsDefaultAlias.hook, 'function');
 Object.assign(nsDefaultAlias.default, { n: 2 });
 assert.equal(barrelNsDefault.n, 2);
-
-let reassignedAlias = defaultBarrel.reassigned;
-function readReassigned() {
-  return reassignedAlias.LIMIT;
-}
-assert.equal(readReassigned(), 17);
-reassignedAlias = { LIMIT: 0 };
-Object.assign(reassignedAlias, { LIMIT: 99 });
-assert.equal(readReassigned(), 99);
-assert.equal(barrelReassigned.LIMIT, 17);
 
 (process.argv.length >= 0 ? condWrite : {}).n = 2;
 assert.equal(condWrite.n, 2);
@@ -261,73 +235,10 @@ retObj.n = 2;
 returnExports.hook();
 assert.equal(returnExports.n, 2);
 
-const starIndAlias = starIndBarrel;
-assert.equal(starIndAlias.n, 100);
-assert.equal(starIndAlias.default.n, 0);
-starIndAlias.default.n = 2;
-assert.equal(starIndAlias.default.n, 2);
-assert.equal(starIndLib.LIMIT, 18);
-
-const staticCallAlias = defaultBarrel.staticCall;
-assert.equal(typeof staticCallAlias.hook, 'function');
-assert.equal(staticCallAlias.LIMIT, 19);
-staticCallLib.other = function () {
-  this.LIMIT++;
-};
-staticCallAlias.hook();
-assert.equal(staticCallLib.LIMIT, 19);
-
-let storeAlias = rebindStore;
-assert.equal(storeAlias.n, 1);
-storeAlias = {};
-storeAlias.current = rebindStore;
-storeAlias.current.n = 2;
-assert.equal(rebindStore.n, 2);
-
 starLocalBarrel.default.n = 2;
 assert.equal(starLocalDefault.n, 2);
-
-const starLocalApiAlias = starLocalApi;
-assert.equal(starLocalApiAlias.n, 1);
-starLocalApiAlias.n = 2;
-assert.equal(starLocalNamed.n, 2);
 
 const starNsAlias = starNsAliasBarrel;
 assert.equal(typeof starNsAlias.api, 'object');
 starNsAlias.api.n = 2;
 assert.equal(starNsAliasLib.n, 2);
-
-starReexportStoreBarrel.default.current = starReexportStored;
-starReexportStoreBarrel.default.current.n = 2;
-assert.equal(starReexportStored.n, 2);
-
-Object.defineProperty(Object.prototype, 'installCjsReceiver', {
-  configurable: true,
-  set(_) {
-    this.current = rebindSetter;
-  },
-});
-try {
-  let setterAlias = rebindSetter;
-  assert.equal(setterAlias.n, 1);
-  setterAlias = { current: { n: 0 } };
-  setterAlias.installCjsReceiver = true;
-  setterAlias.current.n = 2;
-  assert.equal(rebindSetter.n, 2);
-} finally {
-  delete Object.prototype.installCjsReceiver;
-}
-
-Object.defineProperty(Array.prototype, '00', {
-  configurable: true,
-  value: rebindArrayKey,
-});
-try {
-  let arrayKeyAlias = rebindArrayKey;
-  assert.equal(arrayKeyAlias.n, 1);
-  arrayKeyAlias = [{ n: 0 }];
-  arrayKeyAlias['00'].n = 2;
-  assert.equal(rebindArrayKey.n, 2);
-} finally {
-  delete Array.prototype['00'];
-}

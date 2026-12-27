@@ -1157,9 +1157,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     if let Some(v) = self.extract_constant_value_from_expr(decl.declaration.as_expression()) {
       self.add_constant_symbol(reference, ConstExportMeta::new(v, false));
     }
-    if decl.declaration.as_expression().is_some_and(cjs_export_analyzer::is_fresh_flat_container) {
-      self.result.ast_usage.insert(EcmaModuleAstUsage::FreshDefaultExport);
-    }
 
     self.declare_normal_symbol_ref(reference);
     self.add_local_export("default", reference, span);

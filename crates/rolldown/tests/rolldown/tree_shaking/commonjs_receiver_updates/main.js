@@ -22,6 +22,11 @@ import internal from './internal.cjs';
 import aliased from './aliased.cjs';
 import passed from './passed.cjs';
 import self from './self.cjs';
+import * as defaultBarrel from './default_barrel.js';
+import barrelAliased from './barrel_aliased.cjs';
+import barrelReadonly from './barrel_readonly.cjs';
+import selfAssign from './self_assign.cjs';
+import selfReadonly from './self_readonly.cjs';
 
 assert.equal(direct.hook(), 42);
 assert.equal(direct.n, 2);
@@ -141,3 +146,24 @@ assert.equal(passed.n, 2);
 
 self[hook]();
 assert.equal(self.n, 2);
+
+const barrelAlias = defaultBarrel.aliased;
+barrelAlias.hook = function () {
+  this.n++;
+};
+barrelAliased[hook]();
+assert.equal(barrelAliased.n, 2);
+barrelAliased.hook();
+assert.equal(barrelAliased.n, 3);
+
+const barrelReadAlias = defaultBarrel.readonly;
+assert.equal(typeof barrelReadAlias.hook, 'function');
+assert.equal(barrelReadAlias.LIMIT, 14);
+barrelReadonly[hook]();
+assert.equal(barrelReadonly.LIMIT, 14);
+
+selfAssign[hook]();
+assert.equal(selfAssign.n, 2);
+
+assert.equal(selfReadonly[hook](), 15);
+assert.equal(selfReadonly.LIMIT, 15);

@@ -4,7 +4,7 @@ use oxc_index::IndexVec;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-use crate::{ImportRecordIdx, StmtEvalFlags, SymbolOrMemberExprRef, SymbolRef};
+use crate::{ImportRecordIdx, StmtEvalFlags, SymbolOrMemberExprRef, SymbolRef, SymbolRefFlags};
 
 use super::symbol_or_member_expr_ref::TaggedSymbolRef;
 
@@ -26,6 +26,8 @@ const _: () = assert!(size_of::<DeclaredSymbols>() == size_of::<Vec<TaggedSymbol
 pub struct CjsReceiverRefs {
   /// Identifier assignments such as `lib.log = noop`. Resolve imports after binding.
   pub replacements: FxHashMap<NodeId, SymbolRef>,
+  /// CJS object uses on static member chains such as `barrel.lib` or `ns.default`.
+  pub member_uses: FxHashMap<NodeId, SymbolRefFlags>,
   pub dependencies: Vec<(StmtInfoIdx, SymbolRef)>,
   /// A replaced method can access any sibling, but only if its installer survives.
   pub writes: Vec<(StmtInfoIdx, SymbolRef)>,

@@ -1,0 +1,11 @@
+{
+  "_comment": "`first.js` calls `import('./a.js')` and `second.js` calls `import('./z.js')`. With two modules loading the cycle, no single list of calls tells which entry loads first, and the walk keeps its order.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+// z.js
+const z = ["z"].join("");
+// a.js
+const a = `a(${z})`;
+export { z as n, a as t };
+
+```
+
+## a2.js
+
+```js
+export { t as a } from "./a.js";
+
+```
+
+## main.js
+
+```js
+// main.js
+if (globalThis.loadZFirst) await import("./z.js");
+const { a } = await import("./a2.js");
+const value = a;
+export { value };
+
+```
+
+## z.js
+
+```js
+import "./a.js";
+
+```

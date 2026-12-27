@@ -12,6 +12,27 @@ use rustc_hash::FxHashSet;
 use super::AstScanner;
 
 impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
+  /// Whether the current expression runs each time the module is evaluated. Only ancestors that
+  /// always evaluate their children are accepted.
+  pub(super) fn runs_unconditionally(&self) -> bool {
+    self.visit_path.iter().all(|kind| {
+      matches!(
+        kind,
+        AstKind::Program(_)
+          | AstKind::ExpressionStatement(_)
+          | AstKind::VariableDeclaration(_)
+          | AstKind::VariableDeclarator(_)
+          | AstKind::ExportDeclaration(_)
+          | AstKind::ExportDefaultDeclaration(_)
+          | AstKind::AwaitExpression(_)
+          | AstKind::ParenthesizedExpression(_)
+          | AstKind::StaticMemberExpression(_)
+          | AstKind::CallExpression(_)
+          | AstKind::ArrayExpression(_)
+      )
+    })
+  }
+
   pub fn update_dynamic_import_binding_usage_info(
     &mut self,
     ident: &IdentifierReference,

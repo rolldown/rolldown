@@ -1,0 +1,39 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+export { n as a } from "./c.js";
+
+```
+
+## c.js
+
+```js
+// a.js
+const a = `a(b)`;
+// c.js
+const c = `c(${a})`;
+export { a as n, c as t };
+
+```
+
+## c2.js
+
+```js
+export { t as c } from "./c.js";
+
+```
+
+## main.js
+
+```js
+// main.js
+const [{ c }, { a }] = await Promise.all([import("./c2.js"), import("./a.js")]);
+const values = [a, c];
+export { values };
+
+```

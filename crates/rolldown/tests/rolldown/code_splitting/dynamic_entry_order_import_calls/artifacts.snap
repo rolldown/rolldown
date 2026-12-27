@@ -1,0 +1,43 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## create.js
+
+```js
+export { n as create } from "./store.js";
+
+```
+
+## main.js
+
+```js
+// main.js
+const { store } = await import("./store2.js");
+const { create } = await import("./create.js");
+const names = [store.name, create("other").name];
+export { names };
+
+```
+
+## store.js
+
+```js
+// create.js
+const create = (name) => ({
+	name,
+	root: () => store
+});
+// store.js
+const store = create("main");
+export { create as n, store as t };
+
+```
+
+## store2.js
+
+```js
+export { t as store } from "./store.js";
+
+```

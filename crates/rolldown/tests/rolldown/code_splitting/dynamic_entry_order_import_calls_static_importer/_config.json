@@ -1,0 +1,11 @@
+{
+  "_comment": "`loader.js` statically imports `a.js` and calls `import('./z.js')`. The static import runs the `a.js`/`z.js` cycle before the call, so the call does not tell which entry loads first, and the walk keeps its order.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ]
+  }
+}

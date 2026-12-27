@@ -113,7 +113,12 @@ export function bindingifyInputOptions(
     ),
     optimization: inputOptions.optimization,
     context: inputOptions.context,
-    tsconfig: inputOptions.resolve?.tsconfigFilename ?? inputOptions.tsconfig,
+    tsconfig:
+      inputOptions.resolve?.tsconfigFilename ??
+      inputOptions.tsconfig ??
+      // No file system to find one in, and each failed lookup throws in JS.
+      // See internal-docs/workerd-managed-instance/implementation.md.
+      (import.meta.workerdBuild ? false : undefined),
   };
 }
 

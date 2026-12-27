@@ -1,24 +1,27 @@
 import path from 'node:path';
 import { defineTest } from 'rolldown-tests';
 import { viteJsonPlugin } from 'rolldown/experimental';
-import { expect } from 'vitest';
+
+const transformed = new Map<string, string>();
 
 export default defineTest({
-  sequential: true,
   config: {
     input: 'main.js',
     plugins: [
       viteJsonPlugin({ namedExports: true, stringify: true }),
       {
         name: 'test-plugin',
-        async transform(code, id) {
+        transform(code, id) {
           if (id.endsWith('.json')) {
-            await expect(code).toMatchFileSnapshot(
-              path.resolve(import.meta.dirname, `${path.basename(id)}.snap`),
-            );
+            transformed.set(path.basename(id), code);
           }
         },
       },
     ],
+  },
+  async afterTest(_output, { expect }) {
+    for (const [name, code] of transformed) {
+      await expect(code).toMatchFileSnapshot(path.resolve(import.meta.dirname, `${name}.snap`));
+    }
   },
 });

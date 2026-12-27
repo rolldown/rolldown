@@ -41,6 +41,7 @@ export { f, load, main_exports };
 ### dynamic.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_main = require("./main2.js");
 Object.defineProperty(exports, "ns", {
 	enumerable: true,

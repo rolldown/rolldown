@@ -24,25 +24,25 @@ jobs:
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
-      # Publishes only for a merged `release: perf-kit@x.y.z` commit.
+      # Publishes only for a merged `release: @rolldown/perf-kit@x.y.z` commit.
       - name: Resolve release
         id: version
         run: |
           subject=$(git log -1 --format=%s)
           version=$(node -p "require('./packages/perf-kit/package.json').version")
-          if [[ ! "$subject" =~ ^release:\ perf-kit@([^ ]+)(\ \(#[0-9]+\))?$ ]]; then
+          if [[ ! "$subject" =~ ^release:\ @rolldown/perf-kit@([^ ]+)(\ \(#[0-9]+\))?$ ]]; then
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "${BASH_REMATCH[1]}" != "$version" ]; then
-            echo "::error::The release commit is for perf-kit@${BASH_REMATCH[1]}, but packages/perf-kit/package.json is ${version}"
+            echo "::error::The release commit is for @rolldown/perf-kit@${BASH_REMATCH[1]}, but packages/perf-kit/package.json is ${version}"
             exit 1
           fi
-          if git ls-remote --exit-code --tags "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/perf-kit@${version}" > /dev/null; then
-            echo "::error::Tag perf-kit@${version} already exists"
+          if git ls-remote --exit-code --tags "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/@rolldown/perf-kit@${version}" > /dev/null; then
+            echo "::error::Tag @rolldown/perf-kit@${version} already exists"
             exit 1
           fi
-          echo "Releasing perf-kit@${version}"
+          echo "Releasing @rolldown/perf-kit@${version}"
           {
             echo "release=true"
             echo "version=${version}"
@@ -88,7 +88,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          TAG_NAME: perf-kit@${{ needs.check.outputs.version }} # tags the current commit
+          TAG_NAME: '@rolldown/perf-kit@${{ needs.check.outputs.version }}' # tags the current commit
           TARGET: ${{ github.sha }}
         # Rolldown keeps GitHub's "Latest" release.
         run: |

@@ -1,0 +1,29 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "consumer", "import": "./consumer.js" },
+      { "name": "hello", "import": "./hello.js" }
+    ],
+    "format": "cjs",
+    "entryFilenames": "[name].cjs",
+    "preserveModules": true
+  },
+  "configVariants": [
+    {
+      "_configName": "no-symbols",
+      "generatedCode": { "symbols": false },
+      "_snapshot": false
+    },
+    {
+      "_configName": "minify-false",
+      "minify": false,
+      "_snapshot": false
+    },
+    {
+      "_configName": "minified",
+      "minify": true,
+      "_snapshot": false
+    }
+  ]
+}

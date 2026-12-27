@@ -15,8 +15,7 @@ var Baz = class {};
 // HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
 // HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
 // a.js
-var _Foo;
-var _Baz;
+var _Foo, _Baz;
 var Foo$1 = class {};
 __name(Foo$1, "Foo");
 _Foo = Foo$1;

@@ -23,6 +23,12 @@ impl Bundler {
     self.bundle_factory.options.transform_options.clear_transform_tsconfig_cache();
   }
 
+  /// Makes the watch files of later builds keep stamps, so a change made between a read and the
+  /// watch can be found. See `WatchFiles::change_since_added`.
+  pub fn stamp_watch_files(&mut self) {
+    self.bundle_factory.plugin_driver_factory.stamp_watch_files = true;
+  }
+
   /// See `Bundler::lost_hmr_update`.
   pub fn has_lost_hmr_update(&self) -> bool {
     self.lost_hmr_update

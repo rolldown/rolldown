@@ -1,5 +1,5 @@
 use oxc::{
-  ast::{ast, builder::AstBuilder},
+  ast::{ast, builder::DummyAstBuilder},
   ast_visit::{VisitJs, walk_js},
   semantic::{NodeId, ReferenceId, SymbolId},
 };
@@ -11,6 +11,7 @@ use rolldown_utils::rayon::{IntoParallelRefMutIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
+use crate::ast_scanner::StmtInfoSource;
 use crate::ast_scanner::const_eval::{ConstEvalCtx, contains_object_literal};
 
 use super::LinkStage;
@@ -67,24 +68,49 @@ impl LinkStage<'_> {
                 .iter()
                 .all(|dep| dep.owner == module_idx || dep.owner == canonical.owner)
           };
+          // The finalizer substitutes a direct named CommonJS import from its
+          // namespace alias. Use only local, unique, initialized properties that
+          // survived the linker's mutation checks. Keep the import for its effects.
+          let named_cjs_constant = |binding: SymbolRef| {
+            let &owner = meta.named_import_to_cjs_module.get(&binding)?;
+            let alias = self.symbols.get(binding).namespace_alias.as_ref()?;
+            let target = self.module_table[owner].as_normal()?;
+            if alias.property_name == "default"
+              || !target.meta.contains(EcmaViewMeta::SafelyTreeshakeCommonjs)
+              || target.exec_order >= module.exec_order
+            {
+              return None;
+            }
+            let export = target.named_exports.get(&alias.property_name)?;
+            let constant = self.global_constant_symbol_map.get(&export.referenced)?;
+            (constant.commonjs_export
+              && constant.safe_to_inline
+              && !self.import_cycles.same_cycle(&self.module_table.modules, module_idx, owner))
+            .then_some(&constant.value)
+          };
           let constants = FxHashMap::default();
           let get_constant = |reference_id: ReferenceId| {
             let symbol = scope.get_reference(reference_id).symbol_id()?;
             let symbol_ref: SymbolRef = (module_idx, symbol).into();
             let canonical_ref = self.symbols.canonical_ref_for(symbol_ref);
-            let constant = self.global_constant_symbol_map.get(&canonical_ref)?;
-            // CJS properties are not immutable ESM bindings.
+            let Some(constant) = self.global_constant_symbol_map.get(&canonical_ref) else {
+              return named_cjs_constant(symbol_ref);
+            };
             (!constant.commonjs_export && canonical_ref.is_not_reassigned(&self.symbols))
               .then_some(&constant.value)
           };
           let eval_ctx = ConstEvalCtx {
-            ast: AstBuilder::new(&owner.allocator),
+            ast: DummyAstBuilder::new(&owner.allocator),
             scope,
             constant_map: &constants,
             overrode_get_constant_value_from_reference_id: Some(&get_constant),
           };
-          for (stmt, (stmt_idx, info)) in
-            dep.program.body.iter().zip(stmt_infos.infos.iter_mut_enumerated().skip(1))
+          for (stmt, (stmt_idx, info)) in dep
+            .program
+            .body
+            .iter()
+            .flat_map(StmtInfoSource::iter)
+            .zip(stmt_infos.infos.iter_mut_enumerated().skip(1))
           {
             // Import lowering adds synthetic references to these statements. Until those
             // references and import records can be pruned together, leave them untouched.
@@ -99,6 +125,7 @@ impl LinkStage<'_> {
                 symbol_ref.is_some_and(|symbol_ref| {
                   let canonical_ref = self.symbols.canonical_ref_for(symbol_ref);
                   self.global_constant_symbol_map.contains_key(&canonical_ref)
+                    || named_cjs_constant(symbol_ref).is_some()
                 })
               })
             {
@@ -120,7 +147,7 @@ impl LinkStage<'_> {
               in_smart_inline_context: false,
               changed: false,
             };
-            visitor.visit_statement(stmt);
+            stmt.visit(&mut visitor);
             // A smart-inlined read still determines which entries load the constant module.
             // Removing it here can move an unrelated side effect into an earlier chunk (#12276).
             if !visitor.inlined_reads.is_empty() {

@@ -8,7 +8,7 @@ import './lib.js';
 
 // lib.js
 import('./dynamic.js');
-export const importantValue = 42;
+export const importantValue = { answer: 42 };
 
 // dynamic.js
 import { importantValue } from './lib.js';
@@ -20,12 +20,12 @@ The output with `minifyInternalExports: false` will be:
 ```js
 // main.js
 import('./dynamic-CCJ-yTfk.js');
-const importantValue = 42;
+const importantValue = { answer: 42 };
 
 export { importantValue };
 
 // dynamic-CCJ-yTfk.js
-import { importantValue } from './index.js';
+import { importantValue } from './main.js';
 
 console.log(importantValue);
 ```
@@ -35,12 +35,12 @@ On the other hand, the output with `minifyInternalExports: true` will be:
 ```js
 // main.js
 import('./dynamic-CCJ-yTfk.js');
-const importantValue = 42;
+const importantValue = { answer: 42 };
 
 export { importantValue as t };
 
 // dynamic-CCJ-yTfk.js
-import { t as importantValue } from './index.js';
+import { t as importantValue } from './main.js';
 
 console.log(importantValue);
 ```

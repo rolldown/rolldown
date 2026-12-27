@@ -1,0 +1,26 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// lib.js
+/** Public operations */
+const left = () => 1, right = () => 3;
+
+export { left, right };
+//# sourceMappingURL=main.js.map
+```
+
+# Sourcemap Visualizer
+
+```
+- ../lib.js
+(1:0) "export const unused = () => 0,\n" --> (2:0) "const "
+(2:2) "left = () => " --> (2:6) "left = () => "
+(2:15) "1,\n" --> (2:19) "1, "
+(4:2) "right = () => " --> (2:22) "right = () => "
+(4:16) "3;\n" --> (2:36) "3;\n"
+```

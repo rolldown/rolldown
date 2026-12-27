@@ -48,6 +48,8 @@ export default defineConfig((commandLineArgs) => {
 });
 ```
 
+Your own arguments are passed too. Start their names with `config`, for example `--configDebug`, so that Rolldown doesn't warn about an unrecognized option.
+
 ### Config Loaders
 
 By default Rolldown loads a config file by bundling it with Rolldown first (`configLoader: 'bundle'`). This works on any supported runtime, including for TypeScript configs.
@@ -185,6 +187,12 @@ Rebuild the bundle when source files change on disk.
 ::: info `ROLLDOWN_WATCH` env
 While in watch mode, the `ROLLDOWN_WATCH` and `ROLLUP_WATCH` environment variable will be set to `true` by Rolldown's command line interface and can be checked by other processes. Plugins should instead check [`this.meta.watchMode`](/reference/Interface.PluginContextMeta#watchmode), which is independent of the command line interface.
 :::
+
+### `--silent`
+
+Don't print warnings, logs or build summaries to the console, including the status messages of watch mode. Errors are still printed, and so is the bundle when it is written to stdout.
+
+If your config file contains an [`onLog`](/reference/InputOptions.onLog) or [`onwarn`](/reference/InputOptions.onwarn) handler, it is still called. The same goes for plugins with an [`onLog`](/reference/Interface.Plugin#onlog) hook. To prevent that as well, also set [`logLevel`](/reference/InputOptions.logLevel) or pass `--logLevel silent`.
 
 ### `--environment <values>`
 

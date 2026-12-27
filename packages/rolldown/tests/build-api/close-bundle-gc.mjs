@@ -72,6 +72,24 @@ async function classic(inputOptions, outputOptions = {}, { generateCount = 1 } =
   }
 }
 
+// `onEngine` gets the engine before it runs, so the plugins and the dev options can keep it.
+async function devEngine(inputOptions, devOptions = {}, onEngine = () => {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-close-gc-'));
+  try {
+    const engine = await dev(
+      { input, logLevel: 'silent', experimental: { devMode: true }, ...inputOptions },
+      { dir },
+      { watch: { enabled: false }, ...devOptions },
+    );
+    onEngine(engine);
+    engine.run().catch(() => {});
+    await engine.ensureCurrentBuildFinish();
+    await engine.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 const cases = {
   async control(marker) {
     await classic({ plugins: [markerPlugin(marker)] });
@@ -227,57 +245,53 @@ const cases = {
     await resultClosed;
   },
   async 'dev engine'(marker) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-close-gc-'));
-    try {
-      const engine = await dev(
-        {
-          input,
-          logLevel: 'silent',
-          experimental: { devMode: true },
-          plugins: [keepContext('buildStart', marker)],
-        },
-        { dir },
-        { watch: { enabled: false } },
-      );
-      engine.run().catch(() => {});
-      await engine.ensureCurrentBuildFinish();
-      await engine.close();
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    await devEngine({ plugins: [keepContext('buildStart', marker)] });
   },
   async 'dev engine, closeBundle awaits engine.close()'(marker) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rolldown-close-gc-'));
-    try {
-      const plugin = keepContext('buildStart', marker);
-      // If a plugin keeps a strong reference to the engine, the engine and its plugin hooks stay
-      // alive. The release does not cover plugin hooks. So this hook gets the engine only through
-      // a WeakRef.
-      let engineRef;
-      plugin.closeBundle = async () => {
-        const running = engineRef.deref();
-        assert(running, 'The engine is alive during its close');
-        await running.close();
-        marker.closed = true;
-      };
-      const engine = await dev(
-        {
-          input,
-          logLevel: 'silent',
-          external: (id) => Boolean(plugin) && id === 'never',
-          experimental: { devMode: true },
-          plugins: [plugin],
-        },
-        { dir },
-        { watch: { enabled: false } },
-      );
-      engineRef = new WeakRef(engine);
-      engine.run().catch(() => {});
-      await engine.ensureCurrentBuildFinish();
+    const plugin = keepContext('buildStart', marker);
+    let engine;
+    plugin.closeBundle = async () => {
       await engine.close();
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+      marker.closed = true;
+    };
+    await devEngine(
+      { external: (id) => Boolean(plugin) && id === 'never', plugins: [plugin] },
+      {},
+      (created) => (engine = created),
+    );
+  },
+  // Vite's plugins and dev option functions reach its dev engine, so each restart kept the old one.
+  async 'dev engine, a plugin hook captures the engine'(marker) {
+    let engine;
+    await devEngine(
+      { plugins: [markerPlugin(marker, { buildStart: () => assert(engine) })] },
+      {},
+      (created) => (engine = created),
+    );
+  },
+  async 'dev engine, onHmrUpdates captures the engine'(marker) {
+    let engine;
+    await devEngine(
+      { plugins: [markerPlugin(marker)] },
+      { onHmrUpdates: () => assert(engine) },
+      (created) => (engine = created),
+    );
+  },
+  async 'dev engine, onOutput captures the engine'(marker) {
+    let engine;
+    await devEngine(
+      { plugins: [markerPlugin(marker)] },
+      { onOutput: () => assert(engine) },
+      (created) => (engine = created),
+    );
+  },
+  async 'dev engine, onAdditionalAssets captures the engine'(marker) {
+    let engine;
+    await devEngine(
+      { plugins: [markerPlugin(marker)] },
+      { onAdditionalAssets: () => assert(engine) },
+      (created) => (engine = created),
+    );
   },
 };
 

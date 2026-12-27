@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::{fmt::Display, str::FromStr};
 
 #[cfg(feature = "deserialize_bundler_options")]
 use schemars::JsonSchema;
@@ -107,10 +107,10 @@ impl Display for InvalidWasmModule {
 
 impl std::error::Error for InvalidWasmModule {}
 
-impl TryFrom<&str> for WasmSourcePhase {
-  type Error = String;
+impl FromStr for WasmSourcePhase {
+  type Err = String;
 
-  fn try_from(value: &str) -> Result<Self, Self::Error> {
+  fn from_str(value: &str) -> Result<Self, Self::Err> {
     match value {
       "preserve" => Ok(Self::Preserve),
       "default-import" => Ok(Self::DefaultImport),

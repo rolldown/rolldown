@@ -15,20 +15,22 @@ pub fn render_markdown(data: &AnalyzeData) -> String {
   );
 
   // Table of Contents
+  let suggestions = collect_optimization_suggestions(data);
   out.push_str("## Table of Contents\n\n");
   out.push_str("- [Quick Summary](#quick-summary)\n");
-  out.push_str(
-    "- [Largest Modules by Output Contribution](#largest-modules-by-output-contribution)\n",
-  );
+  out.push_str("- [Largest Modules by Rendered Size](#largest-modules-by-rendered-size)\n");
   out.push_str("- [Entry Point Analysis](#entry-point-analysis)\n");
   out.push_str("- [Dependency Chains](#dependency-chains)\n");
-  out.push_str("- [Optimization Suggestions](#optimization-suggestions)\n");
+  if !suggestions.is_empty() {
+    out.push_str("- [Optimization Suggestions](#optimization-suggestions)\n");
+  }
   out.push_str("- [Full Module Graph](#full-module-graph)\n");
   out.push_str("- [Raw Data for Searching](#raw-data-for-searching)\n\n");
   out.push_str("---\n\n");
 
   // Quick Summary
   let total_output_size: usize = data.chunks.iter().map(|c| c.size).sum();
+  let total_rendered_size: usize = data.modules.iter().map(|module| module.rendered_size).sum();
   let entry_count = data
     .chunks
     .iter()
@@ -41,6 +43,12 @@ pub fn render_markdown(data: &AnalyzeData) -> String {
   out.push_str("| Metric | Value |\n");
   out.push_str("|--------|-------|\n");
   writeln!(out, "| Total output size | {} |", format_size(total_output_size)).unwrap();
+  writeln!(
+    out,
+    "| Rendered modules (before minification) | {} |",
+    format_size(total_rendered_size)
+  )
+  .unwrap();
   writeln!(out, "| Input modules | {} |", data.modules.len()).unwrap();
   writeln!(out, "| Entry points | {entry_count} |").unwrap();
   writeln!(out, "| Code-split chunks | {common_count} |").unwrap();
@@ -58,8 +66,9 @@ pub fn render_markdown(data: &AnalyzeData) -> String {
     }
   }
 
-  // Largest Modules by Output Contribution
-  render_largest_modules(&mut out, data, total_output_size);
+  let mut largest_modules: Vec<_> = data.modules.iter().collect();
+  largest_modules.sort_by_key(|module| std::cmp::Reverse(module.rendered_size));
+  render_largest_modules(&mut out, &largest_modules, total_rendered_size);
 
   // Entry Point Analysis
   render_entry_point_analysis(&mut out, data);
@@ -68,35 +77,36 @@ pub fn render_markdown(data: &AnalyzeData) -> String {
   render_dependency_chains(&mut out, data);
 
   // Optimization Suggestions
-  render_optimization_suggestions(&mut out, data);
+  if !suggestions.is_empty() {
+    render_optimization_suggestions(&mut out, &suggestions);
+  }
 
   // Full Module Graph
   render_full_module_graph(&mut out, data, &module_imports);
 
   // Raw Data for Searching
-  render_raw_data(&mut out, data, &module_imports);
+  render_raw_data(&mut out, data, &module_imports, &largest_modules);
 
   out
 }
 
-fn render_largest_modules(out: &mut String, data: &AnalyzeData, total_output_size: usize) {
-  out.push_str("## Largest Modules by Output Contribution\n\n");
+fn render_largest_modules(out: &mut String, modules: &[&ModuleData], total_rendered_size: usize) {
+  out.push_str("## Largest Modules by Rendered Size\n\n");
   out.push_str(
-    "Modules sorted by bytes contributed to the output bundle. Large modules may indicate bloat.\n\n",
+    "Rendered size measures module code after tree-shaking, before chunk-level transforms and minification. \
+     Percentages use total rendered module bytes across all chunks, not final output size.\n\n",
   );
 
-  let mut all_modules: Vec<(usize, &ModuleData)> = data.modules.iter().enumerate().collect();
-  all_modules.sort_by_key(|b| std::cmp::Reverse(b.1.size));
-
-  out.push_str("| Output Bytes | % of Total | Module |\n");
-  out.push_str("|--------------|------------|--------|\n");
-  for &(_, module) in &all_modules {
-    let pct = if total_output_size > 0 {
-      (module.size as f64 / total_output_size as f64) * 100.0
+  out.push_str("| Rendered Bytes | % of Rendered Bytes | Module |\n");
+  out.push_str("|----------------|---------------------|--------|\n");
+  for module in modules {
+    let pct = if total_rendered_size > 0 {
+      (module.rendered_size as f64 / total_rendered_size as f64) * 100.0
     } else {
       0.0
     };
-    writeln!(out, "| {} | {pct:.1}% | `{}` |", format_size(module.size), module.path).unwrap();
+    writeln!(out, "| {} | {pct:.1}% | `{}` |", format_size(module.rendered_size), module.path)
+      .unwrap();
   }
   out.push('\n');
 }
@@ -139,23 +149,15 @@ fn render_entry_point_analysis(out: &mut String, data: &AnalyzeData) {
     }
 
     // Bundled modules in this entry
-    if let Some(indices) = &chunk.module_indices
-      && !indices.is_empty()
-    {
-      let mut sorted_indices: Vec<usize> = indices.clone();
-      sorted_indices.sort_by(|a, b| {
-        let size_a = data.modules.get(*a).map_or(0, |m| m.size);
-        let size_b = data.modules.get(*b).map_or(0, |m| m.size);
-        size_b.cmp(&size_a)
-      });
+    if !chunk.rendered_modules.is_empty() {
+      let mut modules = chunk.rendered_modules.clone();
+      modules.sort_by_key(|&(_, bytes)| std::cmp::Reverse(bytes));
 
-      out.push_str("\n**Bundled modules** (sorted by contribution):\n\n");
-      out.push_str("| Bytes | Module |\n");
-      out.push_str("|-------|--------|\n");
-      for &idx in &sorted_indices {
-        if let Some(module) = data.modules.get(idx) {
-          writeln!(out, "| {} | `{}` |", format_size(module.size), module.path).unwrap();
-        }
+      out.push_str("\n**Bundled modules** (sorted by rendered size):\n\n");
+      out.push_str("| Rendered Bytes | Module |\n");
+      out.push_str("|----------------|--------|\n");
+      for (idx, bytes) in modules {
+        writeln!(out, "| {} | `{}` |", format_size(bytes), data.modules[idx].path).unwrap();
       }
     }
 
@@ -205,7 +207,15 @@ fn render_dependency_chains(out: &mut String, data: &AnalyzeData) {
   }
 }
 
-fn render_optimization_suggestions(out: &mut String, data: &AnalyzeData) {
+struct Suggestion<'a> {
+  common_chunk_name: &'a str,
+  common_chunk_total_module_size: usize,
+  entry_path: &'a str,
+  modules: Vec<(&'a str, usize)>,
+  total_size: usize,
+}
+
+fn collect_optimization_suggestions(data: &AnalyzeData) -> Vec<Suggestion<'_>> {
   // Step 1: Collect static entry chunks with reachability sets
   let static_entries: Vec<(usize, &str, FxHashSet<usize>)> = data
     .chunks
@@ -223,43 +233,31 @@ fn render_optimization_suggestions(out: &mut String, data: &AnalyzeData) {
     .collect();
 
   if static_entries.is_empty() {
-    return;
+    return Vec::new();
   }
 
   // Step 2: For each common chunk, find modules reachable by exactly one static entry
-  struct Suggestion<'a> {
-    common_chunk_name: &'a str,
-    common_chunk_total_module_size: usize,
-    entry_path: &'a str,
-    modules: Vec<(&'a str, usize)>, // (path, size)
-    total_size: usize,
-  }
-
   let mut suggestions: Vec<Suggestion> = Vec::new();
 
   for common_chunk in data.chunks.iter().filter(|c| matches!(c.chunk_type, ChunkType::Common)) {
-    let module_indices = match &common_chunk.module_indices {
-      Some(indices) if !indices.is_empty() => indices,
-      _ => continue,
-    };
+    let rendered_modules = &common_chunk.rendered_modules;
 
     // Only consider common chunks shared by multiple static entries
     let reaching_entry_count = static_entries
       .iter()
-      .filter(|(_, _, reachable)| module_indices.iter().any(|idx| reachable.contains(idx)))
+      .filter(|(_, _, reachable)| rendered_modules.iter().any(|(idx, _)| reachable.contains(idx)))
       .count();
     if reaching_entry_count < 2 {
       continue;
     }
 
-    // Total source size of all modules in this common chunk
     let common_chunk_total_module_size: usize =
-      module_indices.iter().filter_map(|&i| data.modules.get(i)).map(|m| m.size).sum();
+      rendered_modules.iter().map(|&(_, bytes)| bytes).sum();
 
     // Group modules by the single static entry that reaches them
-    let mut by_entry: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+    let mut by_entry: FxHashMap<usize, Vec<(&str, usize)>> = FxHashMap::default();
 
-    for &mod_idx in module_indices {
+    for &(mod_idx, bytes) in rendered_modules {
       let mut reaching_entries: Vec<usize> = Vec::new();
       for &(entry_idx, _, ref reachable) in &static_entries {
         if reachable.contains(&mod_idx) {
@@ -267,21 +265,17 @@ fn render_optimization_suggestions(out: &mut String, data: &AnalyzeData) {
         }
       }
       if reaching_entries.len() == 1 {
-        by_entry.entry(reaching_entries[0]).or_default().push(mod_idx);
+        by_entry.entry(reaching_entries[0]).or_default().push((&data.modules[mod_idx].path, bytes));
       }
     }
 
-    for (entry_idx, mod_indices) in by_entry {
+    for (entry_idx, mut modules) in by_entry {
       let entry_path = static_entries
         .iter()
         .find(|(idx, _, _)| *idx == entry_idx)
         .map(|(_, path, _)| *path)
         .unwrap_or("unknown");
 
-      let mut modules: Vec<(&str, usize)> = mod_indices
-        .iter()
-        .filter_map(|&i| data.modules.get(i).map(|m| (m.path.as_str(), m.size)))
-        .collect();
       modules.sort_by_key(|b| std::cmp::Reverse(b.1));
 
       let total_size: usize = modules.iter().map(|(_, s)| *s).sum();
@@ -296,17 +290,15 @@ fn render_optimization_suggestions(out: &mut String, data: &AnalyzeData) {
     }
   }
 
-  if suggestions.is_empty() {
-    return;
-  }
-
   suggestions.sort_by_key(|b| std::cmp::Reverse(b.total_size));
+  suggestions
+}
 
-  // Step 3: Render
+fn render_optimization_suggestions(out: &mut String, suggestions: &[Suggestion<'_>]) {
   out.push_str("## Optimization Suggestions\n\n");
   out.push_str("Actionable suggestions to improve bundle efficiency.\n\n");
 
-  for suggestion in &suggestions {
+  for suggestion in suggestions {
     let pct = if suggestion.common_chunk_total_module_size > 0 {
       (suggestion.total_size as f64 / suggestion.common_chunk_total_module_size as f64) * 100.0
     } else {
@@ -323,7 +315,7 @@ fn render_optimization_suggestions(out: &mut String, data: &AnalyzeData) {
 
     writeln!(
       out,
-      "### [{level}] Common chunk `{}`: {pct:.1}% only reachable from `{}`\n",
+      "### [{level}] Common chunk `{}`: {pct:.1}% of rendered bytes only reachable from `{}`\n",
       suggestion.common_chunk_name, suggestion.entry_path,
     )
     .unwrap();
@@ -341,8 +333,8 @@ fn render_optimization_suggestions(out: &mut String, data: &AnalyzeData) {
     )
     .unwrap();
 
-    out.push_str("| Size | Module |\n");
-    out.push_str("|------|--------|\n");
+    out.push_str("| Rendered Bytes | Module |\n");
+    out.push_str("|----------------|--------|\n");
     for &(path, size) in &suggestion.modules {
       writeln!(out, "| {} | `{path}` |", format_size(size)).unwrap();
     }
@@ -371,7 +363,7 @@ fn render_full_module_graph(
 
   for &(idx, module) in &sorted_modules {
     writeln!(out, "### `{}`\n", module.path).unwrap();
-    writeln!(out, "- **Output contribution**: {}", format_size(module.size)).unwrap();
+    writeln!(out, "- **Rendered size**: {}", format_size(module.rendered_size)).unwrap();
 
     // Imported by
     if let Some(importers) = &module.importers
@@ -407,24 +399,22 @@ fn render_raw_data(
   out: &mut String,
   data: &AnalyzeData,
   module_imports: &FxHashMap<usize, Vec<usize>>,
+  largest_modules: &[&ModuleData],
 ) {
   out.push_str("## Raw Data for Searching\n\n");
   out.push_str("This section contains raw, grep-friendly data. Use these patterns:\n");
   out.push_str("- `[MODULE:` - Find all modules\n");
-  out.push_str("- `[OUTPUT_BYTES:` - Find output contribution for each module\n");
+  out.push_str("- `[RENDERED_BYTES:` - Find rendered size for each module\n");
   out.push_str("- `[IMPORT:` - Find all import relationships\n");
   out.push_str("- `[IMPORTED_BY:` - Find reverse dependencies\n");
   out.push_str("- `[ENTRY:` - Find entry points\n");
   out.push_str("- `[CHUNK:` - Find code-split chunks\n\n");
 
   // All Modules
-  let mut all_modules: Vec<(usize, &ModuleData)> = data.modules.iter().enumerate().collect();
-  all_modules.sort_by_key(|b| std::cmp::Reverse(b.1.size));
-
   out.push_str("### All Modules\n\n```\n");
-  for &(_, module) in &all_modules {
+  for module in largest_modules {
     writeln!(out, "[MODULE: {}]", module.path).unwrap();
-    writeln!(out, "[OUTPUT_BYTES: {} = {} bytes]", module.path, module.size).unwrap();
+    writeln!(out, "[RENDERED_BYTES: {} = {} bytes]", module.path, module.rendered_size).unwrap();
   }
   out.push_str("```\n\n");
 
@@ -488,5 +478,96 @@ fn format_size(bytes: usize) -> String {
     format!("{:.1} kB", bytes as f64 / 1024.0)
   } else {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::sync::Arc;
+
+  use rolldown_common::{Modules, RenderedModule, RenderedModuleCode};
+
+  use super::render_markdown;
+  use crate::{AnalyzeData, ChunkData, ChunkType, ModuleData, collect_rendered_modules};
+
+  fn rendered(code: String) -> Arc<RenderedModule> {
+    Arc::new(RenderedModule::new(RenderedModuleCode::One(Arc::new(code)), Vec::new(), 0))
+  }
+
+  #[test]
+  fn module_shares_use_rendered_bytes_across_chunks() {
+    let mut modules = vec![
+      ModuleData {
+        id: "mod-0".into(),
+        path: "main.js".into(),
+        source_size: 900,
+        rendered_size: 0,
+        importers: None,
+      },
+      ModuleData {
+        id: "mod-1".into(),
+        path: "catalog.js".into(),
+        source_size: 500,
+        rendered_size: 0,
+        importers: None,
+      },
+    ];
+    let indices = [("main.js", 0), ("catalog.js", 1)].into_iter().collect();
+    let mut entry = |name: &str, rendered: Modules| ChunkData {
+      id: format!("chunk-{name}"),
+      name: name.into(),
+      size: 40,
+      chunk_type: ChunkType::StaticEntry,
+      module_indices: None,
+      rendered_modules: collect_rendered_modules(&rendered, &indices, &mut modules),
+      entry_module: None,
+      imports: None,
+      reachable_module_indices: None,
+    };
+    let chunks = vec![
+      entry(
+        "main.js",
+        Modules {
+          keys: vec!["catalog.js".into(), "main.js".into()],
+          values: vec![rendered("é".repeat(100)), rendered("a".repeat(100))],
+        },
+      ),
+      entry(
+        "other.js",
+        Modules { keys: vec!["catalog.js".into()], values: vec![rendered("b".repeat(100))] },
+      ),
+    ];
+    let data = AnalyzeData { meta: None, chunks, modules };
+
+    let report = render_markdown(&data);
+    assert!(report.contains("| Total output size | 80 B |"));
+    assert!(report.contains("| Rendered modules (before minification) | 400 B |"));
+    assert!(report.contains("| 300 B | 75.0% | `catalog.js` |"));
+    assert!(report.contains("| 100 B | 25.0% | `main.js` |"));
+    assert!(report.contains("| 200 B | `catalog.js` |"));
+    assert!(report.contains("| 100 B | `catalog.js` |"));
+    assert!(report.contains("**Rendered size**: 300 B"));
+    assert!(report.contains("[RENDERED_BYTES: catalog.js = 300 bytes]"));
+
+    let json = serde_json::to_value(&data).unwrap();
+    assert_eq!(json["modules"][1]["size"], 500);
+    assert!(json["modules"][1].get("renderedSize").is_none());
+    assert!(json["chunks"][0].get("renderedModules").is_none());
+  }
+
+  #[test]
+  fn zero_rendered_bytes_do_not_fall_back_to_source_size() {
+    let data = AnalyzeData {
+      meta: None,
+      chunks: Vec::new(),
+      modules: vec![ModuleData {
+        id: "mod-0".into(),
+        path: "catalog.js".into(),
+        source_size: 500,
+        rendered_size: 0,
+        importers: None,
+      }],
+    };
+    assert!(render_markdown(&data).contains("| 0 B | 0.0% | `catalog.js` |"));
   }
 }

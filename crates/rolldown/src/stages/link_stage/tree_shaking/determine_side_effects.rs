@@ -44,7 +44,10 @@ impl LinkStage<'_> {
         // importee are not effects of the importer. A source phase import of an external follows
         // the effects of the external, as Rollup keeps `import 'ext'`.
         // See internal-docs/source-phase-imports/design.md, principle 6.
-        if import_record.is_source_phase() && !self.module_table[importee_idx].is_external() {
+        if import_record.is_source_phase()
+          && (!self.module_table[importee_idx].is_external()
+            || import_record.meta.contains(ImportRecordMeta::DirectWasmSourceDynamicImport))
+        {
           continue;
         }
         dependents[importee_idx].push(module.idx);

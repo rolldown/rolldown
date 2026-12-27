@@ -1,10 +1,8 @@
 import { defineTest } from 'rolldown-tests';
 import { getOutputFileNames } from 'rolldown-tests/utils';
 import { isolatedDeclarationPlugin } from 'rolldown/experimental';
-import { expect } from 'vitest';
 
 export default defineTest({
-  sequential: true,
   config: {
     input: 'main.ts',
     plugins: [
@@ -13,7 +11,7 @@ export default defineTest({
       }),
     ],
   },
-  async afterTest(output) {
+  async afterTest(output, { expect }) {
     expect(getOutputFileNames(output)).toMatchInlineSnapshot(`
       [
         "foo.d.ts",

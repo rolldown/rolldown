@@ -21,7 +21,7 @@ console.log(window.bar(function() {
 
 ```js
 // main.js
-console.log(/* @__PURE__ */ window.bar(function() {
+console.log(/* #__PURE__ */ window.bar(function() {
 	return 1;
 }));
 

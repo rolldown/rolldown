@@ -1,0 +1,8 @@
+{
+  "_comment": "`c.js` and `d.js` import each other, and `d.js` runs first. It calls `getDeferred` and `getRequired`, so the namespace objects of `a.js` and `b.js` must be declared before `d.js`. Both modules are targets of `import defer`, so their wrappers are hoisted functions, but their namespace objects are not.",
+  "config": {
+    "experimental": {
+      "importDefer": true
+    }
+  }
+}

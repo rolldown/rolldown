@@ -36,6 +36,7 @@ export {};
 ### lib.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 // lib.js
 const foo = "foo";
 let bar = "";

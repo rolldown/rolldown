@@ -22,6 +22,7 @@ Object.defineProperty(exports, "a_exports", {
 ## a.cjs
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 require("./a-lmCMYtQK.cjs");
 var local_external = require("local-external");
 Object.keys(local_external).forEach(function(k) {

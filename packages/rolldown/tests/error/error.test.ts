@@ -1,7 +1,8 @@
-import type { Plugin } from 'rolldown';
+import type { InputOptions, OutputOptions, Plugin, RolldownLog } from 'rolldown';
 import { build as rolldownBuild, rolldown } from 'rolldown';
+import { viteReporterPlugin } from 'rolldown/experimental';
 import { isWasiTest, sleep } from 'rolldown-tests/utils';
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import { aggregateBindingErrorsIntoJsError } from '../../src/utils/error';
 
 async function buildWithPlugin(plugin: Plugin) {
@@ -199,6 +200,160 @@ describe('Plugin closeBundle hook', async () => {
       }),
     ).rejects.toThrow('load error');
     expect(closeBundleFn).toHaveBeenCalledTimes(1);
+  });
+
+  test('preserves the build failure when closeBundle fails', async () => {
+    const closeArguments: (Error | undefined)[] = [];
+    await expect(
+      rolldownBuild({
+        input: './main.js',
+        cwd: import.meta.dirname,
+        write: false,
+        plugins: [
+          {
+            name: 'test',
+            buildStart() {
+              this.error('build failed');
+            },
+            closeBundle(error) {
+              closeArguments.push(error);
+              throw new Error('cleanup failed');
+            },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      errors: [{ message: 'build failed' }],
+    });
+    expect(closeArguments).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('build failed') }),
+      undefined,
+    ]);
+  });
+
+  test('preserves the render failure when closeBundle fails in finally', async () => {
+    const closeBundle = vi.fn(() => {
+      throw new Error('cleanup failed');
+    });
+    const bundle = await rolldown({
+      input: './main.js',
+      cwd: import.meta.dirname,
+      plugins: [
+        {
+          name: 'test',
+          renderChunk() {
+            this.error('render failed');
+          },
+          closeBundle,
+        },
+      ],
+    });
+    async function generateAndClose() {
+      try {
+        await bundle.generate();
+      } finally {
+        await bundle.close();
+      }
+    }
+    await expect(generateAndClose()).rejects.toThrow('render failed');
+    expect(closeBundle).toHaveBeenCalledTimes(1);
+  });
+
+  test('preserves a throwing onLog when closeBundle fails', async () => {
+    await expect(
+      rolldownBuild({
+        input: './main.js',
+        cwd: import.meta.dirname,
+        write: false,
+        onLog(_level, log) {
+          if (log.code === 'UNRESOLVED_IMPORT') throw new Error('onLog failed');
+        },
+        plugins: [
+          {
+            name: 'test',
+            load: () => 'import "missing-package";',
+            closeBundle() {
+              throw new Error('cleanup failed');
+            },
+          },
+        ],
+      }),
+    ).rejects.toThrow('onLog failed');
+  });
+
+  test('preserves a failed output alongside an overlapping successful output', async () => {
+    let startFailedOutput!: () => void;
+    const failedOutputStarted = new Promise<void>((resolve) => (startFailedOutput = resolve));
+    let releaseFailedOutput!: () => void;
+    const waitForSuccessfulOutput = new Promise<void>((resolve) => (releaseFailedOutput = resolve));
+    const bundle = await rolldown({
+      input: './main.js',
+      cwd: import.meta.dirname,
+      plugins: [
+        {
+          name: 'test',
+          async renderStart(options) {
+            if (options.format === 'es') {
+              startFailedOutput();
+              await waitForSuccessfulOutput;
+              throw new Error('render failed');
+            }
+          },
+          closeBundle() {
+            throw new Error('cleanup failed');
+          },
+        },
+      ],
+    });
+    const failedOutput = bundle.generate({ format: 'es' });
+    await failedOutputStarted;
+    const successfulOutput = bundle.generate({ format: 'cjs' }).finally(releaseFailedOutput);
+    await expect(
+      Promise.all([failedOutput, successfulOutput]).finally(() => bundle.close()),
+    ).rejects.toThrow('render failed');
+    await expect(successfulOutput).resolves.toBeDefined();
+  });
+
+  test('preserves an invalid output option error after a successful output', async () => {
+    const bundle = await rolldown({
+      input: ['./main.js', './main.cjs'],
+      cwd: import.meta.dirname,
+      plugins: [
+        {
+          name: 'test',
+          closeBundle() {
+            throw new Error('cleanup failed');
+          },
+        },
+      ],
+    });
+    const outputs = bundle.generate().then(() => bundle.generate({ codeSplitting: false }));
+    await expect(outputs.finally(() => bundle.close())).rejects.toThrow(
+      'multiple inputs are not supported',
+    );
+  });
+
+  test('reports a failed closeBundle when close refuses calls made before and after it', async () => {
+    const bundle = await rolldown({
+      input: './main.js',
+      cwd: import.meta.dirname,
+      plugins: [
+        {
+          name: 'test',
+          closeBundle() {
+            throw new Error('cleanup failed');
+          },
+        },
+      ],
+    });
+    await bundle.generate();
+    const calledBeforeClose = bundle.generate();
+    const closed = bundle.close();
+    await Promise.all([
+      expect(calledBeforeClose).rejects.toThrow('ALREADY_CLOSED'),
+      expect(bundle.generate()).rejects.toThrow('ALREADY_CLOSED'),
+      expect(closed).rejects.toThrow('cleanup failed'),
+    ]);
   });
 
   test('call closeBundle hook with error argument when build fails', async () => {
@@ -454,6 +609,226 @@ describe('Error output format', () => {
     } finally {
       await build.close();
     }
+  });
+});
+
+// https://github.com/rolldown/rolldown/issues/12472
+describe('Warnings of a failed build', () => {
+  const directive = `'use client';\n`;
+  const missingExport = {
+    'entry.js': `${directive}import { foo } from './dep.js';\nconsole.log(foo);\n`,
+    'dep.js': 'export const bar = 1;\n',
+  };
+  const valid = { 'entry.js': `${directive}export const value = 42;\n` };
+
+  type Case = {
+    files: Record<string, string>;
+    plugins?: InputOptions['plugins'];
+    onLog?: (log: RolldownLog) => void;
+    output?: OutputOptions;
+    write?: boolean;
+    external?: InputOptions['external'];
+    experimental?: InputOptions['experimental'];
+  };
+
+  // Returns what `onLog` got, followed by the errors of the build.
+  async function failingBuild({
+    files,
+    plugins,
+    onLog,
+    output,
+    write,
+    external,
+    experimental,
+  }: Case) {
+    const events: string[] = [];
+    const bundle = await rolldown({
+      input: './entry.js',
+      external,
+      experimental,
+      onLog(level, log) {
+        events.push(`${level} ${log.code ?? log.message.trim().split('\n')[0]}`);
+        onLog?.(log);
+      },
+      plugins: [
+        {
+          name: 'files',
+          resolveId: (id) => (id.slice(2) in files ? id.slice(2) : undefined),
+          load: (id) => files[id],
+        },
+        plugins,
+      ],
+    });
+    onTestFinished(() => bundle.close());
+    const error = await (
+      write
+        ? bundle.write({ dir: `${import.meta.dirname}/dist`, ...output })
+        : bundle.generate(output)
+    ).then(
+      () => expect.unreachable(),
+      (error) => error,
+    );
+    return [...events, ...error.errors.map((e: any) => `error ${e.code ?? e.message}`)];
+  }
+
+  test.each<Case & { cause: string; code: string }>([
+    { cause: 'a missing export', code: 'MISSING_EXPORT', files: missingExport },
+    {
+      cause: 'an unresolved import in another module',
+      code: 'UNRESOLVED_IMPORT',
+      files: {
+        'entry.js': `${directive}import './dep.js';\n`,
+        'dep.js': `import './absent.js';\n`,
+      },
+    },
+    {
+      cause: 'an unresolved import in the same module',
+      code: 'UNRESOLVED_IMPORT',
+      files: { 'entry.js': `${directive}import './absent.js';\n` },
+    },
+    {
+      cause: 'a syntax error in another module',
+      code: 'PARSE_ERROR',
+      files: { 'entry.js': `${directive}import './dep.js';\n`, 'dep.js': 'export const = 1;\n' },
+    },
+    {
+      cause: 'an assignment to an import in the same module',
+      code: 'ASSIGN_TO_IMPORT',
+      files: { 'entry.js': `${directive}import { a } from './dep.js';\na = 1;\n`, 'dep.js': '' },
+    },
+    {
+      cause: '`output.exports`',
+      code: 'INVALID_EXPORT_OPTION',
+      files: valid,
+      output: { exports: 'none' },
+    },
+    ...['moduleParsed', 'buildEnd', 'renderChunk', 'generateBundle', 'writeBundle'].map((hook) => ({
+      cause: `a \`${hook}\` hook`,
+      code: 'PLUGIN_ERROR',
+      files: valid,
+      plugins: {
+        name: 'test',
+        [hook]() {
+          throw new Error('hook failed');
+        },
+      },
+      write: hook === 'writeBundle',
+    })),
+  ])('are sent once before the error of $cause', async ({ code, ...options }) => {
+    expect(await failingBuild(options)).toStrictEqual([
+      'warn MODULE_LEVEL_DIRECTIVE',
+      `error ${code}`,
+    ]);
+  });
+
+  test('include the warnings about options and plugins', async () => {
+    const events = await failingBuild({
+      files: missingExport,
+      plugins: { name: 'node-resolve' },
+      output: { codeSplitting: { minSize: 1 } },
+    });
+    expect(events).toStrictEqual([
+      'warn MODULE_LEVEL_DIRECTIVE',
+      'warn INVALID_OPTION',
+      'warn PREFER_BUILTIN_FEATURE',
+      'error MISSING_EXPORT',
+    ]);
+  });
+
+  test('are sent when `onLog` throws on a warning of a native `writeBundle` hook', async () => {
+    const events = await failingBuild({
+      files: valid,
+      plugins: [
+        { name: 'node-resolve' },
+        viteReporterPlugin({
+          root: import.meta.dirname,
+          isTty: false,
+          isLib: false,
+          assetsDir: 'assets',
+          chunkLimit: 0,
+          warnLargeChunks: true,
+          reportCompressedSize: false,
+        }),
+      ],
+      onLog({ code }) {
+        if (!code) throw new Error('onLog failed');
+      },
+      write: true,
+    });
+    expect(events).toStrictEqual([
+      'warn (!) Some chunks are larger than 0 kB after minification. Consider:',
+      'warn MODULE_LEVEL_DIRECTIVE',
+      'warn PREFER_BUILTIN_FEATURE',
+      'error onLog failed',
+    ]);
+  });
+
+  test('stop at the first one that `onLog` throws on, and keep the build error', async () => {
+    const events = await failingBuild({
+      files: missingExport,
+      plugins: { name: 'node-resolve' },
+      onLog() {
+        throw new Error('onLog failed');
+      },
+    });
+    expect(events).toStrictEqual(['warn MODULE_LEVEL_DIRECTIVE', 'error MISSING_EXPORT']);
+  });
+
+  test('are sent before buildEnd and closeBundle', async () => {
+    const order: string[] = [];
+    const events = await failingBuild({
+      files: { 'entry.js': `${directive}import './absent.js';\n` },
+      plugins: {
+        name: 'order',
+        buildEnd() {
+          order.push('buildEnd');
+        },
+        closeBundle() {
+          order.push('closeBundle');
+        },
+      },
+      onLog() {
+        order.push('onLog');
+      },
+    });
+    expect(events).toStrictEqual(['warn MODULE_LEVEL_DIRECTIVE', 'error UNRESOLVED_IMPORT']);
+    expect(order).toStrictEqual(['onLog', 'buildEnd', 'closeBundle']);
+  });
+
+  test('are sent before renderError', async () => {
+    const order: string[] = [];
+    const events = await failingBuild({
+      files: valid,
+      plugins: {
+        name: 'order',
+        renderStart() {
+          throw new Error('renderStart failed');
+        },
+        renderError() {
+          order.push('renderError');
+        },
+      },
+      onLog() {
+        order.push('onLog');
+      },
+    });
+    expect(events).toStrictEqual(['warn MODULE_LEVEL_DIRECTIVE', 'error PLUGIN_ERROR']);
+    expect(order).toStrictEqual(['onLog', 'renderError']);
+  });
+
+  test('include the warnings from lowering importDefer before its errors', async () => {
+    const messages: string[] = [];
+    const events = await failingBuild({
+      files: { 'entry.js': "import defer * as ext from 'ext';\next.foo = 1;\n" },
+      external: ['ext'],
+      experimental: { importDefer: true },
+      output: { format: 'iife', name: 'Bundle' },
+      onLog(log) {
+        messages.push(log.message);
+      },
+    });
+    expect(events).toStrictEqual(['warn UNSUPPORTED_FEATURE', 'error ASSIGN_TO_IMPORT']);
+    expect(messages.join('\n')).toContain('The deferred phase is removed here.');
   });
 });
 

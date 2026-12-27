@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -44,10 +45,12 @@ import {
   whyModule,
 } from '../lib/worker/attrib.mjs';
 import { attribOutDir, viteConfigShim } from '../lib/worker/config.mjs';
+import { loadParseAst } from '../lib/worker/handler-imports.mjs';
 import { minCut } from '../lib/min-cut.mjs';
 import { entryIndices } from '../lib/module-graph.mjs';
 import { indexOf, makeGraph } from './graph-fixtures.mjs';
 
+const parseAst = await loadParseAst(import.meta.dirname);
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'perf-kit-worker-'));
 const write = (dir, rel, text) => {
   const file = path.join(dir, rel);
@@ -647,6 +650,32 @@ test('the config shim puts the report on every environment and keeps the attribu
   assert.ok(shim.includes('ROLLDOWN_PERF_KIT_WORKER_ONLY'));
 });
 
+test('the attribution build empties only its own folder', async (t) => {
+  const app = tmp();
+  write(app, 'node_modules/vite/package.json', '{"name":"vite","main":"index.mjs"}');
+  write(
+    app,
+    'node_modules/vite/index.mjs',
+    'export const mergeConfig = (base, config) => ({ ...base, ...config });',
+  );
+  write(app, 'node_modules/rolldown/package.json', '{"name":"rolldown","version":"1.2.16"}');
+  write(app, 'node_modules/rolldown/dist/index.d.ts', "type M = { mode?: 'full' | 'report' };");
+  write(app, 'vite.config.mjs', 'export default {};');
+  const shim = viteConfigShim('vite.config.mjs').replace("'./vite.config'", "'./vite.config.mjs'");
+  const file = write(app, 'shim.mjs', stripTypeScriptTypes(shim));
+  const { default: load } = await import(pathToFileURL(file).href);
+  t.after(() => delete process.env.ROLLDOWN_PERF_KIT_ATTRIB);
+
+  process.env.ROLLDOWN_PERF_KIT_ATTRIB = '1';
+  const attrib = await load({});
+  assert.equal(attrib.build.emptyOutDir, false);
+  const { outDir, emptyOutDir } = attrib.plugins.at(-1).configEnvironment('ssr').build;
+  assert.deepEqual({ outDir, emptyOutDir }, { outDir: 'dist-attrib/ssr', emptyOutDir: true });
+
+  delete process.env.ROLLDOWN_PERF_KIT_ATTRIB;
+  assert.equal((await load({})).build, undefined);
+});
+
 test('the worker-only rebuild puts back the assets field the Cloudflare plugin drops', () => {
   const shim = viteConfigShim('vite.config.ts');
   assert.ok(shim.includes("name: 'perf-kit:keep-assets'"));
@@ -654,6 +683,59 @@ test('the worker-only rebuild puts back the assets field the Cloudflare plugin d
   assert.ok(shim.includes('savedAssets.set(file, assets)'));
   assert.ok(shim.includes('config.assets = assets'));
 });
+
+test(
+  'the attribution build keeps a CommonJS default export that another file imports',
+  { skip: !parseAst },
+  async () => {
+    const hook = viteConfigShim('vite.config.ts')
+      .match(/generateBundle\(_options: any[\s\S]*?\n {8}\}/)[0]
+      .replace('_options: any, bundle: Record<string, any>', '_options, bundle')
+      .replace('Set<string>', 'Set');
+    const file = write(
+      tmp(),
+      'hook.mjs',
+      `import path from 'node:path';\nconst attrib = true;\nexport default { ${hook} };\n`,
+    );
+    const { default: plugin } = await import(pathToFileURL(file).href);
+    const names = ['server', 'named', 'lazy', 'both'];
+    const chunks = [
+      {
+        fileName: 'lib/a.js',
+        code: `import server_default, { require_server } from "../dep/server.js";
+import { require_named } from "../dep/named.js";
+import { require_both } from "../dep/both.js";
+const sample = \`
+import named_default from "../dep/named.js";
+\`;
+`,
+        isEntry: true,
+        imports: ['dep/server.js', 'dep/named.js', 'dep/both.js'],
+        dynamicImports: ['dep/lazy.js', 'dep/both.js', 'lib/route.js'],
+      },
+      {
+        fileName: 'lib/route.js',
+        code: `import named_default, { require_named } from "../dep/named.js";
+`,
+        imports: ['dep/named.js'],
+        dynamicImports: [],
+      },
+      ...names.map((name) => ({
+        fileName: `dep/${name}.js`,
+        code: `var require_${name} = () => {};\nexport default require_${name}();\n`,
+        imports: [],
+        dynamicImports: [],
+      })),
+    ];
+    plugin.generateBundle.call(
+      { parse: parseAst },
+      {},
+      Object.fromEntries(chunks.map((c) => [c.fileName, Object.assign(c, { type: 'chunk' })])),
+    );
+    const kept = chunks.filter((c) => c.code.includes('export default')).map((c) => c.fileName);
+    assert.deepEqual(kept, ['dep/server.js', 'dep/lazy.js']);
+  },
+);
 
 test('the config shim checks the rolldown vite uses, not an older copy at the app root', async () => {
   const app = tmp();
@@ -717,6 +799,43 @@ test('a redirect comes back as the answer and is not followed', async () => {
   };
   assert.deepEqual(await fetchText(mf, '/old'), { status: 302, text: 'moved' });
   assert.equal(init.redirect, 'manual');
+});
+
+test('a scan of a build without the report ends with the command that adds it', (t) => {
+  const app = tmp();
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  const install = (name, code) => {
+    write(app, `node_modules/${name}/package.json`, JSON.stringify({ name, version: '4.108.0' }));
+    write(app, `node_modules/${name}/index.js`, code);
+  };
+  install(
+    'wrangler',
+    "exports.unstable_getMiniflareWorkerOptions = () => ({ workerOptions: {}, main: 'index.js' });",
+  );
+  install(
+    'miniflare',
+    `exports.Log = class {};
+exports.LogLevel = {};
+exports.Miniflare = class { dispatchFetch() { return new Response('ok'); } dispose() {} };`,
+  );
+  install('rolldown', '');
+  write(app, 'node_modules/rolldown/dist/index.d.ts', "type M = { mode?: 'full' | 'report' };");
+  write(app, 'package.json', '{}');
+  write(app, 'dist/web/wrangler.json', '{}');
+  write(app, 'dist/web/index.js', '');
+  const cli = fileURLToPath(new URL('../harness.mjs', import.meta.url));
+  const run = spawnSync(
+    process.execPath,
+    [cli, 'worker-scan', '--app', '.', '--no-profile', '--no-coverage'],
+    {
+      cwd: app,
+      encoding: 'utf8',
+      timeout: 20_000,
+      env: { ...process.env, ROLLDOWN_PERF_KIT_STATE: path.join(app, 'state') },
+    },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /no module-graph\.json for this worker: `.* worker-config --app/);
 });
 
 test('worker-attrib finds the attribution build named after the environment', () => {

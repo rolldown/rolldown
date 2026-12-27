@@ -8,7 +8,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
   EcmaView, ExportOrigin, ImportKind, ImportRecordIdx, ImportRecordMeta, ImportRecordStateInit,
   ModuleIdx, NormalModule, RawImportRecord, ResolvedId, Specifier,
-  side_effects::DeterminedSideEffects,
 };
 
 /// State for lazy barrel optimization
@@ -284,10 +283,7 @@ pub fn try_extract_lazy_barrel_info(
   ecma_view: &EcmaView,
   raw_import_records: &IndexVec<ImportRecordIdx, RawImportRecord>,
 ) -> Option<BarrelInfo> {
-  // Barrel modules must be user-defined side-effect-free and have import records
-  if !matches!(ecma_view.side_effects, DeterminedSideEffects::UserDefined(false))
-    || raw_import_records.is_empty()
-  {
+  if !ecma_view.can_defer_body() || raw_import_records.is_empty() {
     return None;
   }
 

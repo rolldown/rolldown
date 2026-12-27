@@ -2,10 +2,10 @@ import { build, rolldown } from 'rolldown';
 import { expect, test, vi, beforeEach, afterEach } from 'vitest';
 import type { MockInstance } from 'vitest';
 
-let consoleSpy: MockInstance<typeof console.log>;
+let consoleSpy: MockInstance<typeof console.warn>;
 
 beforeEach(() => {
-  consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+  consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -45,9 +45,8 @@ test('outputs converted concurrently do not interleave their warnings', async ()
   ]);
 });
 
-test('a warning prints before an `onLog` warning of the same output', async () => {
-  const messages: unknown[] = [];
-  consoleSpy.mockImplementation((message) => messages.push(message));
+test('an option warning reaches `onLog` before a later warning of the same output', async () => {
+  const messages: string[] = [];
   const bundle = await rolldown({
     input,
     cwd,
@@ -57,9 +56,10 @@ test('a warning prints before an `onLog` warning of the same output', async () =
   });
   await bundle.generate({ advancedChunks: { groups: [{ name: () => 'shared' }] } });
   expect(messages).toEqual([
-    '`advancedChunks` option is deprecated, please use `codeSplitting` instead.',
+    'warn: DEPRECATED_FEATURE',
     'warn: MISSING_CODE_SPLITTING_GROUP_DEBUG_NAME',
   ]);
+  expect(consoleSpy).not.toHaveBeenCalled();
 });
 
 test('a warning prints before an invalid configuration error', async () => {

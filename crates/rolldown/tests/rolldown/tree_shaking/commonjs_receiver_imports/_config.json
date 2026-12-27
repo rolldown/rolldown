@@ -1,0 +1,7 @@
+{
+  "snapshot": false,
+  "config": {
+    "treeshake": { "commonjs": true },
+    "optimization": { "inlineConst": true }
+  }
+}

@@ -23,11 +23,17 @@ use crate::{
 pub struct PluginDriverFactory {
   plugins: Vec<SharedPluginable>,
   resolver: Arc<Resolver>,
+  /// Whether the watch files of each build keep stamps. See `WatchFiles::with_stamps`.
+  pub stamp_watch_files: bool,
 }
 
 impl PluginDriverFactory {
   pub fn new(plugins: Vec<SharedPluginable>, resolver: &Arc<Resolver>) -> Self {
-    Self { plugins, resolver: Arc::clone(resolver) }
+    Self { plugins, resolver: Arc::clone(resolver), stamp_watch_files: false }
+  }
+
+  pub fn clear_plugins(&mut self) {
+    self.plugins = Vec::new();
   }
 
   #[expect(clippy::too_many_arguments)]
@@ -43,7 +49,12 @@ impl PluginDriverFactory {
     module_meta: SharedModuleMetaStore,
   ) -> Arc<crate::plugin_driver::PluginDriver> {
     let module_meta_build = module_meta.start_build();
-    let watch_files = Arc::new(WatchFiles::new(self.resolver.fs().clone()));
+    let fs = self.resolver.fs().clone();
+    let watch_files = Arc::new(if self.stamp_watch_files {
+      WatchFiles::with_stamps(fs)
+    } else {
+      WatchFiles::new(fs)
+    });
     let meta = Arc::new(PluginContextMeta::default());
     let tx = Arc::new(std::sync::Mutex::new(None));
     let log_hook_tasks = crate::plugin_driver::SharedLogHookTasks::default();

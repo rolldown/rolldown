@@ -12,8 +12,6 @@ const bDone = new Promise<void>((resolve) => {
 });
 
 export default defineTest({
-  // Module-level state shared between the hooks and `afterTest`.
-  sequential: true,
   config: {
     input: ['a.js', 'b.js'],
     plugins: [

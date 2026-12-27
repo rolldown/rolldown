@@ -115,7 +115,7 @@ export { enable as a, object as i, live as n, mutable as o, mutableHelper as r, 
 ### a.js
 
 ```js
-import{a as e,i as t,n,o as r,r as i}from"./internal.js";globalThis.branchEffects.push(`import`);function a(){return globalThis.branchEffects.push(`test`),globalThis.branchEffects.push(`live branch`),globalThis.branchEffects.push(`nullish`),globalThis.branchEffects.push(`ternary`),r?i():n()}function o(){if(0)var e;return e}function s(e){return e?n():`shadowed`}function c(){return(t.method||!1)()}function l(){return(0,t.method)()}function u(){throw Error(`condition`)}function d(e){return e?`nested`:`neither`}function f(){return globalThis.branchEffects.push(`inner`),`outer`}export{a,e as enable,o as hoisted,l as indirectConditional,c as indirectLogical,f as lexical,d as nested,s as shadowed,u as throwingCondition};
+import{a,i,n,o,r}from"./internal.js";globalThis.branchEffects.push(`import`);function e(){return globalThis.branchEffects.push(`test`),globalThis.branchEffects.push(`live branch`),globalThis.branchEffects.push(`nullish`),globalThis.branchEffects.push(`ternary`),o?r():n()}function t(){if(0)var a;return a}function s(a){return a?n():`shadowed`}function c(){return(i.method||!1)()}function l(){return(0,i.method)()}function u(){throw Error(`condition`)}function d(a){return a?`nested`:`neither`}function f(){return globalThis.branchEffects.push(`inner`),`outer`}export{e as a,a as enable,t as hoisted,l as indirectConditional,c as indirectLogical,f as lexical,d as nested,s as shadowed,u as throwingCondition};
 ```
 
 ### b.js

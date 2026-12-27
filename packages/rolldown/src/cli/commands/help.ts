@@ -16,7 +16,7 @@ const examples = [
   },
   {
     title: 'Bundle the `src/main.ts` and handle the `.png` assets to Data URL',
-    command: 'rolldown src/main.ts -d dist --moduleTypes .png=dataurl',
+    command: 'rolldown src/main.ts -d dist --moduleTypes .png:dataurl',
   },
   {
     title: 'Bundle the `src/main.tsx` and minify the output with sourcemap',
@@ -24,7 +24,7 @@ const examples = [
   },
   {
     title: 'Create self-executing IIFE using external jQuery as `$` and `_`',
-    command: 'rolldown src/main.ts -d dist -n bundle -f iife -e jQuery,window._ -g jQuery=$',
+    command: 'rolldown src/main.ts -d dist -n bundle -f iife -e jQuery,window._ -g jQuery:$',
   },
 ];
 

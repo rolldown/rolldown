@@ -15,6 +15,7 @@ import {
   bindingifyResolveFileUrl,
   bindingifyCloseBundle,
   bindingifyGenerateBundle,
+  bindingifyRenderBundle,
   bindingifyRenderChunk,
   bindingifyRenderError,
   bindingifyRenderStart,
@@ -113,6 +114,8 @@ export function bindingifyPlugin(
     filter: renderChunkFilter,
   } = bindingifyRenderChunk(args);
 
+  const { plugin: renderBundle, meta: renderBundleMeta } = bindingifyRenderBundle(args);
+
   const { plugin: augmentChunkHash, meta: augmentChunkHashMeta } = bindingifyAugmentChunkHash(args);
 
   const { plugin: resolveFileUrl, meta: resolveFileUrlMeta } = bindingifyResolveFileUrl(args);
@@ -165,6 +168,8 @@ export function bindingifyPlugin(
     renderChunk,
     renderChunkMeta,
     renderChunkFilter,
+    renderBundle,
+    renderBundleMeta,
     augmentChunkHash,
     augmentChunkHashMeta,
     resolveFileUrl,
@@ -214,6 +219,7 @@ function wrapHandlers(
     'moduleParsed',
     'load',
     'renderChunk',
+    'renderBundle',
     'augmentChunkHash',
     'resolveFileUrl',
     'renderStart',

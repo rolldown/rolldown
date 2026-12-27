@@ -14,7 +14,7 @@ import {
   rolldown,
   watch,
 } from 'rolldown';
-import { dev } from 'rolldown/experimental';
+import { dev, viteTransformPlugin } from 'rolldown/experimental';
 import type * as DevRuntimeModule from 'rolldown/experimental/runtime';
 import { sleep } from 'rolldown-tests/utils';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -161,6 +161,76 @@ function listFiles(dir: string): string[] {
     .readdirSync(dir, { recursive: true, withFileTypes: true })
     .flatMap((entry) => (entry.isFile() ? [path.join(entry.parentPath, entry.name)] : []));
 }
+
+/**
+ * Runs a first build and one rebuild for each edit, all in one watcher. Returns what `read`
+ * gives after each build, with the hook calls of that build.
+ */
+async function watchBuilds<T>(options: {
+  cache: CacheOption;
+  edits: Record<string, string>[];
+  makePlugins: (calls: string[]) => Plugin[];
+  read: () => T;
+  input?: string[];
+  treeshake?: InputOptions['treeshake'];
+  onLog?: InputOptions['onLog'];
+}): Promise<{ result: T; calls: string[] }[]> {
+  const calls: string[] = [];
+  let lastBuildStart = 0;
+  const watcher = watch({
+    input: options.input ?? path.join(src, 'main.js'),
+    cwd: root,
+    output: { format: 'esm', dir: path.join(root, 'dist') },
+    treeshake: options.treeshake,
+    onLog: options.onLog,
+    experimental: { cache: options.cache },
+    // Polling compares whole seconds, so each edit below waits one second first.
+    watch: { watcher: { usePolling: true, pollInterval: 50 } },
+    plugins: [
+      {
+        name: 'build-start',
+        buildStart() {
+          lastBuildStart = performance.now();
+          calls.length = 0;
+        },
+      },
+      ...options.makePlugins(calls),
+    ],
+  });
+  let onEnd: { resolve: () => void; reject: (error: unknown) => void } | undefined;
+  const nextEnd = () =>
+    new Promise<void>((resolve, reject) => {
+      onEnd = { resolve, reject };
+    });
+  watcher.on('event', async (event) => {
+    if (event.code === 'ERROR') onEnd?.reject(event.error);
+    if (event.code === 'BUNDLE_END') await event.result.close();
+    if (event.code === 'END') onEnd?.resolve();
+  });
+  const builds: { result: T; calls: string[] }[] = [];
+  try {
+    for (const edit of [undefined, ...options.edits]) {
+      let written = 0;
+      if (edit !== undefined) {
+        await sleep(1000);
+        writeFiles(edit);
+        written = performance.now();
+      }
+      // The watcher can build two times for one edit. Only a build that started after the
+      // edit is sure to have the new file.
+      do {
+        await nextEnd();
+      } while (lastBuildStart < written);
+      builds.push({ result: options.read(), calls: [...calls] });
+    }
+  } finally {
+    await watcher.close();
+  }
+  return builds;
+}
+
+const outputHas = (text: string) =>
+  fs.readFileSync(path.join(root, 'dist', 'main.js'), 'utf8').includes(text);
 
 describe('persistent cache', () => {
   test('a second build skips cached hooks and gives the same output', async () => {
@@ -1174,76 +1244,6 @@ describe('persistent cache', () => {
       expect(restart.logs).toEqual(clean.logs);
       expect(again).toEqual(restart.output);
     });
-
-    /**
-     * Runs a first build and one rebuild for each edit, all in one watcher. Returns what `read`
-     * gives after each build, with the hook calls of that build.
-     */
-    async function watchBuilds<T>(options: {
-      cache: CacheOption;
-      edits: Record<string, string>[];
-      makePlugins: (calls: string[]) => Plugin[];
-      read: () => T;
-      input?: string[];
-      treeshake?: InputOptions['treeshake'];
-      onLog?: InputOptions['onLog'];
-    }): Promise<{ result: T; calls: string[] }[]> {
-      const calls: string[] = [];
-      let lastBuildStart = 0;
-      const watcher = watch({
-        input: options.input ?? path.join(src, 'main.js'),
-        cwd: root,
-        output: { format: 'esm', dir: path.join(root, 'dist') },
-        treeshake: options.treeshake,
-        onLog: options.onLog,
-        experimental: { cache: options.cache },
-        // Polling compares whole seconds, so each edit below waits one second first.
-        watch: { watcher: { usePolling: true, pollInterval: 50 } },
-        plugins: [
-          {
-            name: 'build-start',
-            buildStart() {
-              lastBuildStart = performance.now();
-              calls.length = 0;
-            },
-          },
-          ...options.makePlugins(calls),
-        ],
-      });
-      let onEnd: { resolve: () => void; reject: (error: unknown) => void } | undefined;
-      const nextEnd = () =>
-        new Promise<void>((resolve, reject) => {
-          onEnd = { resolve, reject };
-        });
-      watcher.on('event', async (event) => {
-        if (event.code === 'ERROR') onEnd?.reject(event.error);
-        if (event.code === 'BUNDLE_END') await event.result.close();
-        if (event.code === 'END') onEnd?.resolve();
-      });
-      const builds: { result: T; calls: string[] }[] = [];
-      try {
-        for (const edit of [undefined, ...options.edits]) {
-          let written = 0;
-          if (edit !== undefined) {
-            await sleep(1000);
-            writeFiles(edit);
-            written = performance.now();
-          }
-          // The watcher can build two times for one edit. Only a build that started after the
-          // edit is sure to have the new file.
-          do {
-            await nextEnd();
-          } while (lastBuildStart < written);
-          builds.push({ result: options.read(), calls: [...calls] });
-        }
-      } finally {
-        await watcher.close();
-      }
-      return builds;
-    }
-
-    const outputHas = (text: string) =>
-      fs.readFileSync(path.join(root, 'dist', 'main.js'), 'utf8').includes(text);
 
     test('watch mode: each rebuild gives the same `meta` as without the cache', async () => {
       const original = `/* key: first */\nexport const a = 'a';\n`;
@@ -2497,6 +2497,37 @@ describe('persistent cache', () => {
     const buildAgain: string[] = [];
     await runBuild(buildAgain);
     expect(buildAgain).toEqual([]);
+  });
+
+  test('`viteTransformPlugin` uses a tsconfig edited in watch mode, also after a restart', async () => {
+    const tsconfig = (useDefineForClassFields: boolean) =>
+      JSON.stringify({ compilerOptions: { target: 'ESNext', useDefineForClassFields } });
+    writeFiles({ 'main.ts': 'export class Foo { bar = 1 }\n', 'tsconfig.json': tsconfig(false) });
+    const run = (edits: Record<string, string>[]) =>
+      watchBuilds({
+        cache: { dir: cacheDir },
+        input: [path.join(src, 'main.ts')],
+        edits,
+        makePlugins: (calls) => [
+          viteTransformPlugin({ root }),
+          {
+            name: 'recording',
+            transform: {
+              cache: true,
+              handler(_code, id) {
+                if (id.startsWith(src)) calls.push(rel(id));
+              },
+            },
+          },
+        ],
+        // `useDefineForClassFields: false` compiles the field to an assignment in the constructor.
+        read: () => outputHas('this.bar = 1'),
+      });
+
+    const session = await run([{ 'tsconfig.json': tsconfig(true) }]);
+    expect(session.map(({ result }) => result)).toEqual([true, false]);
+    // The restart reuses the result that the rebuild saved.
+    expect(await run([])).toEqual([{ result: false, calls: [] }]);
   });
 
   test('damaged cache files do not break the build', async () => {

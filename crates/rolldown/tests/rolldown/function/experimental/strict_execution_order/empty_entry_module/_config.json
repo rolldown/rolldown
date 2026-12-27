@@ -1,0 +1,23 @@
+{
+  "configName": "wrap-all",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      },
+      {
+        "name": "empty",
+        "import": "./empty.js"
+      }
+    ],
+    "strictExecutionOrder": true,
+    "treeshake": false
+  },
+  "configVariants": [
+    {
+      "_configName": "on-demand",
+      "onDemandWrapping": true
+    }
+  ]
+}

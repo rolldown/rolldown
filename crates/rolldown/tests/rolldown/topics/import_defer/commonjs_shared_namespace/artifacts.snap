@@ -31,7 +31,7 @@ var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 // a.js
 var import_log = /* @__PURE__ */ __toESM(require_log());
 var import_x$2;
-const fooA = () => ((import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))(), "foo");
+const fooA = () => (import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))().foo;
 const selfA = () => (import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))().self();
 // b.js
 var x_deferred$2 = /* @__PURE__ */ __deferCJS(import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())));
@@ -113,7 +113,7 @@ var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 var import_x$5, fooA, selfA;
 function init_a() {
 	return (init_a = __esmMin((() => {
-		fooA = () => ((import_x$5 || (import_x$5 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))(), "foo");
+		fooA = () => (import_x$5 || (import_x$5 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))().foo;
 		selfA = () => (import_x$5 || (import_x$5 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))().self();
 	})))();
 }
@@ -255,7 +255,7 @@ var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 // a.js
 var import_log = /* @__PURE__ */ __toESM(require_log());
 var import_x$2;
-const fooA = () => ((import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))(), "foo");
+const fooA = () => (import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))().foo;
 const selfA = () => (import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())))().self();
 // b.js
 var x_deferred$2 = /* @__PURE__ */ __deferCJS(import_x$2 || (import_x$2 = /* @__PURE__ */ __cjsNamespace(2, () => require_x())));
@@ -335,6 +335,7 @@ Object.defineProperty(exports, "x_deferred$1", {
 ### other.js
 
 ```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_main = require("./main2.js");
 // other.js
 const getOne = () => require_main.x_deferred;

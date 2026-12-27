@@ -1,9 +1,7 @@
 import { defineTest } from 'rolldown-tests';
 import { replacePlugin } from 'rolldown/plugins';
-import { expect } from 'vitest';
 
 export default defineTest({
-  sequential: true,
   config: {
     plugins: [
       replacePlugin({
@@ -24,7 +22,7 @@ export default defineTest({
       }),
     ],
   },
-  afterTest(output) {
+  afterTest(output, { expect }) {
     const code = output.output[0].code;
     expect(code).toMatchInlineSnapshot(`
       "// main.js

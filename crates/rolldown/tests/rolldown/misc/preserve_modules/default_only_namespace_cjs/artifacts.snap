@@ -1,0 +1,51 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## consumer.cjs
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_hello = require("./hello.cjs");
+const hello_exports = Object.freeze(Object.defineProperty({
+	__proto__: null,
+	default: require_hello
+}, Symbol.toStringTag, { value: "Module" }));
+// consumer.js
+const getStatic = () => hello_exports;
+const getDynamic = () => Promise.resolve().then(() => /* @__PURE__ */ Object.freeze(Object.defineProperty({
+	__proto__: null,
+	default: require("./hello.cjs")
+}, Symbol.toStringTag, { value: "Module" })));
+exports.getDynamic = getDynamic;
+exports.getStatic = getStatic;
+
+```
+
+## hello.cjs
+
+```js
+// hello.js
+var hello_default = () => "hello";
+module.exports = hello_default;
+
+```
+
+## main.cjs
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_hello = require("./hello.cjs");
+const hello_exports = Object.freeze(Object.defineProperty({
+	__proto__: null,
+	default: require_hello
+}, Symbol.toStringTag, { value: "Module" }));
+Object.defineProperty(exports, "hello", {
+	enumerable: true,
+	get: function() {
+		return hello_exports;
+	}
+});
+
+```

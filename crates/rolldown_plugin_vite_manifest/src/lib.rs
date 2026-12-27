@@ -99,7 +99,7 @@ impl Plugin for ViteManifestPlugin {
               manifest.insert(file.into_owned(), Arc::clone(&asset_manifest));
             }
 
-            for original_file_name in &asset.original_file_names {
+            for original_file_name in asset.original_file_names.iter().skip(1) {
               if utils::is_non_js_file(original_file_name, &manifest) {
                 manifest.insert(original_file_name.clone(), Arc::clone(&asset_manifest));
               }

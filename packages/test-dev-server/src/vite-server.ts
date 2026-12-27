@@ -101,7 +101,6 @@ interface ViteLoggerLike {
 interface VitePluginLike {
   name: string;
   buildStart?(): void;
-  generateBundle?(): void;
   configureServer?(server: ViteDevServerLike): void;
 }
 
@@ -143,10 +142,10 @@ interface HarnessCounters {
    * Bumped when build activity is observed: a `buildStart` from the rolldown
    * pipeline (fires for every full (re)build, including ones that later fail)
    * and every broadcast `update` / `full-reload` hot payload (completion-side
-   * signal). Deliberately NOT bumped for `error` payloads: the server replays
-   * the cached build error to every newly-connected client, and the specs
-   * assert that a page refresh on a failed build does not move `buildSeq`
-   * (conservative rebuilds — dev-engine design principle 1).
+   * signal). Deliberately NOT bumped for `bundled-dev-state` payloads, because
+   * every newly-connected client gets one (with the cached build error, if
+   * any), and the specs assert that a page refresh on a failed build does not
+   * move `buildSeq` (conservative rebuilds, dev-engine design principle 1).
    */
   buildSeq: number;
   /** Bumped per `vite:module-loaded` report from the client runtime. */
@@ -207,17 +206,6 @@ function toViteLogger(logger: Logger): ViteLoggerLike {
  * `private` in TS only, so a cast is the whole integration cost).
  */
 function createHarnessPlugin(counters: HarnessCounters): VitePluginLike {
-  // Whether the last *full build* errored, tracked by observing broadcast
-  // `error` payloads. Backs the two error-recovery workarounds below — see
-  // the `configureServer`/`generateBundle` comments. Vite's own bundled-dev
-  // state (`BundledDev.lastBuildError`) is `private`, so the workarounds
-  // reach it with a cast; the checkout tracks vitejs/vite `rolldown-canary`,
-  // so a canary update can move these internals.
-  let sawBroadcastError = false;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let getBundledDev: () => any = () => undefined;
-  let sendFullReload: () => void = () => {};
-
   return {
     name: 'test-dev-server:harness',
 
@@ -225,66 +213,16 @@ function createHarnessPlugin(counters: HarnessCounters): VitePluginLike {
       counters.buildSeq++;
     },
 
-    // Runs only when bundle generation succeeded (this plugin is appended
-    // last, so a user plugin throwing in `generateBundle` skips it).
-    //
-    // WORKAROUND (upstream gap): Vite's bundled dev only full-reloads after a
-    // successful build when a reload was already pending from HMR. A build
-    // that recovers from an *error* state sends nothing — clients stuck on
-    // the error overlay or the "Bundling in progress" fallback page (whose
-    // one-time ready signal was consumed by the failed initial build) never
-    // learn the build is healthy again. Reload them here, and drop the cached
-    // error so reconnecting clients don't get it replayed.
-    generateBundle() {
-      if (!sawBroadcastError) return;
-      sawBroadcastError = false;
-      const bundledDev = getBundledDev();
-      if (!bundledDev) return;
-      bundledDev.lastBuildError = null;
-      // Fire-and-forget: `ensureLatestBuildOutput()` waits for the build this
-      // very hook is part of, so awaiting it here would deadlock. Swallow
-      // rejections — teardown can close the engine while this is in flight,
-      // and the resulting unhandled rejection would fail a passing spec.
-      void bundledDev.devEngine
-        .ensureLatestBuildOutput()
-        .then(sendFullReload)
-        .catch(() => {});
-    },
-
     configureServer(server) {
       const clientEnv = server.environments.client;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      getBundledDev = () => (clientEnv as any).bundledDev;
-      sendFullReload = () => clientEnv.hot.send({ type: 'full-reload', path: '*' });
 
-      // WORKAROUND (upstream gap): Vite never clears `lastBuildError` when a
-      // recovery arrives as an HMR patch (only `onOutput` clears it), and the
-      // client hard-reloads when its first update meets an existing error
-      // overlay — so the reconnect can get a stale error replayed and the
-      // overlay never clears. This listener registers before Vite's own
-      // `vite:client:connect` replay listener (configureServer runs before
-      // `listen()`), so dropping the stale error here wins the race. A live
-      // error (`sawBroadcastError`) is deliberately kept — replaying it to
-      // fresh clients is correct behavior the specs assert.
-      clientEnv.hot.on('vite:client:connect', () => {
-        const bundledDev = getBundledDev();
-        if (!sawBroadcastError && bundledDev?.lastBuildError) {
-          bundledDev.lastBuildError = null;
-        }
-      });
-
-      // Observe broadcast payloads: `update` / `full-reload` mark build
-      // activity for `buildSeq`; `error` marks the errored state for the
-      // recovery workarounds. Per-client payloads (HMR patches, error
-      // replays) intentionally don't count — see `HarnessCounters.buildSeq`.
+      // Observe broadcast payloads, see `HarnessCounters.buildSeq`.
       const originalSend = clientEnv.hot.send.bind(clientEnv.hot);
       clientEnv.hot.send = ((...args: unknown[]) => {
         const payload = args[0];
         if (typeof payload === 'object' && payload !== null && 'type' in payload) {
           if (payload.type === 'update' || payload.type === 'full-reload') {
             counters.buildSeq++;
-          } else if (payload.type === 'error') {
-            sawBroadcastError = true;
           }
         }
         return (originalSend as (...a: unknown[]) => void)(...args);

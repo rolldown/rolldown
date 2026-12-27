@@ -9,6 +9,7 @@ const packagesNeedToPublish = [
   'packages/browser',
   'packages/debug',
   'packages/perf-kit',
+  'packages/workerd',
 ];
 
 const root = process.cwd();

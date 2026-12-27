@@ -96,6 +96,9 @@ pub struct FileEmitter {
   /// The emitter is reused across dev-mode rebuilds, so a file that is re-emitted with
   /// different content must be flushed again (see `insert_new_file`).
   emitted_file_source_hashes: FxDashMap<ArcStr, ArcStr>,
+  /// Source hashes emitted since the current build started.
+  emission_source_hashes: FxDashMap<ArcStr, ArcStr>,
+  pending_filename_conflicts: FxDashSet<ArcStr>,
   emitted_chunks: FxDashMap<ArcStr, ArcStr>,
   emitted_filenames: FxDashSet<ArcStr>,
   /// Maps the id of a module that stands for an emitted file, such as an asset module, to the
@@ -117,6 +120,8 @@ impl FileEmitter {
       options,
       emitted_files: DashSet::default(),
       emitted_file_source_hashes: DashMap::default(),
+      emission_source_hashes: DashMap::default(),
+      pending_filename_conflicts: FxDashSet::default(),
       emitted_filenames: FxDashSet::default(),
       module_to_file_ref: DashMap::default(),
     }
@@ -257,8 +262,15 @@ impl FileEmitter {
     }
 
     // File has explicit fileName, no deduplication needed
-    let reference_id =
-      self.assign_reference_id(file.file_name.as_deref().expect("file_name checked above"));
+    let file_name = file.file_name.clone().expect("file_name checked above");
+    let reference_id = self.assign_reference_id(&file_name);
+    if self
+      .emission_source_hashes
+      .insert(file_name.clone(), hash.clone())
+      .is_some_and(|previous_hash| previous_hash != hash)
+    {
+      self.pending_filename_conflicts.insert(file_name);
+    }
     self.insert_new_file(
       &mut file,
       &hash,
@@ -454,6 +466,17 @@ impl FileEmitter {
     bundle: &mut Vec<Output>,
     warnings: &mut Vec<BuildDiagnostic>,
   ) {
+    let mut conflicts = self
+      .pending_filename_conflicts
+      .iter()
+      .map(|filename| filename.key().clone())
+      .collect::<Vec<_>>();
+    conflicts.sort_unstable();
+    for filename in conflicts {
+      warnings.push(BuildDiagnostic::filename_conflict(filename).with_severity_warning());
+    }
+    self.pending_filename_conflicts.clear();
+
     let mut additional_assets = Vec::new();
     self.files.iter_mut().for_each(|mut file| {
       let (key, value) = file.pair_mut();
@@ -533,6 +556,13 @@ impl FileEmitter {
     });
   }
 
+  /// Treat a filename that a plugin removed from the bundle, by deleting or renaming the file, as
+  /// not emitted in this build.
+  pub fn release_filename(&self, filename: &str) {
+    self.pending_filename_conflicts.remove(filename);
+    self.emission_source_hashes.remove(filename);
+  }
+
   pub fn set_context_load_modules_tx(
     &self,
     tx: Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>,
@@ -544,7 +574,13 @@ impl FileEmitter {
   /// Enter the build phase, where dedup outside dev mode re-picks the shortest same-source name
   /// (see `emit_file`).
   pub fn enter_build_phase(&self) {
+    self.reset_filename_conflicts();
     self.is_build_phase.store(true, Ordering::Relaxed);
+  }
+
+  pub fn reset_filename_conflicts(&self) {
+    self.emission_source_hashes.clear();
+    self.pending_filename_conflicts.clear();
   }
 
   /// Enter the output phase, where dedup stops changing already-observed filenames (see `emit_file`).
@@ -571,6 +607,7 @@ impl FileEmitter {
     self.is_build_phase.store(false, Ordering::Relaxed);
     self.emitted_files.clear();
     self.emitted_file_source_hashes.clear();
+    self.reset_filename_conflicts();
     self.emitted_chunks.clear();
     self.emitted_filenames.clear();
     self.module_to_file_ref.clear();
@@ -670,6 +707,7 @@ mod tests {
   fn reemitted_asset_with_changed_content_is_flushed_again() {
     let emitter = FileEmitter::new(Arc::new(NormalizedBundlerOptions::default()));
     let emit = |source: &str| {
+      emitter.enter_build_phase();
       emitter
         .emit_file(
           EmittedAsset {

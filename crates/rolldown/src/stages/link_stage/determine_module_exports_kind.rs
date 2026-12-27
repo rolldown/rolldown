@@ -11,9 +11,7 @@ impl LinkStage<'_> {
   #[tracing::instrument(level = "debug", skip_all)]
   pub(super) fn determine_module_exports_kind(&mut self) {
     // Iterate by index so that we can release the iterator borrow on `module_table`
-    // before mutating an importee's `exports_kind` via `as_normal_mut`. Reads and
-    // writes interleave in the same order as the original closure walk, preserving
-    // the "earlier importer's promotion is observed by later importers" semantics.
+    // before mutating an importee's `exports_kind` via `as_normal_mut`.
     let importer_indices: Vec<_> = self
       .module_table
       .modules

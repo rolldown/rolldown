@@ -1,27 +1,28 @@
-use std::{borrow::Cow, collections::BTreeMap, sync::OnceLock};
+use std::{
+  borrow::Cow,
+  collections::BTreeMap,
+  sync::{Arc, OnceLock},
+};
 
 use oxc::{
   codegen::{CodegenOptions, CommentOptions, LegalComment},
   minifier::{
     ManglePropertiesOptions, ManglePropertyCache, MinifierOptions as OxcMinifierOptions,
-    PropertyMangleCollection, PropertyMangler, SharedPropertyMapping,
+    OwnedPropertyMangleCollection, PropertyMangler, SharedPropertyMapping,
   },
-  parser::ParseOptions,
   span::SourceType,
 };
 use oxc_allocator::{Allocator, AllocatorPool};
 use rolldown_common::{InsChunkIdx, InstantiatedChunk, MinifyOptions, NormalizedBundlerOptions};
-use rolldown_ecmascript::{EcmaAst, EcmaCompiler};
+use rolldown_ecmascript::{EcmaCompiler, MinifyMode};
 use rolldown_error::{BuildDiagnostic, BuildResult, Diagnostics, InvalidOptionType};
-use rolldown_sourcemap::{SourceMap, SourceMapRef, collapse_two_sourcemaps_owned};
-use rolldown_utils::rayon::{
-  IntoParallelIterator, IntoParallelRefMutIterator, ParallelIterator, current_num_threads,
-};
+use rolldown_sourcemap::{SourceMap, collapse_two_sourcemaps_owned};
+use rolldown_utils::rayon::{IntoParallelIterator, ParallelIterator, current_num_threads};
 
 use crate::type_alias::IndexInstantiatedChunks;
 
 /// Everything needed to minify ECMAScript chunks, computed once per build. It owns its options,
-/// so `render_chunks` can hand each chunk to the rayon pool as soon as its `renderChunk` hooks
+/// so `render_chunks` can hand each chunk to the rayon pool as soon as its rendering hooks
 /// return.
 pub struct ChunkMinifier {
   compress: bool,
@@ -33,11 +34,15 @@ pub struct ChunkMinifier {
   property_mangle_cache: OnceLock<ManglePropertyCache>,
 }
 
-pub struct ParsedChunk {
-  pub ast: EcmaAst,
+/// A chunk that waits for the property names of the other chunks.
+pub struct PendingChunk {
+  #[expect(clippy::rc_buffer, reason = "Share the code with unread renderBundle getters")]
+  pub code: Arc<String>,
   pub map: Option<SourceMap>,
   pub filename: String,
   pub keep_imports: bool,
+  pub preserve_tdz: bool,
+  pub property_names: OwnedPropertyMangleCollection,
 }
 
 impl ChunkMinifier {
@@ -54,9 +59,13 @@ impl ChunkMinifier {
       chunks.iter().filter(|chunk| is_minifiable_ecma_chunk(chunk)).take(2).count() > 1
     });
     if let Some(options) = &mut shared_mangle_options {
+      // A small edit to one chunk then renames few properties, so other chunks keep their hash.
+      options.stable = true;
       // Other chunks can read an export as a property, through `import()` or `require()`.
       let exports = chunks.iter().flat_map(|chunk| &chunk.ecma_meta.rendered_chunk.exports);
-      options.reserved.extend(exports.filter(|name| options.include.is_match(name)).cloned());
+      for name in exports.filter(|name| options.include.is_match(name)) {
+        options.cache.insert(name.as_str().into(), None).expect("a kept name has no target");
+      }
     }
     let legal_comments = match legal_comments {
       Some(LegalComment::External | LegalComment::Linked(_)) => {
@@ -99,17 +108,33 @@ impl ChunkMinifier {
   }
 
   /// Minifies one chunk's code, returning the new code and its map chained onto `map`. With
-  /// `keep_imports`, no import declaration loses a binding, even an unused one.
+  /// `keep_imports`, no import declaration loses a binding, even an unused one. `property_names`
+  /// are the names assigned for all chunks, when chunks share them.
   #[tracing::instrument(level = "debug", skip_all)]
+  #[expect(clippy::rc_buffer, reason = "Share the code with unread renderBundle getters")]
   pub fn minify(
     &self,
-    content: String,
+    content: Arc<String>,
     map: Option<SourceMap>,
     filename: &str,
     keep_imports: bool,
+    preserve_tdz: bool,
+    property_names: Option<&SharedPropertyMapping<'_>>,
   ) -> BuildResult<(String, Option<SourceMap>)> {
     let has_map = map.is_some();
     let allocator_guard = self.allocator_pool.get();
+    let mut minify_options = self.minify_options.clone();
+    let mode = if preserve_tdz {
+      MinifyMode::PreserveTdz
+    } else if self.compress {
+      MinifyMode::Compress
+    } else {
+      MinifyMode::Dce
+    };
+    if keep_imports && let Some(compress) = &mut minify_options.compress {
+      // oxc reads this flag only to keep the bindings of an import declaration.
+      compress.treeshake.invalid_import_side_effects = true;
+    }
     let (minified_content, detached_new_map, chunk_property_mangle_cache) = {
       // TODO: Do we need to ensure `chunk.preliminary_filename` to be absolute path?
       let (minified_content, new_map, chunk_property_mangle_cache) = EcmaCompiler::dce_or_minify(
@@ -118,22 +143,28 @@ impl ChunkMinifier {
         self.source_type,
         has_map,
         filename,
-        self.compress,
-        self.options_for_chunk(keep_imports),
+        mode,
+        minify_options,
         self.codegen_options.clone(),
+        property_names,
       )?;
-      (minified_content, new_map.map(detach_sourcemap), chunk_property_mangle_cache)
+      let detached = new_map.map(|m| {
+        let p = m.into_parts();
+        let names = p.names.into_iter().map(|n| Cow::Owned(n.into_owned())).collect();
+        SourceMap::new(None, names, None, vec![], vec![], p.tokens, None)
+      });
+      (minified_content, detached, chunk_property_mangle_cache)
     };
     // Release the Oxc AST arena and unminified chunk string before sourcemap composition allocates.
     drop(allocator_guard);
     drop(content);
 
     if let Some(cache) = chunk_property_mangle_cache {
-      self.property_mangle_cache.set(cache).expect("several chunks go through `minify_parsed`");
+      self.property_mangle_cache.set(cache).expect("only a lone chunk names its own properties");
     }
     let collapsed_map = map
       .zip(detached_new_map)
-      .map(|(origin_map, new_map)| collapse_two_sourcemaps_owned(origin_map, &new_map));
+      .map(|(origin_map, new_map)| collapse_two_sourcemaps_owned(origin_map, new_map));
     Ok((minified_content, collapsed_map))
   }
 
@@ -141,78 +172,51 @@ impl ChunkMinifier {
     self.shared_mangle_options.is_some()
   }
 
-  pub fn parse(&self, content: String, filename: &str) -> BuildResult<EcmaAst> {
-    let options = ParseOptions { preserve_parens: false, ..ParseOptions::default() };
-    EcmaCompiler::parse_with(filename, content, self.source_type, options)
+  /// Parses a chunk only to collect its property names. The chunk is parsed again by
+  /// `minify_pending`, so no syntax tree is kept while other chunks render.
+  pub fn collect_property_names(
+    &self,
+    content: &str,
+    filename: &str,
+  ) -> BuildResult<OwnedPropertyMangleCollection> {
+    let options = self.shared_mangle_options.as_ref().expect("chunks share property names");
+    let allocator = Allocator::default();
+    EcmaCompiler::collect_property_names(&allocator, content, self.source_type, filename, options)
   }
 
   #[tracing::instrument(level = "debug", skip_all)]
-  pub fn minify_parsed(
+  pub fn minify_pending(
     &self,
-    mut chunks: Vec<(InsChunkIdx, ParsedChunk)>,
-  ) -> Vec<(InsChunkIdx, String, Option<SourceMap>)> {
+    chunks: Vec<(InsChunkIdx, PendingChunk)>,
+  ) -> BuildResult<Vec<(InsChunkIdx, String, Option<SourceMap>)>> {
     let allocator = Allocator::default();
-    let mapping = self.assign_property_names(&mut chunks, &allocator);
+    let mapping = self.assign_property_names(&chunks, &allocator);
     chunks
       .into_par_iter()
-      .map(|(index, ParsedChunk { mut ast, map, filename, keep_imports })| {
-        // SAFETY: Renaming and minifying create nodes with the program allocator.
-        let (code, new_map) = unsafe { ast.program_cell_mut() }.with_mut(|fields| {
-          mapping.rewrite(fields.program, fields.allocator);
-          let (code, new_map, _) = EcmaCompiler::dce_or_minify_program(
-            fields.allocator,
-            fields.program,
-            map.is_some(),
-            &filename,
-            self.compress,
-            self.options_for_chunk(keep_imports),
-            self.codegen_options.clone(),
-          );
-          (code, new_map.map(detach_sourcemap))
-        });
-        drop(ast);
-        let map =
-          map.zip(new_map).map(|(map, new_map)| collapse_two_sourcemaps_owned(map, &new_map));
-        (index, code, map)
+      .map(|(index, chunk)| {
+        let PendingChunk { code, map, filename, keep_imports, preserve_tdz, .. } = chunk;
+        let (code, map) =
+          self.minify(code, map, &filename, keep_imports, preserve_tdz, Some(&mapping))?;
+        Ok((index, code, map))
       })
       .collect()
   }
 
   fn assign_property_names<'a>(
     &self,
-    chunks: &mut [(InsChunkIdx, ParsedChunk)],
+    chunks: &[(InsChunkIdx, PendingChunk)],
     allocator: &'a Allocator,
   ) -> SharedPropertyMapping<'a> {
     let options = self.shared_mangle_options.as_ref().expect("chunks share property names");
-    let collections = chunks
-      .par_iter_mut()
-      .map(|(_, chunk)| {
-        let cell = chunk.ast.program_cell();
-        PropertyMangleCollection::from_program(
-          options,
-          cell.program(),
-          &cell.borrow_owner().allocator,
-        )
-      })
-      .collect::<Vec<_>>();
     let mangler_allocator = Allocator::default();
     let mut mangler = PropertyMangler::new_in(options.clone(), &mangler_allocator);
-    for collection in &collections {
-      mangler.merge_collected(collection);
+    for (_, chunk) in chunks {
+      mangler.merge_owned(&chunk.property_names);
     }
     mangler.assign();
     let mapping = mangler.shared_mapping_in(allocator);
     self.property_mangle_cache.set(mangler.into_cache()).expect("names are assigned once");
     mapping
-  }
-
-  fn options_for_chunk(&self, keep_imports: bool) -> OxcMinifierOptions {
-    let mut minify_options = self.minify_options.clone();
-    if keep_imports && let Some(compress) = &mut minify_options.compress {
-      // oxc reads this flag only to keep the bindings of an import declaration.
-      compress.treeshake.invalid_import_side_effects = true;
-    }
-    minify_options
   }
 
   pub fn into_mangle_cache(self) -> Option<BTreeMap<String, Option<String>>> {
@@ -225,12 +229,6 @@ impl ChunkMinifier {
         .collect()
     })
   }
-}
-
-fn detach_sourcemap(map: SourceMapRef<'_>) -> SourceMap {
-  let p = map.into_parts();
-  let names = p.names.into_iter().map(|n| Cow::Owned(n.into_owned())).collect();
-  SourceMap::new(None, names, None, vec![], vec![], p.tokens, None)
 }
 
 fn chunk_minify_options(

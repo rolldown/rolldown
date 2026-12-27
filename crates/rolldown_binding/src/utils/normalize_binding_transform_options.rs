@@ -65,9 +65,10 @@ pub fn normalize_binding_transform_options(options: TransformOptions) -> Bundler
   let decorator = decorator.map(
     |oxc_transform_napi::DecoratorOptions {
        legacy,
+       lower,
        emit_decorator_metadata,
        strict_null_checks,
-     }| { DecoratorOptions { legacy, emit_decorator_metadata, strict_null_checks } },
+     }| { DecoratorOptions { legacy, lower, emit_decorator_metadata, strict_null_checks } },
   );
 
   let typescript = typescript.map(|typescript| {

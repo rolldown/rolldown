@@ -146,6 +146,38 @@ function renamed(a: RolldownOutput, b: RolldownOutput): string[] {
 }
 
 describe('chunkImportMap', () => {
+  test('rewrites imports in every chunk with the same explicit file name', async () => {
+    const build = await rolldown({
+      experimental: { chunkImportMap: true },
+      plugins: [
+        virtualPlugin({
+          './first.js': 'export const load = () => import("./dep.js");',
+          './second.js': 'export const load = () => import("./dep.js");',
+          './dep.js': 'export const value = "dependency";',
+        }),
+        {
+          name: 'duplicate-names',
+          buildStart() {
+            this.emitFile({ type: 'chunk', id: './first.js', fileName: 'same.js' });
+            this.emitFile({ type: 'chunk', id: './second.js', fileName: 'same.js' });
+          },
+        },
+      ],
+    });
+    onTestFinished(() => build.close());
+
+    const output = await build.generate();
+    const chunks = getOutputChunk(output);
+    const dependency = chunks.find((chunk) => chunk.isDynamicEntry)!;
+    const dependencyAlias = alias(output, dependency);
+    expect(dependencyAlias).not.toBe(`/${dependency.fileName}`);
+    const entries = chunks.filter((chunk) => chunk.fileName === 'same.js');
+    expect(entries).toHaveLength(2);
+    for (const entry of entries) {
+      expect(entry.code).toContain(`import(".${dependencyAlias}")`);
+    }
+  });
+
   test.each([false, true].flatMap((inline) => [false, true].map((minify) => ({ inline, minify }))))(
     'same-named common chunks resolve to their own code: %j',
     async ({ inline, minify }) => {
@@ -321,25 +353,35 @@ describe('chunkImportMap.include', () => {
   });
 
   // Vite lists the files that a dynamic import loads in the importer this way.
-  test('a file name written in `renderChunk` is covered by the hash', async () => {
-    const listChunks: Plugin = {
-      name: 'list-chunks',
-      renderChunk(code, chunk, _options, { chunks }) {
-        if (chunk.name !== 'main') return null;
-        const files = Object.keys(chunks).filter((file) => file !== chunk.fileName);
+  test.each(['renderChunk', 'renderBundle'] as const)(
+    'a file name written in `%s` is covered by the hash',
+    async (hook) => {
+      const listChunks: Plugin = { name: 'list-chunks' };
+      const listFiles = (code: string, fileName: string, chunks: object) => {
+        const files = Object.keys(chunks).filter((file) => file !== fileName);
         return { code: `${code}\nglobalThis.files = ${JSON.stringify(files)};`, map: null };
-      },
-    };
-    const base = await build(modules(), 'common', [listChunks]);
-    const main = chunk(base, 'main').code;
-    expect(main).toContain(`"${stableName(base, 'common')}"`);
-    expect(main).toContain(`"${chunk(base, 'vendor').fileName}"`);
+      };
+      if (hook === 'renderChunk') {
+        listChunks.renderChunk = (code, chunk, _options, { chunks }) => {
+          if (chunk.name === 'main') return listFiles(code, chunk.fileName, chunks);
+        };
+      } else {
+        listChunks.renderBundle = (_options, bundle) => {
+          const main = Object.values(bundle).find((chunk) => chunk.name === 'main')!;
+          return new Map([[main.fileName, listFiles(main.code, main.fileName, bundle)]]);
+        };
+      }
+      const base = await build(modules(), 'common', [listChunks]);
+      const main = chunk(base, 'main').code;
+      expect(main).toContain(`"${stableName(base, 'common')}"`);
+      expect(main).toContain(`"${chunk(base, 'vendor').fileName}"`);
 
-    const edit = async (edit: Parameters<typeof modules>[0]) =>
-      renamed(base, await build(modules(edit), 'common', [listChunks]));
-    expect(await edit({ common: 'C2' })).toEqual(['common']);
-    expect(await edit({ vendor: 'V2' })).toEqual(['common', 'main', 'vendor']);
-  });
+      const edit = async (edit: Parameters<typeof modules>[0]) =>
+        renamed(base, await build(modules(edit), 'common', [listChunks]));
+      expect(await edit({ common: 'C2' })).toEqual(['common']);
+      expect(await edit({ vendor: 'V2' })).toEqual(['common', 'main', 'vendor']);
+    },
+  );
 });
 
 describe('chunkImportMap importers', () => {

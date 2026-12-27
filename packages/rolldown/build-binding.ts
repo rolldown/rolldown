@@ -10,6 +10,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const SOURCE_DIR = join(__dirname, 'src');
 const WASI_THREADS_TARGET = 'wasm32-wasip1-threads';
 const WASI_BINARY_NAME = 'rolldown-binding.wasm32-wasi';
+const EMSCRIPTEN_TARGET = 'wasm32-unknown-emscripten';
 
 const args = process.argv.slice(2);
 
@@ -18,10 +19,16 @@ const buildCommand = createBuildCommand(args);
 
 const argsOptions = buildCommand.getOptions();
 configureWasiRustc(argsOptions.target);
+// The Emscripten binding is linked for web pages and workers (`@rolldown/workerd`), into its own
+// directory, so its generated `binding.cjs` does not replace the native one.
+const outputDir = argsOptions.target === EMSCRIPTEN_TARGET ? './src/emscripten-web' : './src';
+// Also links the glue for Node.js, into `src/emscripten-node`.
+process.env.CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER = join(__dirname, 'link-emscripten.mjs');
 
 const napiArgs = {
   ...argsOptions,
-  outputDir: './src',
+  cargoOptions: configureEmscriptenStd(argsOptions),
+  outputDir,
   manifestPath: '../../crates/rolldown_binding/Cargo.toml',
   platform: true,
   package: 'rolldown_binding',
@@ -30,8 +37,11 @@ const napiArgs = {
   // The napi-rs cache key covers build inputs (target, profile, features,
   // flags, cargo config, dependency graph) but never the Rust source, so the
   // cache can retain declarations after the Rust binding metadata changes.
-  // WASI builds must regenerate their exact declaration surface.
-  dtsCache: argsOptions.target === WASI_THREADS_TARGET ? false : argsOptions.dtsCache,
+  // WASI and emscripten builds must regenerate their exact declaration surface.
+  dtsCache:
+    argsOptions.target === WASI_THREADS_TARGET || argsOptions.target === EMSCRIPTEN_TARGET
+      ? false
+      : argsOptions.dtsCache,
   constEnum: false,
 };
 
@@ -46,13 +56,32 @@ try {
 } catch (error) {
   // remove previous build artifacts
   console.error(error);
-  for (const file of globSync('src/rolldown-binding.*.{node,wasm}', {
+  for (const file of globSync(`${outputDir}/rolldown-binding.*.{node,wasm}`, {
     absolute: true,
     cwd: __dirname,
   })) {
     rmSync(file, { force: true, recursive: true });
   }
   process.exitCode = 1;
+}
+
+// Rust's prebuilt std for this target is built with another Emscripten version, whose ABI can
+// differ, so build std with the installed emsdk, as the target's documentation asks.
+// `RUSTC_BOOTSTRAP` allows the unstable `build-std` on the pinned stable toolchain.
+function configureEmscriptenStd(options: {
+  target?: string;
+  profile?: string;
+  release?: boolean;
+}): string[] {
+  if (options.target !== EMSCRIPTEN_TARGET) return [];
+  process.env.RUSTC_BOOTSTRAP ??= '1';
+  process.env.CARGO_UNSTABLE_BUILD_STD ??= 'std,panic_abort';
+  // At the opt-level of the prebuilt std: `release-wasi`'s "s" made builds 2-4% slower.
+  const profile = options.profile ?? (options.release ? 'release' : 'dev');
+  return ['std', 'core', 'alloc'].flatMap((name) => [
+    '--config',
+    `profile.${profile}.package.${name}.opt-level=3`,
+  ]);
 }
 
 function configureWasiRustc(target: unknown): void {

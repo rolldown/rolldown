@@ -1,0 +1,16 @@
+{
+  "_comment": "`lib/index.js` is a `sideEffects: false` CommonJS module, and `transform.inject` adds an import to it. Importing its `default` runs its whole body, so lazy barrel must load the injected module.",
+  "config": {
+    "inject": [
+      {
+        "type": "named",
+        "imported": "default",
+        "alias": "process",
+        "from": "./process-shim.js"
+      }
+    ],
+    "experimental": {
+      "lazyBarrel": true
+    }
+  }
+}

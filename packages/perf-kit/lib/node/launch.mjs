@@ -196,6 +196,14 @@ function killTree(child) {
   });
 }
 
+/** `--exec` as a program and its arguments: `deno run -A`. A path that has spaces stays whole. */
+export function parseExec(exec) {
+  const [execPath = '', ...execArgv] = fs.existsSync(exec)
+    ? [exec]
+    : exec.split(' ').filter(Boolean);
+  return { execPath, execArgv };
+}
+
 /**
  * One spawn→ready run.
  *
@@ -390,7 +398,12 @@ function tail(output, lines = 12) {
  * work the bundle can never remove (binary load, V8 init, bootstrap) — without it,
  * "340ms" reads as 340ms of addressable cost when 30ms of it is physics.
  */
-export async function measureBootFloor({ execPath = process.execPath, runs = 5, env } = {}) {
+export async function measureBootFloor({
+  execPath = process.execPath,
+  execArgv = [],
+  runs = 5,
+  env,
+} = {}) {
   const probe = path.join(os.tmpdir(), `perf-kit-boot-${process.pid}.mjs`);
   fs.writeFileSync(probe, 'process.exit(0)\n');
   try {
@@ -398,6 +411,7 @@ export async function measureBootFloor({ execPath = process.execPath, runs = 5, 
     for (let i = 0; i < runs; i++) {
       const run = await startupRun({
         execPath,
+        execArgv,
         entry: probe,
         ready: { kind: 'exit' },
         env: env ?? runEnv({ cacheMode: 'off' }),

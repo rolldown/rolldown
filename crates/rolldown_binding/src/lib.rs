@@ -3,16 +3,6 @@
 #![allow(clippy::type_complexity)]
 // Due to the bound of NAPI-RS, we need to use `String` though we only need `&str`.
 #![allow(clippy::needless_pass_by_value)]
-// Most of transmute are just change the lifetime `'a` to `'static`., the annotation, e.g.
-//
-// BindingTransformPluginContext::new(unsafe {
-//   std::mem::transmute::<
-//     &rolldown_plugin::TransformPluginContext<'_>,
-//     &rolldown_plugin::TransformPluginContext<'_>,
-//   >(ctx)
-// }),
-// Looks redundant
-#![allow(clippy::missing_transmute_annotations)]
 // NAPI-RS requires `std::collections::HashMap`/`HashSet` to generate the TypeScript definitions,
 // so the whole binding crate opts out of the `FxHashMap`/`FxHashSet` type ban (the hasher is
 // already `FxBuildHasher` at every use site).
@@ -39,6 +29,10 @@ static ALLOC: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 static ALLOC: rolldown_tracking_allocator::TrackingAllocator =
   rolldown_tracking_allocator::TrackingAllocator;
 
+// The mimalloc heap for module ASTs is used in the same builds where mimalloc
+// is the global allocator (with or without `tracking_allocator`).
+#[cfg(use_mimalloc)]
+mod ast_heap;
 pub mod binding_bundler;
 pub mod binding_dev_engine;
 pub mod binding_dev_options;
@@ -100,6 +94,9 @@ pub fn start_async_runtime() {
 
 #[napi_derive::module_init]
 fn init() {
+  #[cfg(use_mimalloc)]
+  ast_heap::init();
+
   #[cfg(not(target_family = "wasm"))]
   {
     use napi::{bindgen_prelude::create_custom_tokio_runtime, tokio};

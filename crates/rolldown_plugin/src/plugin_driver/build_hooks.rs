@@ -406,7 +406,7 @@ impl PluginDriver {
           original_sourcemap_chain.push(SourcemapChainElement::Null {
             plugin_idx,
             // it will be restored as `sourcesContent` when the map is materialized.
-            original_content: ArcStr::from(code.as_str()),
+            original_content: code_arc_ref.clone(),
           });
         }
         plugin_sourcemap_chain = UniqueArc::new(original_sourcemap_chain);

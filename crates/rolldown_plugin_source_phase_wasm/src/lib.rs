@@ -23,9 +23,30 @@ use rolldown_plugin::{
 use rolldown_plugin_utils::{emit_asset_bytes, read_asset, rewrite_emitted_asset_references};
 use rolldown_utils::{concat_string, url::clean_url};
 
-/// The external id of the emitted `.wasm` asset. `render_chunk` replaces it with the path of the
-/// asset, relative to the chunk.
-const PREFIX: &str = "__ROLLDOWN_SOURCE_PHASE_WASM__#";
+/// The external id prefix of the emitted `.wasm` asset. `render_chunk` replaces it with the path
+/// of the asset, relative to the chunk.
+pub const SOURCE_PHASE_WASM_PREFIX: &str = "__ROLLDOWN_SOURCE_PHASE_WASM__#";
+
+/// Generated wrapper source for the `preserve` and `default-import` strategies, which load the
+/// emitted `.wasm` asset through an external placeholder specifier.
+pub fn external_asset_wrapper_code(
+  strategy: WasmSourcePhase,
+  reference_id: &str,
+) -> Option<String> {
+  match strategy {
+    // `export { wasm as default }` re-exports the binding, so the importer binds directly to
+    // the source import of the asset.
+    WasmSourcePhase::Preserve => Some(format!(
+      "import source wasm from \"{SOURCE_PHASE_WASM_PREFIX}{reference_id}\";\nexport {{ wasm as default }};\n"
+    )),
+    // Not a re-export: a re-exported default import of an external gets a name made from the
+    // external id, which is the placeholder here.
+    WasmSourcePhase::DefaultImport => Some(format!(
+      "import wasm from \"{SOURCE_PHASE_WASM_PREFIX}{reference_id}\";\nexport default wasm;\n"
+    )),
+    WasmSourcePhase::Fetch | WasmSourcePhase::Fs => None,
+  }
+}
 
 /// The magic number `\0asm` and the version 1, the first 8 bytes of a WebAssembly module.
 const WASM_HEADER: &[u8; 8] = b"\0asm\x01\0\0\0";
@@ -92,7 +113,7 @@ impl Plugin for SourcePhaseWasmPlugin {
     _ctx: &PluginContext,
     args: &HookResolveIdArgs<'_>,
   ) -> HookResolveIdReturn {
-    if !args.specifier.starts_with(PREFIX) {
+    if !args.specifier.starts_with(SOURCE_PHASE_WASM_PREFIX) {
       return Ok(None);
     }
     Ok(Some(HookResolveIdOutput {
@@ -135,17 +156,9 @@ impl Plugin for SourcePhaseWasmPlugin {
     ctx.add_watch_file(clean_id);
 
     let code = match self.strategy {
-      // `export { wasm as default }` re-exports the binding, so the importer binds directly to
-      // the source import of the asset.
-      WasmSourcePhase::Preserve => {
-        format!(
-          "import source wasm from \"{PREFIX}{reference_id}\";\nexport {{ wasm as default }};\n"
-        )
-      }
-      // Not a re-export: a re-exported default import of an external gets a name made from the
-      // external id, which is the placeholder here.
-      WasmSourcePhase::DefaultImport => {
-        format!("import wasm from \"{PREFIX}{reference_id}\";\nexport default wasm;\n")
+      WasmSourcePhase::Preserve | WasmSourcePhase::DefaultImport => {
+        external_asset_wrapper_code(self.strategy, &reference_id)
+          .expect("preserve and default-import always have external asset wrapper code")
       }
       // Stream when `WebAssembly.compileStreaming` is available and the response has the
       // unparameterized `application/wasm` MIME type (case-insensitive per the WebAssembly Web
@@ -197,6 +210,6 @@ impl Plugin for SourcePhaseWasmPlugin {
     ctx: &PluginContext,
     args: &HookRenderChunkArgs<'_>,
   ) -> HookRenderChunkReturn {
-    Ok(rewrite_emitted_asset_references(ctx, args, PREFIX))
+    Ok(rewrite_emitted_asset_references(ctx, args, SOURCE_PHASE_WASM_PREFIX))
   }
 }

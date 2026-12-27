@@ -121,19 +121,18 @@ impl<'name> Renamer<'name> {
     // The format's own bindings are ported from
     // https://github.com/rollup/rollup/blob/master/src/Chunk.ts#L1377-L1394, plus `Symbol` for the
     // export code's `Object.defineProperty(exports, Symbol.toStringTag, ...)`.
-    let mut manual_reserved = match format {
-      OutputFormat::Esm => vec![],
-      OutputFormat::Cjs => {
-        vec!["module", "require", "__filename", "__dirname", "exports", "Symbol"]
-      }
-      OutputFormat::Iife | OutputFormat::Umd => vec!["exports", "Symbol"], // Also for AMD, but we don't support it yet.
+    let format_reserved: &[&str] = match format {
+      OutputFormat::Esm => &[],
+      OutputFormat::Cjs => &["module", "require", "__filename", "__dirname", "exports", "Symbol"],
+      OutputFormat::Iife | OutputFormat::Umd => &["exports", "Symbol"], // Also for AMD, but we don't support it yet.
     };
     // Reserved in every chunk, as Rollup does
     // (https://github.com/rollup/rollup/blob/bfbea66569491f5466fbba99de2ba6a0225f851b/src/Chunk.ts#L1359).
     // The fixed names a module body prints are reserved per chunk (`fixed_names_in_module_body`).
-    manual_reserved.extend(["Object", "Promise"]);
+    let chunk_globals = ["Object", "Promise"];
 
-    let reserved_count = manual_reserved.len() + RESERVED_KEYWORDS.len() + GLOBAL_OBJECTS.len();
+    let reserved_count =
+      format_reserved.len() + chunk_globals.len() + RESERVED_KEYWORDS.len() + GLOBAL_OBJECTS.len();
     Self {
       canonical_names: FxHashMap::with_capacity_and_hasher(
         estimated_symbols,
@@ -141,10 +140,11 @@ impl<'name> Renamer<'name> {
       ),
       symbol_db,
       resolver: ConflictResolver::new_with_reserved_and_capacity(
-        manual_reserved
+        format_reserved
           .iter()
-          .chain(RESERVED_KEYWORDS.iter())
-          .chain(GLOBAL_OBJECTS.iter())
+          .chain(&chunk_globals)
+          .chain(RESERVED_KEYWORDS)
+          .chain(GLOBAL_OBJECTS)
           .map(|s| CompactStr::new(s)),
         reserved_count + estimated_symbols,
       ),
@@ -391,17 +391,27 @@ pub fn fixed_names_in_module_body(
   module: &NormalModule,
   link_output: &LinkStageOutput,
   output_format: OutputFormat,
+  generated_code_symbols: bool,
 ) -> Vec<&'static str> {
   let stmt_infos = &link_output.stmt_infos[module.idx];
   let mut names = vec![];
+  let has_static_dynamic_import = module.import_records.iter().any(|rec| rec.kind.is_dynamic());
   // A lowered `import()`: `Promise.resolve().then(...)`, and `Object.freeze(...)` for a dead one.
   // Under CommonJS output even an `import(expr)` without an import record is lowered.
-  if module.import_records.iter().any(|rec| rec.kind.is_dynamic())
+  if has_static_dynamic_import
     || stmt_infos
       .iter()
       .any(|stmt_info| stmt_info.meta.contains(StmtInfoMeta::NonStaticDynamicImport))
   {
     names.extend(["Promise", "Object"]);
+  }
+  // A lowered CommonJS `import()` of a default-only chunk prints
+  // `Object.defineProperty(..., Symbol.toStringTag, { value: "Module" })`.
+  if matches!(output_format, OutputFormat::Cjs)
+    && generated_code_symbols
+    && has_static_dynamic_import
+  {
+    names.push("Symbol");
   }
   // `import.source()` of a module with no source: `Promise.reject(new SyntaxError(...))`.
   // See internal-docs/source-phase-imports/implementation.md.
@@ -643,8 +653,17 @@ impl NestedScopeRenamer<'_, '_> {
   /// ```js
   /// var require = createRequire(require("url").pathToFileURL(__filename).href);
   /// ```
-  pub fn rename_bindings_shadowing_fixed_names(&mut self, output_format: OutputFormat) {
-    let fixed_names = fixed_names_in_module_body(self.module, self.link_output, output_format);
+  pub fn rename_bindings_shadowing_fixed_names(
+    &mut self,
+    output_format: OutputFormat,
+    generated_code_symbols: bool,
+  ) {
+    let fixed_names = fixed_names_in_module_body(
+      self.module,
+      self.link_output,
+      output_format,
+      generated_code_symbols,
+    );
     if fixed_names.is_empty() {
       return;
     }
@@ -665,4 +684,15 @@ impl NestedScopeRenamer<'_, '_> {
       }
     }
   }
+}
+
+#[test]
+fn synthesized_names_avoid_keywords_and_globals() {
+  let symbols = SymbolRefDb::new();
+  let mut renamer =
+    Renamer::with_capacity(&symbols, OutputFormat::Esm, InnerBindingNames::new(vec![]), 0);
+  for name in ["class", "Infinity", "NaN", "globalThis", "undefined", "Object", "Promise"] {
+    assert_ne!(renamer.create_conflictless_name(name).as_str(), name);
+  }
+  assert_eq!(renamer.create_conflictless_name("value").as_str(), "value");
 }

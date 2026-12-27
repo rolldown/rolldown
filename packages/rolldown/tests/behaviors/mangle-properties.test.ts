@@ -46,6 +46,26 @@ test('keeps source phase imports when chunks share property names', async () => 
   }
 });
 
+test('an edit to one chunk keeps the property names in the others', async () => {
+  const fields = Array.from({ length: 20 }, (_, index) => `input._field${index};`).join('');
+  const generate = async (b: string) => {
+    const bundle = await rolldown({
+      input: ['a', 'b'],
+      plugins: [virtualPlugin({ a: fields, b })],
+    });
+    try {
+      const output = await bundle.generate({ minify: { mangleProps: { include: /^_/ } } });
+      return getOutputChunk(output).find((chunk) => chunk.name === 'a')!.code;
+    } finally {
+      await bundle.close();
+    }
+  };
+  const before = await generate('input._field0;');
+  const after = await generate('input._field0; input._added; input._added; input._added;');
+  expect(before).not.toContain('_field');
+  expect(after).toBe(before);
+});
+
 test('leaves an emitted prebuilt chunk untouched', async () => {
   const modules = { entry: 'input._field;' };
   const bundle = await rolldown({

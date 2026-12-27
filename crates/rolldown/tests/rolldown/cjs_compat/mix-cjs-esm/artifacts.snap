@@ -52,23 +52,24 @@ assert.equal(import_cjs.a, void 0);
 
 ```
 - ../esm-export-cjs-export.js
-(0:0) "module." --> (5:0) "module."
-(0:7) "exports = " --> (5:7) "exports = "
-(0:17) "1;\n" --> (5:17) "1;\n"
+(0:0) "module." --> (13:0) "module."
+(0:7) "exports = " --> (13:7) "exports = "
+(0:17) "1;\n" --> (13:17) "1;\n"
+(0:17) "1;\n" --> (14:0) "// foo.js\n"
 - ../esm-import-cjs-export.js
-(1:0) "module." --> (12:1) "module."
-(1:7) "exports = " --> (12:8) "exports = "
-(1:17) "1;\n" --> (12:18) "1;\n"
+(1:0) "module." --> (20:1) "module."
+(1:7) "exports = " --> (20:8) "exports = "
+(1:17) "1;\n" --> (20:18) "1;\n"
 - ../cjs.js
-(0:0) "module." --> (16:1) "module."
-(0:7) "exports = " --> (16:8) "exports = "
-(0:17) "1;\n" --> (16:18) "1;\n"
+(0:0) "module." --> (24:1) "module."
+(0:7) "exports = " --> (24:8) "exports = "
+(0:17) "1;\n" --> (24:18) "1;\n"
 - ../esm-import-cjs-require.js
-(3:0) "assert." --> (21:0) "assert."
-(3:7) "equal(" --> (21:7) "equal("
-(3:13) "a, " --> (21:13) "import_cjs."
-(3:13) "a, " --> (21:24) "a, "
-(3:16) "undefined" --> (21:27) "void "
-(3:16) "undefined" --> (21:32) "0"
-(3:25) ");\n" --> (21:33) ");\n"
+(3:0) "assert." --> (29:0) "assert."
+(3:7) "equal(" --> (29:7) "equal("
+(3:13) "a, " --> (29:13) "import_cjs."
+(3:13) "a, " --> (29:24) "a, "
+(3:16) "undefined" --> (29:27) "void "
+(3:16) "undefined" --> (29:32) "0"
+(3:25) ");\n" --> (29:33) ");\n"
 ```

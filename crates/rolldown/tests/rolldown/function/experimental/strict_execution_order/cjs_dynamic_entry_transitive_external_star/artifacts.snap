@@ -152,6 +152,7 @@ Object.defineProperty(exports, "x", {
 
 ```js
 //! Dynamic Entry: [Entry-Module-Id: target.js] [Name: <none>]
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 const require_target = require("./target.js");
 require_target.init_target();
 exports.x = require_target.x;

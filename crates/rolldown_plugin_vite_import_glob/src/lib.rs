@@ -6,6 +6,7 @@ use std::{borrow::Cow, path::PathBuf, sync::Arc};
 use arcstr::ArcStr;
 use oxc::ast_visit::VisitJs;
 use rolldown_common::{ModuleInfo, NormalModule, WatcherChangeKind};
+use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, EventKind, Severity};
 use rolldown_plugin::{
   HookFilterArgs, HookHotUpdateArgs, HookHotUpdateReturn, HookNoopReturn, HookTransformOutput,
   HookTransformOutputMap, HookUsage, Plugin, PluginContext, PluginHookMeta,
@@ -97,8 +98,14 @@ impl Plugin for ViteImportGlobPlugin {
       }
       visitor.resolve_globs().await;
       visitor.transform();
-      if let Some(err) = visitor.errors.into_iter().next() {
-        return Err(err);
+      if !visitor.errors.is_empty() {
+        Err(BatchedBuildDiagnostic::new(BuildDiagnostic::from_oxc_diagnostics(
+          visitor.errors,
+          args.code,
+          args.id,
+          Severity::Error,
+          EventKind::TransformError,
+        )))?;
       }
       matchers = visitor.matchers;
       output = visitor.magic_string.map(|mut magic_string| HookTransformOutput {

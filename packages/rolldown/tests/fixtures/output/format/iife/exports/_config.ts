@@ -1,11 +1,9 @@
 import type { LogLevel, RollupLog } from 'rolldown';
 import { defineTest } from 'rolldown-tests';
-import { expect } from 'vitest';
 
 const logs: Array<{ level: LogLevel; log: RollupLog }> = [];
 
 export default defineTest({
-  sequential: true,
   config: {
     external: /node:path/,
     output: {
@@ -16,7 +14,7 @@ export default defineTest({
       logs.push({ level, log });
     },
   },
-  afterTest: (output) => {
+  afterTest: (output, { expect }) => {
     expect(logs).toHaveLength(2);
     expect(logs[0].level).toBe('warn');
     expect(logs[0].log.code).toBe('MISSING_NAME_OPTION_FOR_IIFE_EXPORT');

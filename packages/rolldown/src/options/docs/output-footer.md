@@ -9,7 +9,7 @@ When using `output.footer` with minification enabled, the footer content may be 
   - Comments containing `@preserve` (e.g., `/* @preserve My footer */`)
   - Comments starting with `//!` (for single-line comments)
 
-The latter way's behavior is controlled by the [`output.legalComments`](/reference/OutputOptions.legalComments) option, which defaults to `'inline'` and preserves these special comment formats.
+The latter way's behavior is controlled by the [`output.comments`](/reference/OutputOptions.comments) option, which preserves these special comment formats by default.
 
 :::
 

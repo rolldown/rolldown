@@ -1,0 +1,7 @@
+{
+  "config": {
+    "minify": false
+  },
+  "snapshot": false,
+  "configVariants": [{ "minify": true }]
+}

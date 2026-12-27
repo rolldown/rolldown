@@ -12,6 +12,8 @@ const INVALID_LOG_POSITION = 'INVALID_LOG_POSITION',
   PARSE_ERROR = 'PARSE_ERROR',
   NO_FS_IN_BROWSER = 'NO_FS_IN_BROWSER',
   BUILTIN_PLUGIN_VERSION_MISMATCH = 'BUILTIN_PLUGIN_VERSION_MISMATCH',
+  DEPRECATED_FEATURE = 'DEPRECATED_FEATURE',
+  INVALID_OPTION = 'INVALID_OPTION',
   PERSISTENT_CACHE_UNSAVABLE_META = 'PERSISTENT_CACHE_UNSAVABLE_META',
   VALIDATION_ERROR = 'VALIDATION_ERROR';
 
@@ -49,6 +51,20 @@ export function logBuiltinPluginVersionMismatch(pluginName: string, version: str
   return {
     code: BUILTIN_PLUGIN_VERSION_MISMATCH,
     message: `Built-in plugin "${pluginName}" was created by rolldown ${version}, but this build runs on rolldown ${VERSION}. A built-in plugin only works with the rolldown version that created it. Make sure only one version of rolldown is installed.`,
+  };
+}
+
+export function logDeprecation(message: string): RolldownLog {
+  return {
+    code: DEPRECATED_FEATURE,
+    message,
+  };
+}
+
+export function logIgnoredOption(option: string, reason: string): RolldownLog {
+  return {
+    code: INVALID_OPTION,
+    message: `\`${option}\` option is ignored because ${reason}.`,
   };
 }
 

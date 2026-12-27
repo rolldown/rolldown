@@ -7,8 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // entry.js
-var _a;
-var _a$b;
+var _a, _a$b;
 console.log([
 	1,
 	1,

@@ -22,15 +22,16 @@ use napi::{
 
 use super::js_callback::{
   InvalidReturnValue, JsCallback, JsCallbackExt, MaybeAsyncJsCallback, MaybeAsyncJsCallbackExt,
-  invoke_eager_on,
+  await_call_eager_on, invoke_eager_on,
 };
 
 /// A JS function of the bundler options, as napi gives it to Rust.
 ///
 /// This type has no call methods. Give it to [`JsCallbackRelease::track`] to get a
 /// [`ReleasableJsCallback`] that you can call. Use this type, not [`JsCallback`], for each function
-/// field of the bundler options (the input and output options of `BindingBundlerOptions`). Then the
-/// compiler gives an error for each call of a function that the close of the owner cannot release.
+/// field of the bundler options (the input and output options of `BindingBundlerOptions`) and of
+/// `BindingDevOptions`. Then the compiler gives an error for each call of a function that the close
+/// of the owner cannot release.
 pub type UntrackedJsCallback<Args = (), Ret = ()> = Untracked<JsCallback<Args, Ret>>;
 
 /// The [`Untracked`] form of a [`MaybeAsyncJsCallback`], whose JS function can return a `Promise`.
@@ -164,6 +165,27 @@ where
   async fn await_call(&self, args: Args) -> Result<Ret, napi::Error> {
     let callback = self.get_or_err()?;
     callback.await_call(args).await
+  }
+}
+
+impl<Args, Ret> Releasable<MaybeAsyncJsCallback<Args, Ret>>
+where
+  Args: 'static + Send + JsValuesTupleIntoVec,
+  Ret: 'static + Send + FromNapiValue,
+{
+  /// [`await_call_eager_on`] for a releasable callback, like `invoke_eager`.
+  pub fn await_call_eager(
+    &self,
+    args: Args,
+  ) -> impl Future<Output = Result<Ret, napi::Error>> + Send + 'static + use<Args, Ret> {
+    let call = self.get_or_err().map(|callback| {
+      let result = await_call_eager_on(&callback, args);
+      (callback, result)
+    });
+    async move {
+      let (_callback, result) = call?;
+      result.await
+    }
   }
 }
 

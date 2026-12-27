@@ -747,9 +747,9 @@ fn lower_deferred_imports(
       }));
     }
   }
+  output.warnings.extend(warnings);
   if !errors.is_empty() {
     return Err(errors);
   }
-  output.warnings.extend(warnings);
   Ok(())
 }

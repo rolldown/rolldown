@@ -3,9 +3,9 @@
 ```js [main.js]
 import { service } from './barrel.js';
 
-export const value = service;
-export const loadSplash = () => import('./splash.js').then((m) => m.splash);
-export const loadBarrel = () => import('./barrel.js').then((m) => m.service);
+console.log(service);
+import('./splash.js').then((m) => console.log(m.splash));
+import('./barrel.js').then((m) => console.log(m.service));
 ```
 
 ```js [barrel.js]

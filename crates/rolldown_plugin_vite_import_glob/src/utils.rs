@@ -1,12 +1,17 @@
 use std::borrow::Cow;
-use std::fmt::Write as _;
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use globstar::escape;
+use globstar_walk::{Walk, WalkOptions};
 use oxc::ast::ast::{
-  self, Argument, ArrayExpressionElement, Expression, ObjectPropertyKind, PropertyKey,
+  self, Argument, CallExpression, Expression, ObjectExpression, ObjectPropertyKind, UnaryOperator,
 };
 use oxc::ast_visit::{VisitJs, walk_js};
+use oxc::diagnostics::OxcDiagnostic;
+use oxc::span::{GetSpan, Span};
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use rolldown_common::ImportAttributes;
 use rolldown_ecmascript_utils::ExpressionExt;
 use rolldown_plugin::{LogWithoutPlugin, PluginContext};
@@ -24,6 +29,26 @@ use sugar_path::SugarPath;
 
 use crate::matcher::GlobMatcher;
 
+/// The bytes that ufo's `encodeQueryValue` encodes.
+const QUERY_VALUE: &AsciiSet = &CONTROLS
+  .add(b' ')
+  .add(b'"')
+  .add(b'#')
+  .add(b'%')
+  .add(b'&')
+  .add(b'+')
+  .add(b'/')
+  .add(b'<')
+  .add(b'>')
+  .add(b'[')
+  .add(b'\\')
+  .add(b']')
+  .add(b'{')
+  .add(b'}');
+
+/// The bytes that ufo's `encodeQueryKey` encodes.
+const QUERY_KEY: &AsciiSet = &QUERY_VALUE.add(b'=');
+
 pub struct GlobImportVisit<'a> {
   pub ctx: &'a PluginContext,
   pub id: &'a str,
@@ -32,7 +57,7 @@ pub struct GlobImportVisit<'a> {
   pub code: &'a str,
   pub magic_string: Option<MagicString<'a>>,
   pub import_decls: Vec<String>,
-  pub errors: Vec<anyhow::Error>,
+  pub errors: Vec<OxcDiagnostic>,
   pub is_dev_mode: bool,
   pub matchers: Vec<GlobMatcher>,
   pub glob_calls: Vec<GlobCall>,
@@ -55,7 +80,7 @@ impl<'ast> VisitJs<'ast> for GlobImportVisit<'_> {
 /// deadlock: a blocked worker hands its core to a thread from the small blocking pool, and once
 /// enough transforms block at once, no core is left to run the resolve.
 pub struct GlobCall {
-  span: oxc::span::Span,
+  span: Span,
   omit_type: ImportGlobOmitType,
   options: ImportGlobOptions,
   globs: Vec<String>,
@@ -92,17 +117,18 @@ impl<'a> PathWithGlob<'a> {
     Self { path, glob: &glob[glob.len() - i..] }
   }
 
-  /// `path` is literal, so its glob syntax is escaped, like vite's `globSafeResolvedPath`.
-  pub fn to_absolute_glob(&self) -> String {
-    let mut glob = String::with_capacity(self.path.len() + self.glob.len());
-    for char in self.path.chars() {
-      if matches!(char, '\\' | '*' | '?' | '[' | ']' | '{' | '}') {
-        glob.push('\\');
-      }
-      glob.push(char);
-    }
-    glob.push_str(self.glob);
-    glob
+  /// The glob below `base`. The literal path is escaped, and so is a `!` the glob starts with,
+  /// which would otherwise read as a negation.
+  pub fn to_glob_below(&self, base: &Path) -> Option<String> {
+    let rest = Path::new(&self.path).strip_prefix(base).ok()?.to_slash_lossy();
+    let glob = self.glob.trim_start_matches('/');
+    Some(if !rest.is_empty() {
+      format!("{}/{glob}", escape(&rest))
+    } else if glob.starts_with('!') {
+      format!("\\{glob}")
+    } else {
+      glob.to_owned()
+    })
   }
 
   fn find_glob_syntax(path: &str) -> usize {
@@ -136,42 +162,18 @@ impl<'a> PathWithGlob<'a> {
   }
 }
 
-// `walkdir` resolves a root that is a symlink itself, so a linked directory's entries are still walked under the link's path.
-fn walk_files(root: PathBuf, exhaustive: bool) -> impl Iterator<Item = walkdir::DirEntry> {
-  walkdir::WalkDir::new(root)
-    .sort_by(|a, b| a.file_name().cmp(b.file_name()))
-    .into_iter()
-    .filter_entry(move |entry| {
-      exhaustive || entry.depth() == 0 || {
-        let path = entry.file_name();
-        if path.as_encoded_bytes().first() == Some(&b'.') {
-          return false;
-        }
-        path.to_str().is_none_or(|s| s != "node_modules")
-      }
-    })
-    .filter_map(Result::ok)
-    .filter(|entry| !entry.file_type().is_dir())
-}
-
-/// The directories this branch walked, as canonical `(root, left through)` pairs, extended with the walk `link` opens.
-/// `None` when following `link` would walk in circles.
-fn follow_link(link: &Path, walked: &[(PathBuf, PathBuf)]) -> Option<Vec<(PathBuf, PathBuf)>> {
-  let target = std::fs::canonicalize(link).ok()?;
-  let exit = link.parent().and_then(|dir| std::fs::canonicalize(dir).ok())?;
-
-  let mut walked = walked.to_vec();
-  if let Some((_, last_exit)) = walked.last_mut() {
-    *last_exit = exit;
+/// The deepest directory all `globs` lie in, like vite's `getCommonBase`, so it can be a root:
+/// `/`, or `C:/` on Windows. `None` when there are no globs, or when they lie on different
+/// Windows drives, where no one walk reaches them all.
+fn get_common_base<'a>(globs: &'a [PathWithGlob]) -> Option<&'a Path> {
+  let (head, tail) = globs.split_first()?;
+  let mut base = Path::new(&head.path);
+  for glob in tail {
+    while !Path::new(&glob.path).starts_with(base) {
+      base = base.parent()?;
+    }
   }
-
-  // This is `walkdir`'s loop check: every walked pair spans the directories one walk descended through, and re-entering any of them repeats that tree.
-  if walked.iter().any(|(root, exit)| target.starts_with(root) && exit.starts_with(&target)) {
-    return None;
-  }
-
-  walked.push((target.clone(), target));
-  Some(walked)
+  Some(base)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -202,22 +204,12 @@ impl<'ast> GlobImportVisit<'_> {
         self.collect_glob_call(arg_expr, omit_type)
       }
       Expression::ImportMeta(_) if mem_expr.property.name == "glob" => {
-        let mut options = ImportGlobOptions::default();
-
-        // import.meta.glob(['./dir/*.js'], { import: 'setup' })
-        if let Some(arg) = call_expr.arguments.get(1) {
-          Self::update_options(arg, &mut options);
+        match self.parse_glob_call(call_expr) {
+          Ok((globs, options)) => {
+            self.glob_calls.push(GlobCall { span: call_expr.span, omit_type, options, globs });
+          }
+          Err(error) => self.errors.push(error),
         }
-
-        // import.meta.glob('./dir/*.js')
-        let Some(arg) = call_expr.arguments.first() else { return true };
-
-        self.glob_calls.push(GlobCall {
-          span: call_expr.span,
-          omit_type,
-          options,
-          globs: Self::glob_values(arg),
-        });
         true
       }
       _ => false,
@@ -262,9 +254,12 @@ impl<'ast> GlobImportVisit<'_> {
         && call.options.defer
         && call.options.import.as_deref().is_some_and(|import| import != "*")
       {
-        self.errors.push(anyhow::anyhow!(
-          "Invalid glob import options: `phase: \"defer\"` with `eager: true` cannot be used with named `import`"
-        ));
+        self.errors.push(
+          OxcDiagnostic::error(
+            "Invalid glob import options: `phase: \"defer\"` with `eager: true` cannot be used with named `import`",
+          )
+          .with_label(call.span),
+        );
         continue;
       }
 
@@ -275,7 +270,7 @@ impl<'ast> GlobImportVisit<'_> {
       //   './dir/foo.js': () => import('./dir/foo.js'),
       //   './dir/bar.js': () => import('./dir/bar.js?raw').then((m) => m.setup),
       // }
-      if self.eval_glob_expr(&call.globs, &mut files, &call.options).is_some() {
+      if self.eval_glob_expr(&call, &mut files).is_some() {
         self.generate_glob_object_expression(
           call_index,
           &files,
@@ -300,7 +295,7 @@ impl<'ast> GlobImportVisit<'_> {
     files: &[ImportGlobFileData],
     options: &ImportGlobOptions,
     omit_type: ImportGlobOmitType,
-    span: oxc::span::Span,
+    span: Span,
   ) {
     let import_attributes =
       if options.attributes.is_empty() || matches!(omit_type, ImportGlobOmitType::Values) {
@@ -466,6 +461,9 @@ impl GlobImportVisit<'_> {
         return Some(PathWithGlob::new(id.clone(), glob));
       }
 
+      // Deliberately a warning, not an error, although vite's `toAbsoluteGlob` throws
+      // here: tsdown enables this plugin by default and libraries in the wild carry
+      // such globs, so the build keeps going with the call left untransformed (#6106).
       self.ctx.warn(LogWithoutPlugin {
         message: format!(
           "Invalid glob pattern: `{glob}`{} in file '{}'. Glob patterns must start with:\n  • '/' for absolute paths from project root\n  • './' or '../' for relative paths\n  • '**/' for recursive matching from project root\n  • '#' for subpath imports (with '*' wildcard)",
@@ -492,51 +490,12 @@ impl GlobImportVisit<'_> {
     }
   }
 
-  fn get_common_base(&self, globs: &[PathWithGlob]) -> Cow<'_, str> {
-    let Some((head, tail)) = globs.split_first() else {
-      return self.root.to_slash_lossy();
-    };
-
-    let first = head.path.as_bytes();
-    let mut end = first.len();
-    for PathWithGlob { path, .. } in tail {
-      let bytes = path.as_bytes();
-      let max_len = end.min(bytes.len());
-
-      let mut i = 0;
-      let mut last_slash = 0;
-      while i < max_len && first[i] == bytes[i] {
-        if first[i] == b'/' {
-          last_slash = i;
-        }
-        i += 1;
-      }
-
-      // If the walk finished at `max_len` (not a byte mismatch), `i` itself
-      // may already be a deeper boundary than any separator we recorded —
-      // e.g. when one path fully matched the other up to a segment split.
-      if i == max_len
-        && (i == first.len() || first[i] == b'/')
-        && (i == bytes.len() || bytes[i] == b'/')
-      {
-        last_slash = i;
-      }
-
-      end = last_slash;
-      if end == 0 {
-        break;
-      }
+  fn eval_glob_expr(&mut self, call: &GlobCall, files: &mut Vec<ImportGlobFileData>) -> Option<()> {
+    let GlobCall { globs: values, options, span, .. } = call;
+    if values.is_empty() {
+      return Some(());
     }
 
-    if end == 0 { self.root.to_slash_lossy() } else { Cow::Owned(head.path[..end].to_string()) }
-  }
-
-  fn eval_glob_expr(
-    &mut self,
-    values: &[String],
-    files: &mut Vec<ImportGlobFileData>,
-    options: &ImportGlobOptions,
-  ) -> Option<()> {
     let root = Path::new(&self.root);
     let is_virtual_module = self.is_virtual_module();
 
@@ -564,40 +523,27 @@ impl GlobImportVisit<'_> {
       }
     }
 
-    let common = self.get_common_base(&positive_globs).into_owned();
+    // The directory the globs share, which vite gives tinyglobby as `cwd`. The walk starts there.
+    let base = get_common_base(&positive_globs).unwrap_or(root);
 
-    let mut negated_globs = vec![];
+    // As in vite, negated globs are read below `base`: a `**` glob starts there, and one that
+    // starts above it leaves nothing out.
+    let mut ignore = vec![];
     for glob in values.iter().filter_map(|value| value.strip_prefix('!')) {
-      // Like the `cwd` vite passes to tinyglobby, a negated `**` glob starts where the walk
-      // starts, which can be outside `root`.
-      negated_globs.push(if glob.starts_with("**") {
-        PathWithGlob::new(path_posix::join(&[&common, glob]).into_owned(), glob)
+      if glob.starts_with("**") {
+        ignore.push(glob.to_owned());
       } else {
-        self.to_absolute_glob(glob, &dir_slash, &root_slash, options.base.as_deref())?
-      });
-    }
-
-    if negated_globs.is_empty() && positive_globs.is_empty() {
-      return Some(());
+        let glob = self.to_absolute_glob(glob, &dir_slash, &root_slash, options.base.as_deref())?;
+        ignore.extend(glob.to_glob_below(base));
+      }
     }
 
     let case_sensitive = options.case_sensitive.unwrap_or(true);
-    // `fast_glob` has no case-insensitive flag, so we approximate it by lowercasing
-    // both the glob (base + pattern) and the candidate path before matching. This
-    // matches picomatch's `nocase` for ASCII; it may diverge on character-class
-    // ranges (e.g. `[A-Z]`) or non-ASCII case folding, which is acceptable here.
-    let insensitive_globs = (!case_sensitive).then(|| {
-      let lower = |globs: &[PathWithGlob]| {
-        globs
-          .iter()
-          .map(|glob| (glob.path.to_lowercase(), glob.glob.to_lowercase()))
-          .collect::<Vec<_>>()
-      };
-      (lower(&negated_globs), lower(&positive_globs))
-    });
 
     if is_virtual_module && is_relative && options.base.as_ref().is_none() {
-      self.errors.push(anyhow::anyhow!("In virtual modules, all globs must start with '/'"));
+      self.errors.push(
+        OxcDiagnostic::error("In virtual modules, all globs must start with '/'").with_label(*span),
+      );
       return None;
     }
 
@@ -606,82 +552,52 @@ impl GlobImportVisit<'_> {
       return Some(());
     }
 
-    let common_path = Path::new(&common);
+    // A glob that ends in `/` names a folder, so it imports nothing, as in vite; the walk would
+    // read it as every file below.
+    let patterns: Vec<_> = positive_globs
+      .iter()
+      .filter(|glob| !glob.glob.ends_with('/'))
+      .filter_map(|glob| glob.to_glob_below(base))
+      .collect();
+    if patterns.is_empty() {
+      return Some(());
+    }
+    // As in vite, `node_modules` is left out below `base`, so one that `base` lies in is kept.
+    if !options.exhaustive {
+      ignore.push("**/node_modules/**".to_owned());
+    }
+    let walk_options = WalkOptions {
+      dot: options.exhaustive,
+      case_insensitive: !case_sensitive,
+      ignore,
+      ..WalkOptions::new(base)
+    };
 
+    let invalid_pattern = |err: &dyn Display| {
+      OxcDiagnostic::error(format!("Invalid glob import pattern: {err}")).with_label(*span)
+    };
     if self.is_dev_mode {
-      self.watch_walk_root(common_path);
-      let to_absolute_globs =
-        |globs: &[PathWithGlob]| globs.iter().map(PathWithGlob::to_absolute_glob).collect();
-      // A glob that globstar rejects gets no matcher. The walk does not fail on it either.
-      if let Ok(matcher) = GlobMatcher::new(
-        to_absolute_globs(&positive_globs),
-        to_absolute_globs(&negated_globs),
-        options.exhaustive,
-        case_sensitive,
-      ) {
-        self.matchers.push(matcher);
+      for glob in &positive_globs {
+        self.watch_glob_base(Path::new(&glob.path));
       }
+      let matcher = GlobMatcher::new(&patterns, &walk_options)
+        .map_err(|err| self.errors.push(invalid_pattern(&err)))
+        .ok()?;
+      self.matchers.push(matcher);
     }
 
-    let root = std::fs::canonicalize(common_path).unwrap_or_else(|_| common_path.to_path_buf());
-
-    // `walkdir`'s `follow_links` needs `same-file`, which has no wasm implementation, so walk every directory symlink from its own root instead.
-    // See https://github.com/BurntSushi/same-file/issues/68
-    let mut stack =
-      vec![(walk_files(common_path.to_path_buf(), options.exhaustive), vec![(root.clone(), root)])];
-    while !stack.is_empty() {
-      let top = stack.len() - 1;
-      let Some(entry) = stack[top].0.next() else {
-        stack.pop();
-        continue;
-      };
-
-      let file = entry.path();
-
-      // A linked directory is walked right here, so its files keep the position they had while `walkdir` followed links itself.
-      // A link at depth 0 is the root `walkdir` already resolved, so only deeper ones open a walk.
-      if entry.file_type().is_symlink() {
-        let Ok(metadata) = std::fs::metadata(file) else {
-          continue;
-        };
-        if metadata.is_dir() {
-          if entry.depth() > 0 {
-            let walked = follow_link(file, &stack[top].1);
-            if let Some(walked) = walked {
-              stack.push((walk_files(file.to_path_buf(), options.exhaustive), walked));
-            }
-          }
-          continue;
-        }
-      }
-
-      let path = file.to_slash_lossy();
-
-      // Skip the file itself if it matches the glob pattern, to avoid self-importing.
-      if self.id == path {
-        continue;
-      }
-
-      let matches = match &insensitive_globs {
-        None => {
-          let matches_rule = |v: &PathWithGlob| -> bool {
-            path.strip_prefix(&v.path).is_some_and(|path| fast_glob::glob_match(v.glob, path))
-          };
-          !negated_globs.iter().any(matches_rule) && positive_globs.iter().any(matches_rule)
-        }
-        Some((negated, positive)) => {
-          let path = path.to_lowercase();
-          let matches_rule = |(base, glob): &(String, String)| -> bool {
-            path.strip_prefix(base).is_some_and(|path| fast_glob::glob_match(glob, path))
-          };
-          !negated.iter().any(matches_rule) && positive.iter().any(matches_rule)
-        }
-      };
-
-      if !matches {
-        continue;
-      }
-
+    // A folder that cannot be read is skipped, as in tinyglobby. The files are sorted by path,
+    // like vite, and the file itself is left out, to avoid self-importing.
+    let mut found: Vec<_> = Walk::from_patterns(&patterns, walk_options)
+      .map_err(|err| self.errors.push(invalid_pattern(&err)))
+      .ok()?
+      .filter_map(Result::ok)
+      .map(|entry| entry.path().to_slash_lossy().into_owned())
+      .filter(|file| file != self.id)
+      .collect();
+    found.sort_unstable();
+    for file in &found {
+      let file = Path::new(file);
       let file_path = self.relative_path(file, None);
       if is_virtual_module {
         let import_path =
@@ -713,156 +629,299 @@ impl GlobImportVisit<'_> {
     Some(())
   }
 
-  /// A directory is watched with everything below it, so the walk root covers all the walk
-  /// reads. The watcher can only wait for a missing path whose parent exists.
-  fn watch_walk_root(&self, walk_root: &Path) {
+  /// A directory is watched with everything below it, so a glob's base covers every file the
+  /// glob can match. The walk root would not do: it is `/` for globs that share no other
+  /// directory. The watcher can only wait for a missing path whose parent exists.
+  fn watch_glob_base(&self, base: &Path) {
     // The id of a virtual module can make it relative.
-    if walk_root.is_absolute() {
-      let path =
-        walk_root.ancestors().take_while(|path| !path.exists()).last().unwrap_or(walk_root);
+    if base.is_absolute() {
+      let path = base.ancestors().take_while(|path| !path.exists()).last().unwrap_or(base);
       self.ctx.add_watch_file(&path.to_slash_lossy());
     }
   }
+}
 
-  fn update_options(arg: &Argument, options: &mut ImportGlobOptions) {
-    let Argument::ObjectExpression(obj) = arg else {
-      return;
+/// The value of a literal, or of `!` or `-` on one, since minifiers write `true` as `!0`.
+enum StaticValue<'a, 'ast> {
+  String(Cow<'ast, str>),
+  Boolean(bool),
+  Number(f64),
+  Object(&'a ObjectExpression<'ast>),
+  /// A value no option takes: its `typeof`, or `null`, `array` or `regexp`.
+  Other(&'static str),
+}
+
+impl<'a, 'ast> StaticValue<'a, 'ast> {
+  fn new(expr: &'a Expression<'ast>) -> Option<Self> {
+    let expr = expr.get_inner_expression();
+    Some(match expr {
+      Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => {
+        Self::String(expr.as_static_module_request()?)
+      }
+      Expression::BooleanLiteral(lit) => Self::Boolean(lit.value),
+      Expression::NumericLiteral(lit) => Self::Number(lit.value),
+      Expression::ObjectExpression(object) => Self::Object(object),
+      Expression::UnaryExpression(unary) => match (unary.operator, Self::new(&unary.argument)?) {
+        (UnaryOperator::LogicalNot, Self::Boolean(value)) => Self::Boolean(!value),
+        (UnaryOperator::LogicalNot, Self::Number(value)) => Self::Boolean(value == 0.0),
+        (UnaryOperator::UnaryNegation, Self::Number(value)) => Self::Number(-value),
+        _ => return None,
+      },
+      Expression::NullLiteral(_) => Self::Other("null"),
+      Expression::ArrayExpression(_) => Self::Other("array"),
+      Expression::RegExpLiteral(_) => Self::Other("regexp"),
+      Expression::BigIntLiteral(_) => Self::Other("bigint"),
+      Expression::ArrowFunctionExpression(_)
+      | Expression::FunctionExpression(_)
+      | Expression::ClassExpression(_) => Self::Other("function"),
+      Expression::Identifier(id) if id.name == "undefined" => Self::Other("undefined"),
+      _ => return None,
+    })
+  }
+
+  fn kind(&self) -> &'static str {
+    match self {
+      Self::String(_) => "string",
+      Self::Boolean(_) => "boolean",
+      Self::Number(_) => "number",
+      Self::Object(_) => "object",
+      Self::Other(type_of) => type_of,
+    }
+  }
+}
+
+// The checks of vite's `parseImportGlob` and `parseGlobOptions`.
+impl<'ast> GlobImportVisit<'_> {
+  fn parse_glob_call(
+    &self,
+    call: &CallExpression<'ast>,
+  ) -> Result<(Vec<String>, ImportGlobOptions), OxcDiagnostic> {
+    let (globs, options) = match call.arguments.as_slice() {
+      [globs] => (globs, None),
+      [globs, options] => (globs, Some(options)),
+      arguments => {
+        return Err(
+          OxcDiagnostic::error(format!(
+            "Invalid glob import syntax: Expected 1-2 arguments, but got {}",
+            arguments.len()
+          ))
+          .with_label(call.span),
+        );
+      }
     };
 
-    for prop in &obj.properties {
-      let ObjectPropertyKind::ObjectProperty(p) = prop else {
-        continue;
-      };
+    // import.meta.glob('./dir/*.js')
+    let globs = Self::parse_globs(globs)?;
 
-      let key: &str = match &p.key {
-        PropertyKey::StaticStringLiteral(str) | PropertyKey::StringLiteral(str) => {
-          &to_usv_str(str.value)
+    // import.meta.glob(['./dir/*.js'], { import: 'setup' })
+    let options = match options {
+      Some(argument) => match argument.as_expression().map(Expression::get_inner_expression) {
+        Some(Expression::ObjectExpression(options)) => self.parse_options(options)?,
+        _ => {
+          return Err(
+            OxcDiagnostic::error(
+              "Invalid glob import syntax: Expected the second argument to be an object literal",
+            )
+            .with_label(argument.span()),
+          );
         }
-        PropertyKey::StaticIdentifier(id) => id.name.as_str(),
-        _ => continue,
-      };
+      },
+      None => ImportGlobOptions::default(),
+    };
 
-      match key {
-        "base" => {
-          if let Some(base) = p.value.as_static_module_request().filter(|base| !base.is_empty()) {
-            options.base = Some(base.into_owned());
-          }
-        }
-        "import" => {
-          if let Some(import) = p.value.as_static_module_request() {
-            options.import = Some(import.into_owned());
-          }
-        }
-        "eager" => {
-          if let Expression::BooleanLiteral(bool) = &p.value {
-            options.eager = bool.value;
-          }
-        }
-        "phase" => {
-          if let Some(phase) = p.value.get_inner_expression().as_static_module_request() {
-            match phase.as_ref() {
-              "defer" => options.defer = true,
-              "evaluation" => options.defer = false,
-              _ => {}
-            }
-          }
-        }
-        "exhaustive" => {
-          if let Expression::BooleanLiteral(bool) = &p.value {
-            options.exhaustive = bool.value;
-          }
-        }
-        "caseSensitive" => {
-          if let Expression::BooleanLiteral(bool) = &p.value {
-            options.case_sensitive = Some(bool.value);
-          }
-        }
-        "with" => {
-          if let Expression::ObjectExpression(attributes) = &p.value {
-            options.attributes =
-              ImportAttributes::from_entries(attributes.properties.iter().filter_map(|property| {
-                let property = property.as_property()?;
-                let key = property.key.literal_name()?;
-                let value = property.value.get_inner_expression().as_static_module_request()?;
-                Some((to_usv_str(key.as_js_str()).into_owned(), value))
-              }));
-          }
-        }
-        "query" => match &p.value {
-          Expression::ObjectExpression(expr) => {
-            let mut query_string = String::from("?");
-            for prop in &expr.properties {
-              let ObjectPropertyKind::ObjectProperty(p) = prop else { continue };
+    Ok((globs, options))
+  }
 
-              let key: &str = match &p.key {
-                PropertyKey::StaticStringLiteral(key) | PropertyKey::StringLiteral(key) => {
-                  &to_usv_str(key.value)
-                }
-                PropertyKey::StaticIdentifier(ident) => ident.name.as_str(),
-                _ => continue,
-              };
-
-              let value = match &p.value {
-                Expression::BooleanLiteral(v) => {
-                  Cow::Borrowed(if v.value { "true" } else { "false" })
-                }
-                Expression::NumericLiteral(v) => Cow::Owned(v.value.to_string()),
-                Expression::NullLiteral(_) => Cow::Borrowed("null"),
-                value => match value.as_static_module_request() {
-                  Some(value) => value,
-                  None => continue,
-                },
-              };
-
-              if query_string.len() != 1 {
-                query_string.push('&');
-              }
-              write!(query_string, "{key}={value}").unwrap();
-            }
-
-            if query_string.len() != 1 {
-              options.query = Some(query_string);
-            }
-          }
-          value => {
-            if let Some(query) = value.as_static_module_request() {
-              options.query = if query.starts_with('?') {
-                Some(query.into_owned())
-              } else {
-                Some(format!("?{query}"))
-              }
-            }
-          }
-        },
-        _ => {}
-      }
+  fn parse_globs(argument: &Argument<'ast>) -> Result<Vec<String>, OxcDiagnostic> {
+    match argument.as_expression().map(Expression::get_inner_expression) {
+      Some(Expression::ArrayExpression(array)) => array
+        .elements
+        .iter()
+        .filter(|element| !element.is_elision())
+        .map(|element| Self::parse_glob(element.as_expression(), element.span()))
+        .collect(),
+      glob => Ok(vec![Self::parse_glob(glob, argument.span())?]),
     }
   }
 
-  fn glob_values(arg: &Argument) -> Vec<String> {
-    let mut values = vec![];
-    match arg {
-      Argument::StringLiteral(str) => values.push(to_usv_str(str.value)),
-      Argument::TemplateLiteral(lit) => {
-        if let Some(str) = lit.single_quasi() {
-          values.push(to_usv_str(str));
-        }
+  /// `glob` is `None` for a spread.
+  fn parse_glob(glob: Option<&Expression<'ast>>, span: Span) -> Result<String, OxcDiagnostic> {
+    let reason = match glob.and_then(StaticValue::new) {
+      Some(StaticValue::String(glob)) => return Ok(glob.into_owned()),
+      Some(value) => {
+        Cow::Owned(format!("Expected glob to be a string, but got \"{}\"", value.kind()))
       }
-      Argument::ArrayExpression(array_expr) => {
-        for expr in &array_expr.elements {
-          match expr {
-            ArrayExpressionElement::StringLiteral(str) => values.push(to_usv_str(str.value)),
-            ArrayExpressionElement::TemplateLiteral(lit) => {
-              if let Some(str) = lit.single_quasi() {
-                values.push(to_usv_str(str));
-              }
-            }
-            _ => {}
+      None => Cow::Borrowed(match glob.map(Expression::get_inner_expression) {
+        Some(Expression::TemplateLiteral(_)) => {
+          "Expected glob to be a string, but got dynamic template literal"
+        }
+        _ => "Could only use literals",
+      }),
+    };
+    Err(OxcDiagnostic::error(format!("Invalid glob import syntax: {reason}")).with_label(span))
+  }
+
+  fn parse_options(
+    &self,
+    object: &ObjectExpression<'ast>,
+  ) -> Result<ImportGlobOptions, OxcDiagnostic> {
+    // As in vite, an empty string is the same as no option.
+    let non_empty = |value: Cow<'_, str>| (!value.is_empty()).then(|| value.into_owned());
+
+    let mut options = ImportGlobOptions::default();
+    let mut as_option = None;
+    for property in &object.properties {
+      let (key, value) = Self::parse_property(property)?;
+      let kind = value.kind();
+      let error = |message: String| Err(OxcDiagnostic::error(message).with_label(property.span()));
+      let type_error = |expected: &str| {
+        error(format!("Expected glob option \"{key}\" to be of type {expected}, but got {kind}"))
+      };
+
+      match (key.as_str(), value) {
+        ("eager", StaticValue::Boolean(value)) => options.eager = value,
+        ("exhaustive", StaticValue::Boolean(value)) => options.exhaustive = value,
+        ("caseSensitive", StaticValue::Boolean(value)) => options.case_sensitive = Some(value),
+        ("as", StaticValue::String(value)) => as_option = non_empty(value),
+        ("import", StaticValue::String(value)) => options.import = non_empty(value),
+        ("base", StaticValue::String(base)) => {
+          if base.starts_with('!') {
+            return error("Option \"base\" cannot start with \"!\"".to_owned());
           }
+          if !base.is_empty() && !["/", "./", "../"].iter().any(|prefix| base.starts_with(prefix)) {
+            return error(format!(
+              "Option \"base\" must start with '/', './' or '../', but got \"{base}\""
+            ));
+          }
+          options.base = non_empty(base);
+        }
+        ("query", StaticValue::String(query)) => options.query = non_empty(query),
+        ("query", StaticValue::Object(query)) => options.query = Self::stringify_query(query)?,
+        // `phase` and `with` are rolldown extensions. Vite's JS plugin rejects them.
+        ("phase", StaticValue::String(phase)) => {
+          options.defer = match phase.as_ref() {
+            "defer" => true,
+            "evaluation" => false,
+            _ => {
+              return error(format!(
+                "Expected glob option \"phase\" to be \"defer\" or \"evaluation\", but got \"{phase}\""
+              ));
+            }
+          };
+        }
+        ("with", StaticValue::Object(attributes)) => {
+          options.attributes = Self::parse_attributes(attributes)?;
+        }
+        ("eager" | "exhaustive" | "caseSensitive", _) => return type_error("boolean"),
+        ("as" | "import" | "base" | "phase", _) => return type_error("string"),
+        ("query", _) => return type_error("object or string"),
+        ("with", _) => return type_error("object"),
+        _ => return error(format!("Unknown glob option \"{key}\"")),
+      }
+    }
+
+    if let Some(as_option) = as_option {
+      let implies_default = matches!(as_option.as_str(), "raw" | "url");
+      let import_suggestion = if implies_default { ", import: 'default'" } else { "" };
+      self.ctx.warn(LogWithoutPlugin {
+        message: format!(
+          "The glob option \"as\" has been deprecated in favour of \"query\". Please update `as: '{as_option}'` to `query: '?{as_option}'{import_suggestion}`."
+        ),
+        id: Some(self.id.to_owned()),
+        ..Default::default()
+      });
+
+      if implies_default {
+        let import = options.import.get_or_insert_with(|| "default".to_owned());
+        if !matches!(import.as_str(), "default" | "*") {
+          return Err(
+            OxcDiagnostic::error(format!(
+              "Option \"import\" can only be \"default\" or \"*\" when \"as\" is \"{as_option}\", but got \"{import}\""
+            ))
+            .with_label(object.span),
+          );
         }
       }
-      _ => {}
+      if options.query.is_some() {
+        return Err(
+          OxcDiagnostic::error("Options \"as\" and \"query\" cannot be used together")
+            .with_label(object.span),
+        );
+      }
+      options.query = Some(as_option);
     }
-    values.into_iter().map(Cow::into_owned).collect()
+
+    if let Some(query) = &mut options.query
+      && !query.starts_with('?')
+    {
+      query.insert(0, '?');
+    }
+
+    Ok(options)
+  }
+
+  /// Like ufo's `stringifyQuery`, which vite uses.
+  fn stringify_query(query: &ObjectExpression<'ast>) -> Result<Option<String>, OxcDiagnostic> {
+    let encode = |text: &str, set| utf8_percent_encode(text, set).to_string().replace("%20", "+");
+    let mut result = String::new();
+    for property in &query.properties {
+      let (key, value) = Self::parse_property(property)?;
+      let value = match value {
+        StaticValue::String(value) => value,
+        StaticValue::Boolean(value) => Cow::Owned(value.to_string()),
+        StaticValue::Number(value) => Cow::Owned(value.to_string()),
+        value => {
+          return Err(
+            OxcDiagnostic::error(format!(
+              "Expected glob option \"query.{key}\" to be of type string, number, or boolean, but got {}",
+              value.kind()
+            ))
+            .with_label(property.span()),
+          );
+        }
+      };
+      result.push(if result.is_empty() { '?' } else { '&' });
+      result += &encode(&key, QUERY_KEY);
+      if !value.is_empty() {
+        result.push('=');
+        result += &encode(&value, QUERY_VALUE);
+      }
+    }
+    Ok((!result.is_empty()).then_some(result))
+  }
+
+  fn parse_attributes(
+    attributes: &ObjectExpression<'ast>,
+  ) -> Result<ImportAttributes, OxcDiagnostic> {
+    let entries = attributes
+      .properties
+      .iter()
+      .map(|property| match Self::parse_property(property)? {
+        (key, StaticValue::String(value)) => Ok((key, value)),
+        (key, value) => Err(
+          OxcDiagnostic::error(format!(
+            "Expected glob option \"with.{key}\" to be of type string, but got {}",
+            value.kind()
+          ))
+          .with_label(property.span()),
+        ),
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    Ok(ImportAttributes::from_entries(entries))
+  }
+
+  fn parse_property<'a>(
+    property: &'a ObjectPropertyKind<'ast>,
+  ) -> Result<(String, StaticValue<'a, 'ast>), OxcDiagnostic> {
+    property
+      .as_property()
+      .and_then(|property| {
+        let key = property.key.static_name()?;
+        Some((to_usv_str(key.as_js_str()).into_owned(), StaticValue::new(&property.value)?))
+      })
+      .ok_or_else(|| {
+        OxcDiagnostic::error("Glob options can only use literal keys and values")
+          .with_label(property.span())
+      })
   }
 }

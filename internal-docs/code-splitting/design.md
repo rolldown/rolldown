@@ -34,6 +34,14 @@ This difference is one-way: wrap-all may create more inert wrappers, but it must
 execute more user code. Link-stage statement and binding liveness is final before either plan is
 lowered, so wrap-all and on-demand preserve the same tree-shaking result.
 
+In both modes a module with no code (an empty file, or only `export {}`) is not eligible, because a
+wrapper would have nothing to delay (`is_order_wrap_exempt`). Vite turns each CSS file into such a
+module. When several importers share one, it gets its own chunk, and Vite removes that chunk if it
+has no code and no exports. A wrapper would make it export an `init_*` that no chunk imports
+(#12576). Importers still load the chunk with a bare import. Without code, two kinds of modules stay
+eligible: an entry, whose `init_*()` call is its trigger, and any module in dev mode, whose wrapper
+holds its HMR header.
+
 ## Conservative decisions
 
 These are the main places where strict output deliberately accepts extra wrappers for certainty:

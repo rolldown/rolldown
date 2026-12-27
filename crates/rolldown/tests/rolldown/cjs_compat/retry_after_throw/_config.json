@@ -1,0 +1,11 @@
+{
+  "config": {
+    "input": [{ "name": "main", "import": "./main.cjs" }],
+    "format": "cjs",
+    "platform": "node"
+  },
+  "configVariants": [
+    { "_configName": "profiler", "profilerNames": true },
+    { "_configName": "minify", "minify": true }
+  ]
+}

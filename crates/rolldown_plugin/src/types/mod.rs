@@ -9,6 +9,7 @@ pub mod hook_generate_bundle_args;
 pub mod hook_hot_update_args;
 pub mod hook_load_args;
 pub mod hook_load_output;
+pub mod hook_render_bundle_args;
 pub mod hook_render_chunk_args;
 pub mod hook_render_chunk_output;
 pub mod hook_render_error;

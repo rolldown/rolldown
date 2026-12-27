@@ -1,6 +1,5 @@
 use std::{
   fs,
-  io::{Read, Write},
   path::{Path, PathBuf},
   process::Command,
   sync::Arc,
@@ -18,7 +17,6 @@ use rolldown_common::{HmrUpdate, Output};
 use rolldown_dev::{BundlerConfig, DevEngine, DevOptions, DevWatchOptions};
 use rolldown_error::BuildResult;
 use rolldown_testing_config::{ExpectedExecutionFailure, TestMeta};
-use serde_json::{Map, Value};
 use sugar_path::SugarPath;
 
 use crate::hidden_module_markers::HiddenModuleMarkersPlugin;
@@ -735,9 +733,6 @@ impl IntegrationTest {
         panic!("`visualizeSourcemap` is only supported with `sourcemap: 'file'`")
       }
     }
-    if options.sourcemap.is_none() && self.test_meta.visualize_sourcemap {
-      options.sourcemap = Some(SourceMapType::File);
-    }
 
     if let Some(experimental) = &mut options.experimental {
       if let Some(dev_mode) = &mut experimental.dev_mode {
@@ -789,20 +784,7 @@ impl IntegrationTest {
 
     // add a dummy `package.json` to allow `import and export` when output module format is `esm`
     if is_expect_executed_under_esm {
-      let package_json_path = dist_folder.join("package.json");
-      let mut package_json = std::fs::File::options()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .read(true)
-        .open(package_json_path)
-        .unwrap();
-      let mut json_string = String::new();
-      package_json.read_to_string(&mut json_string).unwrap();
-      let mut json: Value =
-        serde_json::from_str(&json_string).unwrap_or(Value::Object(Map::default()));
-      json["type"] = "module".into();
-      package_json.write_all(serde_json::to_string_pretty(&json).unwrap().as_bytes()).unwrap();
+      fs::write(dist_folder.join("package.json"), r#"{ "type": "module" }"#).unwrap();
     }
 
     let test_script =

@@ -47,6 +47,7 @@ export { run };
 (1:9) "a + " --> (32:8) "a + "
 (1:13) "b;\n" --> (32:12) "b;\n"
 (2:0) "}\n" --> (33:0) "}\n"
+(2:0) "}\n" --> (34:0) "var total, label;\n"
 - ../r.js
 (2:0) "export function " --> (36:0) "function "
 (2:16) "read() " --> (36:9) "read() "
@@ -95,6 +96,9 @@ var e=(e,t,n,r)=>i=>{if(r)return t;if(n)throw n[0];if(e){var a=e;e=0;try{t=a()}c
 ## Sourcemap Visualizer
 
 ```
+- ../m.js
+(2:0) "}\n" --> (0:201) "t,"
+(2:0) "}\n" --> (0:203) "n;"
 - ../r.js
 (2:0) "export function " --> (0:205) "function "
 (2:16) "read() " --> (0:214) "r()"

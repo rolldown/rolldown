@@ -1,0 +1,16 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// node_modules/demo-pkg/index.js
+function value() {
+	return "demo-pkg";
+}
+// main.js
+console.log(value());
+
+```

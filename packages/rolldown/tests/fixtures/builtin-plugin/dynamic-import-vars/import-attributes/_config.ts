@@ -43,7 +43,7 @@ export default defineTest({
       },
     ],
   },
-  async afterTest() {
+  async afterTest(_output, { expect }) {
     await import('./assert.mjs');
     expect(deprecatedAssertionWarnings).toHaveLength(1);
     const [deprecatedWarning] = deprecatedAssertionWarnings;

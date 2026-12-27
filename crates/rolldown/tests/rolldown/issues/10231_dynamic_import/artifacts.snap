@@ -45,10 +45,10 @@ const require_runtime = require("./_virtual/_rolldown/runtime.js");
 let node_assert = require("node:assert");
 node_assert = require_runtime.__toESM(node_assert);
 // main.js
-const ready = Promise.all([Promise.resolve().then(() => /* @__PURE__ */ Object.freeze({
+const ready = Promise.all([Promise.resolve().then(() => /* @__PURE__ */ Object.freeze(Object.defineProperty({
 	__proto__: null,
 	default: require("./lazy.js")
-})).then((m) => {
+}, Symbol.toStringTag, { value: "Module" }))).then((m) => {
 	node_assert.default.strictEqual(m.default, 42);
 	node_assert.default.deepStrictEqual(Object.keys(m), ["default"]);
 }), Promise.resolve().then(() => /* @__PURE__ */ require_runtime.__toESM(require("./lazy-cjs.js").default)).then((m) => {

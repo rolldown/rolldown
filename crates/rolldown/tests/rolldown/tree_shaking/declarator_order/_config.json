@@ -1,0 +1,14 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "second", "import": "./second.js" },
+      { "name": "local", "import": "./local.js" }
+    ],
+    "minify": "dceOnly"
+  },
+  "configVariants": [
+    { "minify": false, "_snapshot": false },
+    { "minify": true, "_snapshot": false }
+  ]
+}

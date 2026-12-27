@@ -42,7 +42,11 @@ Before this convention, the same kind of node could be built four different ways
 
 The `AstSnippet` facade was first replaced (oxc#23043 cutover, oxc 0.138) by a thin rolldown newtype, `AstFactory`, wrapping `AstBuilder`. That newtype has since been removed too (see [Migration](#migration)); construction now lives on the AST types, matching oxc.
 
-Two facts constrain every choice and are documented in [ast-mutation](../ast-mutation/implementation.md): synthesized nodes must carry the reserved synthetic span (`SPAN`, `0..0`) — the cross-pass side tables are `NodeId`-keyed now, so the span no longer prevents false matches, but `span.is_unspanned()` checks (such as the global-`require` rewrite guard in `crates/rolldown/src/module_finalizers/mod.rs`) still use it to tell synthesized nodes from scanned ones — and rolldown does not re-run semantic after finalize, so synthesized nodes keep a dummy `NodeId` for life; that dummy id is what keeps them from matching scan-time records.
+Keep the synthetic span (`SPAN`, `0..0`) for generated nodes with no source location. Some guards still rely on it, but cross-pass lookups use `NodeId` (see [ast-mutation](../ast-mutation/implementation.md)).
+
+Use `AstBuilder::from_program` for edits, including after semantic analysis. It copies the arena-backed counter handle, so the program remains available for mutation. Pass the builder through helpers; when a mutable borrow prevents that, use `from_counter` with the same counter. A fresh counter could reuse the ID of a scanned node and trigger the wrong rewrite.
+
+Use `new_fresh` only when starting a program. Build its children first, then the program, which takes the next ID at construction. Use `DummyAstBuilder` for detached analysis probes and finalized fragments that will never need semantic IDs.
 
 ## The convention
 
@@ -88,7 +92,7 @@ A function earns a place here only if it encodes a multi-step rolldown conventio
 
 Construct nodes programmatically (oxc per-type constructors, rolldown patterns via `new_*`). This is the default for **all** node construction, including code rolldown emits, because direct construction has no runtime cost whereas parsing a source string pays lexing + parsing overhead on every build.
 
-Authoring code as JS source and parsing it (`EcmaCompiler::parse`) is reserved for a large, fixed body of code where maintaining it as real JS clearly outweighs the one-time parse cost. In practice that is the **runtime module** (`crates/rolldown/src/module_loader/runtime_module_task.rs`) and essentially nothing else on the output side. Never parse for nodes that splice into an existing AST and need a synthetic `SPAN` + dummy `NodeId` — build those programmatically, per the constraint above.
+Authoring code as JS source and parsing it (`EcmaCompiler::parse`) is reserved for a large, fixed body of code where maintaining it as real JS clearly outweighs the one-time parse cost. In practice that is the **runtime module** (`crates/rolldown/src/module_loader/runtime_module_task.rs`) and essentially nothing else on the output side. Never parse for nodes that splice into an existing AST and need a synthetic `SPAN` and a fresh `NodeId` — build those programmatically, per the constraint above.
 
 ### Read-only inspection → `as_*` / `is_*`
 
@@ -106,8 +110,7 @@ rolldown's constructors share oxc's `new_` prefix — they read as constructors 
 The earlier design funnelled all construction through a single rolldown newtype (`AstFactory`) wrapping `AstBuilder`, on the theory that it would be an insulation boundary around oxc's construction API. In practice that insulation was thin — generic-node construction already names oxc's types at every call site (`Expression::new_call_expression`, `StaticMemberExpression::boxed`, …), so the newtype only ever centralized the `new_*` patterns and the handle _type_. Adopting oxc's own methods-on-types shape gives that up and buys more than it costs:
 
 - **It matches oxc.** Construction lives in the same place for oxc and rolldown nodes — on the AST types, builder passed last. The only rolldown-visible difference is that rolldown's helpers are operation-named and reached through `use … as _` trait imports. The `new_*` patterns still live in one module, so the "single place to absorb an oxc construction-API change" property is preserved for the part that actually needs it.
-- **Builder-last unblocks `&mut` construction.** oxc intends to switch builder methods to take `&mut AstBuilder` (to drop the `Cell`s from `Allocator` — a hot-path win — and to enable stateful builders that assign unique `NodeId`s automatically). Passing the builder as an argument rather than as a `self` receiver is what makes that ergonomic: `Expression::new_id_ref_expr(SPAN, self.gen_name(), self)` borrow-checks where the old receiver form `self.ast_factory.make_id_ref_expr(SPAN, self.gen_name())` would not, because the argument is evaluated before the trailing `self` borrow. The old newtype-as-receiver design was the specific blocker here.
-- **Statefulness is deferred, not lost.** If rolldown later needs a stateful builder (e.g. to auto-assign `NodeId`s), it reintroduces a wrapper type that implements `GetAstBuilder` + `GetAllocator` and threads it as the builder argument. Because every `new_*` and every oxc constructor is generic over the builder, that swap costs **zero** call-site changes — strictly more flexible than the `&self`-newtype it replaced.
+- **Builder-last unblocks `&mut` construction.** oxc intends to switch builder methods to take `&mut AstBuilder` (to drop the `Cell`s from `Allocator` — a hot-path win). Passing the builder as an argument rather than as a `self` receiver is what makes that ergonomic: `Expression::new_id_ref_expr(SPAN, self.gen_name(), self)` borrow-checks where the old receiver form `self.ast_factory.make_id_ref_expr(SPAN, self.gen_name())` would not, because the argument is evaluated before the trailing `self` borrow. The old newtype-as-receiver design was the specific blocker here.
 
 So the move is toward oxc's shape, keeping the one genuinely useful property of the old design (rolldown patterns in one module) while shedding the property that actively blocked oxc's next steps.
 

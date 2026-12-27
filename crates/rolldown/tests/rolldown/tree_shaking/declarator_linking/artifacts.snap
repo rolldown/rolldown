@@ -1,0 +1,15 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// lib.js
+const read = () => (false, 1);
+
+// main.js
+if (read() !== 1) throw new Error("wrong branch");
+
+```

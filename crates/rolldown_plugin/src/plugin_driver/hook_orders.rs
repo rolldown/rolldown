@@ -21,6 +21,7 @@ pub struct PluginHookOrders {
   pub order_by_intro_meta: Vec<PluginIdx>,
   pub order_by_outro_meta: Vec<PluginIdx>,
   pub order_by_render_chunk_meta: Vec<PluginIdx>,
+  pub order_by_render_bundle_meta: Vec<PluginIdx>,
   pub order_by_augment_chunk_hash_meta: Vec<PluginIdx>,
   pub order_by_resolve_file_url_meta: Vec<PluginIdx>,
   pub order_by_render_error_meta: Vec<PluginIdx>,
@@ -116,6 +117,12 @@ impl PluginHookOrders {
         plugin_usage_vec,
         HookUsage::RenderChunk,
         |p| p.call_render_chunk_meta(),
+      ),
+      order_by_render_bundle_meta: Self::sort_plugins_by_hook_meta(
+        index_plugins,
+        plugin_usage_vec,
+        HookUsage::RenderBundle,
+        |p| p.call_render_bundle_meta(),
       ),
       order_by_augment_chunk_hash_meta: Self::sort_plugins_by_hook_meta(
         index_plugins,

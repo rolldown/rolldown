@@ -111,6 +111,23 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     is_deleted.then_some(MemberExprWriteKind::Delete)
   }
 
+  /// Whether the member expression at `visit_path[member_idx]` is the callee of a call, an optional
+  /// call or a tagged template, so it passes its object as `this`.
+  pub fn member_expr_is_called(&self, member_idx: usize) -> bool {
+    let mut callee_id = self.visit_path[member_idx].node_id();
+    for ancestor in self.visit_path[..member_idx].iter().rev() {
+      match ancestor {
+        AstKind::ParenthesizedExpression(_) | AstKind::ChainExpression(_) => {
+          callee_id = ancestor.node_id();
+        }
+        AstKind::CallExpression(call) => return call.callee.node_id() == callee_id,
+        AstKind::TaggedTemplateExpression(tagged) => return tagged.tag.node_id() == callee_id,
+        _ => return false,
+      }
+    }
+    false
+  }
+
   pub fn get_span_if_namespace_specifier_updated(&self) -> Option<(Span, JSStr<'ast>)> {
     let ancestor_cursor = self.visit_path.len() - 1;
     let parent_node = self.visit_path.get(ancestor_cursor)?;

@@ -37,6 +37,11 @@ pub struct MemberExprRef {
   /// How the recorded expression (`object_ref` plus `prop_and_span_list`) is itself written, if it
   /// is. `ns.a[k] = 1` records only `ns.a`, so `is_write` is true but this is `None`.
   pub write_target: Option<MemberExprWriteKind>,
+  /// The assigned value cannot use the call receiver to access sibling exports.
+  pub ignores_receiver: bool,
+  /// Whether the recorded expression is called (`ns.a()`, `ns.a?.()`, `` ns.a`x` ``), which
+  /// passes the object of its last property as `this`.
+  pub is_callee: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

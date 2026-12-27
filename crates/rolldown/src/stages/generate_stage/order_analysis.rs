@@ -745,7 +745,11 @@ impl GenerateStage<'_> {
         }
       }
     }
-    let reexport_usage = super::order_wrapping::collect_frozen_reexport_usage(&input, &probe_state);
+    let reexport_usage = super::order_wrapping::collect_frozen_reexport_usage(
+      &input,
+      &self.link_output.symbol_db,
+      &probe_state,
+    );
     probe_state.set_nested_reexport_records(reexport_usage.nested_records().clone());
     probe_state.set_consumed_reexport_facades(reexport_usage.consumed_facades().clone());
     super::order_wrapping::populate_order_import_overlays(
@@ -754,6 +758,10 @@ impl GenerateStage<'_> {
       &mut probe_state,
       reverse_static_imports,
     );
+    let (root_paths, unused_require_only_namespaces) =
+      reexport_usage.into_consumed_reexport_state();
+    probe_state.set_consumed_reexport_paths(root_paths);
+    probe_state.set_unused_require_only_namespaces(unused_require_only_namespaces);
     probe_state
   }
 
@@ -1275,6 +1283,20 @@ impl GenerateStage<'_> {
     };
     matches!(module.exports_kind, ExportsKind::Esm | ExportsKind::None)
       && matches!(self.link_output.metas[module_idx].wrap_kind(), WrapKind::None)
+      && !self.is_order_wrap_exempt(module_idx)
+  }
+
+  /// A module with no code has nothing for a wrapper to delay. A wrapper would only make its chunk
+  /// export an `init_*` that no chunk imports, and import the runtime for it (#12576).
+  ///
+  /// An entry keeps its wrapper, because the `init_*()` call is its trigger. In dev mode every module
+  /// keeps it, because it holds the module's HMR header.
+  pub(super) fn is_order_wrap_exempt(&self, module_idx: ModuleIdx) -> bool {
+    !self.options.is_dev_mode_enabled()
+      && !self.link_output.entries.contains_key(&module_idx)
+      && self.ast_table[module_idx]
+        .as_ref()
+        .is_some_and(|ast| ast.contains_only_named_exports_and_functions(false))
   }
 }
 
@@ -1335,7 +1357,7 @@ impl ChunkCycles {
     }
     let mut scc_of_chunk = FxHashMap::default();
     let mut sccs = Vec::new();
-    for scc in petgraph::algo::tarjan_scc(&graph) {
+    for scc in rolldown_utils::tarjan_scc(&graph) {
       if scc.len() < 2 && !import_edges[scc[0]].contains(&scc[0]) {
         continue;
       }

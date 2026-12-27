@@ -86,6 +86,23 @@ console.log(JSON.stringify({ code: sync.code, errors: async.errors.length }));
     );
   });
 
+  it('lowers auto-accessors when requested without a target', () => {
+    const source = 'class Counter { accessor count = 1 }';
+    const result = transformSync('counter.js', source, { decorator: { lower: true } });
+    expect(result.errors).toHaveLength(0);
+    expect(result.code).not.toContain('accessor count');
+    expect(result.code).toContain('get count()');
+    expect(transformSync('counter.js', source).code).toContain('accessor count');
+  });
+
+  it('lowers standard method decorators when requested', () => {
+    const source = 'class Counter { @dec count() { return 1 } }';
+    const result = transformSync('counter.js', source, { decorator: { lower: true } });
+    expect(result.errors).toHaveLength(0);
+    expect(result.code).not.toContain('@dec');
+    expect(result.code).toContain('decorateElement');
+  });
+
   describe('decorator metadata (strictNullChecks)', () => {
     const code = `
       function dec(_target: any, _key: string) {}

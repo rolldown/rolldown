@@ -1,0 +1,9 @@
+{
+  "_comment": "A CommonJS entry requires `story.js`, so `lib/account.js` is wrapped and its init runs. `account.js` uses direct `eval`, so tree shaking keeps its side-effect statements, and lazy barrel must load `eg.js` for them.",
+  "config": {
+    "input": [{ "name": "entry", "import": "./entry.cjs" }],
+    "experimental": {
+      "lazyBarrel": true
+    }
+  }
+}

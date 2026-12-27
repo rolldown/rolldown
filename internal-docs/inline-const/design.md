@@ -14,7 +14,13 @@ A read of an inlined constant still evaluates the module that declares it. Tree-
 
 ## Reads before the declaration runs
 
-In ESM, reading a `let`, a `const` or an `export default` binding before its declaration runs throws a `ReferenceError`. Inlining such a read only changes programs that already fail, so these bindings are inlined without checking when they are read.
+In ESM, reading a `let`, a `const` or an `export default` binding before its declaration runs throws a `ReferenceError`. Rolldown generally assumes these reads happen after initialization. One exception is a top-level lexical declaration with multiple declarators. In `const early = later, later = 42`, dropping the unused `early` or substituting `42` would both remove the error. The scanner checks eager reads of the current and later bindings, marks the referenced binding `ReadBeforeAssigned`, and keeps the reader effectful through link-time reanalysis. The check skips stored function bodies, so `const a = () => b(), b = () => a()` can still be removed. It uses the same conservative walk as top-level import reads and does not follow arbitrary calls.
+
+For destructuring, the scanner visits the initializer first, then the bindings in source order. It visits each default before its target and advances the start of the uninitialized range after each binding. In `const [a, b = a] = [7], c = 0`, the default can safely read `a`. Treating that read as uninitialized would suppress compression for the whole chunk.
+
+Oxc can discard such reads twice. Before scanning, Rolldown temporarily adds a named export for local bindings whose initialization may read an uninitialized sibling. Oxc retains these bindings during module DCE, while unrelated dead declarations and their imports can still disappear before resolution. Rolldown removes the temporary export before rebuilding scopes and scanning.
+
+After linking, a chunk containing a flagged module skips Oxc compression, while still applying requested mangling and whitespace minification. A separate pass applies `dropLabels`, `dropDebugger` and `dropConsole` to the rendered chunk, including banners and plugin output. Only `dropConsole` needs scope analysis to distinguish the global console from local bindings. Keeping unused declarations alone at this stage is insufficient because folding an empty call like `noop(later)` also erases the read. This conservative exception can retain extra code if the read is conditional.
 
 Reading a `var` before its declarator runs is legal and gives `undefined`. The scanner finds such reads in the declaring module (`ast_scanner/early_var_reads.rs`), and Rolldown does not inline that `var`:
 
@@ -33,6 +39,14 @@ With tree-shaking on, the dead-code removal that runs on each module when it is 
 ## CommonJS exports
 
 A CommonJS `exports.prop = <literal>` assignment is a property on a mutable object, not an immutable ESM binding. Besides local writes and tracked static ESM member writes (`cjs.prop = …`, `cjs[key] = …`, `ns.default.prop = …`), Rolldown drops a CommonJS module's exports from the constant map whenever its exports object is exposed outside static ESM imports: through a non-`DirectCjsReexport` `require()` whose return value is not discarded (`!ImportRecordMeta::IsRequireUnused`), through `import()`, through an entry point, or under `preserveModules` or dev mode. Exposure follows `DirectCjsReexport` chains (`module.exports = require(…)`), which forward the same object unchanged without exposing it on their own.
+
+Top-level code, an [exported method](../linking/commonjs-import-calls/implementation.md), or an accessor can change `exports.x` through `this.x`. A write, update or deletion of `this.x` excludes `x` from the constant map. A computed write such as `exports[key] = value` can change any export. Bulk writes and prototype changes can also install a setter for `x` that changes another property. These operations invalidate all constants in the module.
+
+A write through a local alias such as `const alias = lib` or `var self = exports` can change any export. The scanner checks the alias binding for property writes. A deferred namespace rejects writes, but its default value can still be mutable.
+
+Passing the object to `install(lib)` can replace a method that another importer calls with `lib.hook()` or `lib[key]()`. Conversely, `run(lib)` can call a method that an importer replaced. The linker matches these uses across importers and re-exports before tree shaking. A computed call alone leaves constants intact if there are no replacements or unknown receiver writes. See the [receiver update cases](../../crates/rolldown/tests/rolldown/tree_shaking/commonjs_receiver_updates/).
+
+With only named imports and no local access that exposes the receiver, an unknown value such as `exports.x = make()` cannot use the exports object as its call receiver. This allows the [branch pass](../constant-branches/implementation.md) to remove `if (DEBUG)` when `exports.DEBUG = false`.
 
 ## Related
 

@@ -1,10 +1,8 @@
 import { defineTest } from 'rolldown-tests';
 import { getOutputFileNames } from 'rolldown-tests/utils';
-import { expect } from 'vitest';
 
 // TODO It is much better if defineTest can be an array of testsConfigs. Thus we can reuse same input for multiple tests.
 export default defineTest({
-  sequential: true,
   config: {
     input: ['main.js'],
     output: {
@@ -15,7 +13,7 @@ export default defineTest({
       inlineConst: false,
     },
   },
-  afterTest: function (output) {
+  afterTest: function (output, { expect }) {
     expect(getOutputFileNames(output)).toStrictEqual(['main.js', 'main.js.map']);
     // include map comment
     expect(output.output[0].code).contains(

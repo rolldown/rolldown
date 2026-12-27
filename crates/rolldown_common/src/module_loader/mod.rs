@@ -17,7 +17,7 @@ pub enum ModuleLoaderMsg {
   RuntimeNormalModuleDone(Box<RuntimeModuleTaskResult>),
   FetchModule(Box<ResolvedId>),
   AddEntryModule(Box<AddEntryModuleMsg>),
-  BuildErrors(Box<[BuildDiagnostic]>),
+  BuildErrors { errors: Box<[BuildDiagnostic]>, warnings: Vec<BuildDiagnostic> },
 }
 
 pub struct AddEntryModuleMsg {

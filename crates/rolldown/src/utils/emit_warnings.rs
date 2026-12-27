@@ -85,6 +85,9 @@ pub enum HmrScanWarningsOutcome {
   /// `on_log` threw while emitting scan-stage warnings; the partial scan was already reverted
   /// and queued in `pending_rescans`. Carries the error message for a follow-up rebuild.
   Failed(String),
+  /// The scan failed before its warnings could be emitted. The task emits them when no rebuild
+  /// follows; otherwise the rebuild emits them after scanning again.
+  FailedScan(Vec<BuildDiagnostic>),
 }
 
 /// Emit build warnings via the `on_log` callback.

@@ -25,6 +25,13 @@ import self from './self.cjs';
 import * as defaultBarrel from './default_barrel.js';
 import barrelAliased from './barrel_aliased.cjs';
 import barrelReadonly from './barrel_readonly.cjs';
+import barrelNsReadonly from './barrel_ns_readonly.cjs';
+import barrelNsDefault from './barrel_ns_default.cjs';
+import barrelReassigned from './barrel_reassigned.cjs';
+import condWrite from './cond_write.cjs';
+import spreadAssign from './spread_assign.cjs';
+import getterValues from './getter_values.cjs';
+import './eval_alias.js';
 import selfAssign from './self_assign.cjs';
 import selfReadonly from './self_readonly.cjs';
 
@@ -167,3 +174,36 @@ assert.equal(selfAssign.n, 2);
 
 assert.equal(selfReadonly[hook](), 15);
 assert.equal(selfReadonly.LIMIT, 15);
+
+const nsReadAlias = defaultBarrel.nsReadonly;
+assert.equal(typeof nsReadAlias.hook, 'function');
+assert.throws(() => {
+  nsReadAlias.LIMIT = 99;
+}, TypeError);
+assert.equal(barrelNsReadonly.LIMIT, 16);
+
+const nsDefaultAlias = defaultBarrel.nsDefault;
+assert.equal(typeof nsDefaultAlias.hook, 'function');
+Object.assign(nsDefaultAlias.default, { n: 2 });
+assert.equal(barrelNsDefault.n, 2);
+
+let reassignedAlias = defaultBarrel.reassigned;
+function readReassigned() {
+  return reassignedAlias.LIMIT;
+}
+assert.equal(readReassigned(), 17);
+reassignedAlias = { LIMIT: 0 };
+Object.assign(reassignedAlias, { LIMIT: 99 });
+assert.equal(readReassigned(), 99);
+assert.equal(barrelReassigned.LIMIT, 17);
+
+(process.argv.length >= 0 ? condWrite : {}).n = 2;
+assert.equal(condWrite.n, 2);
+
+Object.assign(...[].slice(0), spreadAssign, { n: 2 });
+spreadAssign.hook();
+assert.equal(spreadAssign.n, 2);
+
+Object.values(getterValues);
+getterValues.hook();
+assert.equal(getterValues.n, 2);

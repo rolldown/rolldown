@@ -4,7 +4,7 @@ use oxc_index::IndexVec;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-use crate::{ImportRecordIdx, StmtEvalFlags, SymbolOrMemberExprRef, SymbolRef, SymbolRefFlags};
+use crate::{ImportRecordIdx, StmtEvalFlags, SymbolOrMemberExprRef, SymbolRef};
 
 use super::symbol_or_member_expr_ref::TaggedSymbolRef;
 
@@ -21,13 +21,26 @@ pub type DeclaredSymbols = SmallVec<[TaggedSymbolRef; 2]>;
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<DeclaredSymbols>() == size_of::<Vec<TaggedSymbolRef>>());
 
+bitflags! {
+  /// CommonJS exports-object uses recorded on a static member chain such as `barrel.lib` or
+  /// `ns.default`. Distinguishes direct writes on the value from writes through `.default` so an
+  /// immutable namespace (`export * as lib from './lib.cjs'`) ignores direct getter-only writes.
+  #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+  pub struct CjsMemberUseFlags: u8 {
+    const WRITE = 1 << 0;
+    const DEFAULT_WRITE = 1 << 1;
+    const CALL = 1 << 2;
+    const ESCAPE = 1 << 3;
+  }
+}
+
 /// Link-time checks for calls with the CommonJS exports object as the receiver.
 #[derive(Debug, Clone, Default)]
 pub struct CjsReceiverRefs {
   /// Identifier assignments such as `lib.log = noop`. Resolve imports after binding.
   pub replacements: FxHashMap<NodeId, SymbolRef>,
   /// CJS object uses on static member chains such as `barrel.lib` or `ns.default`.
-  pub member_uses: FxHashMap<NodeId, SymbolRefFlags>,
+  pub member_uses: FxHashMap<NodeId, CjsMemberUseFlags>,
   pub dependencies: Vec<(StmtInfoIdx, SymbolRef)>,
   /// A replaced method can access any sibling, but only if its installer survives.
   pub writes: Vec<(StmtInfoIdx, SymbolRef)>,

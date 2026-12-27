@@ -1644,7 +1644,11 @@ impl LinkStage<'_> {
                     {
                       reexported_receivers.push(target);
                     }
-                    if let Some(flags) = member_use {
+                    if let Some(member_flags) = member_use {
+                      // Distinguish a mutable exports object (`export { default as lib }`) from an
+                      // immutable namespace (`export * as lib` / `export *`). Direct writes on an
+                      // immutable namespace throw `TypeError`; only writes through `.default` can
+                      // mutate the underlying CommonJS exports object.
                       let cjs_target =
                         if let Some(alias) = &self.symbols.get(canonical_ref).namespace_alias {
                           (alias.property_name == "default")
@@ -1662,10 +1666,11 @@ impl LinkStage<'_> {
                                 target,
                               )
                             })
+                            .map(|target| (target, true))
                         } else if self.metas[canonical_ref.owner].preserved_cjs_default_ref
                           == Some(canonical_ref)
                         {
-                          Some(canonical_ref.owner)
+                          Some((canonical_ref.owner, true))
                         } else {
                           self.metas[canonical_ref.owner]
                             .import_record_ns_to_cjs_module
@@ -1678,9 +1683,26 @@ impl LinkStage<'_> {
                                   .is_some_and(|m| m.namespace_object_ref == canonical_ref))
                               .then_some(canonical_ref.owner)
                             })
+                            .map(|target| (target, false))
                         };
-                      if let Some(target) = cjs_target {
-                        member_cjs_uses.push((target, flags));
+                      if let Some((target, is_mutable_exports)) = cjs_target {
+                        let mut flags = SymbolRefFlags::empty();
+                        if if is_mutable_exports {
+                          member_flags.contains(rolldown_common::CjsMemberUseFlags::WRITE)
+                        } else {
+                          member_flags.contains(rolldown_common::CjsMemberUseFlags::DEFAULT_WRITE)
+                        } {
+                          flags.insert(SymbolRefFlags::HasComputedMemberWrite);
+                        }
+                        if member_flags.contains(rolldown_common::CjsMemberUseFlags::CALL) {
+                          flags.insert(SymbolRefFlags::HasComputedMemberCall);
+                        }
+                        if member_flags.contains(rolldown_common::CjsMemberUseFlags::ESCAPE) {
+                          flags.insert(SymbolRefFlags::CjsObjectEscapes);
+                        }
+                        if !flags.is_empty() {
+                          member_cjs_uses.push((target, flags));
+                        }
                       }
                     }
                   }
@@ -1863,7 +1885,7 @@ impl LinkStage<'_> {
                       written_cjs_exports.push(m.symbol_ref);
                     }
                   }
-                  if let Some(flags) = member_use
+                  if let Some(member_flags) = member_use
                     && continue_resolve
                     && !is_default_import
                     && is_default
@@ -1871,7 +1893,19 @@ impl LinkStage<'_> {
                     && let Some(cjs_idx) = cjs_module_idx
                     && !has_separate_cjs_default(&self.module_table, ns, cjs_idx)
                   {
-                    member_cjs_uses.push((cjs_idx, flags));
+                    let mut flags = SymbolRefFlags::empty();
+                    if member_flags.contains(rolldown_common::CjsMemberUseFlags::WRITE) {
+                      flags.insert(SymbolRefFlags::HasComputedMemberWrite);
+                    }
+                    if member_flags.contains(rolldown_common::CjsMemberUseFlags::CALL) {
+                      flags.insert(SymbolRefFlags::HasComputedMemberCall);
+                    }
+                    if member_flags.contains(rolldown_common::CjsMemberUseFlags::ESCAPE) {
+                      flags.insert(SymbolRefFlags::CjsObjectEscapes);
+                    }
+                    if !flags.is_empty() {
+                      member_cjs_uses.push((cjs_idx, flags));
+                    }
                   }
                   // Calls and writes can come from different importers. Pair them
                   // by the symbol on the original exports object after resolution.

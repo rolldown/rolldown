@@ -225,7 +225,9 @@ pub use crate::{
   types::sourcemap_chain_element::{PendingSourcemap, SourcemapChainElement},
   types::stable_module_id::StableModuleId,
   types::stmt_eval_flags::StmtEvalFlags,
-  types::stmt_info::{DeclaredSymbols, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos},
+  types::stmt_info::{
+    CjsMemberUseFlags, DeclaredSymbols, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos,
+  },
   types::str_or_bytes::StrOrBytes,
   types::symbol_or_member_expr_ref::{SymbolOrMemberExprRef, TaggedSymbolRef},
   types::symbol_ref::{SymbolRef, common_debug_symbol_ref},

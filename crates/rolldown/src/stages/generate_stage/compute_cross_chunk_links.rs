@@ -2914,6 +2914,36 @@ impl GenerateStage<'_> {
               imports_from_other_chunks.entry(entry_chunk_idx).or_default();
             }
           }
+
+          if self.options.preserve_modules {
+            let entry_module =
+              chunk.entry_module(&self.link_output.module_table).expect("Should have entry module");
+            entry_module
+              .import_records
+              .iter()
+              .filter(|rec| rec.kind != ImportKind::DynamicImport)
+              .filter_map(|r| Some((r.kind, r.resolved_module?)))
+              .for_each(|(kind, module_idx)| {
+                if !self.link_output.module_table[module_idx].side_effects().has_side_effects() {
+                  return;
+                }
+                if kind == ImportKind::Import
+                  && self.should_bypass_passthrough_barrel(
+                    entry_module.idx,
+                    module_idx,
+                    Some(order_state),
+                  )
+                {
+                  return;
+                }
+                let Some(importee_chunk_idx) = chunk_graph.module_to_chunk[module_idx] else {
+                  return;
+                };
+                index_cross_chunk_imports[chunk_id].insert(importee_chunk_idx);
+                let imports_from_other_chunks = &mut index_imports_from_other_chunks[chunk_id];
+                imports_from_other_chunks.entry(importee_chunk_idx).or_default();
+              });
+          }
         }
 
         // Add bare imports for side-effectful dependencies in other chunks. Under strict execution
@@ -3946,12 +3976,19 @@ impl GenerateStage<'_> {
   /// Whether `module_idx` only carries propagated (`Analyzed(true)`) side effects from its
   /// static `ImportKind::Import` normal-module dependencies and executes no side-effectful code
   /// of its own (e.g. a pure barrel `export * from './a'; export * from './b'`).
+  ///
+  /// Only enabled for CommonJS output, where an eager circular `require()` of a pass-through
+  /// barrel can freeze `{}` / `undefined` bindings (#12580). ESM live bindings do not have this
+  /// hazard and keep direct barrel imports.
   pub(super) fn is_passthrough_side_effect_module(
     &self,
     module_idx: ModuleIdx,
     order_state: Option<&super::order_wrap_state::OrderWrapState>,
   ) -> bool {
-    if self.options.treeshake.is_none() || self.options.is_dev_mode_enabled() {
+    if !matches!(self.options.format, OutputFormat::Cjs)
+      || self.options.treeshake.is_none()
+      || self.options.is_dev_mode_enabled()
+    {
       return false;
     }
     let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
@@ -4030,13 +4067,52 @@ impl GenerateStage<'_> {
     )
   }
 
+  fn static_imports_reach(&self, from: ModuleIdx, target: ModuleIdx) -> bool {
+    let mut visited = FxHashSet::default();
+    let mut stack = vec![from];
+    while let Some(curr) = stack.pop() {
+      if !visited.insert(curr) {
+        continue;
+      }
+      let Some(module) = self.link_output.module_table[curr].as_normal() else {
+        continue;
+      };
+      for rec in &module.import_records {
+        if !rec.kind.is_static() {
+          continue;
+        }
+        let Some(next) = rec.resolved_module else {
+          continue;
+        };
+        if next == target {
+          return true;
+        }
+        stack.push(next);
+      }
+    }
+    false
+  }
+
+  /// Bypass a CJS pass-through barrel only when it participates in a static cycle back to
+  /// `caller`, so acyclic barrels keep their preserved chunk imports while cyclic ones avoid
+  /// eager circular `require()` (#12580).
+  fn should_bypass_passthrough_barrel(
+    &self,
+    caller: ModuleIdx,
+    target: ModuleIdx,
+    order_state: Option<&super::order_wrap_state::OrderWrapState>,
+  ) -> bool {
+    self.is_passthrough_side_effect_module(target, order_state)
+      && self.static_imports_reach(target, caller)
+  }
+
   /// Visits the normal modules that `module_idx` must bare-import for side effects.
   ///
-  /// When a static `ImportKind::Import` record targets a pass-through module with no own side
-  /// effects, walks through its static `ImportKind::Import` records to the transitive modules
-  /// that actually carry side effects instead of bare-importing the pass-through barrel itself.
-  /// `already_loaded` short-circuits targets whose chunk is already imported by the caller (so
-  /// that chunk already executes the target's own transitive side effects).
+  /// When a static `ImportKind::Import` record targets a cyclic CJS pass-through module with no
+  /// own side effects, walks through its static `ImportKind::Import` records to the transitive
+  /// modules that actually carry side effects instead of bare-importing the pass-through barrel
+  /// itself. `already_loaded` short-circuits targets whose chunk is already imported by the caller
+  /// (so that chunk already executes the target's own transitive side effects).
   pub(super) fn for_each_bare_side_effect_target(
     &self,
     module_idx: ModuleIdx,
@@ -4074,7 +4150,7 @@ impl GenerateStage<'_> {
       if already_loaded(target) {
         continue;
       }
-      if self.is_passthrough_side_effect_module(target, order_state) {
+      if self.should_bypass_passthrough_barrel(module_idx, target, order_state) {
         if let Some(passthrough) = self.link_output.module_table[target].as_normal() {
           for rec in passthrough.import_records.iter().rev() {
             if rec.kind == ImportKind::Import

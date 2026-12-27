@@ -246,7 +246,7 @@ digraph {
 
 ### Without JavaScript Plugins
 
-![Bundling without JavaScript plugins](https://github.com/user-attachments/assets/ad071cf9-6a34-4a7d-a669-02efec342d45)
+<img class="invert-on-dark" width="2706" height="1617" alt="Bundling without JavaScript plugins" src="https://github.com/user-attachments/assets/ad071cf9-6a34-4a7d-a669-02efec342d45" />
 
 Everything runs in parallel in Rust. Multiple CPU cores process modules simultaneously, maximizing throughput.
 
@@ -255,7 +255,7 @@ Everything runs in parallel in Rust. Multiple CPU cores process modules simultan
 
 ### With JavaScript Plugins (No Filter)
 
-![Bundling with JavaScript plugins](https://github.com/user-attachments/assets/7e95fb60-d345-4d23-a35e-c7d062fa2b70)
+<img class="invert-on-dark" width="3012" height="1974" alt="Bundling with JavaScript plugins" src="https://github.com/user-attachments/assets/7e95fb60-d345-4d23-a35e-c7d062fa2b70" />
 
 Here's the bottleneck: **JavaScript plugins run in a single thread**. Even though Rolldown's Rust core is parallel, every module must:
 

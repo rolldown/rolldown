@@ -21,6 +21,15 @@ a text {
   text-decoration: underline;
 }
 
+/*
+ * Line-art diagrams with a transparent background are exported with black
+ * strokes, which vanish on the dark background. Invert them in dark mode.
+ */
+:root.dark:not([data-theme]) .invert-on-dark,
+:root[data-theme='dark'] .invert-on-dark {
+  filter: invert(1);
+}
+
 /* Prompt blocks: wrap long lines and keep the copy button visible */
 .vp-doc .prompt [class*='language-'] pre {
   white-space: pre-wrap;

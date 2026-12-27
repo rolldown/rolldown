@@ -50,6 +50,12 @@ import * as starLocalBarrel from './star_local_barrel.js';
 import { api as starLocalApi } from './star_local_barrel.js';
 import starLocalDefault from './star_local_default.cjs';
 import starLocalNamed from './star_local_named.cjs';
+import * as starNsAliasBarrel from './star_ns_alias_barrel.js';
+import starNsAliasLib from './star_ns_alias.cjs';
+import * as starReexportStoreBarrel from './star_reexport_store_barrel.js';
+import starReexportStored from './star_reexport_stored.cjs';
+import rebindSetter from './rebind_setter.cjs';
+import rebindArrayKey from './rebind_array_key.cjs';
 
 assert.equal(direct.hook(), 42);
 assert.equal(direct.n, 2);
@@ -285,3 +291,43 @@ const starLocalApiAlias = starLocalApi;
 assert.equal(starLocalApiAlias.n, 1);
 starLocalApiAlias.n = 2;
 assert.equal(starLocalNamed.n, 2);
+
+const starNsAlias = starNsAliasBarrel;
+assert.equal(typeof starNsAlias.api, 'object');
+starNsAlias.api.n = 2;
+assert.equal(starNsAliasLib.n, 2);
+
+starReexportStoreBarrel.default.current = starReexportStored;
+starReexportStoreBarrel.default.current.n = 2;
+assert.equal(starReexportStored.n, 2);
+
+Object.defineProperty(Object.prototype, 'installCjsReceiver', {
+  configurable: true,
+  set(_) {
+    this.current = rebindSetter;
+  },
+});
+try {
+  let setterAlias = rebindSetter;
+  assert.equal(setterAlias.n, 1);
+  setterAlias = { current: { n: 0 } };
+  setterAlias.installCjsReceiver = true;
+  setterAlias.current.n = 2;
+  assert.equal(rebindSetter.n, 2);
+} finally {
+  delete Object.prototype.installCjsReceiver;
+}
+
+Object.defineProperty(Array.prototype, '00', {
+  configurable: true,
+  value: rebindArrayKey,
+});
+try {
+  let arrayKeyAlias = rebindArrayKey;
+  assert.equal(arrayKeyAlias.n, 1);
+  arrayKeyAlias = [{ n: 0 }];
+  arrayKeyAlias['00'].n = 2;
+  assert.equal(rebindArrayKey.n, 2);
+} finally {
+  delete Array.prototype['00'];
+}

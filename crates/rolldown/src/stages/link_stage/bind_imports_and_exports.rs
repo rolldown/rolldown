@@ -1743,6 +1743,19 @@ impl LinkStage<'_> {
                                   rolldown_common::CjsMemberUseFlags::COMPUTED_MEMBER_WRITE,
                                 ));
                             member_cjs_uses.push((target, flags, is_default_write));
+                            // A write through `barrel.default` on a star barrel that re-exports
+                            // another CommonJS default (`export { default } from './other.cjs'`)
+                            // can also mutate an escaped star export stored inside that default.
+                            if let Some(barrel_idx) = star_barrel_default
+                              && barrel_idx != target
+                              && flags.contains(SymbolRefFlags::HasComputedMemberWrite)
+                            {
+                              member_cjs_uses.push((
+                                barrel_idx,
+                                SymbolRefFlags::HasComputedMemberWrite,
+                                true,
+                              ));
+                            }
                           }
                         }
                         if let Some(names) = member_call_names {
@@ -2230,9 +2243,21 @@ impl LinkStage<'_> {
       record_cjs_use(idx, flags, is_default_write);
     }
     // Resolve writes through ESM `export *` barrels after `escaped` is populated.
-    // A write to a barrel's `default` only avoids invalidating CommonJS star exports when the
-    // barrel has no default, directly re-exports a known CommonJS default, or exports a fresh flat
-    // literal default and no star target escaped into it.
+    // A write to a barrel's `default` only avoids invalidating non-escaped CommonJS star exports
+    // when the barrel has no default, directly re-exports a known CommonJS default, or exports a
+    // fresh flat literal default; any escaped star export could have been stored inside it.
+    let expose_escaped_star_targets =
+      |idx: ModuleIdx, written_receivers: &mut IndexBitSet<ModuleIdx>| {
+        if !escaped.is_empty() {
+          let mut targets = IndexBitSet::new(self.module_table.modules.len());
+          self.expose_cjs_receiver(&mut targets, idx);
+          for target in targets.index_of_one() {
+            if target != idx && escaped.has_bit(target) {
+              self.expose_cjs_reexport_chain(written_receivers, target);
+            }
+          }
+        }
+      };
     for (idx, is_default_write) in star_barrel_writes {
       if !is_default_write {
         self.expose_cjs_receiver(&mut written_receivers, idx);
@@ -2250,6 +2275,7 @@ impl LinkStage<'_> {
           && !has_separate_cjs_default(&self.module_table, alias.namespace_ref, target)
         {
           self.expose_cjs_reexport_chain(&mut written_receivers, target);
+          expose_escaped_star_targets(idx, &mut written_receivers);
         } else {
           self.expose_cjs_receiver(&mut written_receivers, idx);
         }
@@ -2257,20 +2283,13 @@ impl LinkStage<'_> {
         == Some(canonical_default)
       {
         self.expose_cjs_reexport_chain(&mut written_receivers, canonical_default.owner);
+        expose_escaped_star_targets(idx, &mut written_receivers);
       } else if canonical_default.owner == idx
         && self.module_table[idx]
           .as_normal()
           .is_some_and(|m| m.ast_usage.contains(EcmaModuleAstUsage::FreshDefaultExport))
       {
-        if !escaped.is_empty() {
-          let mut targets = IndexBitSet::new(self.module_table.modules.len());
-          self.expose_cjs_receiver(&mut targets, idx);
-          for target in targets.index_of_one() {
-            if target != idx && escaped.has_bit(target) {
-              written_receivers.set_bit(target);
-            }
-          }
-        }
+        expose_escaped_star_targets(idx, &mut written_receivers);
       } else {
         self.expose_cjs_receiver(&mut written_receivers, idx);
       }

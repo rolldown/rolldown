@@ -1,4 +1,7 @@
 {
   "type": "module",
-  "sideEffects": ["./setup.js", "./unused_setup.js"]
+  "sideEffects": [
+    "./setup.js",
+    "./unused_setup.js"
+  ]
 }

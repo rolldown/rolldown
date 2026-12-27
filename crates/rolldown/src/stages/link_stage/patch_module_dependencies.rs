@@ -323,12 +323,16 @@ impl LinkStage<'_> {
       // rollup's `entry-without-code-dynamic`). A dynamic entry with code of its own does not
       // collapse, and following the edge would mark everything that code imports as loaded by every
       // static importer, even one that only reads a re-exported binding.
+      let is_dep_included = |dep_idx: &ModuleIdx| {
+        self.module_table[*dep_idx].is_external() || self.metas[*dep_idx].is_included
+      };
       let execution_dependencies = strict_execution_order.then(|| {
         extended_dependencies
           .iter()
           .copied()
           .chain(self.metas[module_idx].dependencies.iter().copied().filter(|dep_idx| {
-            !tree_shaking || self.module_table[*dep_idx].side_effects().has_side_effects()
+            is_dep_included(dep_idx)
+              && (!tree_shaking || self.module_table[*dep_idx].side_effects().has_side_effects())
           }))
           .collect::<FxIndexSet<ModuleIdx>>()
       });
@@ -342,7 +346,7 @@ impl LinkStage<'_> {
                 .dependencies
                 .iter()
                 .copied()
-                .filter(|dep_idx| placement_entries.contains(dep_idx)),
+                .filter(|dep_idx| is_dep_included(dep_idx) && placement_entries.contains(dep_idx)),
             )
             .collect()
         } else {
@@ -350,9 +354,10 @@ impl LinkStage<'_> {
             .iter()
             .copied()
             .chain(self.metas[module_idx].dependencies.iter().copied().filter(|dep_idx| {
-              !tree_shaking
-                || placement_entries.contains(dep_idx)
-                || self.module_table[*dep_idx].side_effects().has_side_effects()
+              is_dep_included(dep_idx)
+                && (!tree_shaking
+                  || placement_entries.contains(dep_idx)
+                  || self.module_table[*dep_idx].side_effects().has_side_effects())
             }))
             .collect()
         };

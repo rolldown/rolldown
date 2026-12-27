@@ -1,6 +1,7 @@
 pub(super) mod determine_side_effects;
 pub(super) mod dynamic_entries;
 pub mod include_statements;
+mod omit_redundant_reexport_barrels;
 mod on_demand;
 mod passes;
 

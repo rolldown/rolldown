@@ -25,7 +25,7 @@ A synchronous `export function` whose parameters have no effectful defaults and 
   → cross_module_optimization → refine_stmt_side_effects_with_imported_constants
   → recompute_analyzed_side_effects
   → reference_needed_symbols   ← this pass
-  → prune_constant_branches → include_statements → patch_module_dependencies
+  → prune_constant_branches → include_statements → omit_redundant_reexport_barrels → patch_module_dependencies
 ```
 
 This position matters for three reasons:

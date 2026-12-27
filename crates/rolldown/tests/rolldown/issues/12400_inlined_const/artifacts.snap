@@ -1,0 +1,155 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+import "./impl.js";
+// a.js
+globalThis.__log.push(`a:1`);
+
+```
+
+## b.js
+
+```js
+import "./impl.js";
+// b.js
+globalThis.__log.push(`b:1`);
+
+```
+
+## c.js
+
+```js
+import "./impl.js";
+// c.js
+globalThis.__log.push(`c:1`);
+
+```
+
+## impl.js
+
+```js
+// impl.js
+globalThis.__log ??= [];
+globalThis.__log.push("impl");
+
+```
+
+# Variant: [strict_execution_order: true]
+
+## Assets
+
+### a.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { t as init_impl } from "./impl.js";
+// a.js
+function init_a() {
+	return (init_a = __esmMin((() => {
+		init_impl();
+		globalThis.__log.push(`a:1`);
+	})))();
+}
+init_a();
+
+```
+
+### b.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { t as init_impl } from "./impl.js";
+// b.js
+function init_b() {
+	return (init_b = __esmMin((() => {
+		init_impl();
+		globalThis.__log.push(`b:1`);
+	})))();
+}
+init_b();
+
+```
+
+### c.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { t as init_impl } from "./impl.js";
+// c.js
+function init_c() {
+	return (init_c = __esmMin((() => {
+		init_impl();
+		globalThis.__log.push(`c:1`);
+	})))();
+}
+init_c();
+
+```
+
+### impl.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// impl.js
+function init_impl() {
+	return (init_impl = __esmMin((() => {
+		globalThis.__log ??= [];
+		globalThis.__log.push("impl");
+	})))();
+}
+export { init_impl as t };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as t };
+
+```
+
+# Variant: [on_demand_wrapping: true] [strict_execution_order: true]
+
+## Assets
+
+### a.js
+
+```js
+import "./impl.js";
+// a.js
+globalThis.__log.push(`a:1`);
+
+```
+
+### b.js
+
+```js
+import "./impl.js";
+// b.js
+globalThis.__log.push(`b:1`);
+
+```
+
+### c.js
+
+```js
+import "./impl.js";
+// c.js
+globalThis.__log.push(`c:1`);
+
+```
+
+### impl.js
+
+```js
+// impl.js
+globalThis.__log ??= [];
+globalThis.__log.push("impl");
+
+```

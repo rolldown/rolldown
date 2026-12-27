@@ -13,7 +13,7 @@ use oxc::{
 use oxc_str::{CompactStr, JSStr};
 use rolldown_common::{
   ConstExportMeta, EcmaModuleAstUsage, EcmaViewMeta, ImportAttributes, ImportKind,
-  ImportRecordMeta, LocalExport, MemberExprObjectReferencedType, MemberExprRef,
+  ImportRecordMeta, LocalExport, MemberExprCjsUse, MemberExprObjectReferencedType, MemberExprRef,
   MemberExprWriteKind, RUNTIME_MODULE_KEY, RolldownFileUrlReference, StmtEvalFlags, StmtInfoMeta,
   SymbolRef, SymbolRefFlags, dynamic_import_usage::DynamicImportExportsUsage,
 };
@@ -28,7 +28,7 @@ use crate::{ast_scanner::cjs_export_analyzer::CommonJsAstType, utils};
 
 use super::{
   AstScanner, StmtInfoSource, UntranspiledSyntax,
-  cjs_export_analyzer::{CjsFunction, CjsGlobalAssignmentType},
+  cjs_export_analyzer::{CjsAliasTarget, CjsFunction, CjsGlobalAssignmentType},
   early_var_reads::EarlyVarReads,
   stmt_eval_analyzer::StmtEvalAnalyzer,
   top_level_import_read::TopLevelReads,
@@ -752,6 +752,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   }
 
   fn process_identifier_ref_by_scope(&mut self, ident_ref: &IdentifierReference) {
+    if let Some(sym) = self.resolve_symbol_from_reference(ident_ref) {
+      self.record_local_cjs_alias_use(sym, ident_ref.node_id());
+    }
     match self.resolve_identifier_reference(ident_ref) {
       super::IdentifierReferenceKind::Global => {
         match ident_ref.name.as_str() {
@@ -861,6 +864,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               write_target: None,
               ignores_receiver: false,
               is_callee: false,
+              cjs_object_use: MemberExprCjsUse::None,
             });
           } else if let Some((node_id, span, props)) =
             // Record the whole chain for every import kind: a default or named import can resolve
@@ -873,14 +877,21 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
               // The chain holds the nearest ancestors, so its last prop is at this index.
               let chain_idx = self.visit_path.len() - props.len();
-              if matches!(ty, MemberExprObjectReferencedType::Namespace)
-                && props[0].name == "default"
-                && (is_member_write || props.len() == 1)
-              {
-                self.record_cjs_object_use(root_symbol_id, chain_idx, node_id, is_member_write);
-              }
               let (write_target, ignores_receiver) =
                 self.record_member_chain_write(chain_idx, node_id);
+              let (cjs_object_use, alias_sym) = self.classify_cjs_object_use(
+                chain_idx,
+                node_id,
+                is_member_write && write_target.is_none(),
+                true,
+              );
+              let ref_idx = self.current_stmt_info.referenced_symbols.len();
+              if let Some(alias_sym) = alias_sym {
+                self.record_cjs_alias_target(
+                  alias_sym,
+                  CjsAliasTarget::MemberExpr(self.current_stmt_idx, ref_idx),
+                );
+              }
               self.add_member_expr_reference(MemberExprRef {
                 object_ref: root_symbol_id,
                 prop_and_span_list: props,
@@ -893,6 +904,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 write_target,
                 ignores_receiver,
                 is_callee: self.member_expr_is_called(chain_idx),
+                cjs_object_use,
               });
             }
           } else {

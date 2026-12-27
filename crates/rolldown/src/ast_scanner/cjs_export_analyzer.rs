@@ -6,9 +6,12 @@ use oxc::ast_visit::VisitJs;
 use oxc::semantic::{NodeId, Scoping, SymbolId};
 use oxc::span::Span;
 use oxc_str::{CompactStr, JSStr};
-use rolldown_common::{AstScopes, EcmaModuleAstUsage, StmtInfoIdx, SymbolRef, SymbolRefFlags};
+use rolldown_common::{
+  AstScopes, EcmaModuleAstUsage, MemberExprCjsUse, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef,
+  SymbolRefFlags,
+};
 use rolldown_ecmascript_utils::ExpressionExt;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ast_scanner::IdentifierReferenceKind;
 
@@ -62,6 +65,12 @@ enum CjsBinding {
 }
 
 #[derive(Clone, Copy)]
+pub(super) enum CjsAliasTarget {
+  Symbol(SymbolRef),
+  MemberExpr(StmtInfoIdx, usize),
+}
+
+#[derive(Clone, Copy)]
 enum CjsThisUsage<'ast> {
   Read(&'ast str),
   Call(&'ast str),
@@ -99,6 +108,12 @@ pub(super) struct CjsScanState<'ast> {
   pub(super) has_unknown_writes: bool,
   /// The wrapper uses the object as a receiver or lets it escape.
   has_wrapper_receiver: bool,
+  /// Local aliases of CJS imports or member chains that may be mutated later in the module.
+  alias_targets: Vec<(SymbolId, CjsAliasTarget)>,
+  /// Local bindings mutated by `Object.assign(alias, ...)` or a chained member write.
+  mutated_aliases: FxHashSet<SymbolId>,
+  /// Chained local aliases `(to, from)` from `const to = from`.
+  alias_edges: Vec<(SymbolId, SymbolId)>,
   pub(super) interop: CjsDefaultInterop,
 }
 
@@ -120,6 +135,9 @@ impl CjsScanState<'_> {
       annex_b_writes: Vec::new(),
       has_unknown_writes: false,
       has_wrapper_receiver: false,
+      alias_targets: Vec::new(),
+      mutated_aliases: FxHashSet::default(),
+      alias_edges: Vec::new(),
       interop: CjsDefaultInterop::default(),
     }
   }
@@ -381,6 +399,112 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       .any(|reference| reference.flags().is_member_write_target())
   }
 
+  /// Unwrap transparent `ParenthesizedExpression` ancestors starting below `visit_path[..idx]`.
+  fn unwrap_parenthesized_parent(
+    &self,
+    mut idx: usize,
+    mut node: NodeId,
+  ) -> (usize, Option<AstKind<'ast>>, NodeId) {
+    while let Some(next_idx) = idx.checked_sub(1) {
+      let kind = self.visit_path[next_idx];
+      if matches!(kind, AstKind::ParenthesizedExpression(_)) {
+        node = kind.node_id();
+        idx = next_idx;
+        continue;
+      }
+      return (next_idx, Some(kind), node);
+    }
+    (0, None, node)
+  }
+
+  pub(super) fn classify_cjs_object_use(
+    &self,
+    idx: usize,
+    node: NodeId,
+    write: bool,
+    allow_alias_write: bool,
+  ) -> (MemberExprCjsUse, Option<SymbolId>) {
+    let (parent_idx, parent, current_node) = self.unwrap_parenthesized_parent(idx, node);
+    let alias_write =
+      allow_alias_write && parent.is_some_and(|kind| self.cjs_alias_has_member_write(&kind));
+    if write || alias_write {
+      return (MemberExprCjsUse::ComputedWrite, None);
+    }
+    let Some(parent) = parent else {
+      return (MemberExprCjsUse::None, None);
+    };
+    if let AstKind::ComputedMemberExpression(expr) = parent
+      && expr.object.node_id() == current_node
+    {
+      if self.member_expr_write_kind(parent_idx).is_some() {
+        return (MemberExprCjsUse::ComputedWrite, None);
+      }
+      if self.member_expr_is_called(parent_idx) {
+        return (MemberExprCjsUse::ComputedCall, None);
+      }
+      if self.visit_path[..parent_idx].last().is_some_and(|gp| self.cjs_alias_has_member_write(gp))
+      {
+        return (MemberExprCjsUse::ComputedWrite, None);
+      }
+      return (MemberExprCjsUse::None, None);
+    }
+    if let AstKind::CallExpression(call) = parent {
+      if call.callee.node_id() == current_node {
+        return (MemberExprCjsUse::None, None);
+      }
+      if is_mutating_object_call(parent, current_node) {
+        return (MemberExprCjsUse::ComputedWrite, None);
+      }
+    }
+    if !cjs_value_escapes(parent, current_node) {
+      return (MemberExprCjsUse::None, None);
+    }
+    let alias_sym = allow_alias_write
+      .then(|| match parent {
+        AstKind::VariableDeclarator(decl)
+          if decl.init.as_ref().is_some_and(|init| init.node_id() == current_node) =>
+        {
+          match &decl.id {
+            ast::BindingPattern::BindingIdentifier(id) => Some(id.symbol_id()),
+            _ => None,
+          }
+        }
+        _ => None,
+      })
+      .flatten();
+    (MemberExprCjsUse::Escapes, alias_sym)
+  }
+
+  pub(super) fn record_cjs_alias_target(&mut self, alias_sym: SymbolId, target: CjsAliasTarget) {
+    self.cjs.alias_targets.push((alias_sym, target));
+  }
+
+  pub(super) fn record_local_cjs_alias_use(&mut self, symbol: SymbolId, node: NodeId) {
+    let (_, Some(parent), current_node) =
+      self.unwrap_parenthesized_parent(self.visit_path.len(), node)
+    else {
+      return;
+    };
+    if is_mutating_object_call(parent, current_node) {
+      self.cjs.mutated_aliases.insert(symbol);
+    } else if let AstKind::VariableDeclarator(decl) = parent
+      && let ast::BindingPattern::BindingIdentifier(id) = &decl.id
+      && decl.init.as_ref().is_some_and(|init| init.node_id() == current_node)
+    {
+      if self
+        .result
+        .symbol_ref_db
+        .scoping()
+        .get_resolved_references(id.symbol_id())
+        .any(|reference| reference.flags().is_member_write_target())
+      {
+        self.cjs.mutated_aliases.insert(symbol);
+      } else {
+        self.cjs.alias_edges.push((id.symbol_id(), symbol));
+      }
+    }
+  }
+
   pub(super) fn record_cjs_object_use(
     &mut self,
     symbol: SymbolRef,
@@ -388,41 +512,20 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     node: NodeId,
     write: bool,
   ) {
-    let parent = self.visit_path[..idx].last();
     // An alias of a deferred namespace rejects writes. Its `ns.default` can
     // still refer to the mutable exports object.
-    let alias_write = parent.is_some_and(|kind| self.cjs_alias_has_member_write(kind))
-      && (idx < self.visit_path.len()
-        || !self.result.import_records[self.result.named_imports[&symbol].record_idx]
-          .is_defer_phase());
-    let flag = if write || alias_write {
-      SymbolRefFlags::HasComputedMemberWrite
-    } else if let Some(AstKind::ComputedMemberExpression(expr)) = parent
-      && expr.object.node_id() == node
-    {
-      if !self.member_expr_is_called(idx - 1) {
-        return;
-      }
-      SymbolRefFlags::HasComputedMemberCall
-    } else if let Some(AstKind::CallExpression(call)) = parent
-      && call.arguments.first().is_some_and(|arg| arg.node_id() == node)
-      && let Some(callee) = call.callee.as_member_expression()
-      && matches!(callee.object(), Expression::Identifier(id) if id.name == "Object" || id.name == "Reflect")
-      && callee.static_property_name().and_then(JSStr::as_str).is_some_and(|name| {
-        matches!(
-          name,
-          "assign"
-            | "defineProperty"
-            | "defineProperties"
-            | "setPrototypeOf"
-            | "set"
-            | "deleteProperty"
-        )
-      })
-    {
-      SymbolRefFlags::HasComputedMemberWrite
-    } else {
-      SymbolRefFlags::CjsObjectEscapes
+    let allow_alias_write = idx < self.visit_path.len()
+      || !self.result.import_records[self.result.named_imports[&symbol].record_idx]
+        .is_defer_phase();
+    let (use_kind, alias_sym) = self.classify_cjs_object_use(idx, node, write, allow_alias_write);
+    if let Some(alias_sym) = alias_sym {
+      self.record_cjs_alias_target(alias_sym, CjsAliasTarget::Symbol(symbol));
+    }
+    let flag = match use_kind {
+      MemberExprCjsUse::None => return,
+      MemberExprCjsUse::ComputedWrite => SymbolRefFlags::HasComputedMemberWrite,
+      MemberExprCjsUse::ComputedCall => SymbolRefFlags::HasComputedMemberCall,
+      MemberExprCjsUse::Escapes => SymbolRefFlags::CjsObjectEscapes,
     };
     symbol.flags_mut(&mut self.result.symbol_ref_db).insert(flag);
   }
@@ -434,6 +537,39 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         flags.remove(SymbolRefFlags::NeverReadsThis);
       }
       self.cjs.bindings.remove(id);
+    }
+  }
+
+  pub(super) fn apply_cjs_alias_mutations(&mut self) {
+    if self.cjs.alias_targets.is_empty() || self.cjs.mutated_aliases.is_empty() {
+      return;
+    }
+    let mut changed = true;
+    while changed {
+      changed = false;
+      for &(to, from) in &self.cjs.alias_edges {
+        if self.cjs.mutated_aliases.contains(&to) && self.cjs.mutated_aliases.insert(from) {
+          changed = true;
+        }
+      }
+    }
+    for &(alias_sym, target) in &self.cjs.alias_targets {
+      if self.cjs.mutated_aliases.contains(&alias_sym) {
+        match target {
+          CjsAliasTarget::Symbol(symbol) => {
+            symbol
+              .flags_mut(&mut self.result.symbol_ref_db)
+              .insert(SymbolRefFlags::HasComputedMemberWrite);
+          }
+          CjsAliasTarget::MemberExpr(stmt_idx, ref_idx) => {
+            if let Some(SymbolOrMemberExprRef::MemberExpr(member_expr_ref)) =
+              self.result.stmt_infos[stmt_idx].referenced_symbols.get_mut(ref_idx)
+            {
+              member_expr_ref.cjs_object_use = MemberExprCjsUse::ComputedWrite;
+            }
+          }
+        }
+      }
     }
   }
 
@@ -621,73 +757,82 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     ident_ref: &IdentifierReference,
     ty: CjsGlobalAssignmentType,
   ) -> Option<CommonJsAstType> {
-    let cursor = self.visit_path.len() - 1;
-    let parent = self.visit_path.get(cursor)?;
-    match parent {
-      kind if kind.is_member_expression_kind() => match ty {
-        // two scenarios:
-        // 1. module.exports.__esModule = true;
-        // 2. Object.defineProperty(module.exports, "__esModule", { value: true });
-        CjsGlobalAssignmentType::ModuleExportsAssignment => {
-          let member_expr = kind.as_member_expression_kind().unwrap();
-          let property_name = member_expr.static_property_name()?;
-          if property_name != "exports" {
-            return None;
-          }
-          let parent_parent_kind = self.visit_path.get(cursor - 1)?;
-          if self.cjs_alias_has_member_write(parent_parent_kind) {
-            return Some(CommonJsAstType::DynamicWrite);
-          }
-          match parent_parent_kind {
-            parent_parent_kind if parent_parent_kind.is_member_expression_kind() => {
-              let parent_parent = parent_parent_kind.as_member_expression_kind().unwrap();
-              let parent = self.visit_path.get(cursor - 2)?;
-              // `module.exports.hook = fn` can replace `exports.hook`.
-              // This form has no facade symbol to carry receiver dependencies.
-              if let AstKind::AssignmentExpression(assign) = parent
-                && parent_parent.is_assigned_to_in_parent(parent)
-                && !self.is_non_callable_cjs_value(&assign.right)
-              {
-                self.cjs.has_unknown_writes = true;
-              }
-              self.classify_cjs_property(
-                &parent_parent,
-                cursor - 1,
-                self.visit_path[cursor].node_id(),
-              )
-            }
-            AstKind::CallExpression(call_expr)
-              if call_expr
-                .arguments
-                .first()
-                .is_some_and(|arg| arg.node_id() == parent.node_id()) =>
+    let (cursor, Some(parent), current_node) =
+      self.unwrap_parenthesized_parent(self.visit_path.len(), ident_ref.node_id())
+    else {
+      return None;
+    };
+    match ty {
+      // two scenarios:
+      // 1. module.exports.__esModule = true;
+      // 2. Object.defineProperty(module.exports, "__esModule", { value: true });
+      CjsGlobalAssignmentType::ModuleExportsAssignment => {
+        let member_expr = parent.as_member_expression_kind()?;
+        if member_expr.object().node_id() != current_node {
+          return None;
+        }
+        let property_name = member_expr.static_property_name()?;
+        if property_name != "exports" {
+          return None;
+        }
+        let (parent_parent_idx, Some(parent_parent_kind), exports_node) =
+          self.unwrap_parenthesized_parent(cursor, parent.node_id())
+        else {
+          return None;
+        };
+        match parent_parent_kind {
+          parent_parent_kind
+            if parent_parent_kind
+              .as_member_expression_kind()
+              .is_some_and(|member| member.object().node_id() == exports_node) =>
+          {
+            let parent_parent = parent_parent_kind.as_member_expression_kind().unwrap();
+            let grand_parent = self.visit_path.get(parent_parent_idx.checked_sub(1)?)?;
+            // `module.exports.hook = fn` can replace `exports.hook`.
+            // This form has no facade symbol to carry receiver dependencies.
+            if let AstKind::AssignmentExpression(assign) = grand_parent
+              && parent_parent.is_assigned_to_in_parent(grand_parent)
+              && !self.is_non_callable_cjs_value(&assign.right)
             {
-              self.check_object_define_property(call_expr)
+              self.cjs.has_unknown_writes = true;
             }
-            AstKind::AssignmentExpression(assignment_expr) => {
-              self.check_assignment_is_cjs_reexport(assignment_expr)
-            }
-            _ => None,
+            self.classify_cjs_property(&parent_parent, parent_parent_idx, exports_node)
           }
+          AstKind::CallExpression(call_expr)
+            if call_expr.arguments.first().is_some_and(|arg| arg.node_id() == exports_node) =>
+          {
+            self.check_object_define_property(call_expr)
+          }
+          AstKind::AssignmentExpression(assignment_expr)
+            if assignment_expr.left.node_id() == exports_node =>
+          {
+            self.check_assignment_is_cjs_reexport(assignment_expr)
+          }
+          _ if cjs_value_escapes(parent_parent_kind, exports_node) => {
+            Some(CommonJsAstType::DynamicWrite)
+          }
+          _ => None,
         }
-        CjsGlobalAssignmentType::ExportsAssignment => {
+      }
+      CjsGlobalAssignmentType::ExportsAssignment => match parent {
+        kind
+          if kind
+            .as_member_expression_kind()
+            .is_some_and(|member| member.object().node_id() == current_node) =>
+        {
           let member_expr = kind.as_member_expression_kind().unwrap();
-          self.classify_cjs_property(&member_expr, cursor, ident_ref.node_id())
+          self.classify_cjs_property(&member_expr, cursor, current_node)
         }
+        AstKind::CallExpression(call_expr)
+          if call_expr.arguments.first().is_some_and(|arg| arg.node_id() == current_node) =>
+        {
+          // one scenario:
+          // 1. Object.defineProperty(exports, "__esModule", { value: true });
+          self.check_object_define_property(call_expr)
+        }
+        _ if cjs_value_escapes(parent, current_node) => Some(CommonJsAstType::DynamicWrite),
+        _ => None,
       },
-      _ if matches!(ty, CjsGlobalAssignmentType::ExportsAssignment)
-        && self.cjs_alias_has_member_write(parent) =>
-      {
-        Some(CommonJsAstType::DynamicWrite)
-      }
-      AstKind::CallExpression(call_expr)
-        if call_expr.arguments.first().is_some_and(|arg| arg.node_id() == ident_ref.node_id()) =>
-      {
-        // one scenario:
-        // 1. Object.defineProperty(exports, "__esModule", { value: true });
-        self.check_object_define_property(call_expr)
-      }
-      _ => None,
     }
   }
 
@@ -872,6 +1017,46 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 pub enum CjsGlobalAssignmentType {
   ModuleExportsAssignment,
   ExportsAssignment,
+}
+
+fn is_mutating_object_call(parent: AstKind<'_>, node: NodeId) -> bool {
+  let AstKind::CallExpression(call) = parent else { return false };
+  call.arguments.first().is_some_and(|arg| arg.node_id() == node)
+    && call.callee.as_member_expression().is_some_and(|callee| {
+      matches!(callee.object(), Expression::Identifier(id) if id.name == "Object" || id.name == "Reflect")
+        && callee.static_property_name().and_then(JSStr::as_str).is_some_and(|name| {
+          matches!(
+            name,
+            "assign"
+              | "defineProperty"
+              | "defineProperties"
+              | "setPrototypeOf"
+              | "set"
+              | "deleteProperty"
+          )
+        })
+    })
+}
+
+/// Whether `node` can expose an object reference to its parent context (as opposed to only being
+/// tested for truthiness, compared, discarded, or checked with `typeof`/`in`).
+fn cjs_value_escapes(parent: AstKind<'_>, node: NodeId) -> bool {
+  !match parent {
+    AstKind::ExpressionStatement(_) | AstKind::BinaryExpression(_) => true,
+    AstKind::UnaryExpression(unary) => unary.operator != ast::UnaryOperator::Delete,
+    AstKind::LogicalExpression(expr) => {
+      expr.operator == ast::LogicalOperator::And && expr.left.node_id() == node
+    }
+    AstKind::ConditionalExpression(expr) => expr.test.node_id() == node,
+    AstKind::IfStatement(stmt) => stmt.test.node_id() == node,
+    AstKind::WhileStatement(stmt) => stmt.test.node_id() == node,
+    AstKind::DoWhileStatement(stmt) => stmt.test.node_id() == node,
+    AstKind::ForStatement(stmt) => stmt.test.as_ref().is_some_and(|test| test.node_id() == node),
+    AstKind::SequenceExpression(seq) => {
+      seq.expressions.last().is_some_and(|last| last.node_id() != node)
+    }
+    _ => false,
+  }
 }
 
 /// Namespace markers use a single data property.

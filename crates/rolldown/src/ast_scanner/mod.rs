@@ -472,6 +472,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       .collect();
 
     self.invalidate_annex_b_bindings();
+    self.apply_cjs_alias_mutations();
     if exports_kind.is_commonjs() {
       self.record_cjs_function_exports(program);
     }

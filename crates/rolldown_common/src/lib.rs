@@ -190,7 +190,8 @@ pub use crate::{
     try_extract_lazy_barrel_info,
   },
   types::member_expr_ref::{
-    MemberExprObjectReferencedType, MemberExprProp, MemberExprRef, MemberExprWriteKind,
+    MemberExprCjsUse, MemberExprObjectReferencedType, MemberExprProp, MemberExprRef,
+    MemberExprWriteKind,
   },
   types::member_expr_ref_resolution::MemberExprRefResolution,
   types::module_def_format::ModuleDefFormat,

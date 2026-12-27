@@ -42,6 +42,18 @@ pub struct MemberExprRef {
   /// Whether the recorded expression is called (`ns.a()`, `ns.a?.()`, `` ns.a`x` ``), which
   /// passes the object of its last property as `this`.
   pub is_callee: bool,
+  /// How the value produced by this member chain is used when it resolves to a CommonJS exports
+  /// object or namespace (e.g. `const alias = barrel.lib`, `barrel.lib[key]()`, `fn(barrel.lib)`).
+  pub cjs_object_use: MemberExprCjsUse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum MemberExprCjsUse {
+  #[default]
+  None,
+  ComputedWrite,
+  ComputedCall,
+  Escapes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

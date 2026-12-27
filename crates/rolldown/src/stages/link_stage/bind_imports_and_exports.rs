@@ -12,7 +12,7 @@ use oxc_str::CompactStr;
 // if we want more enhancements related to exports.
 use rolldown_common::{
   EcmaModuleAstUsage, ExportsKind, ImportKind, ImportRecordIdx, ImportRecordMeta, IndexModules,
-  LocalExport, MemberExprObjectReferencedType, MemberExprProp, MemberExprRef,
+  LocalExport, MemberExprCjsUse, MemberExprObjectReferencedType, MemberExprProp, MemberExprRef,
   MemberExprRefResolution, MemberExprWriteKind, Module, ModuleIdx, ModuleType, NamedImport,
   NamespaceAlias, NormalModule, OutputFormat, ResolvedExport, ResolvedImportRecord, Specifier,
   StmtInfoIdx, StmtInfos, StrictMode, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
@@ -790,6 +790,44 @@ impl LinkStage<'_> {
     }
   }
 
+  /// Follow `DirectCjsReexport`, `export *`, and ESM namespaces whose exports expose a CommonJS
+  /// exports object (such as `export { default as lib }` or `export * as ns`).
+  fn expose_cjs_from_namespace(&self, exposed: &mut IndexBitSet<ModuleIdx>, idx: ModuleIdx) {
+    let mut pending = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[idx]);
+    while let Some(idx) = pending.pop() {
+      let Some(idx) = self.expose_cjs_reexport_chain(exposed, idx) else { continue };
+      let Some(module) = self.module_table[idx].as_normal() else { continue };
+      if module.has_star_export() {
+        pending.extend(module.star_export_module_ids());
+      }
+      if !module.exports_kind.is_commonjs() {
+        for export in self.metas[idx].resolved_exports.values() {
+          if export.came_from_commonjs {
+            continue;
+          }
+          let canonical = self.symbols.canonical_ref_for(export.symbol_ref);
+          if let Some(alias) = &self.symbols.get(canonical).namespace_alias
+            && alias.property_name == "default"
+            && let Some(&target) = self.metas[alias.namespace_ref.owner]
+              .import_record_ns_to_cjs_module
+              .get(&alias.namespace_ref)
+            && !has_separate_cjs_default(&self.module_table, alias.namespace_ref, target)
+          {
+            pending.push(target);
+          } else if let Some(&target) =
+            self.metas[canonical.owner].import_record_ns_to_cjs_module.get(&canonical)
+          {
+            pending.push(target);
+          } else if let Some(owner) = self.module_table[canonical.owner].as_normal()
+            && owner.namespace_object_ref == canonical
+          {
+            pending.push(owner.idx);
+          }
+        }
+      }
+    }
+  }
+
   /// Named imports only read properties. Other consumers can replace a function on the
   /// exports object, even through an alias of a module that forwards the same object.
   fn exposed_cjs_exports(
@@ -1275,6 +1313,7 @@ impl LinkStage<'_> {
     let replacements = append_only_vec::AppendOnlyVec::new();
     let unresolved_replacements = append_only_vec::AppendOnlyVec::new();
     let reexported_receivers = append_only_vec::AppendOnlyVec::new();
+    let member_cjs_uses = append_only_vec::AppendOnlyVec::new();
     // A JSON default object whose `data.key` accesses get rewritten to the statically split
     // per-key exports must stay un-split once it is mutated or escapes (see
     // `collect_non_splittable_json_defaults`). Such a mutation/escape in one module invalidates
@@ -1406,6 +1445,17 @@ impl LinkStage<'_> {
                   // too: a write target cannot hold the load of `import_x`, and a write to
                   // `import_x` skips the traps.
                   if member_expr_ref.is_write {
+                    if let DeferredAccess::Cjs(rec_idx) = deferred_access
+                      && member_expr_ref
+                        .prop_and_span_list
+                        .first()
+                        .is_some_and(|prop| prop.name == "default")
+                      && let Some(&cjs_idx) = self.metas[module.idx]
+                        .import_record_ns_to_cjs_module
+                        .get(&module.import_records[rec_idx].namespace_ref)
+                    {
+                      member_cjs_uses.push((cjs_idx, MemberExprCjsUse::ComputedWrite));
+                    }
                     record_deferred_write(member_expr_ref, 0, None);
                     return;
                   }
@@ -1627,14 +1677,42 @@ impl LinkStage<'_> {
                 if cursor > 0 {
                   // `barrel.get()` can become `import_lib.get()`. Follow the namespace
                   // alias to the original CommonJS import, even across several barrels.
-                  if member_expr_ref.is_callee
-                    && cursor == member_expr_ref.prop_and_span_list.len()
-                    && let Some(alias) = &self.symbols.get(canonical_ref).namespace_alias
-                    && let Some(&target) = self.metas[alias.namespace_ref.owner]
-                      .import_record_ns_to_cjs_module
-                      .get(&alias.namespace_ref)
-                  {
-                    reexported_receivers.push(target);
+                  if cursor == member_expr_ref.prop_and_span_list.len() {
+                    if member_expr_ref.is_callee
+                      && let Some(alias) = &self.symbols.get(canonical_ref).namespace_alias
+                      && let Some(&target) = self.metas[alias.namespace_ref.owner]
+                        .import_record_ns_to_cjs_module
+                        .get(&alias.namespace_ref)
+                    {
+                      reexported_receivers.push(target);
+                    }
+                    if member_expr_ref.cjs_object_use != MemberExprCjsUse::None {
+                      if let Some(alias) = &self.symbols.get(canonical_ref).namespace_alias
+                        && alias.property_name == "default"
+                        && let Some(&target) = self.metas[alias.namespace_ref.owner]
+                          .import_record_ns_to_cjs_module
+                          .get(&alias.namespace_ref)
+                        && !has_separate_cjs_default(
+                          &self.module_table,
+                          alias.namespace_ref,
+                          target,
+                        )
+                      {
+                        member_cjs_uses.push((target, member_expr_ref.cjs_object_use));
+                      } else if let Some(&target) = self.metas[canonical_ref.owner]
+                        .import_record_ns_to_cjs_module
+                        .get(&canonical_ref)
+                      {
+                        member_cjs_uses.push((target, member_expr_ref.cjs_object_use));
+                      } else if self.metas[canonical_ref.owner].preserved_cjs_default_ref
+                        == Some(canonical_ref)
+                      {
+                        member_cjs_uses.push((canonical_ref.owner, member_expr_ref.cjs_object_use));
+                      } else if canonical_ref == canonical_ref_owner.namespace_object_ref {
+                        member_cjs_uses
+                          .push((canonical_ref_owner.idx, member_expr_ref.cjs_object_use));
+                      }
+                    }
                   }
                   record_deferred_write(member_expr_ref, cursor, Some(canonical_ref));
                 }
@@ -1691,6 +1769,15 @@ impl LinkStage<'_> {
                     .or_else(|| is_cjs_default.then_some(maybe_namespace.owner));
                   let prop = &member_expr_ref.prop_and_span_list[cursor].name;
                   let is_default = prop == "default";
+                  if member_expr_ref.cjs_object_use != MemberExprCjsUse::None
+                    && cursor + 1 == member_expr_ref.prop_and_span_list.len()
+                    && is_default
+                    && !is_default_import
+                    && let Some(cjs_idx) = cjs_module_idx
+                    && !has_separate_cjs_default(&self.module_table, ns, cjs_idx)
+                  {
+                    member_cjs_uses.push((cjs_idx, member_expr_ref.cjs_object_use));
+                  }
                   // A re-export keeps the __toESM mode of the file that imported
                   // the CommonJS module, even if its reader uses the other mode.
                   let uses_default = is_default_import || is_default;
@@ -1944,9 +2031,10 @@ impl LinkStage<'_> {
     }
     let mut receivers = unknown_receivers.into_iter().collect::<FxHashSet<_>>();
     let called = called_exports.into_iter().collect::<FxHashSet<_>>();
+    let mut computed_writes = IndexBitSet::new(self.module_table.modules.len());
     let mut computed_calls = IndexBitSet::new(self.module_table.modules.len());
     let mut escaped = IndexBitSet::new(self.module_table.modules.len());
-    for meta in &self.metas {
+    for (module_idx, meta) in self.metas.iter_enumerated() {
       for (symbol, &idx) in
         meta.named_import_to_cjs_module.iter().chain(&meta.import_record_ns_to_cjs_module)
       {
@@ -1961,16 +2049,45 @@ impl LinkStage<'_> {
           continue;
         }
         if flags.contains(SymbolRefFlags::HasComputedMemberWrite) {
-          receivers.insert(idx);
+          self.expose_cjs_from_namespace(&mut computed_writes, idx);
         }
         if flags.contains(SymbolRefFlags::HasComputedMemberCall) {
-          self.expose_cjs_receiver(&mut computed_calls, idx);
+          self.expose_cjs_from_namespace(&mut computed_calls, idx);
         }
         if flags.contains(SymbolRefFlags::CjsObjectEscapes) {
-          self.expose_cjs_receiver(&mut escaped, idx);
+          self.expose_cjs_from_namespace(&mut escaped, idx);
+        }
+      }
+      if let Some(module) = self.module_table[module_idx].as_normal()
+        && !module.exports_kind.is_commonjs()
+        && let Some(flags) = module.namespace_object_ref.flags(&self.symbols)
+      {
+        if flags.contains(SymbolRefFlags::HasComputedMemberWrite) {
+          self.expose_cjs_from_namespace(&mut computed_writes, module_idx);
+        }
+        if flags.contains(SymbolRefFlags::HasComputedMemberCall) {
+          self.expose_cjs_from_namespace(&mut computed_calls, module_idx);
+        }
+        if flags.contains(SymbolRefFlags::CjsObjectEscapes) {
+          self.expose_cjs_from_namespace(&mut escaped, module_idx);
         }
       }
     }
+    for (idx, use_kind) in member_cjs_uses {
+      match use_kind {
+        MemberExprCjsUse::None => {}
+        MemberExprCjsUse::ComputedWrite => {
+          self.expose_cjs_from_namespace(&mut computed_writes, idx);
+        }
+        MemberExprCjsUse::ComputedCall => {
+          self.expose_cjs_from_namespace(&mut computed_calls, idx);
+        }
+        MemberExprCjsUse::Escapes => {
+          self.expose_cjs_from_namespace(&mut escaped, idx);
+        }
+      }
+    }
+    receivers.extend(computed_writes.index_of_one());
     // `install(lib)` can supply a replacement to a static or computed call in
     // another importer. Conversely, `run(lib)` can call a known replacement.
     if !escaped.is_empty() {
@@ -2269,6 +2386,20 @@ struct BindImportsAndExportsContext<'a> {
 }
 
 impl BindImportsAndExportsContext<'_> {
+  fn propagate_cjs_object_uses(&mut self, from: SymbolRef, to: SymbolRef) {
+    if from != to
+      && let Some(flags) = from.flags(self.symbol_db)
+    {
+      let uses = *flags
+        & (SymbolRefFlags::HasComputedMemberWrite
+          | SymbolRefFlags::HasComputedMemberCall
+          | SymbolRefFlags::CjsObjectEscapes);
+      if !uses.is_empty() {
+        to.flags_mut(self.symbol_db).insert(uses);
+      }
+    }
+  }
+
   fn match_imports_with_exports(&mut self, module_idx: ModuleIdx) {
     let Module::Normal(module) = &self.index_modules[module_idx] else {
       return;
@@ -2440,22 +2571,14 @@ impl BindImportsAndExportsContext<'_> {
           self.symbol_db.link(*imported_as_ref, symbol);
         }
         MatchImportKind::Namespace { namespace_ref } => {
+          self.propagate_cjs_object_uses(*imported_as_ref, namespace_ref);
           self.symbol_db.link(*imported_as_ref, namespace_ref);
         }
         MatchImportKind::NormalAndNamespace { namespace_ref, alias } => {
           // For `export { default as lib }`, the import record that points to
           // the CommonJS object belongs to the barrel, not to the caller.
-          if alias == "default"
-            && namespace_ref.owner != module_idx
-            && let Some(flags) = imported_as_ref.flags(self.symbol_db)
-          {
-            let uses = *flags
-              & (SymbolRefFlags::HasComputedMemberWrite
-                | SymbolRefFlags::HasComputedMemberCall
-                | SymbolRefFlags::CjsObjectEscapes);
-            if !uses.is_empty() {
-              namespace_ref.flags_mut(self.symbol_db).insert(uses);
-            }
+          if alias == "default" && namespace_ref.owner != module_idx {
+            self.propagate_cjs_object_uses(*imported_as_ref, namespace_ref);
           }
           self.symbol_db.get_mut(*imported_as_ref).namespace_alias =
             Some(NamespaceAlias { property_name: alias, namespace_ref });

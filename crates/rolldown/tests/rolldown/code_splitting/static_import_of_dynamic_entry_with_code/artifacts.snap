@@ -54,7 +54,6 @@ export { foo as t };
 ## lib.js
 
 ```js
-import "./foo.js";
 import { t as Bar } from "./bar.js";
 // lib/index.js
 const own = { bar: Bar };

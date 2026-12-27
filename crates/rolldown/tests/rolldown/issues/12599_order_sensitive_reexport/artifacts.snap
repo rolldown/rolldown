@@ -1,0 +1,60 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## admin.js
+
+```js
+import { t as value } from "./shared.js";
+// admin.js
+globalThis.__12599_order_log.push("admin:" + value);
+
+```
+
+## home.js
+
+```js
+import "./shared.js";
+// home.js
+globalThis.__12599_order_log.push("home");
+
+```
+
+## main.js
+
+```js
+import { n as setMarker } from "./state.js";
+// main.js
+async function loadHome() {
+	await import("./home.js");
+}
+async function loadAdmin() {
+	setMarker(2);
+	await import("./admin.js");
+}
+export { loadAdmin, loadHome };
+
+```
+
+## shared.js
+
+```js
+import { t as marker } from "./state.js";
+// shared.js
+const value = marker;
+export { value as t };
+
+```
+
+## state.js
+
+```js
+// state.js
+let marker = 1;
+function setMarker(value) {
+	marker = value;
+}
+export { setMarker as n, marker as t };
+
+```

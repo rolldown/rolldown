@@ -42,13 +42,16 @@ use rolldown_common::{
   ConcatenateWrappedModuleKind, ConstExportMeta, ExportsKind, ImportKind, ImportRecordIdx,
   ImportRecordMeta, IndexModules, InlineConstMode, Module, ModuleIdx, NormalModule,
   ResolvedImportRecord, Specifier, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, WrapKind,
+  dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
   stages::generate_stage::order_wrap_state::{EsmInitOrigin, OrderCjsCarrierKey, OrderWrapState},
   type_alias::IndexStmtInfos,
-  types::linking_metadata::{LinkingMetadata, LinkingMetadataVec},
+  types::linking_metadata::{
+    LinkingMetadata, LinkingMetadataVec, unused_dynamic_entry_export_needs_eval,
+  },
 };
 
 /// Why obligations are being enumerated. The variants select the *record-scope contract* — which
@@ -258,6 +261,7 @@ pub fn collect_entry_reexported_wrapper_inits(
   modules: &IndexModules,
   symbol_db: &SymbolRefDb,
   canonical_names: Option<&FxHashMap<SymbolRef, CompactStr>>,
+  dynamic_import_usage: Option<&DynamicImportExportsUsage>,
 ) -> Vec<EntryReexportedWrapperInit> {
   // Running export owners before the entry's own wrapper can enter a dependency cycle through
   // the wrong module and observe an uninitialized binding (issue #11231). Wrap propagation and
@@ -266,22 +270,32 @@ pub fn collect_entry_reexported_wrapper_inits(
   if !entry_meta.wrap_kind().is_none() {
     return vec![];
   }
-  // Filter before sorting: entries whose exports resolve to no wrapped module at all — the
-  // overwhelmingly common case — should not pay for sorting their whole export map (a dep
-  // optimizer barrel entry can have thousands of exports).
-  let mut qualifying = entry_meta
-    .resolved_exports
-    .iter()
+  let partial_used_exports = dynamic_import_usage.and_then(|usage| match usage {
+    DynamicImportExportsUsage::Complete => None,
+    DynamicImportExportsUsage::Partial(set) => Some(set),
+    DynamicImportExportsUsage::Single(_) => unreachable!(),
+  });
+  let entry_module = &modules[entry_id];
+  let mut seen_wrappers = FxHashSet::default();
+  let mut inits = entry_meta
+    .canonical_exports(false)
     .filter_map(|(name, resolved_export)| {
-      if resolved_export.came_from_commonjs {
-        return None;
-      }
       let canonical_ref = canonical_ref_resolving_namespace_before_external_merge(
         symbol_db,
         modules,
         resolved_export.symbol_ref,
       );
       if canonical_ref.owner == entry_id {
+        return None;
+      }
+      if let Some(used) = partial_used_exports
+        && !used.contains(name.as_str())
+        && !unused_dynamic_entry_export_needs_eval(
+          entry_module,
+          &modules[canonical_ref.owner],
+          metas[canonical_ref.owner].is_included,
+        )
+      {
         return None;
       }
       let owner_meta = &metas[canonical_ref.owner];
@@ -313,18 +327,8 @@ pub fn collect_entry_reexported_wrapper_inits(
       {
         return None;
       }
-      Some((name, canonical_ref.owner, wrapper_ref, canonical_wrapper_ref, owner_meta))
-    })
-    .collect::<Vec<_>>();
-  // The export map iterates in hash order; sort the (rare) survivors by export name so the
-  // first-export-wins dedup below is deterministic.
-  qualifying.sort_unstable_by_key(|(name, ..)| *name);
-  let mut seen_wrappers = FxHashSet::default();
-  let mut inits = qualifying
-    .into_iter()
-    .filter_map(|(_, owner, wrapper_ref, canonical_wrapper_ref, owner_meta)| {
       seen_wrappers.insert(canonical_wrapper_ref).then_some(EntryReexportedWrapperInit {
-        owner,
+        owner: canonical_ref.owner,
         wrapper_ref,
         tla_tainted: owner_meta.is_tla_or_contains_tla_dependency,
       })

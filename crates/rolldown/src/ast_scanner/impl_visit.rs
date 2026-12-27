@@ -629,13 +629,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       self.record_cjs_binding(stmt);
     }
 
-    let strict = self.immutable_ctx.options.is_strict_execution_order_enabled();
     let meta = self.result.ecma_view_meta;
-    let need_import_read = if strict {
-      !meta.contains(EcmaViewMeta::TopLevelImportRead)
-    } else {
-      !stmt_eval_facts.is_order_sensitive() && !meta.contains(EcmaViewMeta::ExecutionOrderSensitive)
-    };
+    let need_import_read = !meta.contains(EcmaViewMeta::TopLevelImportRead);
     let db = &mut self.result.symbol_ref_db;
     let reads = TopLevelReads::detect(db.ast_scopes.scoping(), stmt, need_import_read);
     if !reads.tdz.is_empty() {
@@ -652,7 +647,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     if stmt_eval_facts.is_order_sensitive() || reads.reads_import {
       self.result.ecma_view_meta.insert(EcmaViewMeta::ExecutionOrderSensitive);
     }
-    if strict && reads.reads_import {
+    if reads.reads_import {
       self.result.ecma_view_meta.insert(EcmaViewMeta::TopLevelImportRead);
     }
     self.result.stmt_infos.add_stmt_info(std::mem::take(&mut self.current_stmt_info));

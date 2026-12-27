@@ -1,0 +1,34 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## admin.js
+
+```js
+// format.js
+const format = (text) => "[" + text + "]";
+// admin.js
+globalThis.__12599_log.push(format("admin page"));
+
+```
+
+## home.js
+
+```js
+// home.js
+globalThis.__12599_log.push("home page");
+
+```
+
+## main.js
+
+```js
+// main.js
+async function loadPage(page) {
+	if (page === "home") await import("./home.js");
+	else await import("./admin.js");
+}
+export { loadPage };
+
+```

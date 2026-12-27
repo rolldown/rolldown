@@ -1,0 +1,41 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## admin.js
+
+```js
+// unused.js
+const unused = (text) => "[" + text + "]";
+// admin.js
+globalThis.__12599_partial_log.push(unused("admin page"));
+
+```
+
+## home.js
+
+```js
+// used.js
+const used = (text) => "(" + text + ")";
+// home.js
+globalThis.__12599_partial_log.push("home page");
+export { used };
+
+```
+
+## main.js
+
+```js
+// main.js
+async function loadPage(page) {
+	if (page === "home") {
+		const { used } = await import("./home.js");
+		return used("ok");
+	}
+	await import("./admin.js");
+	return null;
+}
+export { loadPage };
+
+```

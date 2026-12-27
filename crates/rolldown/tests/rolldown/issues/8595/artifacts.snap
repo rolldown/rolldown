@@ -101,8 +101,7 @@ import "./tt.js";
 ```js
 // plugins/babel.mjs
 var Ks = {};
-var ra = {};
-Ks.parsers = ra;
+Ks.parsers = {};
 // plugins/postcss.mjs
 var _l = {};
 _l.parsers = {};
@@ -117,6 +116,5 @@ import("@prettier/plugin-oxc");
 import("@prettier/plugin-hermes");
 import("prettier-plugin-astro");
 import("prettier-plugin-marko");
-export { Ks as n, ra as r, _l as t };
 
 ```

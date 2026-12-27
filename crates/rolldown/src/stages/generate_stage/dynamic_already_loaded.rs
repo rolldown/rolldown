@@ -1126,6 +1126,7 @@ impl GenerateStage<'_> {
       &self.link_output.module_table.modules,
       symbol_db,
       None,
+      self.entry_dynamic_import_usage(module_idx),
     ) {
       if self.entry_export_needs_service(module_idx, init.owner, &mut verdicts)
         && (assume_all_live || used_symbol_refs_view.contains(&init.wrapper_ref))

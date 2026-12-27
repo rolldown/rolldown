@@ -3,11 +3,11 @@ use oxc::semantic::{NodeId, ReferenceId};
 use oxc_index::IndexVec;
 use oxc_str::CompactStr;
 use rolldown_common::{
-  ConcatenateWrappedModuleKind, EntryPointKind, ImportRecordIdx, IndexModules,
+  ConcatenateWrappedModuleKind, EcmaViewMeta, EntryPointKind, ImportRecordIdx, IndexModules,
   MemberExprRefResolutionMap, MemberExprWriteKind, Module, ModuleIdx,
   ModuleNamespaceIncludedReason, ModuleType, NormalModule, OutputFormat, ResolvedExport,
   RuntimeHelper, StmtInfoIdx, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, WrapKind,
-  dynamic_import_usage::DynamicImportExportsUsage,
+  dynamic_import_usage::DynamicImportExportsUsage, side_effects::DeterminedSideEffects,
 };
 use rolldown_utils::IndexBitSet;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -404,6 +404,21 @@ impl LinkingMetadata {
       },
     )
   }
+}
+
+/// Whether an unused re-export of a pure dynamic entry must still load and bind `owner`
+/// because `owner` is already included and reads an imported binding at top level, making its
+/// evaluation timing observable (e.g. `const value = marker;` in #11001).
+pub fn unused_dynamic_entry_export_needs_eval(
+  entry: &Module,
+  owner: &Module,
+  owner_included: bool,
+) -> bool {
+  entry.idx() != owner.idx()
+    && owner_included
+    && !matches!(entry.side_effects(), DeterminedSideEffects::UserDefined(false))
+    && matches!(owner.side_effects(), DeterminedSideEffects::Analyzed(false))
+    && owner.as_normal().is_some_and(|m| m.meta.contains(EcmaViewMeta::TopLevelImportRead))
 }
 
 pub type LinkingMetadataVec = IndexVec<ModuleIdx, LinkingMetadata>;

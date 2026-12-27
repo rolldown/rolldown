@@ -1,0 +1,47 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## admin.js
+
+```js
+import { t as format } from "./format.js";
+// admin.js
+globalThis.__12599_used_log.push(format("admin page"));
+
+```
+
+## format.js
+
+```js
+// format.js
+const format = (text) => "[" + text + "]";
+export { format as t };
+
+```
+
+## home.js
+
+```js
+export { t as format } from "./format.js";
+// home.js
+globalThis.__12599_used_log.push("home page");
+
+```
+
+## main.js
+
+```js
+// main.js
+async function loadPage(page) {
+	if (page === "home") {
+		const { format } = await import("./home.js");
+		return format("hi");
+	}
+	await import("./admin.js");
+	return null;
+}
+export { loadPage };
+
+```

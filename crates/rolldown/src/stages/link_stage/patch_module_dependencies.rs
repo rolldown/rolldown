@@ -1,13 +1,16 @@
 use rolldown_common::{
   ImportKind, ImportRecordMeta, Module, ModuleIdx, ModuleType, OutputFormat, RuntimeHelper,
-  StmtInfos, SymbolRef,
+  StmtInfos, SymbolRef, dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_utils::{
   index_vec_ext::IndexVecRefExt, indexmap::FxIndexSet, rayon::ParallelIterator,
 };
 use rustc_hash::FxHashSet;
 
-use crate::utils::external_import_interop::{import_record_needs_interop, specifier_needs_interop};
+use crate::{
+  types::linking_metadata::unused_dynamic_entry_export_needs_eval,
+  utils::external_import_interop::{import_record_needs_interop, specifier_needs_interop},
+};
 
 use super::LinkStage;
 
@@ -377,6 +380,40 @@ impl LinkStage<'_> {
         if strict_execution_order {
           meta.execution_dependencies.insert(self.runtime.id());
         }
+      }
+    }
+
+    // Keep `load_dependencies` aligned with `entry_exports_requiring_bindings`: when a pure
+    // dynamic entry has an unused re-export whose owner is already included and reads an imported
+    // binding at top level, that owner must participate in this entry's chunk placement so it
+    // lands in a shared chunk instead of an unrelated dynamic entry's chunk.
+    if tree_shaking && !strict_execution_order && !self.options.preserve_modules {
+      for &entry_idx in self.entries.keys() {
+        if self.user_defined_entry_modules.contains(&entry_idx)
+          || !self.metas[entry_idx].is_included
+        {
+          continue;
+        }
+        let Some(DynamicImportExportsUsage::Partial(used)) =
+          self.dynamic_import_exports_usage_map.get(&entry_idx)
+        else {
+          continue;
+        };
+        let entry_module = &self.module_table[entry_idx];
+        let extra_owners: Vec<ModuleIdx> = self.metas[entry_idx]
+          .canonical_exports(false)
+          .filter(|(name, _)| !used.contains(name.as_str()))
+          .filter_map(|(_, export)| {
+            let owner = self.symbols.canonical_ref_resolving_namespace(export.symbol_ref).owner;
+            unused_dynamic_entry_export_needs_eval(
+              entry_module,
+              &self.module_table[owner],
+              self.metas[owner].is_included,
+            )
+            .then_some(owner)
+          })
+          .collect();
+        self.metas[entry_idx].load_dependencies.extend(extra_owners);
       }
     }
 

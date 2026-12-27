@@ -1,0 +1,39 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## admin.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// format.js
+var format_exports = /* @__PURE__ */ __exportAll({ format: () => format$1 });
+var format$1;
+// admin.js
+const { format } = (__esmMin((() => {
+	format$1 = (text) => "[" + text + "]";
+}))(), __requireESM(format_exports));
+globalThis.__12599_wrapped_log.push(format("admin page"));
+
+```
+
+## home.js
+
+```js
+// home.js
+globalThis.__12599_wrapped_log.push("home page");
+
+```
+
+## main.js
+
+```js
+// main.js
+async function loadPage(page) {
+	if (page === "home") await import("./home.js");
+	else await import("./admin.js");
+}
+export { loadPage };
+
+```

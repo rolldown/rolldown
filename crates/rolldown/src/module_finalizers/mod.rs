@@ -13,12 +13,12 @@ use oxc::{
   transformer::ESFeature,
 };
 use rolldown_common::{
-  AstScopes, Chunk, ChunkIdx, ChunkKind, ConcatenateWrappedModuleKind, ConcatenatedGroupEvent,
-  EcmaModuleAstUsage, ExportsKind, ImportAttributes, ImportKind, ImportRecordIdx, ImportRecordMeta,
-  InlineConstMode, MemberExprProp, MemberExprRefResolution, Module, ModuleIdx,
-  ModuleNamespaceIncludedReason, ModuleType, NamespaceAlias, NormalModule, OutputExports,
-  OutputFormat, Platform, RenderedConcatenatedModuleParts, Specifier, StmtInfoIdx, SymbolRef,
-  SymbolRefFlags, WrapKind, is_lazy_proxy,
+  AstScopes, Chunk, ChunkIdx, ChunkKind, ChunkMeta, ConcatenateWrappedModuleKind,
+  ConcatenatedGroupEvent, EcmaModuleAstUsage, ExportsKind, ImportAttributes, ImportKind,
+  ImportRecordIdx, ImportRecordMeta, InlineConstMode, MemberExprProp, MemberExprRefResolution,
+  Module, ModuleIdx, ModuleNamespaceIncludedReason, ModuleType, NamespaceAlias, NormalModule,
+  OutputExports, OutputFormat, Platform, RenderedConcatenatedModuleParts, Specifier, StmtInfoIdx,
+  SymbolRef, SymbolRefFlags, WrapKind, is_lazy_proxy,
 };
 use rolldown_ecmascript::{EcmaAst, ToSourceString};
 use rolldown_ecmascript_utils::{
@@ -1417,12 +1417,15 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     if self.ctx.options.is_strict_execution_order_enabled() {
       return vec![];
     }
-    let ChunkKind::EntryPoint { module: entry_id, .. } = self.ctx.chunk.kind else {
+    let ChunkKind::EntryPoint { module: entry_id, meta } = self.ctx.chunk.kind else {
       return vec![];
     };
     if entry_id != self.ctx.idx || !matches!(self.ctx.wrapper_mode(), ModuleWrapperMode::None) {
       return vec![];
     }
+    let full_signature = self.ctx.options.preserve_modules
+      || meta.intersects(ChunkMeta::UserDefinedEntry | ChunkMeta::EmittedChunk);
+    let dynamic_import_usage = (!full_signature).then_some(self.ctx.dynamic_import_usage).flatten();
     let inits = collect_entry_reexported_wrapper_inits(
       entry_id,
       self.ctx.linking_info,
@@ -1430,6 +1433,7 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
       self.ctx.modules,
       self.ctx.symbol_db,
       Some(&self.ctx.chunk.canonical_names),
+      dynamic_import_usage,
     );
     let mut stmts = vec![];
     for init in inits {

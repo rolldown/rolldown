@@ -19,6 +19,7 @@ use rolldown_common::{
   PreserveEntrySignatures, RUNTIME_HELPER_NAMES, ResolvedExport, ResolvedImportRecord,
   RuntimeHelper, StaticImport, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
   UsedSymbolRefs, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
+  side_effects::DeterminedSideEffects,
 };
 use rolldown_utils::index_vec_ext::IndexVecRefExt as _;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -616,7 +617,17 @@ impl GenerateStage<'_> {
       }
       match chunk_graph.module_to_chunk[module_idx] {
         Some(importee) if importee != chunk_idx => {
-          ranks.entry(importee).or_insert_with(&mut take_rank);
+          if !imports[chunk_idx].contains(&importee)
+            && !chunk.imports_from_other_chunks.contains_key(&importee)
+            && self.is_passthrough_side_effect_module(module_idx, None)
+          {
+            // This barrel was bypassed for bare side-effect imports; walk through it so its
+            // transitive side-effect targets inherit its source-order rank.
+            self.push_kept_static_importees(module_idx, &mut importees);
+            stack.extend(importees.drain(..).rev());
+          } else {
+            ranks.entry(importee).or_insert_with(&mut take_rank);
+          }
         }
         Some(_) => {
           walked += 1;
@@ -2903,63 +2914,39 @@ impl GenerateStage<'_> {
               imports_from_other_chunks.entry(entry_chunk_idx).or_default();
             }
           }
-
-          if self.options.preserve_modules {
-            let entry_module =
-              chunk.entry_module(&self.link_output.module_table).expect("Should have entry module");
-            entry_module
-              .import_records
-              .iter()
-              .filter(|rec| rec.kind != ImportKind::DynamicImport)
-              .filter_map(|r| r.resolved_module)
-              .for_each(|module_idx| {
-                if !self.link_output.module_table[module_idx].side_effects().has_side_effects() {
-                  return;
-                }
-                let Some(importee_chunk_idx) = chunk_graph.module_to_chunk[module_idx] else {
-                  return;
-                };
-                index_cross_chunk_imports[chunk_id].insert(importee_chunk_idx);
-                let imports_from_other_chunks = &mut index_imports_from_other_chunks[chunk_id];
-                imports_from_other_chunks.entry(importee_chunk_idx).or_default();
-              });
-          }
         }
 
         // Add bare imports for side-effectful dependencies in other chunks. Under strict execution
         // order, only wrapped ESM importees are initialized by `init_*()` calls; unwrapped importees
         // still need the normal bare chunk import.
         let mut add_side_effect_imports_for_module = |module_idx: ModuleIdx| {
-          let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+          if self.link_output.module_table[module_idx].as_normal().is_none() {
             return;
-          };
+          }
 
           // From import records.
-          // This adds side-effectful imports as bare imports if necessary.
-          for rec in &module.import_records {
-            if rec.kind != ImportKind::Import {
-              continue;
-            }
-            let Some(importee_module_idx) = rec.resolved_module else {
-              continue;
-            };
-            if self.options.is_strict_execution_order_enabled()
-              && order_state
-                .esm_init_target(importee_module_idx, &self.link_output.metas[importee_module_idx])
-                .is_some()
-            {
-              continue;
-            }
-            if !self.link_output.module_table[importee_module_idx].side_effects().has_side_effects()
-            {
-              continue;
-            }
-            let Some(importee_chunk_idx) = chunk_graph.module_to_chunk[importee_module_idx] else {
-              continue;
-            };
-            if importee_chunk_idx == chunk_id {
-              continue;
-            }
+          // This adds side-effectful imports as bare imports if necessary, bypassing pure
+          // side-effect-free pass-through barrels so importing a binding through a barrel does
+          // not introduce a spurious circular bare import of the barrel chunk itself (#12580).
+          let mut bare_target_chunks = Vec::new();
+          self.for_each_bare_side_effect_target(
+            module_idx,
+            Some(order_state),
+            |target_module_idx| {
+              chunk_graph.module_to_chunk[target_module_idx].is_some_and(|target_chunk_idx| {
+                target_chunk_idx == chunk_id
+                  || index_cross_chunk_imports[chunk_id].contains(&target_chunk_idx)
+              })
+            },
+            |importee_module_idx| {
+              if let Some(importee_chunk_idx) = chunk_graph.module_to_chunk[importee_module_idx]
+                && importee_chunk_idx != chunk_id
+              {
+                bare_target_chunks.push(importee_chunk_idx);
+              }
+            },
+          );
+          for importee_chunk_idx in bare_target_chunks {
             index_cross_chunk_imports[chunk_id].insert(importee_chunk_idx);
             let imports_from_other_chunks = &mut index_imports_from_other_chunks[chunk_id];
             imports_from_other_chunks.entry(importee_chunk_idx).or_default();
@@ -3954,6 +3941,153 @@ impl GenerateStage<'_> {
       }
     }
     has_star_import
+  }
+
+  /// Whether `module_idx` only carries propagated (`Analyzed(true)`) side effects from its
+  /// static `ImportKind::Import` normal-module dependencies and executes no side-effectful code
+  /// of its own (e.g. a pure barrel `export * from './a'; export * from './b'`).
+  pub(super) fn is_passthrough_side_effect_module(
+    &self,
+    module_idx: ModuleIdx,
+    order_state: Option<&super::order_wrap_state::OrderWrapState>,
+  ) -> bool {
+    if self.options.treeshake.is_none() || self.options.is_dev_mode_enabled() {
+      return false;
+    }
+    let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+      return false;
+    };
+    if !matches!(module.side_effects, DeterminedSideEffects::Analyzed(true))
+      || !module.exports_kind.is_esm()
+      || module.meta.has_eval()
+    {
+      return false;
+    }
+    let meta = &self.link_output.metas[module_idx];
+    if !meta.wrap_kind().is_none()
+      || meta.has_dynamic_exports
+      || meta.has_side_effectful_runtime_dep
+      || meta.wrapped_by_import_defer
+      || meta.dynamic_defer_target
+    {
+      return false;
+    }
+    if let Some(order_state) = order_state
+      && (order_state.has_order_wrapper(module_idx)
+        || order_state.esm_init_target(module_idx, meta).is_some()
+        || order_state.consumer_local_namespace_targets(module_idx).is_some())
+    {
+      return false;
+    }
+    let mut has_static_normal_import = false;
+    for rec in &module.import_records {
+      if rec.kind != ImportKind::Import {
+        continue;
+      }
+      if rec.is_defer_phase() || rec.is_source_phase() {
+        return false;
+      }
+      let Some(target) = rec.resolved_module else {
+        continue;
+      };
+      match &self.link_output.module_table[target] {
+        Module::External(ext) if ext.side_effects.has_side_effects() => return false,
+        Module::Normal(_) => {
+          // Importing a wrapped module lowers to an explicit `init_*()` / `require_*()` call
+          // in this module's body; loading the target's chunk alone would not execute it.
+          let target_meta = &self.link_output.metas[target];
+          if !target_meta.wrap_kind().is_none()
+            || order_state.is_some_and(|os| os.esm_init_target(target, target_meta).is_some())
+          {
+            return false;
+          }
+          has_static_normal_import = true;
+        }
+        Module::External(_) => {}
+      }
+    }
+    if !has_static_normal_import {
+      return false;
+    }
+    // Every included non-namespace statement must be either a pure static `import` /
+    // `export ... from` declaration (whose only effect is evaluating its static targets) or a
+    // declaration-free side-effect-free statement (such as `export { a, b }`), matching
+    // `LinkStage::placement_entries`.
+    self.link_output.stmt_infos[module_idx].iter_enumerated_without_namespace_stmt().all(
+      |(stmt_idx, stmt_info)| {
+        if !meta.stmt_info_included.has_bit(stmt_idx) {
+          return true;
+        }
+        let is_static_import_or_reexport = !stmt_info.import_records.is_empty()
+          && stmt_info
+            .import_records
+            .iter()
+            .all(|&rec_idx| module.import_records[rec_idx].kind == ImportKind::Import);
+        is_static_import_or_reexport
+          || (stmt_info.declared_symbols.is_empty()
+            && !stmt_info.eval_flags.has_side_effect_for_tree_shaking())
+      },
+    )
+  }
+
+  /// Visits the normal modules that `module_idx` must bare-import for side effects.
+  ///
+  /// When a static `ImportKind::Import` record targets a pass-through module with no own side
+  /// effects, walks through its static `ImportKind::Import` records to the transitive modules
+  /// that actually carry side effects instead of bare-importing the pass-through barrel itself.
+  /// `already_loaded` short-circuits targets whose chunk is already imported by the caller (so
+  /// that chunk already executes the target's own transitive side effects).
+  pub(super) fn for_each_bare_side_effect_target(
+    &self,
+    module_idx: ModuleIdx,
+    order_state: Option<&super::order_wrap_state::OrderWrapState>,
+    mut already_loaded: impl FnMut(ModuleIdx) -> bool,
+    mut visit: impl FnMut(ModuleIdx),
+  ) {
+    let Some(module) = self.link_output.module_table[module_idx].as_normal() else {
+      return;
+    };
+    let is_strict = self.options.is_strict_execution_order_enabled();
+    let mut visited = FxHashSet::default();
+    visited.insert(module_idx);
+    let mut stack = Vec::new();
+    for rec in module.import_records.iter().rev() {
+      if rec.kind == ImportKind::Import
+        && let Some(target) = rec.resolved_module
+      {
+        stack.push(target);
+      }
+    }
+    while let Some(target) = stack.pop() {
+      if !visited.insert(target) {
+        continue;
+      }
+      if is_strict
+        && order_state
+          .is_some_and(|os| os.esm_init_target(target, &self.link_output.metas[target]).is_some())
+      {
+        continue;
+      }
+      if !self.link_output.module_table[target].side_effects().has_side_effects() {
+        continue;
+      }
+      if already_loaded(target) {
+        continue;
+      }
+      if self.is_passthrough_side_effect_module(target, order_state) {
+        if let Some(passthrough) = self.link_output.module_table[target].as_normal() {
+          for rec in passthrough.import_records.iter().rev() {
+            if rec.kind == ImportKind::Import
+              && let Some(next) = rec.resolved_module
+            {
+              stack.push(next);
+            }
+          }
+        }
+      } else {
+        visit(target);
+      }
+    }
   }
 
   /// [`LinkingMetadata::is_inlined_json_key`](crate::types::linking_metadata::LinkingMetadata::is_inlined_json_key)

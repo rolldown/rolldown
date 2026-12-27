@@ -6,9 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## a.js
 
 ```js
-import "./b.js";
 export { foo } from "./e.js";
-import "./d.js";
 
 ```
 
@@ -16,7 +14,6 @@ import "./d.js";
 
 ```js
 import "./e.js";
-import "./a.js";
 
 ```
 
@@ -40,7 +37,6 @@ export { foo };
 
 ```js
 import { foo } from "./e.js";
-import "./a.js";
 // index.js
 console.log(foo);
 

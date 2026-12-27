@@ -1,0 +1,12 @@
+{
+  "config": {
+    "input": [
+      { "name": "index", "import": "./index.js" },
+      { "name": "other", "import": "./other.js" }
+    ],
+    "format": "cjs",
+    "entryFilenames": "[name].cjs",
+    "preserveModules": true
+  },
+  "snapshot": false
+}

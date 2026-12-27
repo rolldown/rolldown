@@ -1073,6 +1073,16 @@ impl GenerateStage<'_> {
       let symbol_owners = self.referenced_symbol_owners(module_idx);
       targets.extend(ambiguous.into_iter().filter(|dep_idx| symbol_owners.contains(dep_idx)));
     }
+    self.for_each_bare_side_effect_target(
+      module_idx,
+      None,
+      |_| false,
+      |target| {
+        if !direct_record_targets.contains(&target) {
+          targets.push(target);
+        }
+      },
+    );
     targets
   }
 

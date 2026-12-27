@@ -104,11 +104,19 @@ impl ReplacePlugin {
     regex: &regex::Regex,
   ) -> bool {
     let mut changed = false;
-    for captures in regex.captures_iter(code) {
+    let mut pos = 0;
+    while let Some(captures) = regex.captures_at(code, pos) {
       let Some(matched) = captures.get(1) else {
         break;
       };
       if self.look_around_assert(code, matched.range()) {
+        // The regex engine cannot test `(?!\.)`, so it never backtracks to a shorter target
+        // such as `a.b` in `typeof a.b`. Retry inside the match rejected for that reason.
+        pos = if code[matched.end()..].starts_with('.') {
+          matched.start() + code[matched.start()..].chars().next().map_or(1, char::len_utf8)
+        } else {
+          matched.end()
+        };
         continue;
       }
       let Some(replacement) = self.values.get(matched.as_str()) else {
@@ -119,6 +127,7 @@ impl ReplacePlugin {
       magic_string
         .update(matched.start() as u32, matched.end() as u32, replacement)
         .expect("update should not fail in replace plugin");
+      pos = matched.end();
     }
 
     changed
@@ -270,6 +279,30 @@ mod tests {
           assert_eq!(magic_string.to_string(), format!("{prefix}{word} 123"));
         }
       }
+    }
+  }
+
+  #[test]
+  fn replaces_target_inside_rejected_match() {
+    let plugin = ReplacePlugin::with_options(ReplaceOptions {
+      values: std::iter::once(("app.config.MODE".to_string(), "\"production\"".to_string()))
+        .collect(),
+      object_guards: true,
+      prevent_assignment: true,
+      ..Default::default()
+    })
+    .unwrap();
+
+    for (code, expected) in [
+      // `typeof app.config` is not a guard here, because `.MODE` follows it.
+      ("typeof app.config.MODE", "typeof \"production\""),
+      ("typeof app.config.MODE === typeof app", "typeof \"production\" === \"object\""),
+      ("typeof app.config.MODE.length", "typeof app.config.MODE.length"),
+      ("app.config.MODE = typeof app.config.MODE", "app.config.MODE = typeof \"production\""),
+    ] {
+      let mut magic_string = MagicString::new(code);
+      plugin.try_replace(code, &mut magic_string);
+      assert_eq!(magic_string.to_string(), expected, "input: {code}");
     }
   }
 }

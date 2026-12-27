@@ -2464,7 +2464,8 @@ impl GenerateStage<'_> {
       |rec_idx| {
         if !owns_esm_init
           && !module.import_records[rec_idx].resolved_module.is_some_and(|importee_idx| {
-            order_state.is_consumer_local_reexport_route(importee_idx)
+            !self.link_output.metas[importee_idx].is_included
+              || order_state.is_consumer_local_reexport_route(importee_idx)
               || order_state.has_consumer_local_reexport_records(importee_idx)
           })
         {

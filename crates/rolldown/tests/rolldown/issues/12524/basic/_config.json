@@ -1,0 +1,22 @@
+{
+  "configName": "wrap-all",
+  "config": {
+    "input": [{ "name": "main", "import": "./main.js" }],
+    "strictExecutionOrder": true
+  },
+  "configVariants": [
+    {
+      "_configName": "on-demand",
+      "onDemandWrapping": true
+    },
+    {
+      "_configName": "preserve-modules-wrap-all",
+      "preserveModules": true
+    },
+    {
+      "_configName": "preserve-modules-on-demand",
+      "preserveModules": true,
+      "onDemandWrapping": true
+    }
+  ]
+}

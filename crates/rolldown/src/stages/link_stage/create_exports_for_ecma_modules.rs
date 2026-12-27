@@ -290,22 +290,39 @@ impl LinkStage<'_> {
       {
         continue;
       }
-      let meta = &self.metas[*entry_idx];
-      for (name, resolved_export) in meta.referenced_canonical_exports_symbols(
-        *entry_idx,
-        entry.kind,
-        &self.dynamic_import_exports_usage_map,
-        true,
-      ) {
-        record_star_reexport_path(
+      let mut side_effect_deps = vec![];
+      {
+        let meta = &self.metas[*entry_idx];
+        for (name, resolved_export) in meta.referenced_canonical_exports_symbols(
           *entry_idx,
-          name,
-          resolved_export.symbol_ref,
-          &self.module_table.modules,
-          &self.metas,
-          &mut self.star_reexport_records_by_imported_symbol,
-        );
+          entry.kind,
+          &self.dynamic_import_exports_usage_map,
+          true,
+        ) {
+          record_star_reexport_path(
+            *entry_idx,
+            name,
+            resolved_export.symbol_ref,
+            &self.module_table.modules,
+            &self.metas,
+            &mut self.star_reexport_records_by_imported_symbol,
+          );
+          if let Some(paths) =
+            self.star_reexport_records_by_imported_symbol.get(&resolved_export.symbol_ref)
+          {
+            for path in paths {
+              if path.records.first().is_some_and(|&(first_mod, _)| first_mod == *entry_idx) {
+                for &(hop_module_idx, _) in path.records.iter().skip(1) {
+                  if self.module_table[hop_module_idx].side_effects().has_side_effects() {
+                    side_effect_deps.push(hop_module_idx);
+                  }
+                }
+              }
+            }
+          }
+        }
       }
+      self.metas[*entry_idx].dependencies.extend(side_effect_deps);
     }
   }
 

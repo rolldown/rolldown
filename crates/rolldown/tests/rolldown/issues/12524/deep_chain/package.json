@@ -1,0 +1,4 @@
+{
+  "type": "module",
+  "sideEffects": ["./before.js", "./after.js", "./setup1.js", "./setup2.js", "./unused_setup.js"]
+}

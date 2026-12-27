@@ -2082,6 +2082,7 @@ impl LinkStage<'_> {
     // by namespace readers leaves the barrel's forwarding hop without retention evidence, and the
     // wrapped barrel's `init_*` never initializes the definer. `collect_frozen_reexport_usage`
     // retains each recorded path while its reading statement is included.
+    let mut star_path_side_effects: Vec<(ModuleIdx, ModuleIdx)> = vec![];
     if strict_execution_order {
       let mut recorded = FxHashSet::default();
       for (module, (_, _, _, _, star_reexport_consumptions, _, _)) in
@@ -2107,6 +2108,11 @@ impl LinkStage<'_> {
             );
           }
           if !path.is_empty() {
+            for &(hop_module_idx, _) in &path {
+              if side_effects_modules.contains(&hop_module_idx) {
+                star_path_side_effects.push((module.idx(), hop_module_idx));
+              }
+            }
             self.member_read_star_reexport_paths.push(MemberReadStarReexportPath {
               reader: (module.idx(), *stmt_info_idx),
               resolved: *resolved,
@@ -2137,6 +2143,9 @@ impl LinkStage<'_> {
         meta.dependencies.extend(side_effects_dependency);
       },
     );
+    for (reader_idx, hop_module_idx) in star_path_side_effects {
+      self.metas[reader_idx].dependencies.insert(hop_module_idx);
+    }
   }
 
   /// Returns the result of `'key' in ns` if `ns` is the namespace object of a module whose
@@ -2269,6 +2278,28 @@ struct BindImportsAndExportsContext<'a> {
 }
 
 impl BindImportsAndExportsContext<'_> {
+  fn record_reexport_side_effect_dependencies(
+    &mut self,
+    module_idx: ModuleIdx,
+    imported_as_ref: SymbolRef,
+    reexports: &[SymbolRef],
+  ) {
+    for r in reexports {
+      if self.side_effects_modules.contains(&r.owner) {
+        self.metas[module_idx].dependencies.insert(r.owner);
+      }
+    }
+    if let Some(paths) = self.star_reexport_records_by_imported_symbol.get(&imported_as_ref) {
+      for path in paths {
+        for &(hop_module_idx, _) in &path.records {
+          if self.side_effects_modules.contains(&hop_module_idx) {
+            self.metas[module_idx].dependencies.insert(hop_module_idx);
+          }
+        }
+      }
+    }
+  }
+
   fn match_imports_with_exports(&mut self, module_idx: ModuleIdx) {
     let Module::Normal(module) = &self.index_modules[module_idx] else {
       return;
@@ -2430,11 +2461,7 @@ impl BindImportsAndExportsContext<'_> {
         MatchImportKind::Normal(MatchImportKindNormal { symbol, reexports })
         | MatchImportKind::LazyBarrelUnknown(MatchImportKindNormal { symbol, reexports })
         | MatchImportKind::LazyBarrelMaybeAmbiguous(MatchImportKindNormal { symbol, reexports }) => {
-          for r in &reexports {
-            if self.side_effects_modules.contains(&r.owner) {
-              self.metas[module_idx].dependencies.insert(r.owner);
-            }
-          }
+          self.record_reexport_side_effect_dependencies(module_idx, *imported_as_ref, &reexports);
           self.normal_symbol_exports_chain_map.insert(*imported_as_ref, reexports);
 
           self.symbol_db.link(*imported_as_ref, symbol);

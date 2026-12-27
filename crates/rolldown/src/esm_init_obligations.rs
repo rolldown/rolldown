@@ -40,7 +40,7 @@
 use oxc_str::CompactStr;
 use rolldown_common::{
   ConcatenateWrappedModuleKind, ConstExportMeta, ExportsKind, ImportKind, ImportRecordIdx,
-  ImportRecordMeta, IndexModules, InlineConstMode, Module, ModuleIdx, NormalModule,
+  ImportRecordMeta, IndexModules, InlineConstMode, MemberExprProp, Module, ModuleIdx, NormalModule,
   ResolvedImportRecord, Specifier, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, WrapKind,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -420,9 +420,13 @@ pub fn collect_wrapped_esm_init_targets_for_module_namespace(
       continue;
     }
     let resolved_export = &ctx.importer_meta.resolved_exports[export_name];
-    add_wrapped_esm_init_target_for_symbol(
+    add_wrapped_esm_init_targets_for_reexport_export(
       ctx,
-      resolved_export.symbol_ref,
+      ctx.importer.idx,
+      export_name,
+      &[],
+      Some(resolved_export.symbol_ref),
+      false,
       &wrapper_is_reachable,
       &mut targets,
       &mut visited_symbols,
@@ -535,9 +539,13 @@ fn collect_esm_init_targets_for_record(
         continue;
       }
       let resolved_export = &importee_meta.resolved_exports[export_name];
-      add_wrapped_esm_init_target_for_symbol(
+      add_wrapped_esm_init_targets_for_reexport_export(
         ctx,
-        resolved_export.symbol_ref,
+        importee_idx,
+        export_name,
+        &[],
+        Some(resolved_export.symbol_ref),
+        false,
         wrapper_is_reachable,
         &mut targets,
         &mut visited_symbols,
@@ -584,9 +592,13 @@ fn collect_esm_init_targets_for_record(
               &mut visited_symbols,
             );
           if binding_is_opaque {
-            add_wrapped_esm_init_target_for_symbol(
+            add_wrapped_esm_init_targets_for_reexport_export(
               ctx,
-              symbol_ref,
+              importee_idx,
+              name,
+              &[],
+              Some(symbol_ref),
+              false,
               wrapper_is_reachable,
               &mut targets,
               &mut visited_symbols,
@@ -612,7 +624,8 @@ fn collect_esm_init_targets_for_record(
     targets.retain(|target| !discharged.contains(target));
   }
 
-  if route_through_transparent_wrapper || routes_reexport_records {
+  let sort_excluded_forwarder = ctx.strict_execution_order && !importee_meta.is_included;
+  if route_through_transparent_wrapper || routes_reexport_records || sort_excluded_forwarder {
     sort_consumer_local_targets(ctx, importee_idx, &mut targets);
   }
   if owns_non_routed_init {
@@ -706,9 +719,10 @@ fn collect_consumer_local_target_order(
   }
 
   for (rec_idx, rec) in forwarder.import_records.iter_enumerated() {
-    // Reserve the parent rank before descending. Resolve child routes before fallback owners,
-    // so a target found in a child keeps its full source path rather than the parent's prefix.
-    let rank = *next_rank;
+    // Assign CJS carriers at the record position, then descend into forwarded/excluded modules
+    // before ranking `importee_idx` itself so ESM post-order (dependencies before their importer)
+    // is preserved when both an intermediate module and its re-exported leaf appear in `targets`.
+    let pre_rank = *next_rank;
     *next_rank += 1;
     assign_consumer_local_target_rank(
       ranks,
@@ -716,13 +730,13 @@ fn collect_consumer_local_target_order(
         importer: forwarder_idx,
         record: rec_idx,
       }),
-      rank,
+      pre_rank,
     );
     if let Some(importee_idx) = rec.resolved_module {
-      assign_consumer_local_target_rank(ranks, WrappedEsmInitTarget::Module(importee_idx), rank);
       if ctx.order_wrap_state.is_consumer_local_reexport_route(importee_idx)
         || ctx.order_wrap_state.reexport_init_is_transparent(importee_idx)
         || ctx.order_wrap_state.has_consumer_local_reexport_records(importee_idx)
+        || !ctx.metas[importee_idx].is_included
       {
         collect_consumer_local_target_order(
           ctx,
@@ -733,7 +747,16 @@ fn collect_consumer_local_target_order(
           next_rank,
         );
       }
+      let post_rank = *next_rank;
+      *next_rank += 1;
+      assign_consumer_local_target_rank(
+        ranks,
+        WrappedEsmInitTarget::Module(importee_idx),
+        post_rank,
+      );
     }
+    let fallback_rank = *next_rank;
+    *next_rank += 1;
     let mut owners = named_owners.remove(&rec_idx).unwrap_or_default();
     if rec.meta.contains(ImportRecordMeta::IsExportStar)
       && let Some(importee_idx) = rec.resolved_module
@@ -751,7 +774,7 @@ fn collect_consumer_local_target_order(
       for &target in targets_by_owner.get(&owner).into_iter().flatten() {
         if !matches!(target, WrappedEsmInitTarget::CjsCarrier(key) if key.importer == forwarder_idx)
         {
-          assign_consumer_local_target_rank(ranks, target, rank);
+          assign_consumer_local_target_rank(ranks, target, fallback_rank);
         }
       }
     }
@@ -845,9 +868,13 @@ fn add_wrapped_esm_init_targets_for_namespace_consumer(
         continue;
       }
       let resolved_export = &importee_meta.resolved_exports[export_name];
-      add_wrapped_esm_init_target_for_symbol(
+      add_wrapped_esm_init_targets_for_reexport_export(
         ctx,
-        resolved_export.symbol_ref,
+        importee_idx,
+        export_name,
+        &[],
+        Some(resolved_export.symbol_ref),
+        false,
         wrapper_is_reachable,
         targets,
         visited_symbols,
@@ -874,10 +901,8 @@ fn add_wrapped_esm_init_targets_for_static_member_reads(
   visited_symbols: &mut FxHashSet<SymbolRef>,
 ) -> bool {
   let mut opaque_use = false;
-  let consumer_local_namespace = ctx
-    .importer
-    .named_imports
-    .get(&local_ref)
+  let local_import = ctx.importer.named_imports.get(&local_ref);
+  let consumer_local_namespace = local_import
     .filter(|import| matches!(import.imported, Specifier::Star))
     .and_then(|import| ctx.importer.import_records[import.record_idx].resolved_module)
     .filter(|module_idx| mixed_module_owns_non_routed_init(ctx, *module_idx, wrapper_is_reachable));
@@ -905,17 +930,58 @@ fn add_wrapped_esm_init_targets_for_static_member_reads(
           }
           match member_expr.resolution(&ctx.importer_meta.resolved_member_expr_refs) {
             Some(resolution) => {
-              if let Some(symbol_ref) = resolution.resolved
-                && (!symbol_is_always_inlined(ctx, symbol_ref)
-                  || declaring_module_has_side_effects(ctx, symbol_ref))
-              {
-                add_wrapped_esm_init_target_for_symbol(
-                  ctx,
-                  symbol_ref,
-                  wrapper_is_reachable,
-                  targets,
-                  visited_symbols,
-                );
+              if let Some(symbol_ref) = resolution.resolved {
+                let skip_leaf_symbol = symbol_is_always_inlined(ctx, symbol_ref)
+                  && !declaring_module_has_side_effects(ctx, symbol_ref);
+                if ctx.strict_execution_order
+                  && let Some(named_import) = local_import
+                  && let Some(importee_idx) =
+                    ctx.importer.import_records[named_import.record_idx].resolved_module
+                {
+                  match &named_import.imported {
+                    Specifier::Star => {
+                      if let Some((first_prop, rest_props)) =
+                        member_expr.prop_and_span_list.split_first()
+                      {
+                        add_wrapped_esm_init_targets_for_reexport_export(
+                          ctx,
+                          importee_idx,
+                          &first_prop.name,
+                          rest_props,
+                          Some(symbol_ref),
+                          skip_leaf_symbol,
+                          wrapper_is_reachable,
+                          targets,
+                          visited_symbols,
+                        );
+                        continue;
+                      }
+                    }
+                    Specifier::Literal(name) => {
+                      add_wrapped_esm_init_targets_for_reexport_export(
+                        ctx,
+                        importee_idx,
+                        name,
+                        &member_expr.prop_and_span_list,
+                        Some(symbol_ref),
+                        skip_leaf_symbol,
+                        wrapper_is_reachable,
+                        targets,
+                        visited_symbols,
+                      );
+                      continue;
+                    }
+                  }
+                }
+                if !skip_leaf_symbol {
+                  add_wrapped_esm_init_target_for_symbol(
+                    ctx,
+                    symbol_ref,
+                    wrapper_is_reachable,
+                    targets,
+                    visited_symbols,
+                  );
+                }
               }
             }
             None => opaque_use = true,
@@ -926,6 +992,229 @@ fn add_wrapped_esm_init_targets_for_static_member_reads(
     }
   }
   opaque_use
+}
+
+enum ReexportHop {
+  CjsCarrier(OrderCjsCarrierKey),
+  Deferred,
+  Named { importee_idx: ModuleIdx, next_export_name: CompactStr },
+  Namespace { importee_idx: Option<ModuleIdx>, symbol_ref: SymbolRef },
+}
+
+fn next_reexport_hop(
+  ctx: &WrappedEsmInitTargetContext<'_>,
+  module: &NormalModule,
+  meta: &LinkingMetadata,
+  export_name: &str,
+) -> Option<ReexportHop> {
+  if let Some(named_export) = module.named_exports.get(export_name) {
+    let named_import = module.named_imports.get(&named_export.referenced)?;
+    let rec_idx = named_import.record_idx;
+    let carrier_key = OrderCjsCarrierKey { importer: module.idx, record: rec_idx };
+    if ctx.order_wrap_state.has_order_cjs_carrier(carrier_key) {
+      return Some(ReexportHop::CjsCarrier(carrier_key));
+    }
+    let rec = &module.import_records[rec_idx];
+    if rec.is_defer_phase() {
+      return Some(ReexportHop::Deferred);
+    }
+    let importee_idx = rec.resolved_module?;
+    let traversable_esm = !ctx.modules[importee_idx].is_external()
+      && !matches!(ctx.metas[importee_idx].wrap_kind(), WrapKind::Cjs);
+    return match &named_import.imported {
+      Specifier::Literal(next_name) => traversable_esm
+        .then(|| ReexportHop::Named { importee_idx, next_export_name: next_name.clone() }),
+      Specifier::Star => Some(ReexportHop::Namespace {
+        importee_idx: traversable_esm.then_some(importee_idx),
+        symbol_ref: meta
+          .resolved_exports
+          .get(export_name)
+          .map_or(named_export.referenced, |export| export.symbol_ref),
+      }),
+    };
+  }
+  if let Some(&rec_idx) = meta.star_export_record_by_name.get(export_name) {
+    let rec = &module.import_records[rec_idx];
+    if rec.is_defer_phase() {
+      return Some(ReexportHop::Deferred);
+    }
+    let importee_idx = rec.resolved_module?;
+    if ctx.modules[importee_idx].is_external()
+      || matches!(ctx.metas[importee_idx].wrap_kind(), WrapKind::Cjs)
+    {
+      return None;
+    }
+    return Some(ReexportHop::Named {
+      importee_idx,
+      next_export_name: CompactStr::new(export_name),
+    });
+  }
+  None
+}
+
+/// Walk the re-export chain of `(start_module_idx, export_name)` in strict mode so included,
+/// non-transparent wrapped intermediate modules (such as a `sideEffects`-listed module sitting
+/// between two re-exports, issue #12524) are initialized in ESM post-order rather than being
+/// skipped by canonical symbol resolution.
+#[expect(clippy::too_many_arguments)]
+fn add_wrapped_esm_init_targets_for_reexport_export(
+  ctx: &WrappedEsmInitTargetContext<'_>,
+  start_module_idx: ModuleIdx,
+  export_name: &str,
+  remaining_props: &[MemberExprProp],
+  fallback_symbol: Option<SymbolRef>,
+  skip_leaf_symbol: bool,
+  wrapper_is_reachable: &impl Fn(SymbolRef) -> bool,
+  targets: &mut Vec<WrappedEsmInitTarget>,
+  visited_symbols: &mut FxHashSet<SymbolRef>,
+) {
+  if !ctx.strict_execution_order {
+    if !skip_leaf_symbol
+      && let Some(symbol_ref) = fallback_symbol.or_else(|| {
+        ctx.metas[start_module_idx].resolved_exports.get(export_name).map(|e| e.symbol_ref)
+      })
+    {
+      add_wrapped_esm_init_target_for_symbol(
+        ctx,
+        symbol_ref,
+        wrapper_is_reachable,
+        targets,
+        visited_symbols,
+      );
+    }
+    return;
+  }
+
+  let mut visited_hops = FxHashSet::default();
+  walk_reexport_chain_init_targets(
+    ctx,
+    start_module_idx,
+    export_name,
+    remaining_props,
+    true,
+    fallback_symbol,
+    skip_leaf_symbol,
+    wrapper_is_reachable,
+    targets,
+    visited_symbols,
+    &mut visited_hops,
+  );
+}
+
+#[expect(clippy::too_many_arguments)]
+fn walk_reexport_chain_init_targets(
+  ctx: &WrappedEsmInitTargetContext<'_>,
+  module_idx: ModuleIdx,
+  export_name: &str,
+  remaining_props: &[MemberExprProp],
+  is_root: bool,
+  fallback_symbol: Option<SymbolRef>,
+  skip_leaf_symbol: bool,
+  wrapper_is_reachable: &impl Fn(SymbolRef) -> bool,
+  targets: &mut Vec<WrappedEsmInitTarget>,
+  visited_symbols: &mut FxHashSet<SymbolRef>,
+  visited_hops: &mut FxHashSet<(ModuleIdx, CompactStr, usize)>,
+) {
+  if !visited_hops.insert((module_idx, CompactStr::new(export_name), remaining_props.len())) {
+    return;
+  }
+  let Some(module) = ctx.modules[module_idx].as_normal() else {
+    return;
+  };
+  let meta = &ctx.metas[module_idx];
+  let hop = next_reexport_hop(ctx, module, meta, export_name);
+
+  let mut own_target_after_children = false;
+  if !is_root {
+    let own_wrapper_reachable =
+      wrapped_esm_target_is_reachable(module_idx, meta, ctx.order_wrap_state, wrapper_is_reachable);
+    let is_transparent = ctx.order_wrap_state.reexport_init_is_transparent(module_idx)
+      || ctx.order_wrap_state.is_consumer_local_reexport_route(module_idx);
+    let routes_this_export = ctx.order_wrap_state.has_consumer_local_reexport_records(module_idx)
+      && export_has_consumer_local_init(ctx, module_idx, export_name);
+    if own_wrapper_reachable && !is_transparent {
+      if !routes_this_export {
+        if hop.is_some() || !skip_leaf_symbol {
+          let target = WrappedEsmInitTarget::Module(module_idx);
+          if !targets.contains(&target) {
+            targets.push(target);
+          }
+        }
+        return;
+      }
+      own_target_after_children = true;
+    }
+  }
+
+  match hop {
+    Some(ReexportHop::CjsCarrier(key)) => {
+      add_order_cjs_carrier_target(ctx, key, wrapper_is_reachable, targets);
+    }
+    Some(ReexportHop::Deferred) => {}
+    Some(ReexportHop::Named { importee_idx, next_export_name }) => {
+      walk_reexport_chain_init_targets(
+        ctx,
+        importee_idx,
+        &next_export_name,
+        remaining_props,
+        false,
+        fallback_symbol,
+        skip_leaf_symbol,
+        wrapper_is_reachable,
+        targets,
+        visited_symbols,
+        visited_hops,
+      );
+    }
+    Some(ReexportHop::Namespace { importee_idx, symbol_ref }) => {
+      if let Some(importee_idx) = importee_idx
+        && let Some((next_prop, rest_props)) = remaining_props.split_first()
+      {
+        walk_reexport_chain_init_targets(
+          ctx,
+          importee_idx,
+          &next_prop.name,
+          rest_props,
+          false,
+          fallback_symbol,
+          skip_leaf_symbol,
+          wrapper_is_reachable,
+          targets,
+          visited_symbols,
+          visited_hops,
+        );
+      } else if !skip_leaf_symbol {
+        add_wrapped_esm_init_target_for_symbol(
+          ctx,
+          symbol_ref,
+          wrapper_is_reachable,
+          targets,
+          visited_symbols,
+        );
+      }
+    }
+    None => {
+      if !skip_leaf_symbol
+        && let Some(symbol_ref) =
+          meta.resolved_exports.get(export_name).map(|export| export.symbol_ref).or(fallback_symbol)
+      {
+        add_wrapped_esm_init_target_for_symbol(
+          ctx,
+          symbol_ref,
+          wrapper_is_reachable,
+          targets,
+          visited_symbols,
+        );
+      }
+    }
+  }
+
+  if own_target_after_children {
+    let target = WrappedEsmInitTarget::Module(module_idx);
+    if !targets.contains(&target) {
+      targets.push(target);
+    }
+  }
 }
 
 /// Match the inclusion pass's constant bypass for a resolved namespace member. The decision must

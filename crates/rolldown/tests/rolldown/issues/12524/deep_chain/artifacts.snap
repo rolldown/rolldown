@@ -1,0 +1,297 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// before.js
+function init_before() {
+	return (init_before = __esmMin((() => {
+		(globalThis.order ??= []).push("before");
+	})))();
+}
+// name.js
+var getName;
+function init_name() {
+	return (init_name = __esmMin((() => {
+		getName = () => "app";
+	})))();
+}
+// setup2.js
+function init_setup2() {
+	return (init_setup2 = __esmMin((() => {
+		(globalThis.order ??= []).push("setup2");
+	})))();
+}
+// setup1.js
+function init_setup1() {
+	return (init_setup1 = __esmMin((() => {
+		init_name(), init_setup2();
+		(globalThis.order ??= []).push("setup1");
+	})))();
+}
+// after.js
+function init_after() {
+	return (init_after = __esmMin((() => {
+		(globalThis.order ??= []).push("after");
+	})))();
+}
+// main.js
+var result;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_before();
+		init_setup1();
+		init_after();
+		(globalThis.order ??= []).push("main");
+		result = [getName(), globalThis.order];
+	})))();
+}
+init_main();
+export { result };
+
+```
+
+# Variant: on-demand: [on_demand_wrapping: true]
+
+## Assets
+
+### main.js
+
+```js
+// before.js
+(globalThis.order ??= []).push("before");
+// name.js
+const getName = () => "app";
+// setup2.js
+(globalThis.order ??= []).push("setup2");
+// setup1.js
+(globalThis.order ??= []).push("setup1");
+// after.js
+(globalThis.order ??= []).push("after");
+// main.js
+(globalThis.order ??= []).push("main");
+const result = [getName(), globalThis.order];
+export { result };
+
+```
+
+# Variant: preserve-modules-wrap-all: [preserve_modules: true]
+
+## Assets
+
+### after.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+// after.js
+function init_after() {
+	return (init_after = __esmMin((() => {
+		(globalThis.order ??= []).push("after");
+	})))();
+}
+init_after();
+export { init_after };
+
+```
+
+### before.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+// before.js
+function init_before() {
+	return (init_before = __esmMin((() => {
+		(globalThis.order ??= []).push("before");
+	})))();
+}
+init_before();
+export { init_before };
+
+```
+
+### main.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+import { init_before } from "./before.js";
+import { getName } from "./name.js";
+import { init_setup1 } from "./setup1.js";
+import { init_after } from "./after.js";
+// main.js
+var result;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_before();
+		init_setup1();
+		init_after();
+		(globalThis.order ??= []).push("main");
+		result = [getName(), globalThis.order];
+	})))();
+}
+init_main();
+export { result };
+
+```
+
+### name.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+// name.js
+var getName;
+function init_name() {
+	return (init_name = __esmMin((() => {
+		getName = () => "app";
+	})))();
+}
+init_name();
+export { getName, init_name };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin };
+
+```
+
+### setup1.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+import { getName, init_name } from "./name.js";
+import { init_setup2 } from "./setup2.js";
+// setup1.js
+function init_setup1() {
+	return (init_setup1 = __esmMin((() => {
+		init_name(), init_setup2();
+		(globalThis.order ??= []).push("setup1");
+	})))();
+}
+init_setup1();
+export { getName, init_setup1 };
+
+```
+
+### setup2.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+import { getName } from "./name.js";
+// setup2.js
+function init_setup2() {
+	return (init_setup2 = __esmMin((() => {
+		(globalThis.order ??= []).push("setup2");
+	})))();
+}
+init_setup2();
+export { getName, init_setup2 };
+
+```
+
+# Variant: preserve-modules-on-demand: [on_demand_wrapping: true] [preserve_modules: true]
+
+## Assets
+
+### after.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+// after.js
+function init_after() {
+	return (init_after = __esmMin((() => {
+		(globalThis.order ??= []).push("after");
+	})))();
+}
+init_after();
+export { init_after };
+
+```
+
+### before.js
+
+```js
+// before.js
+(globalThis.order ??= []).push("before");
+
+```
+
+### main.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+import "./before.js";
+import { getName } from "./name.js";
+import { init_setup1 } from "./setup1.js";
+import { init_after } from "./after.js";
+// main.js
+var result;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_setup1();
+		init_after();
+		(globalThis.order ??= []).push("main");
+		result = [getName(), globalThis.order];
+	})))();
+}
+init_main();
+export { result };
+
+```
+
+### name.js
+
+```js
+// name.js
+const getName = () => "app";
+export { getName };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin };
+
+```
+
+### setup1.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+import { getName } from "./name.js";
+import { init_setup2 } from "./setup2.js";
+// setup1.js
+function init_setup1() {
+	return (init_setup1 = __esmMin((() => {
+		init_setup2();
+		(globalThis.order ??= []).push("setup1");
+	})))();
+}
+init_setup1();
+export { getName, init_setup1 };
+
+```
+
+### setup2.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+import { getName } from "./name.js";
+// setup2.js
+function init_setup2() {
+	return (init_setup2 = __esmMin((() => {
+		(globalThis.order ??= []).push("setup2");
+	})))();
+}
+init_setup2();
+export { getName, init_setup2 };
+
+```

@@ -45,6 +45,11 @@ import returnExports from './return_exports.cjs';
 import * as starIndBarrel from './star_independent_barrel.js';
 import starIndLib from './star_independent.cjs';
 import staticCallLib from './static_call.cjs';
+import rebindStore from './rebind_store.cjs';
+import * as starLocalBarrel from './star_local_barrel.js';
+import { api as starLocalApi } from './star_local_barrel.js';
+import starLocalDefault from './star_local_default.cjs';
+import starLocalNamed from './star_local_named.cjs';
 
 assert.equal(direct.hook(), 42);
 assert.equal(direct.n, 2);
@@ -265,3 +270,18 @@ staticCallLib.other = function () {
 };
 staticCallAlias.hook();
 assert.equal(staticCallLib.LIMIT, 19);
+
+let storeAlias = rebindStore;
+assert.equal(storeAlias.n, 1);
+storeAlias = {};
+storeAlias.current = rebindStore;
+storeAlias.current.n = 2;
+assert.equal(rebindStore.n, 2);
+
+starLocalBarrel.default.n = 2;
+assert.equal(starLocalDefault.n, 2);
+
+const starLocalApiAlias = starLocalApi;
+assert.equal(starLocalApiAlias.n, 1);
+starLocalApiAlias.n = 2;
+assert.equal(starLocalNamed.n, 2);

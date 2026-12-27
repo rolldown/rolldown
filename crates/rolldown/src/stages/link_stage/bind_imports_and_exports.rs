@@ -1532,10 +1532,18 @@ impl LinkStage<'_> {
                   star_reexport_steps.push((importee, name.clone()));
                 }
                 let mut cursor = 0;
+                let mut star_barrel_default = None;
                 while cursor < member_expr_ref.prop_and_span_list.len() && is_namespace_ref {
                   let prop = &member_expr_ref.prop_and_span_list[cursor];
                   let name = &prop.name;
                   let meta = &self.metas[canonical_ref_owner.idx];
+                  if cursor + 1 == member_expr_ref.prop_and_span_list.len()
+                    && name == "default"
+                    && canonical_ref_owner.has_star_export()
+                    && meta.has_dynamic_exports
+                  {
+                    star_barrel_default = Some(canonical_ref_owner.idx);
+                  }
                   // Stop before the written prop: the finalizer cannot write its bare binding into a
                   // member write target.
                   if let Some(error) = namespace_member_write_error(
@@ -1674,11 +1682,11 @@ impl LinkStage<'_> {
                                 target,
                               )
                             })
-                            .map(|target| (target, true))
+                            .map(|target| (target, true, false))
                         } else if self.metas[canonical_ref.owner].preserved_cjs_default_ref
                           == Some(canonical_ref)
                         {
-                          Some((canonical_ref.owner, true))
+                          Some((canonical_ref.owner, true, false))
                         } else {
                           self.metas[canonical_ref.owner]
                             .import_record_ns_to_cjs_module
@@ -1691,18 +1699,23 @@ impl LinkStage<'_> {
                                   .is_some_and(|m| m.namespace_object_ref == canonical_ref))
                               .then_some(canonical_ref.owner)
                             })
-                            .map(|target| (target, false))
-                        };
-                      if let Some((target, is_mutable_exports)) = cjs_target {
+                            .map(|target| (target, false, false))
+                        }
+                        .or_else(|| star_barrel_default.map(|target| (target, true, true)));
+                      if let Some((target, is_mutable_exports, is_default_only)) = cjs_target {
                         if let Some(member_flags) = member_use {
                           let mut flags = SymbolRefFlags::empty();
                           if if is_mutable_exports {
                             member_flags.intersects(
                               rolldown_common::CjsMemberUseFlags::WRITE
-                                | rolldown_common::CjsMemberUseFlags::DEFAULT_WRITE,
+                                | rolldown_common::CjsMemberUseFlags::DEFAULT_WRITE
+                                | rolldown_common::CjsMemberUseFlags::COMPUTED_MEMBER_WRITE,
                             )
                           } else {
-                            member_flags.contains(rolldown_common::CjsMemberUseFlags::DEFAULT_WRITE)
+                            member_flags.intersects(
+                              rolldown_common::CjsMemberUseFlags::DEFAULT_WRITE
+                                | rolldown_common::CjsMemberUseFlags::COMPUTED_MEMBER_WRITE,
+                            )
                           } {
                             flags.insert(SymbolRefFlags::HasComputedMemberWrite);
                           }
@@ -1711,6 +1724,10 @@ impl LinkStage<'_> {
                           }
                           if if is_mutable_exports {
                             member_flags.contains(rolldown_common::CjsMemberUseFlags::ESCAPE)
+                              && !(is_default_only
+                                && self.module_table[target].as_normal().is_some_and(|m| {
+                                  m.ast_usage.contains(EcmaModuleAstUsage::FreshDefaultExport)
+                                }))
                           } else {
                             member_flags.intersects(
                               rolldown_common::CjsMemberUseFlags::ESCAPE
@@ -1720,7 +1737,12 @@ impl LinkStage<'_> {
                             flags.insert(SymbolRefFlags::CjsObjectEscapes);
                           }
                           if !flags.is_empty() {
-                            member_cjs_uses.push((target, flags));
+                            let is_default_write = is_default_only
+                              || (!is_mutable_exports
+                                && !member_flags.contains(
+                                  rolldown_common::CjsMemberUseFlags::COMPUTED_MEMBER_WRITE,
+                                ));
+                            member_cjs_uses.push((target, flags, is_default_write));
                           }
                         }
                         if let Some(names) = member_call_names {
@@ -1734,7 +1756,11 @@ impl LinkStage<'_> {
                                 called_exports.push(export.symbol_ref);
                               }
                             } else if is_star_barrel {
-                              member_cjs_uses.push((target, SymbolRefFlags::HasComputedMemberCall));
+                              member_cjs_uses.push((
+                                target,
+                                SymbolRefFlags::HasComputedMemberCall,
+                                false,
+                              ));
                             } else {
                               unknown_receivers.push(target);
                             }
@@ -1934,7 +1960,8 @@ impl LinkStage<'_> {
                       let mut flags = SymbolRefFlags::empty();
                       if member_flags.intersects(
                         rolldown_common::CjsMemberUseFlags::WRITE
-                          | rolldown_common::CjsMemberUseFlags::DEFAULT_WRITE,
+                          | rolldown_common::CjsMemberUseFlags::DEFAULT_WRITE
+                          | rolldown_common::CjsMemberUseFlags::COMPUTED_MEMBER_WRITE,
                       ) {
                         flags.insert(SymbolRefFlags::HasComputedMemberWrite);
                       }
@@ -1945,7 +1972,7 @@ impl LinkStage<'_> {
                         flags.insert(SymbolRefFlags::CjsObjectEscapes);
                       }
                       if !flags.is_empty() {
-                        member_cjs_uses.push((cjs_idx, flags));
+                        member_cjs_uses.push((cjs_idx, flags, false));
                       }
                     }
                     if let Some(names) = member_call_names {
@@ -2093,38 +2120,14 @@ impl LinkStage<'_> {
     let mut written_receivers = IndexBitSet::new(self.module_table.modules.len());
     let mut computed_calls = IndexBitSet::new(self.module_table.modules.len());
     let mut escaped = IndexBitSet::new(self.module_table.modules.len());
-    let mut record_cjs_write = |idx: ModuleIdx| {
-      // `export *` never re-exports `default`. When an ESM barrel with `export *` receives a
-      // default write (`barrel.default.n = 2`), do not add the barrel itself (whose
-      // `resolved_exports` include its star-reexported CommonJS symbols); only follow its actual
-      // `default` export if that export points to a mutable CommonJS default object.
-      if let Some(module) = self.module_table[idx].as_normal()
-        && module.has_star_export()
-      {
-        if let Some(default_export) = self.metas[idx].resolved_exports.get("default") {
-          let canonical_default = self.symbols.canonical_ref_for(default_export.symbol_ref);
-          if let Some(alias) = &self.symbols.get(canonical_default).namespace_alias {
-            if alias.property_name == "default"
-              && let Some(&target) = self.metas[alias.namespace_ref.owner]
-                .import_record_ns_to_cjs_module
-                .get(&alias.namespace_ref)
-              && !has_separate_cjs_default(&self.module_table, alias.namespace_ref, target)
-            {
-              self.expose_cjs_reexport_chain(&mut written_receivers, target);
-            }
-          } else if self.metas[canonical_default.owner].preserved_cjs_default_ref
-            == Some(canonical_default)
-          {
-            self.expose_cjs_reexport_chain(&mut written_receivers, canonical_default.owner);
-          }
-        }
-      } else {
-        self.expose_cjs_reexport_chain(&mut written_receivers, idx);
-      }
-    };
-    let mut record_cjs_use = |idx: ModuleIdx, flags: SymbolRefFlags| {
+    let mut star_barrel_writes = Vec::<(ModuleIdx, bool)>::new();
+    let mut record_cjs_use = |idx: ModuleIdx, flags: SymbolRefFlags, is_default_write: bool| {
       if flags.contains(SymbolRefFlags::HasComputedMemberWrite) {
-        record_cjs_write(idx);
+        if self.module_table[idx].as_normal().is_some_and(NormalModule::has_star_export) {
+          star_barrel_writes.push((idx, is_default_write));
+        } else {
+          self.expose_cjs_reexport_chain(&mut written_receivers, idx);
+        }
       }
       if flags.contains(SymbolRefFlags::HasComputedMemberCall) {
         self.expose_cjs_receiver(&mut computed_calls, idx);
@@ -2133,7 +2136,9 @@ impl LinkStage<'_> {
         self.expose_cjs_receiver(&mut escaped, idx);
       }
     };
-    for (meta, stmts) in self.metas.iter().zip(&self.stmt_infos) {
+    for ((importer_idx, meta), stmts) in self.metas.iter_enumerated().zip(&self.stmt_infos) {
+      let importer_named_imports =
+        self.module_table[importer_idx].as_normal().map(|m| &m.named_imports);
       for (symbol, &idx) in
         meta.named_import_to_cjs_module.iter().chain(&meta.import_record_ns_to_cjs_module)
       {
@@ -2147,7 +2152,16 @@ impl LinkStage<'_> {
         {
           continue;
         }
-        record_cjs_use(idx, flags);
+        let is_default_write = importer_named_imports
+          .and_then(|imports| imports.get(symbol))
+          .is_some_and(|import| match &import.imported {
+            Specifier::Star => !stmts
+              .cjs_receiver_refs
+              .as_deref()
+              .is_some_and(|refs| refs.non_default_ns_writes.contains(symbol)),
+            Specifier::Literal(name) => name == "default",
+          });
+        record_cjs_use(idx, flags, is_default_write);
       }
       if let Some(refs) = stmts.cjs_receiver_refs.as_deref()
         && !refs.alias_symbol_calls.is_empty()
@@ -2204,16 +2218,62 @@ impl LinkStage<'_> {
                 called.insert(export.symbol_ref);
               }
             } else if is_star_barrel {
-              record_cjs_use(target, SymbolRefFlags::HasComputedMemberCall);
+              record_cjs_use(target, SymbolRefFlags::HasComputedMemberCall, false);
             } else {
-              record_cjs_use(target, SymbolRefFlags::HasComputedMemberWrite);
+              record_cjs_use(target, SymbolRefFlags::HasComputedMemberWrite, false);
             }
           }
         }
       }
     }
-    for (idx, flags) in member_cjs_uses {
-      record_cjs_use(idx, flags);
+    for (idx, flags, is_default_write) in member_cjs_uses {
+      record_cjs_use(idx, flags, is_default_write);
+    }
+    // Resolve writes through ESM `export *` barrels after `escaped` is populated.
+    // A write to a barrel's `default` only avoids invalidating CommonJS star exports when the
+    // barrel has no default, directly re-exports a known CommonJS default, or exports a fresh flat
+    // literal default and no star target escaped into it.
+    for (idx, is_default_write) in star_barrel_writes {
+      if !is_default_write {
+        self.expose_cjs_receiver(&mut written_receivers, idx);
+        continue;
+      }
+      let Some(default_export) = self.metas[idx].resolved_exports.get("default") else {
+        continue;
+      };
+      let canonical_default = self.symbols.canonical_ref_for(default_export.symbol_ref);
+      if let Some(alias) = &self.symbols.get(canonical_default).namespace_alias {
+        if alias.property_name == "default"
+          && let Some(&target) = self.metas[alias.namespace_ref.owner]
+            .import_record_ns_to_cjs_module
+            .get(&alias.namespace_ref)
+          && !has_separate_cjs_default(&self.module_table, alias.namespace_ref, target)
+        {
+          self.expose_cjs_reexport_chain(&mut written_receivers, target);
+        } else {
+          self.expose_cjs_receiver(&mut written_receivers, idx);
+        }
+      } else if self.metas[canonical_default.owner].preserved_cjs_default_ref
+        == Some(canonical_default)
+      {
+        self.expose_cjs_reexport_chain(&mut written_receivers, canonical_default.owner);
+      } else if canonical_default.owner == idx
+        && self.module_table[idx]
+          .as_normal()
+          .is_some_and(|m| m.ast_usage.contains(EcmaModuleAstUsage::FreshDefaultExport))
+      {
+        if !escaped.is_empty() {
+          let mut targets = IndexBitSet::new(self.module_table.modules.len());
+          self.expose_cjs_receiver(&mut targets, idx);
+          for target in targets.index_of_one() {
+            if target != idx && escaped.has_bit(target) {
+              written_receivers.set_bit(target);
+            }
+          }
+        }
+      } else {
+        self.expose_cjs_receiver(&mut written_receivers, idx);
+      }
     }
     receivers.extend(written_receivers.index_of_one());
     // `install(lib)` can supply a replacement to a static or computed call in

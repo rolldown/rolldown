@@ -327,6 +327,8 @@ bitflags! {
         const SeparateCjsDefault = 1 << 10;
         /// The marker or own default can be absent or change. Resolve default members at runtime.
         const ConditionalCjsDefault = 1 << 11;
+        /// `export default <expr>` is a fresh flat primitive/container literal with no local binding.
+        const FreshDefaultExport = 1 << 12;
         const ModuleOrExports = Self::ModuleRef.bits() | Self::ExportsRef.bits();
     }
 }

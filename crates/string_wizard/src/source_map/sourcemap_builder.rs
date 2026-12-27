@@ -1,6 +1,8 @@
 use crate::chunk::Chunk;
 
-use super::locator::{Location, Locator};
+use super::locator::Location;
+use oxc_sourcemap::{SourceMap, Token};
+use std::borrow::Cow;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Hires {
@@ -17,52 +19,45 @@ pub struct SourcemapBuilder<'a> {
   generated_code_column: u32,
   sourcemap_locations: &'a [u32],
   source_id: u32,
-  source_map_builder: oxc_sourcemap::SourceMapBuilder<'a>,
+  tokens: Vec<Token>,
 }
 
 impl<'a> SourcemapBuilder<'a> {
-  pub fn new(hires: Hires, sourcemap_locations: &'a [u32]) -> Self {
+  pub fn new(hires: Hires, sourcemap_locations: &'a [u32], token_capacity: usize) -> Self {
     Self {
       hires,
       generated_code_line: 0,
       generated_code_column: 0,
       sourcemap_locations,
       source_id: 0,
-      source_map_builder: oxc_sourcemap::SourceMapBuilder::default(),
+      tokens: Vec::with_capacity(token_capacity),
     }
   }
 
-  pub fn into_source_map(self) -> oxc_sourcemap::SourceMap<'static> {
-    // The oxc builder borrows its strings for `'a`; copy them once into a
-    // `'static` sourcemap so the result can be stored independently.
-    self.source_map_builder.into_owned_sourcemap().into_inner()
+  pub fn into_source_map(self, s: (&str, &str), n: Vec<Cow<'static, str>>) -> SourceMap<'static> {
+    let own = |v: &str| vec![Some(Cow::Owned(v.to_owned()))];
+    SourceMap::new(None, n, None, own(s.0), own(s.1), self.tokens.into_boxed_slice(), None)
   }
 
   pub fn generated_line_count(&self) -> usize {
     self.generated_code_line as usize + 1
   }
 
-  pub fn set_source_and_content(&mut self, id: &'a str, content: &'a str) {
-    self.source_id = self.source_map_builder.set_source_and_content(id, content);
-  }
-
-  /// Registers a sourcemap name up front and returns its index in `names`.
-  pub fn add_name(&mut self, name: &'a str) -> u32 {
-    self.source_map_builder.add_name(name)
+  fn add_token(&mut self, dl: u32, dc: u32, sl: u32, sc: u32, sid: Option<u32>, nid: Option<u32>) {
+    self.tokens.push(Token::new(dl, dc, sl, sc, sid, nid));
   }
 
   pub fn add_chunk(
     &mut self,
     chunk: &Chunk,
     chunk_start_utf16: u32,
-    locator: &Locator,
+    loc: Location,
     source: &str,
     name_id: Option<u32>,
-  ) {
-    let loc = locator.locate(chunk_start_utf16);
+  ) -> Option<(Location, u32)> {
     if let Some(edited_content) = &chunk.edited_content {
       for line in edited_content.split_inclusive('\n') {
-        self.source_map_builder.add_token(
+        self.add_token(
           self.generated_code_line,
           self.generated_code_column,
           loc.line,
@@ -76,15 +71,17 @@ impl<'a> SourcemapBuilder<'a> {
           self.generated_code_column += simd_utf16_len::utf16_len(line) as u32;
         }
       }
+      None
     } else {
       let chunk_content = chunk.span.text(source);
-      if matches!(self.hires, Hires::False) && !self.sourcemap_locations.is_empty() {
-        self.add_original_chunk::<true>(chunk_content, chunk_start_utf16, loc, name_id);
-      } else if matches!(self.hires, Hires::False) {
-        self.add_original_chunk_line_starts(chunk_content, loc, name_id);
-      } else {
-        self.add_original_chunk::<false>(chunk_content, chunk_start_utf16, loc, name_id);
-      }
+      let (s, u, locs) = (chunk_content, chunk_start_utf16, !self.sourcemap_locations.is_empty());
+      Some(match self.hires {
+        Hires::False if locs => self.add_original_chunk::<true>(s, u, loc, name_id),
+        Hires::False => (self.add_original_chunk_line_starts(s, loc, name_id), u),
+        Hires::Boundary if s.is_ascii() => (self.add_ascii_boundary(s.as_bytes(), loc, name_id), u),
+        Hires::True if s.is_ascii() => (self.add_ascii_true(s.as_bytes(), loc, name_id), u),
+        _ => self.add_original_chunk::<false>(s, u, loc, name_id),
+      })
     }
   }
 
@@ -95,30 +92,52 @@ impl<'a> SourcemapBuilder<'a> {
     chunk_content: &str,
     mut loc: Location,
     name_id: Option<u32>,
-  ) {
-    for line in chunk_content.split_inclusive('\n') {
-      let (text, has_newline) = match line.strip_suffix('\n') {
-        Some(text) => (text, true),
-        None => (line, false),
-      };
-      if !text.is_empty() {
-        self.source_map_builder.add_token(
-          self.generated_code_line,
-          self.generated_code_column,
-          loc.line,
-          loc.column,
-          Some(self.source_id),
-          name_id,
-        );
-        let text_utf16_len = simd_utf16_len::utf16_len(text) as u32;
-        loc.column += text_utf16_len;
-        self.generated_code_column += text_utf16_len;
+  ) -> Location {
+    let (mut gl, mut gc, mut start) = (self.generated_code_line, self.generated_code_column, 0);
+    for nl in memchr::memchr_iter(b'\n', chunk_content.as_bytes()) {
+      if nl > start {
+        self.tokens.push(Token::new(gl, gc, loc.line, loc.column, Some(0), name_id));
       }
-      if has_newline {
-        loc.bump_line();
-        self.bump_line();
+      (loc.line, loc.column, gl, gc, start) = (loc.line + 1, 0, gl + 1, 0, nl + 1);
+    }
+    if start < chunk_content.len() {
+      self.tokens.push(Token::new(gl, gc, loc.line, loc.column, Some(0), name_id));
+      let tail = simd_utf16_len::utf16_len(&chunk_content[start..]) as u32;
+      (loc.column, gc) = (loc.column + tail, gc + tail);
+    }
+    (self.generated_code_line, self.generated_code_column) = (gl, gc);
+    loc
+  }
+
+  fn add_ascii_boundary(&mut self, bytes: &[u8], mut loc: Location, nid: Option<u32>) -> Location {
+    let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let (mut gl, mut gc, mut i) = (self.generated_code_line, self.generated_code_column, 0);
+    while i < bytes.len() {
+      if bytes[i] == b'\n' {
+        (loc.line, loc.column, gl, gc, i) = (loc.line + 1, 0, gl + 1, 0, i + 1);
+      } else {
+        self.tokens.push(Token::new(gl, gc, loc.line, loc.column, Some(0), nid));
+        let n = bytes[i..].iter().take_while(|&&c| is_word(c)).count().max(1);
+        (i, loc.column, gc) = (i + n, loc.column + n as u32, gc + n as u32);
       }
     }
+    (self.generated_code_line, self.generated_code_column) = (gl, gc);
+    loc
+  }
+
+  fn add_ascii_true(&mut self, bytes: &[u8], mut loc: Location, nid: Option<u32>) -> Location {
+    let (mut gl, mut gc, mut start, t) =
+      (self.generated_code_line, self.generated_code_column, 0, &mut self.tokens);
+    for nl in memchr::memchr_iter(b'\n', bytes) {
+      let len = (nl - start) as u32;
+      t.extend((0..len).map(|k| Token::new(gl, gc + k, loc.line, loc.column + k, Some(0), nid)));
+      (loc.line, loc.column, gl, gc, start) = (loc.line + 1, 0, gl + 1, 0, nl + 1);
+    }
+    let tail = (bytes.len() - start) as u32;
+    t.extend((0..tail).map(|k| Token::new(gl, gc + k, loc.line, loc.column + k, Some(0), nid)));
+    (loc.column, self.generated_code_line, self.generated_code_column) =
+      (loc.column + tail, gl, gc + tail);
+    loc
   }
 
   fn add_original_chunk<const WITH_LOCATIONS: bool>(
@@ -127,7 +146,7 @@ impl<'a> SourcemapBuilder<'a> {
     chunk_start_utf16: u32,
     mut loc: Location,
     name_id: Option<u32>,
-  ) {
+  ) -> (Location, u32) {
     let mut source_index = chunk_start_utf16;
     let mut locations = if WITH_LOCATIONS {
       let first = self.sourcemap_locations.partition_point(|&index| index < source_index);
@@ -158,7 +177,7 @@ impl<'a> SourcemapBuilder<'a> {
             if matches!(self.hires, Hires::Boundary) {
               if char.is_alphanumeric() || char == '_' {
                 if !char_in_hires_boundary {
-                  self.source_map_builder.add_token(
+                  self.add_token(
                     self.generated_code_line,
                     self.generated_code_column,
                     loc.line,
@@ -169,7 +188,7 @@ impl<'a> SourcemapBuilder<'a> {
                   char_in_hires_boundary = true;
                 }
               } else {
-                self.source_map_builder.add_token(
+                self.add_token(
                   self.generated_code_line,
                   self.generated_code_column,
                   loc.line,
@@ -180,7 +199,7 @@ impl<'a> SourcemapBuilder<'a> {
                 char_in_hires_boundary = false;
               }
             } else {
-              self.source_map_builder.add_token(
+              self.add_token(
                 self.generated_code_line,
                 self.generated_code_column,
                 loc.line,
@@ -195,7 +214,7 @@ impl<'a> SourcemapBuilder<'a> {
               // The start of this line or chunk already has a segment.
               if !new_line || index != source_index {
                 let delta = index - source_index;
-                self.source_map_builder.add_token(
+                self.add_token(
                   self.generated_code_line,
                   self.generated_code_column + delta,
                   loc.line,
@@ -215,6 +234,7 @@ impl<'a> SourcemapBuilder<'a> {
         source_index += char_utf16_len;
       }
     }
+    (loc, source_index)
   }
 
   pub fn advance(&mut self, content: &str) {

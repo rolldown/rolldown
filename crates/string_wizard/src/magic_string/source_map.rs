@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
@@ -5,7 +6,7 @@ use rustc_hash::FxHashMap;
 use crate::{
   MagicString,
   source_map::{
-    locator::Locator,
+    locator::{Location, Locator},
     sourcemap_builder::{Hires, SourcemapBuilder},
   },
 };
@@ -78,44 +79,66 @@ impl MagicString<'_> {
     if matches!(opts.hires, Hires::False) {
       self.sort_sourcemap_locations();
     }
-    let mut source_builder = SourcemapBuilder::new(opts.hires, &self.sourcemap_locations);
-
-    source_builder.set_source_and_content(&opts.source, &self.source);
-
-    let locator = Locator::new(&self.source);
+    let (len, monotonic) = (self.source.len(), self.iter_chunks().is_sorted_by_key(|c| c.start()));
+    let cap = match opts.hires {
+      Hires::True => len,
+      Hires::Boundary => len / 2,
+      Hires::False => (len / 32).max(self.chunks.len()) + self.sourcemap_locations.len(),
+    };
+    let mut source_builder = SourcemapBuilder::new(opts.hires, &self.sourcemap_locations, cap);
 
     // Seed `names` with every stored range up front, so the array reflects what was replaced
     // rather than whatever chunks happen to line up. A chunk only carries a name when its own
     // span is exactly one of those ranges — a range split across chunks stays in `names` with
     // no mapping pointing at it, which is what magic-string does.
-    let name_ids: FxHashMap<&str, u32> = self
+    let names = self
       .stored_names_ordered()
       .into_iter()
-      .map(|(name, _)| (name, source_builder.add_name(name)))
+      .map(|(name, _)| Cow::Owned(name.to_owned()))
       .collect();
 
     self.intro.iter().for_each(|frag| {
       source_builder.advance(frag);
     });
 
-    let utf16_index_map =
-      precompute_utf16_index_map(&self.source, self.iter_chunks().map(|chunk| chunk.start()));
+    let fallback = (!monotonic).then(|| {
+      let map = precompute_utf16_index_map(&self.source, self.iter_chunks().map(|c| c.start()));
+      (Locator::new(&self.source), map)
+    });
+    let need_u16 = matches!(opts.hires, Hires::False) && !self.sourcemap_locations.is_empty();
+    let (mut byte_pos, mut u16_pos, mut loc) = (0u32, 0u32, Location { line: 0, column: 0 });
 
     self.iter_chunks().for_each(|chunk| {
       chunk.intro.iter().for_each(|frag| {
         source_builder.advance(frag);
       });
+      let (chunk_loc, chunk_u16) = if let Some((locator, map)) = &fallback {
+        let u = map[&chunk.start()];
+        (locator.locate(u), u)
+      } else {
+        if chunk.start() > byte_pos {
+          let s = &self.source[byte_pos as usize..chunk.start() as usize];
+          if let Some(nl) = memchr::memrchr(b'\n', s.as_bytes()) {
+            loc.line += memchr::memchr_iter(b'\n', &s.as_bytes()[..=nl]).count() as u32;
+            loc.column = simd_utf16_len::utf16_len(&s[nl + 1..]) as u32;
+            u16_pos += if need_u16 { simd_utf16_len::utf16_len(s) as u32 } else { 0 };
+          } else {
+            let n = simd_utf16_len::utf16_len(s) as u32;
+            (loc.column, u16_pos) = (loc.column + n, u16_pos + u32::from(need_u16) * n);
+          }
+          byte_pos = chunk.start();
+        }
+        (loc, u16_pos)
+      };
       let name_id = (chunk.keep_in_mappings && chunk.is_edited())
-        .then(|| name_ids.get(chunk.span.text(&self.source)).copied())
+        .then(|| self.stored_names.get(chunk.span.text(&self.source)).copied())
         .flatten();
 
-      source_builder.add_chunk(
-        chunk,
-        utf16_index_map[&chunk.start()],
-        &locator,
-        &self.source,
-        name_id,
-      );
+      if let Some((l, u)) =
+        source_builder.add_chunk(chunk, chunk_u16, chunk_loc, &self.source, name_id)
+      {
+        (loc, u16_pos, byte_pos) = (l, u, chunk.end());
+      }
 
       chunk.outro.iter().for_each(|frag| {
         source_builder.advance(frag);
@@ -123,7 +146,7 @@ impl MagicString<'_> {
     });
 
     let generated_line_count = source_builder.generated_line_count();
-    let mut source_map = source_builder.into_source_map();
+    let mut source_map = source_builder.into_source_map((&opts.source, &self.source), names);
 
     if self.ignore_list {
       // The source is always at index 0 for a single MagicString instance.

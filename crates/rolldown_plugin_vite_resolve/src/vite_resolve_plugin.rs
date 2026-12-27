@@ -255,6 +255,52 @@ impl ViteResolvePlugin {
     on_debug(message()).await
   }
 
+  fn get_resolver(
+    &self,
+    args: &HookResolveIdArgs<'_>,
+    importer: Option<&str>,
+  ) -> &resolver::Resolver {
+    let additional_options = AdditionalOptions::new(
+      self.resolve_options.is_require.unwrap_or(args.kind == ImportKind::Require),
+      self.resolve_options.prefer_relative
+        || args.is_entry
+        || importer.is_some_and(|i| i.ends_with(".html")),
+    );
+    self.resolvers.get(additional_options)
+  }
+
+  async fn resolve_glob_tsconfig_path_alias(
+    &self,
+    ctx: &PluginContext,
+    resolver: &resolver::Resolver,
+    importer: &str,
+    id: &str,
+    specifier: &str,
+    paths_only: bool,
+  ) -> HookResolveIdReturn {
+    let mut candidates = resolver.resolve_tsconfig_path_alias(importer, specifier, paths_only)?;
+    if candidates.len() > 1 {
+      self
+        .warn(
+          ctx,
+          format!(
+            "The glob \"{specifier}\" matches a tsconfig `paths` entry with multiple targets. \
+             Currently, multiple target `paths` is not supported for glob resolution. The first (\"{}\") is used unconditionally.",
+            candidates[0]
+          ),
+        )
+        .await?;
+    }
+    if !candidates.is_empty() {
+      let mapped = candidates.swap_remove(0);
+      self
+        .debug_log(ctx, || format!("[glob-tsconfig-paths] {} -> {}", id.cyan(), mapped.dimmed()))
+        .await?;
+      return Ok(Some(HookResolveIdOutput { id: mapped.into(), ..Default::default() }));
+    }
+    Ok(None)
+  }
+
   fn resolve_builtin_for_server(
     &self,
     args: &HookResolveIdArgs<'_>,
@@ -336,35 +382,67 @@ impl Plugin for ViteResolvePlugin {
       }
     };
 
-    if args.specifier.starts_with('#')
-      && let Some(resolved_imports) =
+    if args.specifier.starts_with('#') {
+      if self.resolve_options.tsconfig_paths {
+        let resolver = self.get_resolver(args, importer);
+
+        // `tsconfig.json` `paths` takes precedence over `package.json` `imports`
+        // (matching TypeScript and oxc-resolver).
+        if args.custom.get(&rolldown_plugin_utils::constants::ViteImportGlob).is_some() {
+          if let Some(importer) = importer
+            && let Some(mapped) =
+              self.resolve_glob_tsconfig_path_alias(ctx, resolver, importer, &id, &id, true).await?
+          {
+            return Ok(Some(mapped));
+          }
+        } else if let Some(mut resolved) = resolver.normalize_oxc_resolver_result(
+          &id,
+          importer,
+          &self.dedupe,
+          self.legacy_inconsistent_cjs_interop,
+          &resolver.resolve_raw_without_imports(&id, importer),
+        )? {
+          if !scan
+            && let Some(finalized) = self.finalize_other_specifiers(ctx, &resolved.id, &id).await?
+          {
+            resolved.id = finalized.into();
+          }
+          self
+            .debug_log(ctx, || format!("[other] {} -> {}", id.cyan(), resolved.id.dimmed()))
+            .await?;
+          return Ok(Some(resolved));
+        }
+      }
+
+      if let Some(resolved_imports) =
         (self.resolve_subpath_imports)(&id, importer, args.kind == ImportKind::Require, scan)
           .await?
-    {
-      id = Cow::Owned(resolved_imports);
-      if args
-        .custom
-        .get(&rolldown_plugin_utils::constants::ViteImportGlob)
-        .is_some_and(|v| v.is_sub_imports_pattern())
       {
-        let base_dir = importer
-          .and_then(|importer| Path::new(importer).parent())
-          .unwrap_or(Path::new(&self.resolve_options.root));
-        let joined = base_dir.join(id.as_ref());
-        let path = joined.normalize();
-        let package_json_path = (!self.legacy_inconsistent_cjs_interop)
-          .then(|| {
-            self
-              .resolvers
-              .get_nearest_package_json(path.to_str().unwrap())
-              .map(|pj| pj.realpath().to_str().unwrap().to_string())
-          })
-          .flatten();
-        return Ok(Some(HookResolveIdOutput {
-          id: ArcStr::from(path.to_slash()),
-          package_json_path,
-          ..Default::default()
-        }));
+        id = Cow::Owned(resolved_imports);
+        if args
+          .custom
+          .get(&rolldown_plugin_utils::constants::ViteImportGlob)
+          .is_some_and(|v| v.is_sub_imports_pattern())
+        {
+          let base_dir = importer
+            .and_then(|importer| Path::new(importer).parent())
+            .unwrap_or(Path::new(&self.resolve_options.root));
+          let joined = base_dir.join(id.as_ref());
+          let path = joined.normalize();
+          let package_json_path = (!self.legacy_inconsistent_cjs_interop)
+            .then(|| {
+              self
+                .resolvers
+                .get_nearest_package_json(path.to_str().unwrap())
+                .map(|pj| pj.realpath().to_str().unwrap().to_string())
+            })
+            .flatten();
+          return Ok(Some(HookResolveIdOutput {
+            id: ArcStr::from(path.to_slash()),
+            package_json_path,
+            ..Default::default()
+          }));
+        }
       }
     }
 
@@ -408,13 +486,7 @@ impl Plugin for ViteResolvePlugin {
       return Ok(None);
     }
 
-    let additional_options = AdditionalOptions::new(
-      self.resolve_options.is_require.unwrap_or(args.kind == ImportKind::Require),
-      self.resolve_options.prefer_relative
-        || args.is_entry
-        || importer.is_some_and(|i| i.ends_with(".html")),
-    );
-    let resolver = self.resolvers.get(additional_options);
+    let resolver = self.get_resolver(args, importer);
 
     let specifier = normalize_leading_slashes(&id);
 
@@ -425,27 +497,11 @@ impl Plugin for ViteResolvePlugin {
     if self.resolve_options.tsconfig_paths
       && args.custom.get(&rolldown_plugin_utils::constants::ViteImportGlob).is_some()
       && let Some(importer) = importer
+      && let Some(mapped) = self
+        .resolve_glob_tsconfig_path_alias(ctx, resolver, importer, &id, specifier, false)
+        .await?
     {
-      let mut candidates = resolver.resolve_tsconfig_path_alias(importer, specifier)?;
-      if candidates.len() > 1 {
-        self
-          .warn(
-            ctx,
-            format!(
-              "The glob \"{specifier}\" matches a tsconfig `paths` entry with multiple targets. \
-               Currently, multiple target `paths` is not supported for glob resolution. The first (\"{}\") is used unconditionally.",
-              candidates[0]
-            ),
-          )
-          .await?;
-      }
-      if !candidates.is_empty() {
-        let mapped = candidates.swap_remove(0);
-        self
-          .debug_log(ctx, || format!("[glob-tsconfig-paths] {} -> {}", id.cyan(), mapped.dimmed()))
-          .await?;
-        return Ok(Some(HookResolveIdOutput { id: mapped.into(), ..Default::default() }));
-      }
+      return Ok(Some(mapped));
     }
 
     if is_bare_import(&id) {
@@ -761,5 +817,504 @@ fn is_external_url(id: &str) -> bool {
     }
   } else {
     false
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::{
+    fs,
+    path::Path,
+    sync::{
+      Arc,
+      atomic::{AtomicUsize, Ordering},
+    },
+  };
+
+  use rolldown_common::{ImportAttributes, ImportKind};
+  use rolldown_plugin::{CustomField, HookResolveIdArgs, Plugin, PluginContext};
+  use rolldown_plugin_utils::constants::{ViteImportGlob, ViteImportGlobValue};
+  use tempfile::tempdir;
+
+  use super::{
+    FinalizeOtherSpecifiersCallback, ResolveIdOptionsScan, ResolveSubpathImportsCallback,
+    ViteResolveOptions, ViteResolvePlugin, ViteResolveResolveOptions,
+  };
+  use crate::{ResolveOptionsExternal, ResolveOptionsNoExternal, utils::normalize_path};
+
+  fn write_file(path: &Path, content: &str) {
+    if let Some(parent) = path.parent() {
+      fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, content).unwrap();
+  }
+
+  fn create_plugin(
+    root: &Path,
+    tsconfig_paths: bool,
+    tsconfig: Option<String>,
+    resolve_subpath_imports: Arc<ResolveSubpathImportsCallback>,
+    finalize_other_specifiers: Option<Arc<FinalizeOtherSpecifiersCallback>>,
+    environment_consumer: &str,
+    external: ResolveOptionsExternal,
+  ) -> ViteResolvePlugin {
+    ViteResolvePlugin::new(ViteResolveOptions {
+      resolve_options: ViteResolveResolveOptions {
+        is_build: true,
+        is_bundled: true,
+        is_production: false,
+        as_src: false,
+        prefer_relative: false,
+        is_require: None,
+        root: root.to_str().unwrap().to_string(),
+        scan: false,
+        main_fields: vec!["module".into(), "main".into()],
+        conditions: vec!["import".into(), "default".into()],
+        external_conditions: vec!["node".into()],
+        extensions: [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"]
+          .map(String::from)
+          .into(),
+        try_index: true,
+        try_prefix: None,
+        preserve_symlinks: false,
+        tsconfig_paths,
+      },
+      tsconfig,
+      environment_consumer: environment_consumer.into(),
+      environment_name: if environment_consumer == "server" { "ssr" } else { "client" }.into(),
+      convert_external_require: false,
+      builtins: vec![],
+      external,
+      no_external: ResolveOptionsNoExternal::new_vec(vec![]),
+      dedupe: vec![],
+      disable_cache: false,
+      legacy_inconsistent_cjs_interop: false,
+      finalize_bare_specifier: None,
+      finalize_other_specifiers,
+      resolve_subpath_imports,
+      on_warn: None,
+      on_debug: None,
+      yarn_pnp: false,
+    })
+  }
+
+  async fn resolve(
+    plugin: &ViteResolvePlugin,
+    specifier: &str,
+    importer: Option<&str>,
+    custom: CustomField,
+  ) -> anyhow::Result<Option<rolldown_plugin::HookResolveIdOutput>> {
+    resolve_with_kind(plugin, specifier, importer, ImportKind::Import, custom).await
+  }
+
+  async fn resolve_with_kind(
+    plugin: &ViteResolvePlugin,
+    specifier: &str,
+    importer: Option<&str>,
+    kind: ImportKind,
+    custom: CustomField,
+  ) -> anyhow::Result<Option<rolldown_plugin::HookResolveIdOutput>> {
+    let ctx = PluginContext::new_napi_context();
+    let empty_attrs = ImportAttributes::default();
+    plugin
+      .resolve_id(
+        &ctx,
+        &HookResolveIdArgs {
+          importer,
+          importer_raw_id: None,
+          specifier,
+          is_entry: false,
+          kind,
+          custom: Arc::new(custom),
+          attributes: &empty_attrs,
+          importer_attributes: &empty_attrs,
+          importer_source_phase: false,
+        },
+      )
+      .await
+  }
+
+  fn subpath_imports_callback(
+    root: &Path,
+    calls: Arc<AtomicUsize>,
+  ) -> Arc<ResolveSubpathImportsCallback> {
+    let root = root.to_path_buf();
+    Arc::new(move |id, _importer, is_require, _scan| {
+      calls.fetch_add(1, Ordering::SeqCst);
+      let mapped = if let Some(rest) = id.strip_prefix("#x/") {
+        Some(normalize_path(&root.join("shared").join(rest).to_string_lossy()).into_owned())
+      } else if let Some(rest) = id.strip_prefix("#only-import/") {
+        let dir = if is_require { "shared-cjs" } else { "shared" };
+        Some(normalize_path(&root.join(dir).join(rest).to_string_lossy()).into_owned())
+      } else if id == "#dep" {
+        Some("some-pkg".to_string())
+      } else {
+        None
+      };
+      Box::pin(async move { Ok(mapped) })
+    })
+  }
+
+  #[tokio::test]
+  async fn tsconfig_paths_precedes_package_imports_for_hash_specifiers() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    write_file(
+      &root.join("package.json"),
+      r##"{ "imports": { "#x/*": "./shared/*", "#only-import/*": "./shared/*" } }"##,
+    );
+    write_file(
+      &root.join("tsconfig.json"),
+      r##"{ "compilerOptions": { "paths": { "#x/*": ["./override/*", "./shared/*"] } } }"##,
+    );
+    let importer = root.join("src/main.ts");
+    write_file(&importer, "");
+    write_file(&root.join("override/a.ts"), "export const a = 'override';");
+    write_file(&root.join("shared/a.ts"), "export const a = 'shared';");
+    write_file(&root.join("shared/b.ts"), "export const b = 'shared';");
+    write_file(&root.join("override/c.ts"), "export const c = 'override';");
+    write_file(&root.join("shared/d.ts"), "export const d = 'shared';");
+    write_file(&root.join("shared-cjs/d.ts"), "export const d = 'cjs';");
+
+    let imports_calls = Arc::new(AtomicUsize::new(0));
+    let finalize_calls = Arc::new(AtomicUsize::new(0));
+    let finalize_calls_clone = Arc::clone(&finalize_calls);
+    let finalize_other: Arc<FinalizeOtherSpecifiersCallback> = Arc::new(move |resolved, _raw| {
+      finalize_calls_clone.fetch_add(1, Ordering::SeqCst);
+      let out = format!("{resolved}?finalized");
+      Box::pin(async move { Ok(Some(out)) })
+    });
+
+    let plugin = create_plugin(
+      &root,
+      true,
+      None,
+      subpath_imports_callback(&root, Arc::clone(&imports_calls)),
+      Some(finalize_other),
+      "client",
+      ResolveOptionsExternal::Vec(vec![]),
+    );
+    let importer_str = importer.to_str().unwrap();
+
+    // `#x/a` exists in both `override/` and `shared/` -> resolves to `override/a.ts`.
+    let res = resolve(&plugin, "#x/a", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/override/a.ts?finalized"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(finalize_calls.load(Ordering::SeqCst), 1);
+
+    // `scan: true` skips `finalize_other_specifiers`.
+    let mut scan_custom = CustomField::new();
+    scan_custom.insert(ResolveIdOptionsScan, true);
+    let res = resolve(&plugin, "#x/a", Some(importer_str), scan_custom).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/override/a.ts"), "{res:?}");
+    assert_eq!(finalize_calls.load(Ordering::SeqCst), 1);
+
+    // `#x/b` only exists in `shared/` (second `paths` target) -> resolves to `shared/b.ts`.
+    let res = resolve(&plugin, "#x/b", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/shared/b.ts?finalized"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 0);
+
+    // `#x/c` only exists in `override/` (absent in `imports` target `./shared/*`) -> resolves to `override/c.ts`.
+    let res = resolve(&plugin, "#x/c", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/override/c.ts?finalized"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 0);
+
+    // `#only-import/d` is not in `paths` -> resolves via `resolve_subpath_imports` preserving conditions.
+    let res =
+      resolve(&plugin, "#only-import/d", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/shared/d.ts?finalized"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 1);
+
+    // Verify `is_require` condition is still forwarded to `resolve_subpath_imports`.
+    let res = resolve_with_kind(
+      &plugin,
+      "#only-import/d",
+      Some(importer_str),
+      ImportKind::Require,
+      CustomField::new(),
+    )
+    .await
+    .unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/shared-cjs/d.ts?finalized"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 2);
+  }
+
+  #[tokio::test]
+  async fn falls_back_to_subpath_imports_when_no_tsconfig_path_target_exists() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    write_file(
+      &root.join("package.json"),
+      r##"{ "imports": { "#x/*": "./shared/*", "#dep": "some-pkg" } }"##,
+    );
+    write_file(
+      &root.join("tsconfig.json"),
+      r##"{ "compilerOptions": { "paths": { "#x/*": ["./override/*"] } } }"##,
+    );
+    let importer = root.join("src/main.ts");
+    write_file(&importer, "");
+    write_file(&root.join("shared/only-in-imports.ts"), "export const x = 1;");
+    write_file(
+      &root.join("node_modules/some-pkg/package.json"),
+      r#"{ "name": "some-pkg", "main": "index.js" }"#,
+    );
+    write_file(&root.join("node_modules/some-pkg/index.js"), "module.exports = {};");
+
+    let imports_calls = Arc::new(AtomicUsize::new(0));
+    let plugin = create_plugin(
+      &root,
+      true,
+      None,
+      subpath_imports_callback(&root, Arc::clone(&imports_calls)),
+      None,
+      "server",
+      ResolveOptionsExternal::True,
+    );
+    let importer_str = importer.to_str().unwrap();
+
+    // `paths` matches `#x/*`, but `override/only-in-imports` does not exist -> falls back to `resolve_subpath_imports`.
+    let res =
+      resolve(&plugin, "#x/only-in-imports", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/shared/only-in-imports.ts"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 1);
+
+    // `#dep` mapped to a bare specifier via `resolve_subpath_imports` still respects SSR `external`.
+    let res = resolve(&plugin, "#dep", Some(importer_str), CustomField::new()).await.unwrap();
+    let output = res.unwrap();
+    assert_eq!(output.id, "some-pkg");
+    assert!(output.external.as_ref().is_some_and(|e| e.is_external()));
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 2);
+  }
+
+  #[tokio::test]
+  async fn tsconfig_paths_disabled_uses_subpath_imports() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    write_file(&root.join("package.json"), r##"{ "imports": { "#x/*": "./shared/*" } }"##);
+    write_file(
+      &root.join("tsconfig.json"),
+      r##"{ "compilerOptions": { "paths": { "#x/*": ["./override/*", "./shared/*"] } } }"##,
+    );
+    let importer = root.join("src/main.ts");
+    write_file(&importer, "");
+    write_file(&root.join("override/a.ts"), "export const a = 'override';");
+    write_file(&root.join("shared/a.ts"), "export const a = 'shared';");
+    write_file(&root.join("override/c.ts"), "export const c = 'override';");
+
+    let imports_calls = Arc::new(AtomicUsize::new(0));
+    let plugin = create_plugin(
+      &root,
+      false,
+      None,
+      subpath_imports_callback(&root, Arc::clone(&imports_calls)),
+      None,
+      "client",
+      ResolveOptionsExternal::Vec(vec![]),
+    );
+    let importer_str = importer.to_str().unwrap();
+
+    let res = resolve(&plugin, "#x/a", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/shared/a.ts"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 1);
+
+    // With `tsconfig_paths: false`, `#x/c` is rewritten to `shared/c` which does not exist.
+    let res = resolve(&plugin, "#x/c", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.is_none(), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 2);
+  }
+
+  #[tokio::test]
+  async fn preserves_asset_extensions_and_query_hash_suffixes() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    write_file(&root.join("package.json"), r##"{ "imports": { "#x/*": "./shared/*" } }"##);
+    write_file(
+      &root.join("tsconfig.json"),
+      r##"{ "compilerOptions": { "paths": { "#x/*": ["./override/*"] } } }"##,
+    );
+    let importer = root.join("src/main.ts");
+    write_file(&importer, "");
+    write_file(&root.join("override/a.svg"), "<svg/>");
+    write_file(&root.join("override/a.ts"), "export const a = 1;");
+    write_file(&root.join("shared/only-in-imports.svg"), "<svg/>");
+
+    let imports_calls = Arc::new(AtomicUsize::new(0));
+    let plugin = create_plugin(
+      &root,
+      true,
+      None,
+      subpath_imports_callback(&root, Arc::clone(&imports_calls)),
+      None,
+      "client",
+      ResolveOptionsExternal::Vec(vec![]),
+    );
+    let importer_str = importer.to_str().unwrap();
+
+    let res = resolve(&plugin, "#x/a.svg", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/override/a.svg"), "{res:?}");
+
+    let res =
+      resolve(&plugin, "#x/a.svg?raw", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/override/a.svg?raw"), "{res:?}");
+
+    let res =
+      resolve(&plugin, "#x/a.svg?url", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/override/a.svg?url"), "{res:?}");
+
+    let res = resolve(&plugin, "#x/a?raw", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/override/a.ts?raw"), "{res:?}");
+
+    let res =
+      resolve(&plugin, "#x/a.svg#icon", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/override/a.svg#icon"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 0);
+
+    let res =
+      resolve(&plugin, "#x/only-in-imports.svg?raw", Some(importer_str), CustomField::new())
+        .await
+        .unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/shared/only-in-imports.svg?raw"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 1);
+  }
+
+  #[tokio::test]
+  async fn handles_importer_edge_cases_and_no_infinite_recursion() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    write_file(&root.join("package.json"), r##"{ "imports": { "#x/*": "./shared/*" } }"##);
+    write_file(
+      &root.join("tsconfig.json"),
+      r##"{
+        "compilerOptions": {
+          "paths": {
+            "#x/*": ["./override/*"],
+            "#loop/*": ["#loop/*"],
+            "#bare/*": ["some-pkg/*"],
+            "@/*": ["./override/*"]
+          }
+        }
+      }"##,
+    );
+    let importer = root.join("src/main.ts");
+    write_file(&importer, "");
+    write_file(&root.join("src/local.ts"), "export const local = 1;");
+    write_file(&root.join("override/a.ts"), "export const a = 'override';");
+    write_file(&root.join("shared/a.ts"), "export const a = 'shared';");
+
+    let imports_calls = Arc::new(AtomicUsize::new(0));
+    let plugin = create_plugin(
+      &root,
+      true,
+      None,
+      subpath_imports_callback(&root, Arc::clone(&imports_calls)),
+      None,
+      "client",
+      ResolveOptionsExternal::Vec(vec![]),
+    );
+    let importer_str = importer.to_str().unwrap();
+
+    // Importer with query params still discovers `tsconfig.json`.
+    let importer_with_query = format!("{importer_str}?v=123");
+    let res =
+      resolve(&plugin, "#x/a", Some(&importer_with_query), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/override/a.ts"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 0);
+
+    // `importer: None` under auto-discovery falls back to `resolve_subpath_imports`.
+    let res = resolve(&plugin, "#x/a", None, CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/shared/a.ts"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 1);
+
+    // Virtual importer falls back to `resolve_subpath_imports`.
+    let res = resolve(&plugin, "#x/a", Some("virtual:entry"), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/shared/a.ts"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 2);
+
+    // Self-referential `#loop/*` or bare-looking `#bare/*` in `paths` must not infinitely recurse.
+    let res = resolve(&plugin, "#loop/a", Some(importer_str), CustomField::new()).await;
+    assert!(matches!(res, Ok(None) | Err(_)), "{res:?}");
+    let res = resolve(&plugin, "#bare/a", Some(importer_str), CustomField::new()).await;
+    assert!(matches!(res, Ok(None) | Err(_)), "{res:?}");
+
+    // Non-`#` specifiers remain unaffected and never call `resolve_subpath_imports`.
+    let before = imports_calls.load(Ordering::SeqCst);
+    let res = resolve(&plugin, "@/a", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/override/a.ts"), "{res:?}");
+    let res = resolve(&plugin, "./local", Some(importer_str), CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/src/local.ts"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), before);
+
+    // With explicit `tsconfig`, even `importer: None` resolves via `paths`.
+    let manual_calls = Arc::new(AtomicUsize::new(0));
+    let manual_plugin = create_plugin(
+      &root,
+      true,
+      Some(root.join("tsconfig.json").to_str().unwrap().to_string()),
+      subpath_imports_callback(&root, Arc::clone(&manual_calls)),
+      None,
+      "client",
+      ResolveOptionsExternal::Vec(vec![]),
+    );
+    let res = resolve(&manual_plugin, "#x/a", None, CustomField::new()).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/override/a.ts"), "{res:?}");
+    assert_eq!(manual_calls.load(Ordering::SeqCst), 0);
+  }
+
+  #[tokio::test]
+  async fn glob_subpath_imports_respects_tsconfig_paths_without_base_url_shadowing() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    write_file(
+      &root.join("package.json"),
+      r##"{ "imports": { "#x/*": "./shared/*", "#only-import/*": "./shared/*" } }"##,
+    );
+    write_file(
+      &root.join("tsconfig.json"),
+      r##"{ "compilerOptions": { "baseUrl": ".", "paths": { "#x/*": ["./override/*"] } } }"##,
+    );
+    let importer = root.join("src/main.ts");
+    write_file(&importer, "");
+    let importer_str = importer.to_str().unwrap();
+
+    let imports_calls = Arc::new(AtomicUsize::new(0));
+    let plugin = create_plugin(
+      &root,
+      true,
+      None,
+      subpath_imports_callback(&root, Arc::clone(&imports_calls)),
+      None,
+      "client",
+      ResolveOptionsExternal::Vec(vec![]),
+    );
+
+    let mut glob_custom = CustomField::new();
+    glob_custom.insert(ViteImportGlob, ViteImportGlobValue(true));
+    let res = resolve(&plugin, "#x/*", Some(importer_str), glob_custom).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/override/*"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 0);
+
+    // `baseUrl: "."` must not shadow `#only-import/*` in `package.json` `imports`.
+    let mut glob_custom = CustomField::new();
+    glob_custom.insert(ViteImportGlob, ViteImportGlobValue(true));
+    let res = resolve(&plugin, "#only-import/*", Some(importer_str), glob_custom).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/shared/*"), "{res:?}");
+    assert_eq!(imports_calls.load(Ordering::SeqCst), 1);
+
+    // With `tsconfig_paths: false`, `#x/*` resolves via `resolve_subpath_imports`.
+    let disabled_calls = Arc::new(AtomicUsize::new(0));
+    let disabled_plugin = create_plugin(
+      &root,
+      false,
+      None,
+      subpath_imports_callback(&root, Arc::clone(&disabled_calls)),
+      None,
+      "client",
+      ResolveOptionsExternal::Vec(vec![]),
+    );
+    let mut glob_custom = CustomField::new();
+    glob_custom.insert(ViteImportGlob, ViteImportGlobValue(true));
+    let res = resolve(&disabled_plugin, "#x/*", Some(importer_str), glob_custom).await.unwrap();
+    assert!(res.as_ref().unwrap().id.ends_with("/shared/*"), "{res:?}");
+    assert_eq!(disabled_calls.load(Ordering::SeqCst), 1);
   }
 }

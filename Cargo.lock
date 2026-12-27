@@ -3138,6 +3138,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sugar_path",
+ "tempfile",
+ "tokio",
  "url",
 ]
 

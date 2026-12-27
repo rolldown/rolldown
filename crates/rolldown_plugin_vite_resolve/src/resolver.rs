@@ -269,6 +269,7 @@ fn u8_to_bools<const N: usize>(n: u8) -> [bool; N] {
 pub struct Resolver {
   inner: oxc_resolver::Resolver,
   inner_for_external: oxc_resolver::Resolver,
+  inner_without_imports: Option<oxc_resolver::Resolver>,
   lock: Arc<ResolverLock>,
   built_in_checker: Arc<BuiltinChecker>,
   resolver_caches: Arc<ResolverCaches>,
@@ -294,9 +295,16 @@ impl Resolver {
       condition_names: external_condition_names,
       ..inner.options().clone()
     });
+    // Used to try `tsconfig.json` `paths` for `#` specifiers before calling Vite's
+    // `resolve_subpath_imports` without letting `oxc_resolver` intercept `package.json` `imports`.
+    // Shares `inner`'s cache because `tsconfig`, `package_map`, and `yarn_pnp` are unchanged.
+    let inner_without_imports = base_options.tsconfig_paths.then(|| {
+      inner.clone_with_options(ResolveOptions { imports_fields: vec![], ..inner.options().clone() })
+    });
     Self {
       inner,
       inner_for_external,
+      inner_without_imports,
       lock: resolver_lock,
       built_in_checker,
       resolver_caches,
@@ -311,9 +319,29 @@ impl Resolver {
     importer: Option<&str>,
     external: bool,
   ) -> Result<oxc_resolver::Resolution, oxc_resolver::ResolveError> {
+    let inner_resolver = if external { &self.inner_for_external } else { &self.inner };
+    self.resolve_raw_with(inner_resolver, specifier, importer)
+  }
+
+  pub fn resolve_raw_without_imports(
+    &self,
+    specifier: &str,
+    importer: Option<&str>,
+  ) -> Result<oxc_resolver::Resolution, oxc_resolver::ResolveError> {
+    let Some(inner_resolver) = &self.inner_without_imports else {
+      return Err(oxc_resolver::ResolveError::NotFound(specifier.to_string()));
+    };
+    self.resolve_raw_with(inner_resolver, specifier, importer)
+  }
+
+  fn resolve_raw_with(
+    &self,
+    inner_resolver: &oxc_resolver::Resolver,
+    specifier: &str,
+    importer: Option<&str>,
+  ) -> Result<oxc_resolver::Resolution, oxc_resolver::ResolveError> {
     let _guard = self.lock.lock_for_update();
 
-    let inner_resolver = if external { &self.inner_for_external } else { &self.inner };
     let result = if let Some(importer) = importer {
       // check if `is_absolute` to avoid extra `join` overhead
       if Path::new(importer).is_absolute() {
@@ -361,10 +389,14 @@ impl Resolver {
 
   /// Apply the tsconfig `paths`/`baseUrl` alias mapping to `specifier` without checking whether the mapped target exists
   /// on disk. Used to resolve `import.meta.glob` specifiers, where the mapped path does not point at a real file.
+  ///
+  /// When `paths_only` is `true`, only explicit `compilerOptions.paths` entries are considered so that
+  /// `baseUrl` does not shadow `package.json` `imports` for `#` glob patterns.
   pub fn resolve_tsconfig_path_alias(
     &self,
     importer: &str,
     specifier: &str,
+    paths_only: bool,
   ) -> Result<Vec<String>, oxc_resolver::ResolveError> {
     let _guard = self.lock.lock_for_update();
 
@@ -377,6 +409,9 @@ impl Resolver {
     let Some(tsconfig) = self.inner.find_tsconfig(importer_path.as_ref())? else {
       return Ok(Vec::new());
     };
+    if paths_only && !tsconfig_paths_match(&tsconfig, specifier) {
+      return Ok(Vec::new());
+    }
     Ok(
       tsconfig
         .resolve_path_alias_or_base_url(specifier)
@@ -586,6 +621,21 @@ impl Resolver {
     }
     false
   }
+}
+
+fn tsconfig_paths_match(tsconfig: &oxc_resolver::TsConfig, specifier: &str) -> bool {
+  let Some(paths) = &tsconfig.compiler_options.paths else {
+    return false;
+  };
+  if paths.get(specifier).is_some_and(|targets| !targets.is_empty()) {
+    return true;
+  }
+  paths.iter().any(|(pattern, targets)| {
+    !targets.is_empty()
+      && pattern.split_once('*').is_some_and(|(prefix, suffix)| {
+        specifier.strip_prefix(prefix).and_then(|rest| rest.strip_suffix(suffix)).is_some()
+      })
+  })
 }
 
 fn should_dedupe(specifier: &str, dedupe: &FxHashSet<String>) -> bool {

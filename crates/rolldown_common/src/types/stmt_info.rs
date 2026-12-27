@@ -1,6 +1,7 @@
 use bitflags::bitflags;
 use oxc::semantic::NodeId;
 use oxc_index::IndexVec;
+use oxc_str::CompactStr;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
@@ -23,14 +24,16 @@ const _: () = assert!(size_of::<DeclaredSymbols>() == size_of::<Vec<TaggedSymbol
 
 bitflags! {
   /// CommonJS exports-object uses recorded on a static member chain such as `barrel.lib` or
-  /// `ns.default`. Distinguishes direct writes on the value from writes through `.default` so an
-  /// immutable namespace (`export * as lib from './lib.cjs'`) ignores direct getter-only writes.
+  /// `ns.default`. Distinguishes direct uses on the value from uses through `.default` (or a
+  /// computed lookup that may select `"default"`) so an immutable namespace (`export * as lib`)
+  /// ignores direct getter-only writes while mutable exports ignore computed property reads.
   #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
   pub struct CjsMemberUseFlags: u8 {
     const WRITE = 1 << 0;
     const DEFAULT_WRITE = 1 << 1;
     const CALL = 1 << 2;
     const ESCAPE = 1 << 3;
+    const DEFAULT_ESCAPE = 1 << 4;
   }
 }
 
@@ -41,6 +44,10 @@ pub struct CjsReceiverRefs {
   pub replacements: FxHashMap<NodeId, SymbolRef>,
   /// CJS object uses on static member chains such as `barrel.lib` or `ns.default`.
   pub member_uses: FxHashMap<NodeId, CjsMemberUseFlags>,
+  /// Static method calls `alias.foo()` on local aliases of an imported symbol.
+  pub alias_symbol_calls: FxHashMap<SymbolRef, Vec<CompactStr>>,
+  /// Static method calls `alias.foo()` on local aliases of a static member chain.
+  pub alias_member_calls: FxHashMap<NodeId, Vec<CompactStr>>,
   pub dependencies: Vec<(StmtInfoIdx, SymbolRef)>,
   /// A replaced method can access any sibling, but only if its installer survives.
   pub writes: Vec<(StmtInfoIdx, SymbolRef)>,

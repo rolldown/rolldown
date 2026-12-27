@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use oxc::ast::{
   AstKind, MemberExpressionKind,
   ast::{self, AssignmentExpression, Expression, IdentifierReference, PropertyKey},
@@ -96,7 +98,7 @@ enum CjsObjectUseKind<'ast> {
   ComputedCall,
   Write,
   DefaultWrite,
-  DefaultCall,
+  DefaultCall(Option<&'ast str>),
   DefaultEscape,
   DefaultAlias { target: SymbolId, also_escapes: bool },
   ObjectDestructure,
@@ -107,7 +109,7 @@ enum CjsObjectUseKind<'ast> {
 
 bitflags::bitflags! {
   #[derive(Clone, Copy, Default)]
-  struct CjsAliasUseFlags: u8 {
+  struct CjsAliasUseFlags: u16 {
     const WRITE = 1 << 0;
     const STATIC_CALL = 1 << 1;
     const COMPUTED_CALL = 1 << 2;
@@ -116,8 +118,13 @@ bitflags::bitflags! {
     const OBJECT_ASSIGN_SOURCE = 1 << 5;
     const DEFAULT_WRITE = 1 << 6;
     const DEFAULT_CALL = 1 << 7;
+    const DEFAULT_ESCAPE = 1 << 8;
   }
 }
+
+/// Maximum distinct static method call names retained per alias SCC before falling back to a
+/// computed-call summary, keeping SCC propagation strictly linear in graph size.
+const MAX_STATIC_ALIAS_CALL_NAMES: usize = 16;
 
 #[derive(Clone, Copy)]
 struct AliasRebindInfo {
@@ -137,8 +144,10 @@ struct CjsAliasState<'ast> {
   ref_to_symbol: FxHashMap<ReferenceId, SymbolId>,
   /// Direct uses classified for each tracked local alias symbol.
   uses: FxHashMap<SymbolId, CjsAliasUseFlags>,
-  /// Static method calls `alias.foo()` on tracked local aliases in CommonJS modules.
+  /// Static method call sites `alias.foo()` on tracked local aliases in CommonJS modules.
   static_calls: FxHashMap<SymbolId, Vec<(StmtInfoIdx, NodeId, &'ast str)>>,
+  /// Distinct static method names called on tracked local aliases (`alias.foo()` / `alias.default.foo()`).
+  static_call_names: FxHashMap<SymbolId, Vec<&'ast str>>,
   /// Chained alias edges `source_alias -> (target_alias, is_default_prop_edge)`.
   edges: FxHashMap<SymbolId, Vec<(SymbolId, bool)>>,
   /// Deduplicated origins bound to local aliases (`const alias = <origin>` or `alias = <origin>`).
@@ -171,13 +180,13 @@ pub(super) struct CjsScanState<'ast> {
   pub(super) annex_b_writes: Vec<SymbolId>,
   /// The exports object can be replaced or its properties written through `this`.
   pub(super) has_unknown_writes: bool,
-  /// An accessor or unknown descriptor was installed on `exports`/`module.exports`.
-  has_accessor: bool,
   /// The wrapper uses the object as a receiver or lets it escape.
   has_wrapper_receiver: bool,
   pub(super) interop: CjsDefaultInterop,
   /// Lazily allocated state for tracking local aliases of `exports` or imported CJS objects.
   aliases: Option<Box<CjsAliasState<'ast>>>,
+  /// Cached first non-spread argument `NodeId` for spread-prefixed `Object.*`/`Reflect.*` calls.
+  call_first_non_spread_arg: RefCell<FxHashMap<NodeId, Option<NodeId>>>,
 }
 
 impl CjsScanState<'_> {
@@ -197,10 +206,10 @@ impl CjsScanState<'_> {
       bindings: FxHashMap::default(),
       annex_b_writes: Vec::new(),
       has_unknown_writes: false,
-      has_accessor: false,
       has_wrapper_receiver: false,
       interop: CjsDefaultInterop::default(),
       aliases: None,
+      call_first_non_spread_arg: RefCell::new(FxHashMap::default()),
     }
   }
 
@@ -307,7 +316,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   /// even when a named import only reads the property.
   fn record_cjs_descriptor(&mut self, call: &ast::CallExpression<'_>) -> bool {
     let Some(ast::Argument::ObjectExpression(descriptor)) = call.arguments.get(2) else {
-      self.cjs.has_accessor = true;
       self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Unknown));
       return false;
     };
@@ -320,7 +328,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         .and_then(PropertyKey::static_name)
         .filter(|key| key != "__proto__" || prop.as_property().is_some_and(|p| p.value.is_null()))
       else {
-        self.cjs.has_accessor = true;
         self.cjs.function_exports.push((None, self.current_stmt_idx, CjsFunction::Unknown));
         return false;
       };
@@ -356,9 +363,6 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         _ => CjsFunction::Unknown,
       };
       self.cjs.function_exports.push((None, self.current_stmt_idx, target));
-    }
-    if has_accessor {
-      self.cjs.has_accessor = true;
     }
     has_value && !has_accessor
   }
@@ -519,18 +523,22 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           None => CjsObjectUseKind::ComputedCall,
         };
       }
-      // For a namespace alias (`export * as lib from './lib.cjs'`), direct writes to `alias.n`
-      // fail on the getter-only namespace, while operations on `alias.default` reach the mutable
-      // exports object. Classify `child.default` recursively so both are distinguished.
-      if member.static_property_name().is_some_and(|name| name == "default") {
+      // For a namespace alias (`export * as lib` or `import * as ns`), direct writes to `alias.n`
+      // or `alias[key] = 2` fail on the getter-only namespace, while operations on `alias.default`
+      // — or a computed lookup `alias[key]` that can select `"default"` — reach the mutable
+      // exports object. Classify the member expression recursively so both are distinguished.
+      if member.static_property_name().is_none_or(|name| name == "default") {
         return match self.classify_cjs_object_use(member_idx, parent.node_id(), write) {
           CjsObjectUseKind::Read => CjsObjectUseKind::Read,
           CjsObjectUseKind::Write | CjsObjectUseKind::DefaultWrite => {
             CjsObjectUseKind::DefaultWrite
           }
-          CjsObjectUseKind::StaticCall(_)
-          | CjsObjectUseKind::ComputedCall
-          | CjsObjectUseKind::DefaultCall => CjsObjectUseKind::DefaultCall,
+          CjsObjectUseKind::StaticCall(name) | CjsObjectUseKind::DefaultCall(Some(name)) => {
+            CjsObjectUseKind::DefaultCall(Some(name))
+          }
+          CjsObjectUseKind::ComputedCall | CjsObjectUseKind::DefaultCall(None) => {
+            CjsObjectUseKind::DefaultCall(None)
+          }
           CjsObjectUseKind::Alias { target, also_escapes, .. }
           | CjsObjectUseKind::DefaultAlias { target, also_escapes } => {
             CjsObjectUseKind::DefaultAlias { target, also_escapes }
@@ -560,7 +568,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           && let Expression::Identifier(id) = callee.object()
           && let Some(name) = callee.static_property_name().and_then(JSStr::as_str)
         {
-          let is_target_arg = is_potential_first_arg(call, child);
+          let is_target_arg = self.is_potential_first_arg(call, child);
           if is_target_arg
             && matches!(id.name.as_str(), "Object" | "Reflect")
             && matches!(
@@ -610,9 +618,28 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
           CjsObjectUseKind::Escape
         }
       }
-      AstKind::UnaryExpression(_)
-      | AstKind::BinaryExpression(_)
-      | AstKind::ExpressionStatement(_) => CjsObjectUseKind::Read,
+      // Only unary and binary operators that never invoke `ToPrimitive` / `valueOf` / `toString`
+      // or user hooks (`Symbol.hasInstance`) are pure reads.
+      AstKind::UnaryExpression(expr)
+        if matches!(
+          expr.operator,
+          ast::UnaryOperator::LogicalNot
+            | ast::UnaryOperator::Typeof
+            | ast::UnaryOperator::Void
+            | ast::UnaryOperator::Delete
+        ) =>
+      {
+        CjsObjectUseKind::Read
+      }
+      AstKind::BinaryExpression(expr)
+        if matches!(
+          expr.operator,
+          ast::BinaryOperator::StrictEquality | ast::BinaryOperator::StrictInequality
+        ) || (expr.operator == ast::BinaryOperator::In && expr.right.node_id() == child) =>
+      {
+        CjsObjectUseKind::Read
+      }
+      AstKind::ExpressionStatement(_) => CjsObjectUseKind::Read,
       AstKind::IfStatement(stmt) if stmt.test.node_id() == child => CjsObjectUseKind::Read,
       AstKind::WhileStatement(stmt) if stmt.test.node_id() == child => CjsObjectUseKind::Read,
       AstKind::DoWhileStatement(stmt) if stmt.test.node_id() == child => CjsObjectUseKind::Read,
@@ -655,6 +682,27 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         aliases.ref_to_symbol.insert(ref_id, target);
       }
     }
+  }
+
+  /// Returns true if `child` is argument 0 or every preceding argument is a spread element
+  /// (which could expand to zero elements at runtime). Cached per spread-prefixed call in O(N).
+  fn is_potential_first_arg(&self, call: &ast::CallExpression<'_>, child: NodeId) -> bool {
+    let Some(first) = call.arguments.first() else { return false };
+    if first.node_id() == child {
+      return true;
+    }
+    if !matches!(first, ast::Argument::SpreadElement(_)) {
+      return false;
+    }
+    let first_non_spread =
+      *self.cjs.call_first_non_spread_arg.borrow_mut().entry(call.node_id()).or_insert_with(|| {
+        call
+          .arguments
+          .iter()
+          .find(|arg| !matches!(arg, ast::Argument::SpreadElement(_)))
+          .map(ast::Argument::node_id)
+      });
+    first_non_spread == Some(child)
   }
 
   fn register_rebind_candidate(&mut self, target: SymbolId, decl_idx: usize) {
@@ -700,7 +748,8 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   }
 
   pub(super) fn record_cjs_alias_rebind(&mut self, assign: &ast::AssignmentExpression<'ast>) {
-    if assign.operator != ast::AssignmentOperator::Assign || !is_fresh_non_cjs_value(&assign.right)
+    if assign.operator != ast::AssignmentOperator::Assign
+      || !is_fresh_non_cjs_value(&assign.right, 0)
     {
       return;
     }
@@ -791,7 +840,19 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     match kind {
       CjsObjectUseKind::Read => {}
       CjsObjectUseKind::StaticCall(name) => {
-        *aliases.uses.entry(symbol).or_default() |= CjsAliasUseFlags::STATIC_CALL;
+        let flags = aliases.uses.entry(symbol).or_default();
+        if !flags.contains(CjsAliasUseFlags::COMPUTED_CALL) {
+          let names = aliases.static_call_names.entry(symbol).or_default();
+          if !names.contains(&name) {
+            if names.len() >= MAX_STATIC_ALIAS_CALL_NAMES {
+              names.clear();
+              *flags |= CjsAliasUseFlags::COMPUTED_CALL;
+            } else {
+              names.push(name);
+              *flags |= CjsAliasUseFlags::STATIC_CALL;
+            }
+          }
+        }
         if record_static_call_sites {
           aliases.static_calls.entry(symbol).or_default().push((stmt_idx, ident.node_id(), name));
         }
@@ -799,7 +860,22 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       CjsObjectUseKind::ComputedCall => {
         *aliases.uses.entry(symbol).or_default() |= CjsAliasUseFlags::COMPUTED_CALL;
       }
-      CjsObjectUseKind::DefaultCall => {
+      CjsObjectUseKind::DefaultCall(Some(name)) => {
+        let flags = aliases.uses.entry(symbol).or_default();
+        if !flags.intersects(CjsAliasUseFlags::COMPUTED_CALL | CjsAliasUseFlags::DEFAULT_CALL) {
+          let names = aliases.static_call_names.entry(symbol).or_default();
+          if !names.contains(&name) {
+            if names.len() >= MAX_STATIC_ALIAS_CALL_NAMES {
+              names.clear();
+              *flags |= CjsAliasUseFlags::DEFAULT_CALL;
+            } else {
+              names.push(name);
+              *flags |= CjsAliasUseFlags::STATIC_CALL;
+            }
+          }
+        }
+      }
+      CjsObjectUseKind::DefaultCall(None) => {
         *aliases.uses.entry(symbol).or_default() |= CjsAliasUseFlags::DEFAULT_CALL;
       }
       CjsObjectUseKind::Write => {
@@ -830,15 +906,18 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       }
       CjsObjectUseKind::DefaultAlias { target, also_escapes } => {
         if also_escapes {
-          *aliases.uses.entry(symbol).or_default() |= CjsAliasUseFlags::ESCAPE;
+          *aliases.uses.entry(symbol).or_default() |= CjsAliasUseFlags::DEFAULT_ESCAPE;
         }
         aliases.edges.entry(symbol).or_default().push((target, true));
         if register_new_aliases {
           self.register_cjs_alias_symbol(target);
         }
       }
-      CjsObjectUseKind::Escape | CjsObjectUseKind::DefaultEscape => {
+      CjsObjectUseKind::Escape => {
         *aliases.uses.entry(symbol).or_default() |= CjsAliasUseFlags::ESCAPE;
+      }
+      CjsObjectUseKind::DefaultEscape => {
+        *aliases.uses.entry(symbol).or_default() |= CjsAliasUseFlags::DEFAULT_ESCAPE;
       }
     }
   }
@@ -872,16 +951,41 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   ) {
     let flag = match self.classify_cjs_object_use(idx, node, write) {
       CjsObjectUseKind::Read => return,
-      CjsObjectUseKind::StaticCall(_)
-      | CjsObjectUseKind::ComputedCall
-      | CjsObjectUseKind::DefaultCall => SymbolRefFlags::HasComputedMemberCall,
+      CjsObjectUseKind::StaticCall(name) | CjsObjectUseKind::DefaultCall(Some(name)) => {
+        let names = self
+          .result
+          .stmt_infos
+          .cjs_receiver_refs
+          .get_or_insert_default()
+          .alias_symbol_calls
+          .entry(symbol)
+          .or_default();
+        if !names.iter().any(|existing| existing == name) {
+          names.push(CompactStr::from(name));
+        }
+        return;
+      }
+      CjsObjectUseKind::ComputedCall | CjsObjectUseKind::DefaultCall(None) => {
+        SymbolRefFlags::HasComputedMemberCall
+      }
       CjsObjectUseKind::Write | CjsObjectUseKind::DefaultWrite => {
         SymbolRefFlags::HasComputedMemberWrite
       }
       CjsObjectUseKind::ObjectDestructure
       | CjsObjectUseKind::ObjectAssignSource
-      | CjsObjectUseKind::Escape
-      | CjsObjectUseKind::DefaultEscape => SymbolRefFlags::CjsObjectEscapes,
+      | CjsObjectUseKind::Escape => SymbolRefFlags::CjsObjectEscapes,
+      CjsObjectUseKind::DefaultEscape => {
+        if self
+          .result
+          .named_imports
+          .get(&symbol)
+          .is_some_and(|import| matches!(import.imported, Specifier::Star))
+        {
+          SymbolRefFlags::CjsObjectEscapes
+        } else {
+          return;
+        }
+      }
       CjsObjectUseKind::Alias { target, also_escapes, decl_idx } => {
         self.track_cjs_alias(CjsAliasOrigin::ImportSymbol(symbol), target, decl_idx, false);
         if also_escapes {
@@ -892,7 +996,13 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       }
       CjsObjectUseKind::DefaultAlias { target, also_escapes } => {
         self.track_cjs_alias(CjsAliasOrigin::ImportSymbol(symbol), target, None, true);
-        if also_escapes {
+        if also_escapes
+          && self
+            .result
+            .named_imports
+            .get(&symbol)
+            .is_some_and(|import| matches!(import.imported, Specifier::Star))
+        {
           SymbolRefFlags::CjsObjectEscapes
         } else {
           return;
@@ -905,15 +1015,29 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
   pub(super) fn record_member_cjs_object_use(&mut self, idx: usize, node: NodeId, write: bool) {
     let flag = match self.classify_cjs_object_use(idx, node, write) {
       CjsObjectUseKind::Read => return,
-      CjsObjectUseKind::StaticCall(_)
-      | CjsObjectUseKind::ComputedCall
-      | CjsObjectUseKind::DefaultCall => CjsMemberUseFlags::CALL,
+      CjsObjectUseKind::StaticCall(name) | CjsObjectUseKind::DefaultCall(Some(name)) => {
+        let names = self
+          .result
+          .stmt_infos
+          .cjs_receiver_refs
+          .get_or_insert_default()
+          .alias_member_calls
+          .entry(node)
+          .or_default();
+        if !names.iter().any(|existing| existing == name) {
+          names.push(CompactStr::from(name));
+        }
+        return;
+      }
+      CjsObjectUseKind::ComputedCall | CjsObjectUseKind::DefaultCall(None) => {
+        CjsMemberUseFlags::CALL
+      }
       CjsObjectUseKind::Write => CjsMemberUseFlags::WRITE,
       CjsObjectUseKind::DefaultWrite => CjsMemberUseFlags::DEFAULT_WRITE,
       CjsObjectUseKind::ObjectDestructure
       | CjsObjectUseKind::ObjectAssignSource
-      | CjsObjectUseKind::Escape
-      | CjsObjectUseKind::DefaultEscape => CjsMemberUseFlags::ESCAPE,
+      | CjsObjectUseKind::Escape => CjsMemberUseFlags::ESCAPE,
+      CjsObjectUseKind::DefaultEscape => CjsMemberUseFlags::DEFAULT_ESCAPE,
       CjsObjectUseKind::Alias { target, also_escapes, decl_idx } => {
         self.track_cjs_alias(CjsAliasOrigin::MemberExpr(node), target, decl_idx, false);
         if also_escapes {
@@ -925,7 +1049,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       CjsObjectUseKind::DefaultAlias { target, also_escapes } => {
         self.track_cjs_alias(CjsAliasOrigin::MemberExpr(node), target, None, true);
         if also_escapes {
-          CjsMemberUseFlags::ESCAPE
+          CjsMemberUseFlags::DEFAULT_ESCAPE
         } else {
           return;
         }
@@ -954,6 +1078,7 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         aliases.ref_to_symbol.clear();
         aliases.uses.clear();
         aliases.static_calls.clear();
+        aliases.static_call_names.clear();
         aliases.edges.clear();
       }
       let mut visitor = CjsAliasFallbackVisitor {
@@ -975,16 +1100,17 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
     // Fast path: when there are no chained aliases (`const b = a`), each origin only needs its
     // root symbol's direct flags with zero graph traversal or summary map allocations.
-    let summaries = if aliases.edges.is_empty() {
-      None
+    let (summaries, call_summaries) = if aliases.edges.is_empty() {
+      (None, None)
     } else {
-      Some(compute_alias_summaries(
+      let (flag_map, call_map) = compute_alias_summaries(
         &aliases,
         &exported_symbols,
         self.result.symbol_ref_db.scoping(),
         has_direct_eval,
         is_commonjs,
-      ))
+      );
+      (Some(flag_map), call_map)
     };
 
     let mut cjs_exports_roots = Vec::new();
@@ -1001,17 +1127,20 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         ),
       };
       let use_flags = if is_default { promote_to_default_flags(raw_flags) } else { raw_flags };
+      let static_names: &[&'ast str] = match &call_summaries {
+        Some(calls) => calls.get(&root).map_or(&[][..], Vec::as_slice),
+        None => aliases.static_call_names.get(&root).map_or(&[][..], Vec::as_slice),
+      };
       match origin {
         CjsAliasOrigin::CjsExports => {
           if !is_commonjs {
             continue;
           }
           cjs_exports_roots.push(root);
-          let mut bad =
-            CjsAliasUseFlags::WRITE | CjsAliasUseFlags::COMPUTED_CALL | CjsAliasUseFlags::ESCAPE;
-          if self.cjs.has_accessor {
-            bad |= CjsAliasUseFlags::OBJECT_ASSIGN_SOURCE;
-          }
+          let bad = CjsAliasUseFlags::WRITE
+            | CjsAliasUseFlags::DEFAULT_WRITE
+            | CjsAliasUseFlags::COMPUTED_CALL
+            | CjsAliasUseFlags::ESCAPE;
           if use_flags.intersects(bad) {
             self.cjs.has_unknown_writes = true;
             self.result.ast_usage.remove(EcmaModuleAstUsage::AllStaticExportPropertyAccess);
@@ -1019,11 +1148,27 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         }
         CjsAliasOrigin::ImportSymbol(symbol) => {
           // A namespace import (`import * as ns` / `import defer * as ns`) rejects direct writes;
-          // only writes through `.default` can mutate the underlying CommonJS exports object.
+          // only writes through `.default` (or computed lookups that may select `"default"`) can
+          // mutate the underlying CommonJS exports object.
           let is_namespace = matches!(self.result.named_imports[&symbol].imported, Specifier::Star);
           let flags = to_importer_symbol_flags(use_flags, is_namespace);
           if !flags.is_empty() {
             symbol.flags_mut(&mut self.result.symbol_ref_db).insert(flags);
+          }
+          if !flags.contains(SymbolRefFlags::HasComputedMemberCall) && !static_names.is_empty() {
+            let entry = self
+              .result
+              .stmt_infos
+              .cjs_receiver_refs
+              .get_or_insert_default()
+              .alias_symbol_calls
+              .entry(symbol)
+              .or_default();
+            for &name in static_names {
+              if !entry.iter().any(|existing| existing == name) {
+                entry.push(CompactStr::from(name));
+              }
+            }
           }
         }
         CjsAliasOrigin::MemberExpr(node_id) => {
@@ -1037,6 +1182,21 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               .member_uses
               .entry(node_id)
               .or_default() |= flags;
+          }
+          if !flags.contains(CjsMemberUseFlags::CALL) && !static_names.is_empty() {
+            let entry = self
+              .result
+              .stmt_infos
+              .cjs_receiver_refs
+              .get_or_insert_default()
+              .alias_member_calls
+              .entry(node_id)
+              .or_default();
+            for &name in static_names {
+              if !entry.iter().any(|existing| existing == name) {
+                entry.push(CompactStr::from(name));
+              }
+            }
           }
         }
       }
@@ -1301,16 +1461,20 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               self.check_object_define_property(call_expr)
             }
             _ => {
-              if let CjsObjectUseKind::Alias { target, also_escapes, decl_idx } =
-                self.classify_cjs_object_use(cursor, parent.node_id(), false)
+              if let AstKind::AssignmentExpression(assignment_expr) = parent_parent_kind
+                && assignment_expr.left.node_id() == parent.node_id()
               {
-                self.track_cjs_alias(CjsAliasOrigin::CjsExports, target, decl_idx, false);
-                return also_escapes.then_some(CommonJsAstType::DynamicWrite);
+                return self.check_assignment_is_cjs_reexport(assignment_expr);
               }
-              if let AstKind::AssignmentExpression(assignment_expr) = parent_parent_kind {
-                self.check_assignment_is_cjs_reexport(assignment_expr)
-              } else {
-                None
+              match self.classify_cjs_object_use(cursor, parent.node_id(), false) {
+                CjsObjectUseKind::Alias { target, also_escapes, decl_idx } => {
+                  self.track_cjs_alias(CjsAliasOrigin::CjsExports, target, decl_idx, false);
+                  also_escapes.then_some(CommonJsAstType::DynamicWrite)
+                }
+                CjsObjectUseKind::Read
+                | CjsObjectUseKind::ObjectAssignSource
+                | CjsObjectUseKind::ObjectDestructure => None,
+                _ => Some(CommonJsAstType::DynamicWrite),
               }
             }
           }
@@ -1328,13 +1492,15 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
         self.check_object_define_property(call_expr)
       }
       _ if matches!(ty, CjsGlobalAssignmentType::ExportsAssignment) => {
-        if let CjsObjectUseKind::Alias { target, also_escapes, decl_idx } =
-          self.classify_cjs_object_use(self.visit_path.len(), ident_ref.node_id(), false)
-        {
-          self.track_cjs_alias(CjsAliasOrigin::CjsExports, target, decl_idx, false);
-          also_escapes.then_some(CommonJsAstType::DynamicWrite)
-        } else {
-          None
+        match self.classify_cjs_object_use(self.visit_path.len(), ident_ref.node_id(), false) {
+          CjsObjectUseKind::Alias { target, also_escapes, decl_idx } => {
+            self.track_cjs_alias(CjsAliasOrigin::CjsExports, target, decl_idx, false);
+            also_escapes.then_some(CommonJsAstType::DynamicWrite)
+          }
+          CjsObjectUseKind::Read
+          | CjsObjectUseKind::ObjectAssignSource
+          | CjsObjectUseKind::ObjectDestructure => None,
+          _ => Some(CommonJsAstType::DynamicWrite),
         }
       }
       _ => None,
@@ -1564,32 +1730,25 @@ pub enum CjsGlobalAssignmentType {
   ExportsAssignment,
 }
 
-/// Returns true if `child` is argument 0 or every preceding argument is a spread element
-/// (which could expand to zero elements at runtime).
-fn is_potential_first_arg(call: &ast::CallExpression<'_>, child: NodeId) -> bool {
-  for arg in &call.arguments {
-    if arg.node_id() == child {
-      return true;
-    }
-    if !matches!(arg, ast::Argument::SpreadElement(_)) {
-      return false;
-    }
+/// Returns true if `expr` recursively evaluates to a fresh plain value (primitives, plain object
+/// literals without spreads/accessors/methods/`__proto__`, or plain array literals without spreads)
+/// that cannot alias or contain any existing CommonJS exports object.
+fn is_fresh_non_cjs_value(expr: &Expression<'_>, depth: u8) -> bool {
+  if depth > 8 {
+    return false;
   }
-  false
-}
-
-/// Returns true if `expr` evaluates to a fresh value that cannot alias any existing CJS object.
-fn is_fresh_non_cjs_value(expr: &Expression<'_>) -> bool {
   match expr.get_inner_expression() {
-    Expression::ObjectExpression(obj) => obj
-      .properties
-      .iter()
-      .all(|prop| prop.key().and_then(PropertyKey::static_name).is_none_or(|k| k != "__proto__")),
-    Expression::ArrayExpression(_)
-    | Expression::FunctionExpression(_)
-    | Expression::ArrowFunctionExpression(_)
-    | Expression::ClassExpression(_)
-    | Expression::TemplateLiteral(_)
+    Expression::ObjectExpression(obj) => obj.properties.iter().all(|prop| {
+      let ast::ObjectPropertyKind::ObjectProperty(prop) = prop else { return false };
+      prop.key.static_name().is_none_or(|k| k != "__proto__")
+        && is_fresh_non_cjs_value(&prop.value, depth + 1)
+    }),
+    Expression::ArrayExpression(arr) => arr.elements.iter().all(|elem| match elem {
+      ast::ArrayExpressionElement::Elision(_) => true,
+      ast::ArrayExpressionElement::SpreadElement(_) => false,
+      elem => elem.as_expression().is_some_and(|e| is_fresh_non_cjs_value(e, depth + 1)),
+    }),
+    Expression::TemplateLiteral(_)
     | Expression::UnaryExpression(_)
     | Expression::BinaryExpression(_) => true,
     expr => expr.is_literal(),
@@ -1601,19 +1760,19 @@ fn promote_to_default_flags(flags: CjsAliasUseFlags) -> CjsAliasUseFlags {
   if flags.intersects(CjsAliasUseFlags::WRITE | CjsAliasUseFlags::DEFAULT_WRITE) {
     out |= CjsAliasUseFlags::DEFAULT_WRITE;
   }
-  if flags.intersects(
-    CjsAliasUseFlags::STATIC_CALL
-      | CjsAliasUseFlags::COMPUTED_CALL
-      | CjsAliasUseFlags::DEFAULT_CALL,
-  ) {
+  if flags.contains(CjsAliasUseFlags::STATIC_CALL) {
+    out |= CjsAliasUseFlags::STATIC_CALL;
+  }
+  if flags.intersects(CjsAliasUseFlags::COMPUTED_CALL | CjsAliasUseFlags::DEFAULT_CALL) {
     out |= CjsAliasUseFlags::DEFAULT_CALL;
   }
   if flags.intersects(
     CjsAliasUseFlags::ESCAPE
+      | CjsAliasUseFlags::DEFAULT_ESCAPE
       | CjsAliasUseFlags::OBJECT_DESTRUCTURE
       | CjsAliasUseFlags::OBJECT_ASSIGN_SOURCE,
   ) {
-    out |= CjsAliasUseFlags::ESCAPE;
+    out |= CjsAliasUseFlags::DEFAULT_ESCAPE;
   }
   out
 }
@@ -1639,19 +1798,22 @@ fn direct_alias_flags(
   flags
 }
 
-fn compute_alias_summaries(
-  aliases: &CjsAliasState<'_>,
+#[expect(clippy::type_complexity)]
+fn compute_alias_summaries<'ast>(
+  aliases: &CjsAliasState<'ast>,
   exported_symbols: &FxHashSet<SymbolId>,
   scoping: &Scoping,
   has_direct_eval: bool,
   is_commonjs: bool,
-) -> FxHashMap<SymbolId, CjsAliasUseFlags> {
+) -> (FxHashMap<SymbolId, CjsAliasUseFlags>, Option<FxHashMap<SymbolId, Vec<&'ast str>>>) {
   struct Frame {
     node: SymbolId,
     edge_idx: usize,
   }
 
   let mut summaries = FxHashMap::<SymbolId, CjsAliasUseFlags>::default();
+  let mut call_summaries =
+    (!aliases.static_call_names.is_empty()).then(FxHashMap::<SymbolId, Vec<&'ast str>>::default);
   let mut index = FxHashMap::<SymbolId, u32>::default();
   let mut lowlink = FxHashMap::<SymbolId, u32>::default();
   let mut on_stack = FxHashSet::<SymbolId>::default();
@@ -1730,6 +1892,52 @@ fn compute_alias_summaries(
           if has_internal_default_edge {
             scc_flags |= promote_to_default_flags(scc_flags);
           }
+          if let Some(calls) = &mut call_summaries
+            && scc_flags.contains(CjsAliasUseFlags::STATIC_CALL)
+            && !scc_flags
+              .intersects(CjsAliasUseFlags::COMPUTED_CALL | CjsAliasUseFlags::DEFAULT_CALL)
+          {
+            let mut scc_calls = Vec::<&'ast str>::new();
+            let mut overflowed = false;
+            let mut push_names = |names: &[&'ast str]| -> bool {
+              for &name in names {
+                if !scc_calls.contains(&name) {
+                  if scc_calls.len() >= MAX_STATIC_ALIAS_CALL_NAMES {
+                    return true;
+                  }
+                  scc_calls.push(name);
+                }
+              }
+              false
+            };
+            'scc_calls: for &u in &scc {
+              if let Some(direct) = aliases.static_call_names.get(&u)
+                && push_names(direct)
+              {
+                overflowed = true;
+                break;
+              }
+              for &(w, _) in aliases.edges.get(&u).map_or(&[][..], Vec::as_slice) {
+                if let Some(child_calls) = calls.get(&w)
+                  && push_names(child_calls)
+                {
+                  overflowed = true;
+                  break 'scc_calls;
+                }
+              }
+            }
+            if overflowed {
+              scc_flags |= CjsAliasUseFlags::COMPUTED_CALL;
+            } else if !scc_calls.is_empty() {
+              if scc.len() == 1 {
+                calls.insert(scc[0], scc_calls);
+              } else {
+                for &u in &scc {
+                  calls.insert(u, scc_calls.clone());
+                }
+              }
+            }
+          }
           for u in scc {
             summaries.insert(u, scc_flags);
           }
@@ -1737,7 +1945,7 @@ fn compute_alias_summaries(
       }
     }
   }
-  summaries
+  (summaries, call_summaries)
 }
 
 fn to_importer_symbol_flags(use_flags: CjsAliasUseFlags, is_namespace: bool) -> SymbolRefFlags {
@@ -1750,18 +1958,24 @@ fn to_importer_symbol_flags(use_flags: CjsAliasUseFlags, is_namespace: bool) -> 
   if has_write {
     flags.insert(SymbolRefFlags::HasComputedMemberWrite);
   }
-  if use_flags.intersects(
-    CjsAliasUseFlags::STATIC_CALL
-      | CjsAliasUseFlags::COMPUTED_CALL
-      | CjsAliasUseFlags::DEFAULT_CALL,
-  ) {
+  if use_flags.intersects(CjsAliasUseFlags::COMPUTED_CALL | CjsAliasUseFlags::DEFAULT_CALL) {
     flags.insert(SymbolRefFlags::HasComputedMemberCall);
   }
-  if use_flags.intersects(
-    CjsAliasUseFlags::ESCAPE
-      | CjsAliasUseFlags::OBJECT_DESTRUCTURE
-      | CjsAliasUseFlags::OBJECT_ASSIGN_SOURCE,
-  ) {
+  let has_escape = if is_namespace {
+    use_flags.intersects(
+      CjsAliasUseFlags::ESCAPE
+        | CjsAliasUseFlags::DEFAULT_ESCAPE
+        | CjsAliasUseFlags::OBJECT_DESTRUCTURE
+        | CjsAliasUseFlags::OBJECT_ASSIGN_SOURCE,
+    )
+  } else {
+    use_flags.intersects(
+      CjsAliasUseFlags::ESCAPE
+        | CjsAliasUseFlags::OBJECT_DESTRUCTURE
+        | CjsAliasUseFlags::OBJECT_ASSIGN_SOURCE,
+    )
+  };
+  if has_escape {
     flags.insert(SymbolRefFlags::CjsObjectEscapes);
   }
   flags
@@ -1775,11 +1989,7 @@ fn to_member_cjs_flags(use_flags: CjsAliasUseFlags) -> CjsMemberUseFlags {
   if use_flags.contains(CjsAliasUseFlags::DEFAULT_WRITE) {
     flags.insert(CjsMemberUseFlags::DEFAULT_WRITE);
   }
-  if use_flags.intersects(
-    CjsAliasUseFlags::STATIC_CALL
-      | CjsAliasUseFlags::COMPUTED_CALL
-      | CjsAliasUseFlags::DEFAULT_CALL,
-  ) {
+  if use_flags.intersects(CjsAliasUseFlags::COMPUTED_CALL | CjsAliasUseFlags::DEFAULT_CALL) {
     flags.insert(CjsMemberUseFlags::CALL);
   }
   if use_flags.intersects(
@@ -1788,6 +1998,9 @@ fn to_member_cjs_flags(use_flags: CjsAliasUseFlags) -> CjsMemberUseFlags {
       | CjsAliasUseFlags::OBJECT_ASSIGN_SOURCE,
   ) {
     flags.insert(CjsMemberUseFlags::ESCAPE);
+  }
+  if use_flags.contains(CjsAliasUseFlags::DEFAULT_ESCAPE) {
+    flags.insert(CjsMemberUseFlags::DEFAULT_ESCAPE);
   }
   flags
 }

@@ -34,6 +34,17 @@ import getterValues from './getter_values.cjs';
 import './eval_alias.js';
 import selfAssign from './self_assign.cjs';
 import selfReadonly from './self_readonly.cjs';
+import rebindWrap from './rebind_wrap.cjs';
+import * as nsDyn from './ns_dyn.cjs';
+import nsDynLib from './ns_dyn.cjs';
+import * as nsNestedDef from './ns_nested_default.cjs';
+import nsNestedDefLib from './ns_nested_default.cjs';
+import selfDefault from './self_default.cjs';
+import coercionLib from './coercion.cjs';
+import returnExports from './return_exports.cjs';
+import * as starIndBarrel from './star_independent_barrel.js';
+import starIndLib from './star_independent.cjs';
+import staticCallLib from './static_call.cjs';
 
 assert.equal(direct.hook(), 42);
 assert.equal(direct.n, 2);
@@ -207,3 +218,50 @@ assert.equal(spreadAssign.n, 2);
 Object.values(getterValues);
 getterValues.hook();
 assert.equal(getterValues.n, 2);
+
+let wrapAlias = rebindWrap;
+assert.equal(wrapAlias.n, 1);
+wrapAlias = { inner: wrapAlias };
+wrapAlias.inner.n = 2;
+assert.equal(rebindWrap.n, 2);
+
+const nsDynAlias = nsDyn;
+assert.equal(typeof nsDynAlias.hook, 'function');
+const defKey = ['default'].pop();
+nsDynAlias[defKey].n = 2;
+assert.equal(nsDynLib.n, 2);
+
+const nsDefAlias = nsNestedDef.default;
+assert.equal(typeof nsDefAlias.hook, 'function');
+nsDefAlias.default.value = 2;
+assert.equal(nsNestedDefLib.n, 2);
+
+selfDefault.update();
+assert.equal(selfDefault.n, 2);
+
+assert.equal(+coercionLib, 42);
+coercionLib.hook();
+assert.equal(coercionLib.n, 2);
+
+const retAlias = returnExports;
+assert.equal(typeof retAlias.get, 'function');
+const retObj = retAlias.get();
+retObj.n = 2;
+returnExports.hook();
+assert.equal(returnExports.n, 2);
+
+const starIndAlias = starIndBarrel;
+assert.equal(starIndAlias.n, 100);
+assert.equal(starIndAlias.default.n, 0);
+starIndAlias.default.n = 2;
+assert.equal(starIndAlias.default.n, 2);
+assert.equal(starIndLib.LIMIT, 18);
+
+const staticCallAlias = defaultBarrel.staticCall;
+assert.equal(typeof staticCallAlias.hook, 'function');
+assert.equal(staticCallAlias.LIMIT, 19);
+staticCallLib.other = function () {
+  this.LIMIT++;
+};
+staticCallAlias.hook();
+assert.equal(staticCallLib.LIMIT, 19);

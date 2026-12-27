@@ -1368,6 +1368,11 @@ impl LinkStage<'_> {
             .as_deref()
             .map(|refs| &refs.member_uses)
             .filter(|uses| !uses.is_empty());
+          let member_calls = stmt_infos
+            .cjs_receiver_refs
+            .as_deref()
+            .map(|refs| &refs.alias_member_calls)
+            .filter(|calls| !calls.is_empty());
           stmt_infos.iter_enumerated().for_each(|(stmt_info_idx, stmt_info)| {
             stmt_info.referenced_symbols.iter().for_each(|symbol_ref| {
               // `depended_refs` is used to store necessary symbols that must be included once the resolved symbol gets included
@@ -1632,6 +1637,8 @@ impl LinkStage<'_> {
                 }
                 let member_use =
                   member_uses.and_then(|uses| uses.get(&member_expr_ref.node_id).copied());
+                let member_call_names =
+                  member_calls.and_then(|calls| calls.get(&member_expr_ref.node_id));
                 if cursor > 0 {
                   if cursor == member_expr_ref.prop_and_span_list.len() {
                     // `barrel.get()` can become `import_lib.get()`. Follow the namespace
@@ -1644,11 +1651,12 @@ impl LinkStage<'_> {
                     {
                       reexported_receivers.push(target);
                     }
-                    if let Some(member_flags) = member_use {
+                    if member_use.is_some() || member_call_names.is_some() {
                       // Distinguish a mutable exports object (`export { default as lib }`) from an
                       // immutable namespace (`export * as lib` / `export *`). Direct writes on an
-                      // immutable namespace throw `TypeError`; only writes through `.default` can
-                      // mutate the underlying CommonJS exports object.
+                      // immutable namespace throw `TypeError`; only writes through `.default` (or
+                      // a computed lookup that may select `"default"`) can mutate the underlying
+                      // CommonJS exports object.
                       let cjs_target =
                         if let Some(alias) = &self.symbols.get(canonical_ref).namespace_alias {
                           (alias.property_name == "default")
@@ -1686,22 +1694,51 @@ impl LinkStage<'_> {
                             .map(|target| (target, false))
                         };
                       if let Some((target, is_mutable_exports)) = cjs_target {
-                        let mut flags = SymbolRefFlags::empty();
-                        if if is_mutable_exports {
-                          member_flags.contains(rolldown_common::CjsMemberUseFlags::WRITE)
-                        } else {
-                          member_flags.contains(rolldown_common::CjsMemberUseFlags::DEFAULT_WRITE)
-                        } {
-                          flags.insert(SymbolRefFlags::HasComputedMemberWrite);
+                        if let Some(member_flags) = member_use {
+                          let mut flags = SymbolRefFlags::empty();
+                          if if is_mutable_exports {
+                            member_flags.intersects(
+                              rolldown_common::CjsMemberUseFlags::WRITE
+                                | rolldown_common::CjsMemberUseFlags::DEFAULT_WRITE,
+                            )
+                          } else {
+                            member_flags.contains(rolldown_common::CjsMemberUseFlags::DEFAULT_WRITE)
+                          } {
+                            flags.insert(SymbolRefFlags::HasComputedMemberWrite);
+                          }
+                          if member_flags.contains(rolldown_common::CjsMemberUseFlags::CALL) {
+                            flags.insert(SymbolRefFlags::HasComputedMemberCall);
+                          }
+                          if if is_mutable_exports {
+                            member_flags.contains(rolldown_common::CjsMemberUseFlags::ESCAPE)
+                          } else {
+                            member_flags.intersects(
+                              rolldown_common::CjsMemberUseFlags::ESCAPE
+                                | rolldown_common::CjsMemberUseFlags::DEFAULT_ESCAPE,
+                            )
+                          } {
+                            flags.insert(SymbolRefFlags::CjsObjectEscapes);
+                          }
+                          if !flags.is_empty() {
+                            member_cjs_uses.push((target, flags));
+                          }
                         }
-                        if member_flags.contains(rolldown_common::CjsMemberUseFlags::CALL) {
-                          flags.insert(SymbolRefFlags::HasComputedMemberCall);
-                        }
-                        if member_flags.contains(rolldown_common::CjsMemberUseFlags::ESCAPE) {
-                          flags.insert(SymbolRefFlags::CjsObjectEscapes);
-                        }
-                        if !flags.is_empty() {
-                          member_cjs_uses.push((target, flags));
+                        if let Some(names) = member_call_names {
+                          reexported_receivers.push(target);
+                          let is_star_barrel = self.module_table[target]
+                            .as_normal()
+                            .is_some_and(NormalModule::has_star_export);
+                          for name in names {
+                            if let Some(export) = self.metas[target].resolved_exports.get(name) {
+                              if export.came_from_commonjs {
+                                called_exports.push(export.symbol_ref);
+                              }
+                            } else if is_star_barrel {
+                              member_cjs_uses.push((target, SymbolRefFlags::HasComputedMemberCall));
+                            } else {
+                              unknown_receivers.push(target);
+                            }
+                          }
                         }
                       }
                     }
@@ -1885,7 +1922,7 @@ impl LinkStage<'_> {
                       written_cjs_exports.push(m.symbol_ref);
                     }
                   }
-                  if let Some(member_flags) = member_use
+                  if (member_use.is_some() || member_call_names.is_some())
                     && continue_resolve
                     && !is_default_import
                     && is_default
@@ -1893,18 +1930,35 @@ impl LinkStage<'_> {
                     && let Some(cjs_idx) = cjs_module_idx
                     && !has_separate_cjs_default(&self.module_table, ns, cjs_idx)
                   {
-                    let mut flags = SymbolRefFlags::empty();
-                    if member_flags.contains(rolldown_common::CjsMemberUseFlags::WRITE) {
-                      flags.insert(SymbolRefFlags::HasComputedMemberWrite);
+                    if let Some(member_flags) = member_use {
+                      let mut flags = SymbolRefFlags::empty();
+                      if member_flags.intersects(
+                        rolldown_common::CjsMemberUseFlags::WRITE
+                          | rolldown_common::CjsMemberUseFlags::DEFAULT_WRITE,
+                      ) {
+                        flags.insert(SymbolRefFlags::HasComputedMemberWrite);
+                      }
+                      if member_flags.contains(rolldown_common::CjsMemberUseFlags::CALL) {
+                        flags.insert(SymbolRefFlags::HasComputedMemberCall);
+                      }
+                      if member_flags.contains(rolldown_common::CjsMemberUseFlags::ESCAPE) {
+                        flags.insert(SymbolRefFlags::CjsObjectEscapes);
+                      }
+                      if !flags.is_empty() {
+                        member_cjs_uses.push((cjs_idx, flags));
+                      }
                     }
-                    if member_flags.contains(rolldown_common::CjsMemberUseFlags::CALL) {
-                      flags.insert(SymbolRefFlags::HasComputedMemberCall);
-                    }
-                    if member_flags.contains(rolldown_common::CjsMemberUseFlags::ESCAPE) {
-                      flags.insert(SymbolRefFlags::CjsObjectEscapes);
-                    }
-                    if !flags.is_empty() {
-                      member_cjs_uses.push((cjs_idx, flags));
+                    if let Some(names) = member_call_names {
+                      reexported_receivers.push(cjs_idx);
+                      for name in names {
+                        if let Some(export) = self.metas[cjs_idx].resolved_exports.get(name) {
+                          if export.came_from_commonjs {
+                            called_exports.push(export.symbol_ref);
+                          }
+                        } else {
+                          unknown_receivers.push(cjs_idx);
+                        }
+                      }
                     }
                   }
                   // Calls and writes can come from different importers. Pair them
@@ -2035,13 +2089,42 @@ impl LinkStage<'_> {
       }
     }
     let mut receivers = unknown_receivers.into_iter().collect::<FxHashSet<_>>();
-    let called = called_exports.into_iter().collect::<FxHashSet<_>>();
+    let mut called = called_exports.into_iter().collect::<FxHashSet<_>>();
     let mut written_receivers = IndexBitSet::new(self.module_table.modules.len());
     let mut computed_calls = IndexBitSet::new(self.module_table.modules.len());
     let mut escaped = IndexBitSet::new(self.module_table.modules.len());
+    let mut record_cjs_write = |idx: ModuleIdx| {
+      // `export *` never re-exports `default`. When an ESM barrel with `export *` receives a
+      // default write (`barrel.default.n = 2`), do not add the barrel itself (whose
+      // `resolved_exports` include its star-reexported CommonJS symbols); only follow its actual
+      // `default` export if that export points to a mutable CommonJS default object.
+      if let Some(module) = self.module_table[idx].as_normal()
+        && module.has_star_export()
+      {
+        if let Some(default_export) = self.metas[idx].resolved_exports.get("default") {
+          let canonical_default = self.symbols.canonical_ref_for(default_export.symbol_ref);
+          if let Some(alias) = &self.symbols.get(canonical_default).namespace_alias {
+            if alias.property_name == "default"
+              && let Some(&target) = self.metas[alias.namespace_ref.owner]
+                .import_record_ns_to_cjs_module
+                .get(&alias.namespace_ref)
+              && !has_separate_cjs_default(&self.module_table, alias.namespace_ref, target)
+            {
+              self.expose_cjs_reexport_chain(&mut written_receivers, target);
+            }
+          } else if self.metas[canonical_default.owner].preserved_cjs_default_ref
+            == Some(canonical_default)
+          {
+            self.expose_cjs_reexport_chain(&mut written_receivers, canonical_default.owner);
+          }
+        }
+      } else {
+        self.expose_cjs_reexport_chain(&mut written_receivers, idx);
+      }
+    };
     let mut record_cjs_use = |idx: ModuleIdx, flags: SymbolRefFlags| {
       if flags.contains(SymbolRefFlags::HasComputedMemberWrite) {
-        self.expose_cjs_receiver(&mut written_receivers, idx);
+        record_cjs_write(idx);
       }
       if flags.contains(SymbolRefFlags::HasComputedMemberCall) {
         self.expose_cjs_receiver(&mut computed_calls, idx);
@@ -2050,7 +2133,7 @@ impl LinkStage<'_> {
         self.expose_cjs_receiver(&mut escaped, idx);
       }
     };
-    for meta in &self.metas {
+    for (meta, stmts) in self.metas.iter().zip(&self.stmt_infos) {
       for (symbol, &idx) in
         meta.named_import_to_cjs_module.iter().chain(&meta.import_record_ns_to_cjs_module)
       {
@@ -2065,6 +2148,68 @@ impl LinkStage<'_> {
           continue;
         }
         record_cjs_use(idx, flags);
+      }
+      if let Some(refs) = stmts.cjs_receiver_refs.as_deref()
+        && !refs.alias_symbol_calls.is_empty()
+      {
+        for (&symbol, names) in &refs.alias_symbol_calls {
+          if self
+            .symbols
+            .get(symbol)
+            .namespace_alias
+            .as_ref()
+            .is_some_and(|alias| alias.property_name != "default")
+          {
+            continue;
+          }
+          let target = meta
+            .named_import_to_cjs_module
+            .get(&symbol)
+            .or_else(|| meta.import_record_ns_to_cjs_module.get(&symbol))
+            .copied()
+            .or_else(|| {
+              self
+                .symbols
+                .get(symbol)
+                .namespace_alias
+                .as_ref()
+                .filter(|alias| alias.property_name == "default")
+                .and_then(|alias| {
+                  self.metas[alias.namespace_ref.owner]
+                    .import_record_ns_to_cjs_module
+                    .get(&alias.namespace_ref)
+                    .copied()
+                    .filter(|&t| {
+                      !has_separate_cjs_default(&self.module_table, alias.namespace_ref, t)
+                    })
+                })
+            })
+            .or_else(|| {
+              let canonical = self.symbols.canonical_ref_for(symbol);
+              if self.metas[canonical.owner].preserved_cjs_default_ref == Some(canonical) {
+                Some(canonical.owner)
+              } else {
+                self.metas[canonical.owner].import_record_ns_to_cjs_module.get(&canonical).copied()
+              }
+            });
+          let Some(target) = target else { continue };
+          if let Some(exposed) = &mut exposed {
+            self.expose_cjs_receiver(exposed, target);
+          }
+          let is_star_barrel =
+            self.module_table[target].as_normal().is_some_and(NormalModule::has_star_export);
+          for name in names {
+            if let Some(export) = self.metas[target].resolved_exports.get(name) {
+              if export.came_from_commonjs {
+                called.insert(export.symbol_ref);
+              }
+            } else if is_star_barrel {
+              record_cjs_use(target, SymbolRefFlags::HasComputedMemberCall);
+            } else {
+              record_cjs_use(target, SymbolRefFlags::HasComputedMemberWrite);
+            }
+          }
+        }
       }
     }
     for (idx, flags) in member_cjs_uses {

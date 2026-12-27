@@ -9,7 +9,7 @@ use arcstr::ArcStr;
 use nodejs_built_in_modules::is_nodejs_builtin_module;
 use rolldown_common::{
   ImportAttributes, ImportKind, MakeAbsoluteExternalsRelative, ModuleId, NormalizedBundlerOptions,
-  ResolvedExternal, ResolvedId,
+  Platform, ResolvedExternal, ResolvedId,
 };
 use rolldown_fs::FileSystem;
 use rolldown_resolver::{ResolveError, Resolver};
@@ -118,6 +118,10 @@ pub async fn resolve_id_check_external<Fs: FileSystem>(
           }
         }
       };
+      if resolved_id.external.is_external() {
+        resolved_id.is_external_without_side_effects |=
+          is_external_node_builtin(bundle_options.platform, resolved_id.id.raw_id());
+      }
       Ok(Ok(finalize(resolved_id)))
     }
     Err(e) => {
@@ -159,12 +163,16 @@ async fn resolve_external(
     };
 
   Ok(Some(ResolvedId {
-    is_external_without_side_effects: matches!(options.platform, rolldown_common::Platform::Node)
-      && is_nodejs_builtin_module(&id),
+    is_external_without_side_effects: is_external_node_builtin(options.platform, &id),
     id: ModuleId::new(id),
     external,
     ..Default::default()
   }))
+}
+
+#[inline]
+fn is_external_node_builtin(platform: Platform, id: &str) -> bool {
+  matches!(platform, Platform::Node) && is_nodejs_builtin_module(id)
 }
 
 fn is_not_absolute_external(

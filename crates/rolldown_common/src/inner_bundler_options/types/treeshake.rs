@@ -302,8 +302,9 @@ pub enum ModuleSideEffectsVerdict {
 /// 6. [`ModuleSideEffectsVerdict::Analyze`]. Plugins report `true`.
 ///
 /// An explicit hook `no-treeshake` stays `no-treeshake`. Hook `true` on an external still
-/// uses the external short-circuit when treeshake is on, including `no-treeshake` when the
-/// external is not pure. With treeshake off, hook `true` counts as no value.
+/// uses the external short-circuit (`no-treeshake`) when treeshake is on, taking priority
+/// over `is_external_without_side_effects`. With treeshake off, hook `true` counts as no
+/// value.
 pub async fn module_side_effects_decision(
   treeshake: &NormalizedTreeshakeOptions,
   resolved_id: &ResolvedId,
@@ -325,7 +326,10 @@ pub async fn module_side_effects_decision(
     // `true` from a hook means "use the default algorithm".
     Some(HookSideEffects::True) => {
       return Ok(if resolved_id.external.is_external() {
-        external_without_option(resolved_id, true)
+        ModuleSideEffectsVerdict::Final {
+          determined: DeterminedSideEffects::NoTreeshake,
+          reported: HookSideEffects::NoTreeshake,
+        }
       } else {
         ModuleSideEffectsVerdict::Analyze
       });
@@ -352,7 +356,7 @@ pub async fn module_side_effects_decision(
     return Ok(defined(value));
   }
   if is_external {
-    return Ok(external_without_option(resolved_id, false));
+    return Ok(external_without_option(resolved_id));
   }
   if let Some(value) = resolved_id.package_json_side_effects() {
     return Ok(defined(value));
@@ -360,21 +364,18 @@ pub async fn module_side_effects_decision(
   Ok(ModuleSideEffectsVerdict::Analyze)
 }
 
-/// External that `treeshake.moduleSideEffects` did not settle.
+/// External that neither a hook nor `treeshake.moduleSideEffects` settled.
 ///
-/// `hook_said_true` keeps the historical report of `no-treeshake`. With no hook value,
-/// Rollup's default `moduleSideEffects` reports `true` (`getResolvedIdWithDefaults`).
-/// Either way the module stays included, unless it is a pure external.
-fn external_without_option(
-  resolved_id: &ResolvedId,
-  hook_said_true: bool,
-) -> ModuleSideEffectsVerdict {
+/// With no hook value, Rollup's default `moduleSideEffects` reports `true`
+/// (`getResolvedIdWithDefaults`). Either way the module stays included, unless it is a pure
+/// external.
+fn external_without_option(resolved_id: &ResolvedId) -> ModuleSideEffectsVerdict {
   if resolved_id.is_external_without_side_effects {
     return defined(false);
   }
   ModuleSideEffectsVerdict::Final {
     determined: DeterminedSideEffects::NoTreeshake,
-    reported: if hook_said_true { HookSideEffects::NoTreeshake } else { HookSideEffects::True },
+    reported: HookSideEffects::True,
   }
 }
 
@@ -512,6 +513,19 @@ mod reported_module_side_effects_tests {
       ))
       .unwrap(),
       HookSideEffects::False,
+    );
+    // An explicit hook `true` on a pure external (e.g. Node builtin) overrides the builtin default.
+    assert_eq!(
+      block_on_ready(module_side_effects_decision(
+        &options(ModuleSideEffects::Boolean(true)),
+        &bare,
+        Some(HookSideEffects::True)
+      ))
+      .unwrap(),
+      ModuleSideEffectsVerdict::Final {
+        determined: DeterminedSideEffects::NoTreeshake,
+        reported: HookSideEffects::NoTreeshake,
+      },
     );
     // No hook value: a normal external reports `true` and stays included.
     bare.is_external_without_side_effects = false;

@@ -1693,9 +1693,9 @@ impl LinkStage<'_> {
                       }
                       if let Some(barrel_idx) = star_barrel_default
                         && cjs_target != Some(barrel_idx)
-                        && member_flags.contains(SymbolRefFlags::HasComputedMemberWrite)
                       {
-                        member_cjs_uses.push((barrel_idx, SymbolRefFlags::HasComputedMemberWrite));
+                        reexported_receivers.push(barrel_idx);
+                        member_cjs_uses.push((barrel_idx, member_flags));
                       }
                     }
                   }

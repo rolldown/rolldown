@@ -876,10 +876,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
               // The chain holds the nearest ancestors, so its last prop is at this index.
               let chain_idx = self.visit_path.len() - props.len();
-              if matches!(ty, MemberExprObjectReferencedType::Namespace)
-                && props[0].name == "default"
-                && is_member_write
-              {
+              let is_ns_default = matches!(ty, MemberExprObjectReferencedType::Namespace)
+                && props[0].name == "default";
+              if is_ns_default && is_member_write {
                 root_symbol_id
                   .flags_mut(&mut self.result.symbol_ref_db)
                   .insert(SymbolRefFlags::HasComputedMemberWrite);
@@ -887,7 +886,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
               let (write_target, ignores_receiver) =
                 self.record_member_chain_write(chain_idx, node_id);
               if write_target.is_none() {
-                self.record_member_cjs_object_use(chain_idx, node_id, is_member_write);
+                self.record_member_cjs_object_use(
+                  chain_idx,
+                  node_id,
+                  is_member_write,
+                  is_ns_default && props.len() == 1,
+                );
               }
               self.add_member_expr_reference(MemberExprRef {
                 object_ref: root_symbol_id,

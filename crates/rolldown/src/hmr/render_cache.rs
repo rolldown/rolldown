@@ -5,7 +5,7 @@ use std::{
 };
 
 use arcstr::ArcStr;
-use rolldown_common::{IndexModules, Module, ModuleIdx, NormalModule};
+use rolldown_common::{ExportsKind, IndexModules, Module, ModuleIdx, NormalModule};
 use rolldown_sourcemap::{Source, SourceMap};
 use rustc_hash::{FxHashMap, FxHasher};
 
@@ -264,9 +264,16 @@ impl HmrRenderCache {
 
 /// A hash of what the factory of `module` reads about the modules it imports: their ids and
 /// names, and the facts that choose the interop code. The module's stamp does not cover these
-/// when an import resolves to another module or an importee changes its kind.
-pub fn render_inputs(modules: &IndexModules, module: &NormalModule) -> u64 {
+/// when an import resolves to another module or an importee changes its kind. It also covers
+/// `exports_kind`, how the factory registers the module: a data module's kind depends on its
+/// importers (`hmr_exports_kind`).
+pub fn render_inputs(
+  modules: &IndexModules,
+  module: &NormalModule,
+  exports_kind: ExportsKind,
+) -> u64 {
   let mut hasher = FxHasher::default();
+  std::mem::discriminant(&exports_kind).hash(&mut hasher);
   for record in &module.import_records {
     let Some(importee_idx) = record.resolved_module else {
       0u8.hash(&mut hasher);

@@ -12,8 +12,8 @@ use oxc::{
 
 use oxc::ast::builder::{AstBuilder, GetAstBuilder};
 use rolldown_common::{
-  ExternalModule, ImportRecordIdx, ImportRecordMeta, IndexModules, Module, ModuleIdx, ModuleType,
-  NormalModule, is_lazy_proxy,
+  ExportsKind, ExternalModule, ImportRecordIdx, ImportRecordMeta, IndexModules, Interop, Module,
+  ModuleIdx, ModuleType, NormalModule, is_lazy_proxy,
 };
 use rolldown_ecmascript::CJS_REQUIRE_REF_STR;
 use rolldown_ecmascript_utils::{
@@ -27,10 +27,7 @@ use rolldown_utils::{
 use rustc_hash::FxHashMap;
 use std::fmt::Write as _;
 
-use crate::hmr::{
-  hmr_stage::hmr_exports_kind,
-  utils::{HmrAstBuilder, MODULE_EXPORTS_NAME_FOR_ESM, create_request_lazy_call},
-};
+use crate::hmr::utils::{HmrAstBuilder, MODULE_EXPORTS_NAME_FOR_ESM, create_request_lazy_call};
 
 pub struct HmrAstFinalizer<'me, 'ast> {
   // Outside input
@@ -39,7 +36,6 @@ pub struct HmrAstFinalizer<'me, 'ast> {
   pub module: &'me NormalModule,
   /// How the factory registers the module (`hmr_exports_kind`).
   pub exports_kind: rolldown_common::ExportsKind,
-  pub code_splitting_disabled: bool,
   pub use_pife_for_module_wrappers: bool,
 
   // --- Internal state
@@ -386,9 +382,38 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
     ));
   }
 
-  /// How this module reads `importee`'s exports (`hmr_exports_kind`).
-  fn importee_exports_kind(&self, importee: &NormalModule) -> rolldown_common::ExportsKind {
-    hmr_exports_kind(self.modules, importee, self.code_splitting_disabled)
+  /// `__rolldown_runtime__.loadDataExportsForImport(id[, 1])`. The page registered the data module
+  /// as CommonJS or ESM depending on its importers at the time, so the page picks the wrapping.
+  fn load_data_exports_for_import_call(
+    &self,
+    importee: &NormalModule,
+    is_node_mode: bool,
+  ) -> Expression<'ast> {
+    let mut arguments = oxc::allocator::Vec::from_value_in(
+      ast::Argument::new_string_literal(
+        SPAN,
+        Str::from_str_in(&importee.stable_id, self),
+        None,
+        self,
+      ),
+      self,
+    );
+    if is_node_mode {
+      arguments.push(ast::Argument::new_numeric_literal(SPAN, 1.0, None, self));
+    }
+    ast::Expression::new_call_expression(
+      SPAN,
+      Expression::new_member_access_expr("__rolldown_runtime__", "loadDataExportsForImport", self),
+      None,
+      arguments,
+      false,
+      self,
+    )
+  }
+
+  /// Whether this module reads a CommonJS module the way Node does (`interop`).
+  fn is_node_mode_import(&self) -> bool {
+    matches!(self.module.interop(ExportsKind::CommonJs), Some(Interop::Node))
   }
 
   pub fn module_exports_name(&self) -> &'static str {
@@ -459,17 +484,26 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
       return;
     }
 
-    // Use stable module ID for consistent runtime lookup
-    let id = importee.stable_id.as_ref();
-    let interop = self.module.interop(self.importee_exports_kind(importee));
-    let call_expr = Expression::new_call_with_arg(
-      Expression::new_member_access_expr("__rolldown_runtime__", "loadExports", self),
-      ast::Expression::new_string_literal(SPAN, Str::from_str_in(id, self), None, self),
-      false,
-      self,
-    );
+    let init = if importee.meta.has_lazy_export() {
+      self.load_data_exports_for_import_call(importee, self.is_node_mode_import())
+    } else {
+      // Use stable module ID for consistent runtime lookup
+      let id = importee.stable_id.as_ref();
+      let call_expr = Expression::new_call_with_arg(
+        Expression::new_member_access_expr("__rolldown_runtime__", "loadExports", self),
+        ast::Expression::new_string_literal(SPAN, Str::from_str_in(id, self), None, self),
+        false,
+        self,
+      );
+      Expression::new_to_esm_call_with_interop(
+        "__rolldown_runtime__.__toESM",
+        call_expr,
+        self.module.interop(importee.exports_kind),
+        self,
+      )
+    };
 
-    // var [binding_name] = [__toESM-wrapped loadExports call];
+    // var [binding_name] = [the importee's exports, wrapped as this module reads them];
     let stmt = Statement::new_variable_declaration(
       span,
       ast::VariableDeclarationKind::Var,
@@ -481,12 +515,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
           self,
         ),
         None,
-        Some(Expression::new_to_esm_call_with_interop(
-          "__rolldown_runtime__.__toESM",
-          call_expr,
-          interop,
-          self,
-        )),
+        Some(init),
         false,
         self,
       )],
@@ -517,6 +546,9 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
   /// `__rolldown_runtime__.__reExport(<this module's exports>, <the importee's namespace>)` for one `export * from`
   pub fn create_re_export_call_stmt(&self, importee: &Module) -> Statement<'ast> {
     let source = match importee {
+      Module::Normal(importee) if importee.meta.has_lazy_export() => {
+        self.load_data_exports_for_import_call(importee, self.is_node_mode_import())
+      }
       Module::Normal(importee) => {
         let load_exports_call = Expression::new_call_with_arg(
           Expression::new_member_access_expr("__rolldown_runtime__", "loadExports", self),
@@ -532,7 +564,7 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
         Expression::new_to_esm_call_with_interop(
           "__rolldown_runtime__.__toESM",
           load_exports_call,
-          self.module.interop(self.importee_exports_kind(importee)),
+          self.module.interop(importee.exports_kind),
           self,
         )
       }
@@ -661,7 +693,14 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
       self,
     );
 
-    if !self.importee_exports_kind(importee).is_commonjs() {
+    if importee.meta.has_lazy_export() {
+      // `loadDynamic(id).then(() => loadDataExportsForImport(id[, 1]))`
+      let data_exports = self.load_data_exports_for_import_call(importee, is_node_mode);
+      *it = Expression::new_callee_then_call(load_dynamic_call, data_exports, self);
+      return;
+    }
+
+    if !importee.exports_kind.is_commonjs() {
       *it = load_dynamic_call;
       return;
     }
@@ -761,9 +800,26 @@ impl<'ast> HmrAstFinalizer<'_, 'ast> {
       self,
     );
 
-    let load_exports_expr = if self.importee_exports_kind(importee).is_commonjs() {
-      // A CommonJS importee registers `module.exports`, so `loadExports(id)` is the value. That
-      // includes a module with a lazy export, which this `require` makes CommonJS.
+    let load_exports_expr = if importee.meta.has_lazy_export() {
+      // The page registered the data module as CommonJS or ESM depending on its importers at the
+      // time, so the page picks the wrapping.
+      Expression::new_call_with_arg(
+        Expression::new_member_access_expr(
+          "__rolldown_runtime__",
+          "loadDataExportsForRequire",
+          self,
+        ),
+        ast::Expression::new_string_literal(
+          SPAN,
+          Str::from_str_in(&importee.stable_id, self),
+          None,
+          self,
+        ),
+        false,
+        self,
+      )
+    } else if importee.exports_kind.is_commonjs() {
+      // A CommonJS importee registers `module.exports`, so `loadExports(id)` is the value.
       load_exports_call
     } else if rec.meta.contains(ImportRecordMeta::JsonModule) {
       // Vite-mode JSON: ESM-wrapped at runtime, unwrap to the JSON value.

@@ -763,7 +763,11 @@ A JSON, text, base64 or data URL module has no `exports_kind` after the
 scan. The full build gives it one in `determine_module_exports_kind`,
 from how its importers load it. HMR skips that step, so
 `hmr_exports_kind` (`hmr_stage.rs`) applies the same rule. The module's
-factory and its importers' factories all use that answer.
+factory uses that answer. Its importers' factories don't: with lazy
+compilation, a module that requires it can join the graph after the page
+ran it as ESM. So an importer asks the page how it registered the module,
+with `loadDataExportsForImport` or `loadDataExportsForRequire`, as
+`requestLazy` does.
 
 Example: `shim.js` does `require('./list.json')`, so `list.json` is
 CommonJS and its factory sets `module.exports = ["a"]`. If no module

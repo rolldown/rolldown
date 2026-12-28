@@ -586,9 +586,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     });
     drop(session);
 
+    let code_splitting_disabled = self.options.code_splitting.is_disabled();
     for (module_idx, factory) in rerendered_factories.into_iter().flatten() {
-      let Module::Normal(module) = &self.module_table().modules[module_idx] else { continue };
-      let inputs = render_inputs(&self.module_table().modules, module);
+      let modules = &self.module_table().modules;
+      let Module::Normal(module) = &modules[module_idx] else { continue };
+      let inputs =
+        render_inputs(modules, module, hmr_exports_kind(modules, module, code_splitting_disabled));
       let stable_id = module.stable_id.as_arc_str().clone();
       self.input.render_cache.insert(stable_id, generation, inputs, Arc::new(factory));
     }
@@ -905,6 +908,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         RowsSession::Payload(&session),
       );
       let modules = &self.module_table().modules;
+      let code_splitting_disabled = self.options.code_splitting.is_disabled();
       let plans = carried_modules
         .iter()
         .map(|module_idx| {
@@ -912,7 +916,11 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
           FactoryPlan {
             idx: *module_idx,
             stamp: session.render_time_stamp(module.stable_id.as_str()),
-            inputs: render_inputs(modules, module),
+            inputs: render_inputs(
+              modules,
+              module,
+              hmr_exports_kind(modules, module, code_splitting_disabled),
+            ),
           }
         })
         .collect::<Vec<_>>();
@@ -1102,7 +1110,6 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         import_bindings: FxHashMap::default(),
         module,
         exports_kind: hmr_exports_kind(modules, module, code_splitting_disabled),
-        code_splitting_disabled,
         exports: oxc::allocator::Vec::new_in(&fields.allocator),
         use_pife_for_module_wrappers,
         dependencies: FxIndexSet::default(),
@@ -1302,7 +1309,7 @@ pub fn importee_interop(module: &NormalModule) -> ImporteeInterop {
 
 /// Returns `module.exports_kind`. A JSON, text, base64 or data URL module has none after the
 /// scan, so it gets the kind the full build gives it in `determine_module_exports_kind`.
-pub fn hmr_exports_kind(
+fn hmr_exports_kind(
   modules: &IndexModules,
   module: &NormalModule,
   code_splitting_disabled: bool,

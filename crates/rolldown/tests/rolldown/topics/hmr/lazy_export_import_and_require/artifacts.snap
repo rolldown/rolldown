@@ -112,11 +112,11 @@ __rolldown_payload__.registerFactory("shim.js", (function(__rolldown_module_id__
 		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
 		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
 		__rolldown_runtime__.initModule("list.json");
-		var import_list_0 = __rolldown_runtime__.__toESM(__rolldown_runtime__.loadExports("list.json"));
+		var import_list_0 = __rolldown_runtime__.loadDataExportsForImport("list.json");
 		const hot_shim = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
 		globalThis.__lazy_export_import_and_require = {
 			imported: import_list_0.default,
-			required: (__rolldown_runtime__.initModule("list.json"), __rolldown_runtime__.loadExports("list.json"))
+			required: (__rolldown_runtime__.initModule("list.json"), __rolldown_runtime__.loadDataExportsForRequire("list.json"))
 		};
 	} finally {}
 }));

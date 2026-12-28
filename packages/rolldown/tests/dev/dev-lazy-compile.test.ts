@@ -1676,6 +1676,95 @@ test(
   },
 );
 
+// A data module (JSON, text, base64, data URL) is CommonJS when a module requires it, and ESM
+// otherwise. Here the require loads lazily, so it changes the kind after a page ran the data module.
+async function setUpDataModuleImporters(dir: string) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'main.js'),
+    `import('./import-1.js');\nimport('./require.js');\nimport('./import-2.js');\n`,
+  );
+  const importer = `import data from './data.json';\nexport const value = data;\n`;
+  fs.writeFileSync(path.join(dir, 'import-1.js'), importer);
+  fs.writeFileSync(path.join(dir, 'import-2.js'), importer);
+  fs.writeFileSync(path.join(dir, 'require.js'), `export const value = require('./data.json');\n`);
+  fs.writeFileSync(path.join(dir, 'data.json'), `{ "k": 1 }\n`);
+
+  const engine = await dev(
+    {
+      input: path.join(dir, 'main.js'),
+      experimental: { devMode: { lazy: true, implement: '' } },
+    },
+    { dir: path.join(dir, 'dist'), format: 'esm' },
+    {},
+  );
+  await engine.run();
+  return engine;
+}
+
+/** A page that loaded the full build in `dir` and ran none of it. */
+async function openPage(dir: string): Promise<DevRuntimeModule.DevRuntime> {
+  const page = await createDevRuntime();
+  registerBuildGraph(readBuild(dir), page);
+  return page;
+}
+
+/** The page pulls the lazy module `target`, runs it, and returns its exports. */
+async function loadLazy(engine: DevEngine, page: DevRuntimeModule.DevRuntime, target: string) {
+  const id = lazyTargetId(page, target);
+  const chunk = await compileChunk(engine, page.encodeHave(new Set(), new Set([id])));
+  runInRuntime(chunk.code, page);
+  return page.requestLazy(id);
+}
+
+test(
+  'a module that imports or requires a data module gets its value after a require changes its kind',
+  { timeout: TEST_TIMEOUT },
+  async ({ onTestFinished }) => {
+    const uniqueId = crypto.randomUUID().slice(0, 8);
+    const dir = path.join(import.meta.dirname, 'temp', `dev-lazy-data-kind-${uniqueId}`);
+    const engine = await setUpDataModuleImporters(dir);
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const page = await openPage(dir);
+    // Nothing requires data.json yet, so the page runs it as ESM.
+    expect((await loadLazy(engine, page, 'import-1.js')).value).toEqual({ k: 1 });
+    // From here on the server renders data.json as CommonJS, but the page keeps the ESM one.
+    expect((await loadLazy(engine, page, 'require.js')).value).toEqual({ k: 1 });
+    expect((await loadLazy(engine, page, 'import-2.js')).value).toEqual({ k: 1 });
+  },
+);
+
+test(
+  'a second page gets a data module rendered again after a require changes its kind',
+  { timeout: TEST_TIMEOUT },
+  async ({ onTestFinished }) => {
+    const uniqueId = crypto.randomUUID().slice(0, 8);
+    const dir = path.join(import.meta.dirname, 'temp', `dev-lazy-data-kind-cache-${uniqueId}`);
+    const engine = await setUpDataModuleImporters(dir);
+    onTestFinished(async () => {
+      await engine.close();
+      if (!process.env.CI) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    const first = await openPage(dir);
+    await loadLazy(engine, first, 'import-1.js');
+    await loadLazy(engine, first, 'require.js');
+
+    // Debug builds render every cached factory again and compare, so a stale one panics here.
+    const second = await openPage(dir);
+    expect((await loadLazy(engine, second, 'import-1.js')).value).toEqual({ k: 1 });
+    expect((await loadLazy(engine, second, 'require.js')).value).toEqual({ k: 1 });
+  },
+);
+
 // Resident module (no fetch): the view is still built, per importer, on top of the memoized run.
 test('requestLazy applies CommonJS interop per importer, on top of the memoized run', async () => {
   const runtime = await createDevRuntime();

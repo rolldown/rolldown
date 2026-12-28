@@ -1,9 +1,12 @@
-use std::path::{Path, PathBuf};
+use std::{
+  borrow::Cow,
+  path::{Path, PathBuf},
+};
 
 use arcstr::ArcStr;
 use oxc_resolver::PackageType;
 
-use crate::side_effects::{SideEffects, glob_match_with_normalized_pattern};
+use crate::side_effects::SideEffects;
 
 #[derive(Debug, Clone)]
 pub struct PackageJson {
@@ -50,17 +53,22 @@ impl PackageJson {
     Self { name: None, version: None, r#type: None, side_effects: Some(side_effects), realpath }
   }
 
-  /// * `module_path`: relative path to the module from `package.json` path
-  pub fn check_side_effects_for(&self, module_path: &str) -> Option<bool> {
-    let side_effects = self.side_effects.as_ref()?;
-    // Is it necessary to convert module_path to relative path?
-    match side_effects {
-      SideEffects::Bool(s) => Some(*s),
-      SideEffects::String(p) => Some(glob_match_with_normalized_pattern(p.as_str(), module_path)),
-      SideEffects::Array(pats) => {
-        Some(pats.iter().any(|p| glob_match_with_normalized_pattern(p.as_str(), module_path)))
-      }
+  /// Evaluate the package allowlist, computing the package-relative path only for glob matching.
+  pub fn check_side_effects_for<'a>(
+    &self,
+    relative_path: impl FnOnce() -> Option<Cow<'a, str>>,
+  ) -> Option<bool> {
+    let patterns = match self.side_effects.as_ref()? {
+      SideEffects::Bool(value) => return Some(*value),
+      SideEffects::String(pattern) => std::slice::from_ref(pattern),
+      SideEffects::Array(patterns) => patterns.as_slice(),
+    };
+    if patterns.is_empty() {
+      return Some(false);
     }
+    let path = relative_path()?;
+    let path = path.trim_start_matches("./");
+    Some(patterns.iter().any(|pattern| fast_glob::glob_match(pattern, path)))
   }
 }
 
@@ -68,49 +76,100 @@ impl PackageJson {
 mod tests {
   use super::*;
 
-  fn package_with_side_effects(side_effects: SideEffects) -> PackageJson {
+  fn package_with_side_effects(side_effects: oxc_resolver::SideEffects<'_>) -> PackageJson {
     PackageJson {
       name: None,
       version: None,
       r#type: None,
-      side_effects: Some(side_effects),
+      side_effects: Some(SideEffects::from_resolver(&side_effects)),
       realpath: PathBuf::from("/package/package.json"),
     }
   }
 
   #[test]
-  fn negative_side_effect_patterns_do_not_include_unrelated_modules() {
-    let package = package_with_side_effects(SideEffects::Array(
-      [
-        "**/*.css",
-        "**/tokens/*.{js,ts,ts.esnext}",
-        "!**/@scope/excluded/**/tokens/*.{js,ts,ts.esnext}",
-        "**/configure.{js,mjs}",
-      ]
-      .map(str::to_string)
-      .to_vec(),
-    ));
+  fn path_is_only_computed_for_glob_matching() {
+    let mut package = package_with_side_effects(oxc_resolver::SideEffects::Bool(true));
+    assert_eq!(package.check_side_effects_for(|| panic!("boolean needs no path")), Some(true));
+    package.side_effects = Some(SideEffects::Bool(false));
+    assert_eq!(package.check_side_effects_for(|| panic!("boolean needs no path")), Some(false));
+    package.side_effects = Some(SideEffects::Array(vec![]));
+    assert_eq!(package.check_side_effects_for(|| panic!("empty array needs no path")), Some(false));
+    package.side_effects = None;
+    assert_eq!(package.check_side_effects_for(|| panic!("absent field needs no path")), None);
 
-    assert_eq!(package.check_side_effects_for("src/index.mjs"), Some(false));
-    assert_eq!(package.check_side_effects_for("src/configure.mjs"), Some(true));
-    assert_eq!(package.check_side_effects_for("src/styles.css"), Some(true));
-    assert_eq!(package.check_side_effects_for("src/tokens/colors.js"), Some(true));
+    let package = package_with_side_effects(oxc_resolver::SideEffects::Array(vec![
+      "styles.css",
+      "./tokens/colors.js",
+    ]));
+    let mut calls = 0;
+    assert_eq!(
+      package.check_side_effects_for(|| {
+        calls += 1;
+        Some(Cow::Borrowed("./src/tokens/colors.js"))
+      }),
+      Some(true)
+    );
+    assert_eq!(calls, 1);
+    assert_eq!(
+      package.check_side_effects_for(|| Some(Cow::Borrowed("src/styles.css"))),
+      Some(true)
+    );
+    assert_eq!(package.check_side_effects_for(|| None), None);
+  }
+
+  #[test]
+  fn negative_side_effect_patterns_do_not_include_unrelated_modules() {
+    let package = package_with_side_effects(oxc_resolver::SideEffects::Array(vec![
+      "**/*.css",
+      "**/tokens/*.{js,ts,ts.esnext}",
+      "!**/@scope/excluded/**/tokens/*.{js,ts,ts.esnext}",
+      "**/configure.{js,mjs}",
+    ]));
+
+    assert_eq!(
+      package.check_side_effects_for(|| Some(Cow::Borrowed("src/index.mjs"))),
+      Some(false)
+    );
+    assert_eq!(
+      package.check_side_effects_for(|| Some(Cow::Borrowed("src/configure.mjs"))),
+      Some(true)
+    );
+    assert_eq!(
+      package.check_side_effects_for(|| Some(Cow::Borrowed("src/styles.css"))),
+      Some(true)
+    );
+    assert_eq!(
+      package.check_side_effects_for(|| Some(Cow::Borrowed("src/tokens/colors.js"))),
+      Some(true)
+    );
 
     let only_negative =
-      package_with_side_effects(SideEffects::Array(vec!["!**/excluded/**".to_string()]));
-    assert_eq!(only_negative.check_side_effects_for("src/index.mjs"), Some(false));
+      package_with_side_effects(oxc_resolver::SideEffects::Array(vec!["!**/excluded/**"]));
+    assert_eq!(
+      only_negative.check_side_effects_for(|| Some(Cow::Borrowed("src/index.mjs"))),
+      Some(false)
+    );
 
     let negative_string =
-      package_with_side_effects(SideEffects::String("!**/excluded/**".to_string()));
-    assert_eq!(negative_string.check_side_effects_for("src/index.mjs"), Some(false));
+      package_with_side_effects(oxc_resolver::SideEffects::String("!**/excluded/**"));
+    assert_eq!(
+      negative_string.check_side_effects_for(|| Some(Cow::Borrowed("src/index.mjs"))),
+      Some(false)
+    );
   }
 
   #[test]
   fn leading_bang_patterns_match_literally() {
     let package =
-      package_with_side_effects(SideEffects::Array(vec!["!weird/dir/effect.js".to_string()]));
+      package_with_side_effects(oxc_resolver::SideEffects::Array(vec!["!weird/dir/effect.js"]));
 
-    assert_eq!(package.check_side_effects_for("!weird/dir/effect.js"), Some(true));
-    assert_eq!(package.check_side_effects_for("weird/dir/effect.js"), Some(false));
+    assert_eq!(
+      package.check_side_effects_for(|| Some(Cow::Borrowed("!weird/dir/effect.js"))),
+      Some(true)
+    );
+    assert_eq!(
+      package.check_side_effects_for(|| Some(Cow::Borrowed("weird/dir/effect.js"))),
+      Some(false)
+    );
   }
 }

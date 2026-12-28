@@ -195,7 +195,7 @@ derive_more = { version = "2.1.1", features = ["debug"] }
 dunce = "1.0.5" # Normalize Windows paths to the most compatible format, avoiding UNC where possible
 event-listener = "5.4.2"
 fast-glob = "1.1.0"
-flate2 = { version = "1.1.10", features = ["zlib-rs"] }
+flate2 = { version = "1.2.0", features = ["zlib-rs"] }
 form_urlencoded = "1.2.2"
 futures = "0.3.32"
 glob = "0.3.3"
@@ -263,7 +263,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false }
 ts-rs = "12.0"
 typedmap = "0.6.0"
 url = "2.5.9"
-uuid = "1.27.0"
+uuid = "1.30.0"
 vfs = "0.13.0"
 # Pinned to 2.5.0: with 2.5.1, Vite's serve-bundled HMR test on Windows times out waiting for the update.
 # Upgrade once it is known which change in 2.5.1 causes this.

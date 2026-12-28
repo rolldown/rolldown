@@ -14,7 +14,7 @@ on:
       - 'scripts/misc/setup-benchmark-input/**'
       - '.github/workflows/benchmark-rust.yml'
   pull_request:
-    types: [opened, synchronize, ready_for_review]
+    types: [opened, synchronize]
     paths:
       - '**/*.rs'
       - 'Cargo.lock'
@@ -34,9 +34,7 @@ jobs:
   # a baseline.
   seabed:
     name: Seabed
-    if: >
-      github.repository == 'rolldown/rolldown' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft != true)
+    if: github.repository == 'rolldown/rolldown'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

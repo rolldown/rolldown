@@ -4,7 +4,7 @@ permissions: {}
 
 on:
   pull_request:
-    types: [opened, synchronize, ready_for_review]
+    types: [opened, synchronize]
     paths:
       - 'crates/**'
       - '!crates/**/tests/**'
@@ -23,7 +23,7 @@ jobs:
   # main, which metric.yml uploads, and adds it to its comment on the pull request.
   binary-size:
     name: Binary Size
-    if: github.repository == 'rolldown/rolldown' && github.event.pull_request.draft != true
+    if: github.repository == 'rolldown/rolldown'
     runs-on: namespace-profile-linux-x64-default
     timeout-minutes: 15
     permissions:

@@ -5,7 +5,7 @@ use rolldown_common::{
   ConstExportMeta, EcmaViewMeta, ExportsKind, ExternalInteropUse, ImportKind, ImportRecordIdx,
   ImportRecordMeta, IndexModules, MemberExprRef, Module, ModuleIdx, ModuleNamespaceIncludedReason,
   ModuleTable, ModuleType, NormalModule, NormalizedBundlerOptions, RUNTIME_MODULE_ID,
-  RuntimeHelper, StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos,
+  RuntimeHelper, Specifier, StmtEvalFlags, StmtInfo, StmtInfoIdx, StmtInfoMeta, StmtInfos,
   SymbolOrMemberExprRef, SymbolRef, SymbolRefDb, UsedExternalSymbols, UsedSymbolRefsBuilder,
   WrapKind, is_lazy_proxy, side_effects::DeterminedSideEffects,
 };
@@ -125,6 +125,19 @@ impl SymbolInclusionCache {
   }
 }
 
+type StarExportSources = FxHashMap<SymbolRef, Vec<(ModuleIdx, SymbolRef)>>;
+
+#[derive(Default)]
+struct ReexportEffects {
+  /// A live read and an included importer can reach the same module in either order.
+  read: ModuleInclusionVec,
+  reachable: ModuleInclusionVec,
+  /// Direct sources of flattened star bindings, indexed only for stars we read.
+  stars: FxHashMap<ModuleIdx, StarExportSources>,
+  /// Worklist and cycle guard for one read. A namespace access advances the property index.
+  visited: FxIndexSet<(ModuleIdx, Option<SymbolRef>, usize)>,
+}
+
 pub struct IncludeContext<'a> {
   pub modules: &'a IndexModules,
   /// Per-module statement-info table, detached from `EcmaView` and held on
@@ -182,6 +195,7 @@ pub struct IncludeContext<'a> {
   /// included yet, keyed by that owner; [`handle_include_module`] drains them when it includes
   /// the module.
   pub deferred_forwarding_refs: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
+  reexport_effects: ReexportEffects,
   /// Work queue of the inclusion engine (see [`drain_work_items`]). Edge producers push typed
   /// work items here instead of recursing; the public `include_*` entry points drain it to
   /// empty before returning. Invariant (debug-asserted at every public entry point): empty
@@ -240,6 +254,11 @@ impl<'a> IncludeContext<'a> {
       body_demand_keys,
       body_demand_swept: FxHashSet::default(),
       deferred_forwarding_refs: FxHashMap::default(),
+      reexport_effects: ReexportEffects {
+        read: IndexBitSet::new(modules.len()),
+        reachable: IndexBitSet::new(modules.len()),
+        ..Default::default()
+      },
       pending: Vec::new(),
       symbol_cache,
     }
@@ -837,12 +856,34 @@ fn include_statements_without_treeshaking(ctx: &mut IncludeContext, module: &Nor
   );
 }
 
-/// Include imported modules for their side effects: an included module evaluates each dependency
-/// that has (or may have) side effects, even when none of its bindings are used.
+/// Direct imports run for their side effects even if none of their bindings are used.
+/// Binding also appends intermediate re-exports for chunk placement. Only a live read
+/// through a skipped barrel should cause those modules to be included (#12616).
 fn include_side_effectful_dependencies(ctx: &mut IncludeContext, module: &NormalModule) {
   let module_meta = &ctx.metas[module.idx];
 
-  module_meta.dependencies.iter().copied().for_each(|dependency_idx| {
+  let mut dependencies = module_meta.dependencies.as_slice();
+  // Deferred wrappers also use these edges to forward eager initialization through
+  // removed barrels. See internal-docs/import-defer/implementation.md.
+  if ctx.tree_shaking
+    && !module_meta.wrapped_by_import_defer
+    && !module.meta.has_eval()
+    && !matches!(module.side_effects, DeterminedSideEffects::NoTreeshake)
+  {
+    // An entry export has no reading statement in the module.
+    for &(symbol, _) in &module_meta.referenced_symbols_by_entry_point_chunk {
+      include_reexport_effects(ctx, module.idx, &SymbolOrMemberExprRef::Symbol(symbol));
+    }
+    // The importer supplying the dependency need not be the one reading it.
+    let effects = &mut ctx.reexport_effects;
+    for &target in &dependencies[module_meta.direct_dependency_count..] {
+      if effects.reachable.set_bit(target) && effects.read.has_bit(target) {
+        ctx.pending.push(WorkItem::Module(target));
+      }
+    }
+    dependencies = &dependencies[..module_meta.direct_dependency_count];
+  }
+  dependencies.iter().copied().for_each(|dependency_idx| {
     // Guard-hoist: skip already-included dependencies before paying the
     // `ctx.modules[idx]` match + `has_side_effects()` check. The authoritative
     // dedup is still `set_bit` inside `include_module`; this is a pure work-skip.
@@ -867,6 +908,85 @@ fn include_side_effectful_dependencies(ctx: &mut IncludeContext, module: &Normal
       .join(", "),
     "module dependencies"
   );
+}
+
+/// Two barrels' first stars can point at one another. Index all direct sources
+/// of a flattened export so a live read can also follow the exit from a cycle.
+fn star_export_sources(module: &NormalModule, metas: &LinkingMetadataVec) -> StarExportSources {
+  let mut sources = StarExportSources::default();
+  let exports = &metas[module.idx].resolved_exports;
+  for target in module.star_export_module_ids() {
+    for (name, export) in metas[target].canonical_exports(false) {
+      if name != "default"
+        && let Some(exposed) = exports.get(name)
+        && exposed.symbol_ref.owner != module.idx
+      {
+        sources.entry(exposed.symbol_ref).or_default().push((target, export.symbol_ref));
+      }
+    }
+  }
+  sources
+}
+
+/// Follow the original import even when the read folds away. Separate imports
+/// of the same leaf can cross different initializers.
+/// See internal-docs/linking/reference-needed-symbols/implementation.md.
+fn include_reexport_effects(
+  ctx: &mut IncludeContext,
+  reader: ModuleIdx,
+  reference: &SymbolOrMemberExprRef,
+) {
+  if !ctx.tree_shaking {
+    return;
+  }
+  let (modules, metas) = (ctx.modules, ctx.metas);
+  let binding = *reference.symbol_ref();
+  let Some(module) = modules[reader].as_normal() else { return };
+  if !module.named_imports.contains_key(&binding)
+    && (binding.owner == reader || !module.has_star_export())
+  {
+    return;
+  }
+  let properties = match reference {
+    SymbolOrMemberExprRef::Symbol(_) => &[][..],
+    SymbolOrMemberExprRef::MemberExpr(expr) => expr.prop_and_span_list.as_slice(),
+  };
+  let ReexportEffects { reachable, read, stars, visited } = &mut ctx.reexport_effects;
+  visited.clear();
+  visited.insert((reader, Some(binding), 0));
+  let mut cursor = 0;
+  while let Some(&(idx, binding, mut offset)) = visited.get_index(cursor) {
+    cursor += 1;
+    if !ctx.is_module_included_vec.has_bit(idx)
+      && modules[idx].side_effects().has_side_effects()
+      && read.set_bit(idx)
+      && reachable.has_bit(idx)
+    {
+      ctx.pending.push(WorkItem::Module(idx));
+    }
+    let Some(binding) = binding else { continue };
+    let Some(module) = modules[idx].as_normal() else { continue };
+    if let Some(import) = module.named_imports.get(&binding) {
+      let Some(target) = module.import_records[import.record_idx].resolved_module else { continue };
+      let name = match &import.imported {
+        Specifier::Literal(name) => Some(name),
+        Specifier::Star => {
+          let prop = properties.get(offset);
+          offset += 1;
+          prop.map(|p| &p.name)
+        }
+      };
+      // Reading a missing property still observes the namespace's module.
+      let export = name.and_then(|name| metas[target].resolved_exports.get(name));
+      visited.insert((target, export.map(|e| e.symbol_ref), offset));
+    } else if binding.owner != idx
+      && module.has_star_export()
+      && let Some(sources) =
+        stars.entry(idx).or_insert_with(|| star_export_sources(module, metas)).get(&binding)
+    {
+      visited.extend(sources.iter().map(|&(target, symbol)| (target, Some(symbol), offset)));
+    }
+  }
 }
 
 pub fn include_symbol(
@@ -1049,7 +1169,7 @@ fn inlined_constant_owner_has_side_effects(ctx: &mut IncludeContext<'_>, owner: 
 /// Constants named by the declaration of `canonical_ref`. A later inline pass substitutes them
 /// into the value, and the declaration itself is not included.
 fn constituent_inlined_constants(
-  ctx: &IncludeContext<'_>,
+  ctx: &mut IncludeContext<'_>,
   canonical_ref: SymbolRef,
 ) -> Vec<SymbolRef> {
   let owner = canonical_ref.owner;
@@ -1059,6 +1179,7 @@ fn constituent_inlined_constants(
   let mut next = Vec::new();
   for &stmt_idx in ctx.stmt_infos[owner].declared_stmts_by_symbol(&canonical_ref) {
     for reference in &ctx.stmt_infos[owner][stmt_idx].referenced_symbols {
+      include_reexport_effects(ctx, owner, reference);
       let Some(symbol_ref) = (match reference {
         SymbolOrMemberExprRef::Symbol(symbol_ref) => Some(*symbol_ref),
         SymbolOrMemberExprRef::MemberExpr(member_expr) => {
@@ -1410,6 +1531,7 @@ fn handle_include_statement(
     &stmt_info.referenced_symbols
   };
   referenced_symbols.iter().for_each(|reference_ref| {
+    include_reexport_effects(ctx, module_idx, reference_ref);
     if let Some(member_expr_resolution) = match reference_ref {
       SymbolOrMemberExprRef::Symbol(_) => None,
       SymbolOrMemberExprRef::MemberExpr(member_expr_ref) => {

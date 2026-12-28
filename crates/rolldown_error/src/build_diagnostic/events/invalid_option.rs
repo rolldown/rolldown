@@ -18,7 +18,6 @@ pub enum InvalidOptionType {
   InvalidFilenameSubstitution { name: String, pattern_name: String },
   CodeSplittingDisabledWithMultipleInputs,
   CodeSplittingDisabledWithPreserveModules,
-  ManglePropertiesWithMultipleChunks,
   UnsupportedMinifyLegalComments,
   HashLengthTooLong { pattern_name: String, received: usize, max: usize },
   HashLengthTooShort { pattern_name: String, received: usize, min: usize, chunk_count: u32 },
@@ -110,7 +109,6 @@ impl BuildEvent for InvalidOption {
         InvalidOptionType::CodeSplittingDisabledWithPreserveModules => {
           "Invalid value \"false\" for option \"output.codeSplitting\" - this option is not supported for \"output.preserveModules\".".to_string()
         }
-        InvalidOptionType::ManglePropertiesWithMultipleChunks => "Invalid value for option \"output.minify.mangleProps\" - property mangling is currently supported only when a build generates one JavaScript chunk. Use a single-chunk build or remove \"mangleProps\".".to_string(),
         InvalidOptionType::UnsupportedMinifyLegalComments => "`output.minify.codegen.legalComments` values 'external' and { linked } do not take effect when minifying yet.".to_string(),
         InvalidOptionType::HashLengthTooLong { pattern_name, received, max } => {
           format!("Hashes cannot be longer than {max} characters, received {received}. Check the \"{pattern_name}\" option.")

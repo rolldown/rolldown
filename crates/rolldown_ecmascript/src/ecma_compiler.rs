@@ -11,7 +11,10 @@ use oxc::{
   },
   ast_visit::{VisitJsMut, walk_js_mut},
   codegen::{Codegen, CodegenOptions, CodegenReturn, CommentOptions, LegalComment},
-  minifier::{CompressOptions, ManglePropertyCache, Minifier, MinifierOptions},
+  minifier::{
+    CompressOptions, ManglePropertiesOptions, ManglePropertyCache, Minifier, MinifierOptions,
+    OwnedPropertyMangleCollection, PropertyMangleCollection, SharedPropertyMapping,
+  },
   parser::{ParseOptions, Parser, Source},
   semantic::{IsGlobalReference, Scoping},
   span::{GetSpan, SPAN, SourceType},
@@ -128,21 +131,12 @@ impl EcmaCompiler {
       .build(program)
   }
 
-  /// The returned map borrows `source_text` (its `sourcesContent` and token names are slices
-  /// of it) — callers that keep it beyond the borrow must `into_owned` it; callers that only
-  /// feed it to `collapse_sourcemaps` can use it as-is and skip that copy.
-  /// The property-mangle cache is present when property mangling ran.
-  #[expect(clippy::too_many_arguments)]
-  pub fn dce_or_minify<'a>(
+  fn parse_chunk<'a>(
     allocator: &'a Allocator,
     source_text: &'a str,
     source_type: SourceType,
-    enable_sourcemap: bool,
     filename: &str,
-    mode: MinifyMode,
-    mut minify_options: MinifierOptions,
-    codegen_options: CodegenOptions,
-  ) -> BuildResult<(String, Option<SourceMap<'a>>, Option<ManglePropertyCache>)> {
+  ) -> BuildResult<Program<'a>> {
     let ret = Parser::new(allocator, source_text, source_type)
       .with_options(ParseOptions { preserve_parens: false, ..ParseOptions::default() })
       .parse();
@@ -158,7 +152,42 @@ impl EcmaCompiler {
         .into(),
       );
     }
-    let mut program = ret.program;
+    Ok(ret.program)
+  }
+
+  /// The property names of one chunk, copied out so the caller can drop the allocator.
+  pub fn collect_property_names(
+    allocator: &Allocator,
+    source_text: &str,
+    source_type: SourceType,
+    filename: &str,
+    options: &ManglePropertiesOptions,
+  ) -> BuildResult<OwnedPropertyMangleCollection> {
+    let program = Self::parse_chunk(allocator, source_text, source_type, filename)?;
+    Ok(PropertyMangleCollection::from_program(options, &program, allocator).to_owned())
+  }
+
+  /// The returned map borrows `source_text` (its `sourcesContent` and token names are slices
+  /// of it) — callers that keep it beyond the borrow must `into_owned` it; callers that only
+  /// feed it to `collapse_sourcemaps` can use it as-is and skip that copy.
+  /// The property-mangle cache is present when property mangling ran. `property_names` renames
+  /// properties with names that were assigned for several chunks at once.
+  #[expect(clippy::too_many_arguments)]
+  pub fn dce_or_minify<'a>(
+    allocator: &'a Allocator,
+    source_text: &'a str,
+    source_type: SourceType,
+    enable_sourcemap: bool,
+    filename: &str,
+    mode: MinifyMode,
+    mut minify_options: MinifierOptions,
+    codegen_options: CodegenOptions,
+    property_names: Option<&SharedPropertyMapping<'_>>,
+  ) -> BuildResult<(String, Option<SourceMap<'a>>, Option<ManglePropertyCache>)> {
+    let mut program = Self::parse_chunk(allocator, source_text, source_type, filename)?;
+    if let Some(property_names) = property_names {
+      property_names.rewrite(&mut program, allocator);
+    }
     let ret = match mode {
       MinifyMode::Dce => Minifier::new(minify_options).dce(allocator, &mut program),
       MinifyMode::Compress => Minifier::new(minify_options).minify(allocator, &mut program),

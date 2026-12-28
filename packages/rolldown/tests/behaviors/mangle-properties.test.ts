@@ -1,9 +1,7 @@
 import type { ManglePropertiesOptions, OutputChunk, Plugin } from 'rolldown';
 import { rolldown } from 'rolldown';
+import { getOutputChunk } from 'rolldown-tests/utils';
 import { expect, test } from 'vitest';
-
-const multipleChunksError =
-  'property mangling is currently supported only when a build generates one JavaScript chunk';
 
 function virtualPlugin(modules: Record<string, string>): Plugin {
   return {
@@ -28,31 +26,48 @@ async function generateMangled(code: string, mangleProps: ManglePropertiesOption
   }
 }
 
-test('rejects property mangling for multiple output chunks', async () => {
-  const modules = { 'entry-a': 'input._field;', 'entry-b': 'input._field;' };
+test('keeps source phase imports when chunks share property names', async () => {
   const bundle = await rolldown({
-    input: { a: 'entry-a', b: 'entry-b' },
-    plugins: [virtualPlugin(modules)],
+    input: ['a', 'b'],
+    external: ['wasm-pkg'],
+    plugins: [
+      virtualPlugin({
+        a: 'import source wasm from "wasm-pkg"; input._field;',
+        b: 'input._field;',
+      }),
+    ],
   });
   try {
-    await expect(
-      bundle.generate({
-        minify: {
-          compress: false,
-          mangle: false,
-          mangleProps: { include: /^_/ },
-          codegen: false,
-        },
-      }),
-    ).rejects.toThrow(multipleChunksError);
+    const output = await bundle.generate({ minify: { mangleProps: { include: /^_/ } } });
+    const a = getOutputChunk(output).find((chunk) => chunk.name === 'a')!;
+    expect(a.code).toContain('import source');
   } finally {
     await bundle.close();
   }
 });
 
-test('rejects property mangling with an emitted prebuilt chunk', async () => {
+test('an edit to one chunk keeps the property names in the others', async () => {
+  const fields = Array.from({ length: 20 }, (_, index) => `input._field${index};`).join('');
+  const generate = async (b: string) => {
+    const bundle = await rolldown({
+      input: ['a', 'b'],
+      plugins: [virtualPlugin({ a: fields, b })],
+    });
+    try {
+      const output = await bundle.generate({ minify: { mangleProps: { include: /^_/ } } });
+      return getOutputChunk(output).find((chunk) => chunk.name === 'a')!.code;
+    } finally {
+      await bundle.close();
+    }
+  };
+  const before = await generate('input._field0;');
+  const after = await generate('input._field0; input._added; input._added; input._added;');
+  expect(before).not.toContain('_field');
+  expect(after).toBe(before);
+});
+
+test('leaves an emitted prebuilt chunk untouched', async () => {
   const modules = { entry: 'input._field;' };
-  let renderedError: Error | undefined;
   const bundle = await rolldown({
     input: 'entry',
     plugins: [
@@ -66,24 +81,14 @@ test('rejects property mangling with an emitted prebuilt chunk', async () => {
             code: 'input._field;',
           });
         },
-        renderError(error) {
-          renderedError = error;
-        },
       },
     ],
   });
   try {
-    await expect(
-      bundle.generate({
-        minify: {
-          compress: false,
-          mangle: false,
-          mangleProps: { include: /^_/ },
-          codegen: false,
-        },
-      }),
-    ).rejects.toThrow(multipleChunksError);
-    expect(renderedError?.message).toContain(multipleChunksError);
+    const output = await bundle.generate({ minify: { mangleProps: { include: /^_/ } } });
+    const [entry, prebuilt] = getOutputChunk(output);
+    expect(entry.code).toContain(`input.${output.mangleCache!._field}`);
+    expect(prebuilt.code).toBe('input._field;');
   } finally {
     await bundle.close();
   }

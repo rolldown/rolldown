@@ -1136,7 +1136,7 @@ impl CacheHash for MangleOptions {
 
 impl CacheHash for ManglePropertiesOptions {
   fn cache_hash(&self, h: &mut Xxh3) {
-    let Self { include, exclude, reserved, mangle_quoted, debug, cache } = self;
+    let Self { include, exclude, reserved, mangle_quoted, debug, cache, stable } = self;
     include.as_str().cache_hash(h);
     match exclude {
       None => tag(h, "None"),
@@ -1147,6 +1147,7 @@ impl CacheHash for ManglePropertiesOptions {
     }
     hash_unordered(h, reserved.iter());
     mangle_quoted.cache_hash(h);
+    stable.cache_hash(h);
     debug.cache_hash(h);
     // User-given name mappings, not runtime state.
     hash_unordered(h, cache.iter());

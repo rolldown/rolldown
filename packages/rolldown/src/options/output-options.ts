@@ -123,11 +123,13 @@ export type MinifyOptions = Omit<
 > & {
   codegen?: boolean | MinifyCodegenOptions;
   /**
-   * Mangle matching property names. This currently requires a single JavaScript output chunk.
-   * Rolldown throws an error when this option is used with multiple JavaScript chunks.
+   * Mangle matching property names. Multiple chunks share one set of new names, and the names
+   * they export are kept. With multiple chunks, each new name comes from a hash of the property,
+   * so most names stay the same from one build to the next.
    *
    * Reserve names accessed indirectly, through module namespace objects, or by code outside
-   * Rolldown's minification.
+   * Rolldown's minification, such as prebuilt chunks and code added by `postBanner`,
+   * `postFooter`, or `generateBundle`.
    * Numeric spellings, `__proto__`, `constructor`, and `prototype` are never mangled.
    *
    * @since 1.2.6

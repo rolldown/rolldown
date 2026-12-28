@@ -13,7 +13,8 @@ use rolldown_sourcemap::{SourceMap, collapse_sourcemaps};
 use rolldown_utils::indexmap::FxIndexMap;
 
 use crate::{
-  stages::generate_stage::minify_chunks::ChunkMinifier, type_alias::IndexInstantiatedChunks,
+  stages::generate_stage::minify_chunks::{ChunkMinifier, PendingChunk},
+  type_alias::IndexInstantiatedChunks,
 };
 
 #[tracing::instrument(level = "debug", skip_all)]
@@ -22,6 +23,8 @@ use crate::{
 /// Without `renderBundle` hooks, a chunk starts minifying on the rayon pool as soon as its own
 /// `renderChunk` hooks return, overlapping the hooks of the other chunks. The results are taken
 /// only after every chunk's hooks return, so hook errors take precedence over minification errors.
+/// When chunks share property names, only collecting those names starts early. The rest waits for
+/// every chunk.
 pub async fn render_chunks(
   plugin_driver: &SharedPluginDriver,
   assets: &mut IndexInstantiatedChunks,
@@ -147,14 +150,30 @@ pub async fn render_chunks(
   };
 
   let mut warnings = vec![];
+  let mut pending = vec![];
   for (index, chunk_warnings, minified) in rendered {
     if let Some(minified) = minified {
-      let (code, map) = minified.await?;
-      let asset = &mut assets[InsChunkIdx::from(index)];
+      let index = InsChunkIdx::from(index);
+      match minified.await? {
+        MinifyJobOutput::Minified(code, map) => {
+          let asset = &mut assets[index];
+          asset.content = code.into();
+          asset.map = map;
+        }
+        MinifyJobOutput::Pending(chunk) => pending.push((index, chunk)),
+      }
+    }
+    warnings.extend(chunk_warnings);
+  }
+  if let Some(minifier) = minifier
+    && !pending.is_empty()
+  {
+    let minifier = Arc::clone(minifier);
+    for (index, code, map) in spawn_on_rayon(move || minifier.minify_pending(pending)).await? {
+      let asset = &mut assets[index];
       asset.content = code.into();
       asset.map = map;
     }
-    warnings.extend(chunk_warnings);
   }
   warnings.extend(bundle_warnings);
   Ok(warnings)
@@ -220,15 +239,26 @@ struct MinifyJob {
   preserve_tdz: bool,
 }
 
+enum MinifyJobOutput {
+  Minified(String, Option<SourceMap>),
+  Pending(PendingChunk),
+}
+
 impl MinifyJob {
-  fn run(self, minifier: &ChunkMinifier) -> BuildResult<(String, Option<SourceMap>)> {
+  fn run(self, minifier: &ChunkMinifier) -> BuildResult<MinifyJobOutput> {
     let Self { code, map, sourcemaps, filename, keep_imports, preserve_tdz } = self;
     let map = match chain_render_chunk_sourcemaps(map.as_ref(), &sourcemaps) {
       Some(chained) => Some(chained),
       None => map,
     };
     drop(sourcemaps);
-    minifier.minify(code, map, &filename, keep_imports, preserve_tdz)
+    if minifier.shares_property_names() {
+      let property_names = minifier.collect_property_names(&code, &filename)?;
+      let chunk = PendingChunk { code, map, filename, keep_imports, preserve_tdz, property_names };
+      return Ok(MinifyJobOutput::Pending(chunk));
+    }
+    let (code, map) = minifier.minify(code, map, &filename, keep_imports, preserve_tdz, None)?;
+    Ok(MinifyJobOutput::Minified(code, map))
   }
 }
 

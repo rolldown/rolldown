@@ -1,0 +1,11 @@
+{
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "second", "import": "./second.js" }
+    ],
+    "external": ["node:path"],
+    "treeshake": { "propertyWriteSideEffects": "false" }
+  },
+  "configVariants": [{ "_configName": "preserve-modules", "preserveModules": true }]
+}

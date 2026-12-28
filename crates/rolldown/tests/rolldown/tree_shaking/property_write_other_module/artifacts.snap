@@ -1,0 +1,31 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// shared.js
+const shared = {};
+const chained = {};
+// writer.js
+let enabled = false;
+shared.value = "writer";
+shared.chained = chained;
+chained.value = "chained";
+shared.enable = () => {
+	enabled = true;
+};
+// main.js
+function read() {
+	shared.enable();
+	return [
+		shared.value,
+		shared.chained.value,
+		enabled
+	];
+}
+export { read };
+
+```

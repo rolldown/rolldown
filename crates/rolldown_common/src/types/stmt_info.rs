@@ -171,6 +171,15 @@ impl StmtInfos {
     self.infos.iter_enumerated().skip(1)
   }
 
+  /// Each symbol that a top-level statement writes a property of, with those statements. Empty
+  /// unless `PropertyWriteSideEffects` is `false`.
+  pub fn property_write_stmts(&self) -> impl Iterator<Item = (SymbolRef, &[StmtInfoIdx])> {
+    self
+      .symbol_ref_to_referenced_stmt_idx
+      .iter()
+      .flat_map(|refs| refs.iter().map(|(symbol_ref, stmts)| (*symbol_ref, stmts.as_slice())))
+  }
+
   pub fn referenced_stmts_by_symbol(&self, symbol_ref: &SymbolRef) -> &[StmtInfoIdx] {
     self
       .symbol_ref_to_referenced_stmt_idx

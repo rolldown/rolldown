@@ -1,0 +1,53 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import "node:path";
+// main.js
+const main = 1;
+export { main };
+
+```
+
+## second.js
+
+```js
+// second.js
+const second = 2;
+export { second };
+
+```
+
+# Variant: preserve-modules: [preserve_modules: true]
+
+## Assets
+
+### external-writer.js
+
+```js
+import "node:path";
+
+```
+
+### main.js
+
+```js
+import "./external-writer.js";
+// main.js
+const main = 1;
+export { main };
+
+```
+
+### second.js
+
+```js
+// second.js
+const second = 2;
+export { second };
+
+```

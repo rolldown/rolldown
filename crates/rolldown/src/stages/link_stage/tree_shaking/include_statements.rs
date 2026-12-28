@@ -188,6 +188,84 @@ pub struct IncludeContext<'a> {
   /// whenever control is outside the engine.
   pub(in crate::stages) pending: Vec<WorkItem>,
   pub(in crate::stages) symbol_cache: Option<SymbolInclusionCache>,
+  property_writes: PropertyWrites,
+}
+
+/// With `propertyWriteSideEffects: false`, a statement that writes a property of a binding has no
+/// side effect. It is included when its module is included and the binding is used. A binding
+/// that links to a declaration of an ES module counts as used when any module uses that
+/// declaration:
+///
+/// ```js
+/// // writer.js
+/// import { shared } from './shared.js';
+/// shared.value = 1; // included when any module uses `shared`
+/// ```
+#[derive(Debug, Default)]
+struct PropertyWrites {
+  by_target: FxHashMap<SymbolRef, PropertyWriteTarget>,
+  by_module: FxHashMap<ModuleIdx, Vec<(SymbolRef, StmtInfoIdx)>>,
+}
+
+#[derive(Debug, Default)]
+struct PropertyWriteTarget {
+  is_used: bool,
+  stmts: Vec<(ModuleIdx, StmtInfoIdx)>,
+}
+
+impl PropertyWrites {
+  fn new(
+    modules: &IndexModules,
+    stmt_infos: &IndexStmtInfos,
+    symbols: &SymbolRefDb,
+    metas: &LinkingMetadataVec,
+  ) -> Self {
+    let mut writes = Self::default();
+    for module in modules.iter().filter_map(Module::as_normal) {
+      let module_stmt_infos = &stmt_infos[module.idx];
+      let resolved_member_expr_refs = &metas[module.idx].resolved_member_expr_refs;
+      for (written_ref, stmts) in module_stmt_infos.property_write_stmts() {
+        for stmt_idx in stmts {
+          // `ns.object.value = 1` writes a property of what `ns.object` resolves to.
+          let resolved_refs =
+            module_stmt_infos[*stmt_idx].referenced_symbols.iter().filter_map(|reference| {
+              match reference {
+                SymbolOrMemberExprRef::MemberExpr(member_expr)
+                  if member_expr.object_ref == written_ref && member_expr.is_write =>
+                {
+                  member_expr.resolution(resolved_member_expr_refs).and_then(|r| r.resolved)
+                }
+                _ => None,
+              }
+            });
+          let linked_refs = std::iter::once(written_ref)
+            .chain(resolved_refs)
+            .map(|symbol_ref| symbols.canonical_ref_for(symbol_ref))
+            .filter(|canonical_ref| {
+              *canonical_ref != written_ref && is_linked_across_modules(modules, *canonical_ref)
+            });
+          for target in std::iter::once(written_ref).chain(linked_refs) {
+            writes.by_target.entry(target).or_default().stmts.push((module.idx, *stmt_idx));
+            writes.by_module.entry(module.idx).or_default().push((target, *stmt_idx));
+          }
+        }
+      }
+    }
+    writes
+  }
+}
+
+/// Whether each binding of the object that `canonical_ref` holds links to `canonical_ref`. A
+/// CommonJS or an external module gives each importer a symbol of its own instead.
+pub(in crate::stages::link_stage) fn is_linked_across_modules(
+  modules: &IndexModules,
+  canonical_ref: SymbolRef,
+) -> bool {
+  modules[canonical_ref.owner].as_normal().is_some_and(|owner| {
+    !matches!(owner.exports_kind, ExportsKind::CommonJs)
+      && !owner.named_imports.contains_key(&canonical_ref)
+      && owner.import_records.iter().all(|record| record.namespace_ref != canonical_ref)
+  })
 }
 
 impl<'a> IncludeContext<'a> {
@@ -242,6 +320,7 @@ impl<'a> IncludeContext<'a> {
       deferred_forwarding_refs: FxHashMap::default(),
       pending: Vec::new(),
       symbol_cache,
+      property_writes: PropertyWrites::new(modules, stmt_infos, symbols, metas),
     }
   }
 }
@@ -509,6 +588,7 @@ impl LinkStage<'_> {
 
     // The statements are settled, so the modules that are, or depend on, a top-level `await` are
     // final. Only runtime statements are included after this point.
+    self.drop_empty_property_writers(&is_stmt_info_included_vec, &mut is_module_included_vec);
     self.compute_tla(|module, stmt| is_stmt_info_included_vec[module].has_bit(stmt));
     self.select_async_esm_wrappers(false, |module, record| {
       !record.meta.contains(ImportRecordMeta::DeadDynamicImport)
@@ -716,6 +796,7 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
   if !ctx.is_module_included_vec.set_bit(module.idx) {
     return;
   }
+  include_property_writes_of_module(ctx, module_idx);
   if let Some(forwarding_refs) = ctx.deferred_forwarding_refs.remove(&module_idx) {
     for forwarding_ref in &forwarding_refs {
       enqueue_declaring_statements(ctx, forwarding_ref);
@@ -947,7 +1028,10 @@ fn handle_include_symbol(
     }
   }
 
-  include_property_write_referencing_stmts(ctx, symbol_ref);
+  include_property_writes_of_symbol(ctx, symbol_ref);
+  if alias_holder_ref != symbol_ref {
+    include_property_writes_of_symbol(ctx, alias_holder_ref);
+  }
 }
 
 /// Mirror of the finalizer's constant inlining: a constant value is always inlined at its
@@ -1322,19 +1406,25 @@ fn note_json_self_reference(
   }
 }
 
-/// With `propertyWriteSideEffects: false`, property-write statements are not side effects — but
-/// once the written-to symbol is included, its write statements must come along.
-fn include_property_write_referencing_stmts(ctx: &mut IncludeContext, symbol_ref: SymbolRef) {
-  if matches!(
-    ctx.options.treeshake.property_write_side_effects(),
-    rolldown_common::PropertyWriteSideEffects::False
-  ) {
-    let stmt_ids: &[StmtInfoIdx] =
-      ctx.stmt_infos[symbol_ref.owner].referenced_stmts_by_symbol(&symbol_ref);
-    if ctx.modules[symbol_ref.owner].as_normal().is_some() {
-      for stmt_info_id in stmt_ids.iter().copied() {
-        ctx.pending.push(WorkItem::Statement(symbol_ref.owner, stmt_info_id));
-      }
+/// `target` became used: include its property writes, from each included module.
+fn include_property_writes_of_symbol(ctx: &mut IncludeContext, target: SymbolRef) {
+  let Some(write_target) = ctx.property_writes.by_target.get_mut(&target) else {
+    return;
+  };
+  write_target.is_used = true;
+  for &(module_idx, stmt_info_idx) in &write_target.stmts {
+    if ctx.is_module_included_vec.has_bit(module_idx) {
+      ctx.pending.push(WorkItem::Statement(module_idx, stmt_info_idx));
+    }
+  }
+}
+
+/// `module_idx` became included: include its writes of a property of a used symbol.
+fn include_property_writes_of_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
+  let writes = &ctx.property_writes;
+  for &(target, stmt_info_idx) in writes.by_module.get(&module_idx).into_iter().flatten() {
+    if writes.by_target[&target].is_used {
+      ctx.pending.push(WorkItem::Statement(module_idx, stmt_info_idx));
     }
   }
 }

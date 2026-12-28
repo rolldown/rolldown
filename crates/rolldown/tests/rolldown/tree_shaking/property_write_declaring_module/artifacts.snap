@@ -1,0 +1,48 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// source.js
+var Klass = class {};
+Klass.label = "class";
+const object = { nested: {} };
+object.value = 1;
+object.nested.deep = 2;
+object["quoted"] = 3;
+function func() {}
+func.meta = "function";
+var Later = class {};
+Later.label = "later";
+var Default = class {};
+Default.label = "default";
+const viaBarrel = {};
+viaBarrel.value = "barrel";
+const viaStar = {};
+viaStar.value = "star";
+const viaNamespace = {};
+viaNamespace.value = "namespace";
+const bare = {};
+bare.value = "bare";
+// main.js
+function read() {
+	return [
+		Klass.label,
+		object.value,
+		object.nested.deep,
+		object.quoted,
+		func.meta,
+		Later.label,
+		Default.label,
+		viaBarrel.value,
+		viaStar.value,
+		viaNamespace.value,
+		Object.values(bare)[0]
+	];
+}
+export { read };
+
+```

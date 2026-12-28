@@ -1,7 +1,7 @@
 use oxc_index::IndexVec;
 use rolldown_common::{
-  ImportKind, ImportRecordMeta, Module, ModuleIdx, StmtEvalFlags, WrapKind,
-  side_effects::DeterminedSideEffects,
+  ImportKind, ImportRecordMeta, Module, ModuleIdx, NormalModule, StmtEvalFlags, StmtInfoIdx,
+  WrapKind, side_effects::DeterminedSideEffects,
 };
 use rolldown_utils::IndexBitSet;
 
@@ -37,6 +37,12 @@ impl LinkStage<'_> {
       // effects do not need dependency edges either.
       if !matches!(module.side_effects, DeterminedSideEffects::Analyzed(false)) {
         continue;
+      }
+      // With `propertyWriteSideEffects: false`, a write of a property of an import has no flag.
+      // Tree shaking decides later whether it runs, and the passes after it place a module by
+      // this verdict. `drop_empty_property_writers` undoes it for a module that kept nothing.
+      if self.writes_property_of_import(module) {
+        has_side_effects.set_bit(module.idx);
       }
       for import_record in &module.import_records {
         let Some(importee_idx) = import_record.resolved_module else { continue };
@@ -86,6 +92,84 @@ impl LinkStage<'_> {
     for module in self.module_table.modules.iter_mut().filter_map(Module::as_normal_mut) {
       if matches!(module.side_effects, DeterminedSideEffects::Analyzed(false)) {
         module.side_effects = DeterminedSideEffects::Analyzed(has_side_effects.has_bit(module.idx));
+      }
+    }
+  }
+
+  /// A write of a property of an import from an external module needs no verdict: only the
+  /// importer can make that binding used.
+  fn writes_property_of_import(&self, module: &NormalModule) -> bool {
+    self.stmt_infos[module.idx].property_write_stmts().any(|(written_ref, _)| {
+      module.named_imports.get(&written_ref).is_some_and(|import| {
+        module.import_records[import.record_idx]
+          .resolved_module
+          .is_some_and(|importee_idx| self.module_table[importee_idx].as_normal().is_some())
+      })
+    })
+  }
+
+  /// Un-includes each module that `determine_side_effects` kept only for its property writes, or
+  /// for importing such a module, when tree shaking included none of its statements.
+  ///
+  /// A wrapped module, an entry and a module that still runs a dependency stay: other passes
+  /// already depend on them.
+  pub(super) fn drop_empty_property_writers(
+    &mut self,
+    is_stmt_info_included_vec: &IndexVec<ModuleIdx, IndexBitSet<StmtInfoIdx>>,
+    is_module_included_vec: &mut IndexBitSet<ModuleIdx>,
+  ) {
+    // The writers and each module that imports one, also through other modules.
+    let mut empty = IndexBitSet::<ModuleIdx>::new(self.module_table.modules.len());
+    let mut pending = self
+      .module_table
+      .modules
+      .iter()
+      .filter_map(Module::as_normal)
+      .filter(|module| self.writes_property_of_import(module))
+      .map(|module| module.idx)
+      .collect::<Vec<_>>();
+    while let Some(module_idx) = pending.pop() {
+      let Some(module) = self.module_table[module_idx].as_normal() else { continue };
+      if is_module_included_vec.has_bit(module_idx)
+        && is_stmt_info_included_vec[module_idx].is_empty()
+        && matches!(module.side_effects, DeterminedSideEffects::Analyzed(true))
+        && matches!(
+          self.scan_time_side_effects[module_idx].side_effects,
+          DeterminedSideEffects::Analyzed(false)
+        )
+        && matches!(self.metas[module_idx].wrap_kind(), WrapKind::None)
+        && !self.entries.contains_key(&module_idx)
+        && module.dynamic_importers_idx.is_empty()
+        && empty.set_bit(module_idx)
+      {
+        pending.extend(module.importers_idx.iter().copied());
+      }
+    }
+    // Modules of a cycle are empty together, so start from each candidate and take out the ones
+    // that run a dependency.
+    loop {
+      let runs_dependency = empty
+        .index_of_one()
+        .filter(|module_idx| {
+          self.metas[*module_idx].dependencies.iter().any(|dependency_idx| {
+            let dependency = &self.module_table[*dependency_idx];
+            !empty.has_bit(*dependency_idx)
+              && dependency.side_effects().has_side_effects()
+              && (dependency.is_external() || is_module_included_vec.has_bit(*dependency_idx))
+          })
+        })
+        .collect::<Vec<_>>();
+      if runs_dependency.is_empty() {
+        break;
+      }
+      for module_idx in runs_dependency {
+        empty.clear_bit(module_idx);
+      }
+    }
+    for module_idx in empty.index_of_one() {
+      is_module_included_vec.clear_bit(module_idx);
+      if let Some(module) = self.module_table[module_idx].as_normal_mut() {
+        module.side_effects = DeterminedSideEffects::Analyzed(false);
       }
     }
   }

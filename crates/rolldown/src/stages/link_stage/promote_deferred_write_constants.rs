@@ -10,6 +10,7 @@ use rolldown_utils::rayon::{IntoParallelRefIterator, ParallelIterator};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::LinkStage;
+use super::tree_shaking::include_statements::is_linked_across_modules;
 
 type PromotedConstant = (SymbolRef, ConstExportMeta, Vec<StmtInfoIdx>);
 
@@ -262,6 +263,18 @@ impl LinkStage<'_> {
     for symbol_ref in used_from_outside {
       pending.extend(symbol_stmts(symbol_ref));
     }
+    // Tree shaking also includes a write of a property of an import when another module uses
+    // what the import links to, which this walk of one module does not see.
+    pending.extend(
+      stmt_infos
+        .property_write_stmts()
+        .filter(|(written_ref, _)| {
+          let canonical_ref = self.symbols.canonical_ref_for(*written_ref);
+          canonical_ref != *written_ref
+            && is_linked_across_modules(&self.module_table.modules, canonical_ref)
+        })
+        .flat_map(|(_, stmts)| stmts.iter().copied()),
+    );
     let resolved_member_expr_refs = &self.metas[module_idx].resolved_member_expr_refs;
     while let Some(stmt_idx) = pending.pop() {
       if stmt_idx == StmtInfos::NAMESPACE_STMT_IDX {

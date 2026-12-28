@@ -1,3 +1,0 @@
-export { default as aliased } from './barrel_aliased.cjs';
-export { default as readonly } from './barrel_readonly.cjs';
-export * as nsDefault from './barrel_ns_default.cjs';

@@ -1,0 +1,7 @@
+{
+  "type": "module",
+  "sideEffects": [
+    "./db.js",
+    "./db_ambig.js"
+  ]
+}

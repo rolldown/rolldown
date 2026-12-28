@@ -1,0 +1,62 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## IMPORT_IS_UNDEFINED
+
+```text
+[IMPORT_IS_UNDEFINED] Import `missing` will always be undefined because there is no matching export in 'leaf.js'
+   ╭─[ main.js:5:14 ]
+   │
+ 5 │ assert.equal(ns.missing, undefined);
+   │              ─────┬────  
+   │                   ╰────── 
+───╯
+
+```
+
+## NAMESPACE_CONFLICT
+
+```text
+[NAMESPACE_CONFLICT] Conflicting namespaces: "ambig.js" re-exports "x" from one of the modules "l1.js" and "l2.js" (will be ignored).
+   ╭─[ l1.js:1:14 ]
+   │
+ 1 │ export const x = 1;
+   │              ┬  
+   │              ╰── One matching export is here.
+   │
+   ├─[ l2.js:1:14 ]
+   │
+ 1 │ export const x = 2;
+   │              ┬  
+   │              ╰── One matching export is here.
+───╯
+
+```
+
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+// db.js
+(globalThis.__ran ??= []).push("db");
+// db_ambig.js
+(globalThis.__ran ??= []).push("db_ambig");
+// main.js
+assert.equal(void 0, void 0);
+assert.equal(void 0, void 0);
+assert.deepEqual(globalThis.__ran, ["db", "db_ambig"]);
+
+```
+
+## unused.js
+
+```js
+import assert from "node:assert/strict";
+// unused.js
+assert.deepEqual(globalThis.__ran ?? [], []);
+
+```

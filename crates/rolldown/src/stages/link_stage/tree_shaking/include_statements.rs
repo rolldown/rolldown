@@ -1503,6 +1503,7 @@ fn handle_include_statement(
     } {
       // Caveat: If we can get the `MemberExprRefResolution` from the `resolved_member_expr_refs`,
       // it means this member expr definitely contains module namespace ref.
+      include_reexport_chain_side_effects(ctx, *reference_ref.symbol_ref());
       if let Some(resolved_ref) = member_expr_resolution.resolved {
         member_expr_resolution.depended_refs.iter().for_each(|sym_ref| {
           retain_forwarding_declaration(ctx, *sym_ref);
@@ -1517,7 +1518,11 @@ fn handle_include_statement(
           check_cjs_bailout(ctx, resolved_ref);
         }
       } else {
-        // If it points to nothing, the expression will be rewritten as `void 0` and there's nothing we need to include
+        // The expression folds to `void 0` or a boolean, but side-effectful intermediate
+        // modules along resolved namespace hops still need to run.
+        member_expr_resolution.depended_refs.iter().for_each(|sym_ref| {
+          include_module_if_side_effectful(ctx, sym_ref.owner);
+        });
       }
     } else {
       // For enum member accesses (e.g., `B.member`), check if the member will be inlined

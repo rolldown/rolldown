@@ -1581,7 +1581,7 @@ impl LinkStage<'_> {
                         resolved: None,
                         prop_and_related_span_list: member_expr_ref.prop_and_span_list[cursor..]
                           .to_vec(),
-                        depended_refs: vec![],
+                        depended_refs,
                         target_commonjs_exported_symbol: None,
                         reference_id: member_expr_ref.reference_id,
                       },

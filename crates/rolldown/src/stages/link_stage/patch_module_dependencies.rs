@@ -207,26 +207,24 @@ impl LinkStage<'_> {
                   note_folded_constant_owners(canonical_ref);
                 }
                 rolldown_common::SymbolOrMemberExprRef::MemberExpr(member_expr) => {
+                  note_reexport_chain_side_effects(
+                    member_expr.object_ref,
+                    &mut extended_dependencies,
+                  );
+                  if let Some(resolution) = member_expr.resolution(&meta.resolved_member_expr_refs)
+                  {
+                    for dep in &resolution.depended_refs {
+                      if self.metas[dep.owner].is_included
+                        && self.module_table[dep.owner].side_effects().has_side_effects()
+                      {
+                        extended_dependencies.insert(dep.owner);
+                      }
+                    }
+                  }
                   match member_expr.represent_symbol_ref(&meta.resolved_member_expr_refs) {
                     Some(sym_ref) => {
                       let canonical_ref = self.symbols.canonical_ref_for(sym_ref);
                       extended_dependencies.insert(canonical_ref.owner);
-                      if let Some(resolution) =
-                        member_expr.resolution(&meta.resolved_member_expr_refs)
-                      {
-                        for dep in &resolution.depended_refs {
-                          if self.metas[dep.owner].is_included
-                            && self.module_table[dep.owner].side_effects().has_side_effects()
-                          {
-                            extended_dependencies.insert(dep.owner);
-                          }
-                        }
-                      } else {
-                        note_reexport_chain_side_effects(
-                          member_expr.object_ref,
-                          &mut extended_dependencies,
-                        );
-                      }
                       let symbol = self.symbols.get(canonical_ref);
                       if let Some(ns) = &symbol.namespace_alias {
                         extended_dependencies.insert(ns.namespace_ref.owner);

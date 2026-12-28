@@ -1,6 +1,212 @@
 import { expect, test } from 'vitest';
 import { buildCase, runRoot, type Modules } from '../src/inline-common-chunks/harness';
 
+// #12616. Only edge is marked side-effect-free. Reading the same value directly
+// from other must not make the unused path through db live.
+test.each([
+  { name: 'unused', code: "import { other } from 'edge';", logs: [] },
+  {
+    name: 'dead-reader',
+    code: "import { other } from 'edge'; export function server() { return other }",
+    logs: [],
+  },
+  {
+    name: 'dead-member',
+    code: "import * as ns from 'edge'; export function server() { return ns.other }",
+    logs: [],
+  },
+  {
+    name: 'direct-read',
+    code: "import { other } from 'edge'; import { other as x } from 'other'; __log(x);",
+    logs: ['1:number'],
+  },
+  {
+    name: 'live',
+    code: "import { other } from 'edge'; __log(other);",
+    logs: ['db:string', '1:number'],
+  },
+])('re-export side effects through a pure barrel ($name)', async ({ name, code, logs }) => {
+  const built = await buildCase(`reexport-effects-${name}`, 'off', {
+    input: { main: 'main' },
+    inputOptions: { treeshake: { moduleSideEffects: (id) => id !== 'edge' } },
+    output: { strictExecutionOrder: false },
+    modules: {
+      main: "import { client } from 'shared'; client();",
+      shared: `${code} export function client() { __log('entry') }`,
+      edge: "export { other } from 'db';",
+      db: "__log('db'); export { other } from 'other';",
+      other: 'export const other = 1;',
+    },
+  });
+  expect(runRoot(built, 'main.js')).toMatchObject({ error: null, logs: [...logs, 'entry:string'] });
+});
+
+// A star exposes bridge's binding without creating a new import binding in the reader.
+test.each([
+  ['entry', "export * from 'bridge';"],
+  ['dynamic', "export const n = (await import('api')).n;"],
+  ['namespace', "import * as ns from 'api'; export const n = Object.values(ns)[0];"],
+])('keeps initialization through a live star re-export (%s)', async (name, main) => {
+  const built = await buildCase(`reexport-star-effects-${name}`, 'off', {
+    input: { main: 'main' },
+    inputOptions: {
+      preserveEntrySignatures: 'strict',
+      treeshake: { moduleSideEffects: (id) => id !== 'edge' },
+    },
+    output: { strictExecutionOrder: false },
+    modules: {
+      main,
+      api: "export * from 'bridge';",
+      bridge: "export { n } from 'edge'; __log(globalThis.ready);",
+      edge: "export { n } from 'db';",
+      db: "globalThis.ready = 1; export { n } from 'leaf';",
+      leaf: 'export const n = 42;',
+    },
+  });
+  expect(runRoot(built, 'main.js')).toMatchObject({
+    error: null,
+    logs: ['1:number'],
+    exports: { n: '42:number' },
+  });
+});
+
+// Flattening stars can leave db out of n's symbol chain. The default re-export
+// keeps db reachable, but it should run only for a read through edge.
+const readStar = "const { n } = await import('api'); __log(n());";
+const fromDb = "export { default, n } from 'db';";
+const fromLeaf = "export { default, n } from 'leaf';";
+const starFromLeaf = "export { default } from 'leaf'; export * from 'leaf';";
+test.each([
+  ['dynamic', readStar, fromDb, fromLeaf, '1:number'],
+  [
+    'direct',
+    "const { client } = await import('api'); __log(client());",
+    fromDb,
+    fromLeaf,
+    'undefined',
+  ],
+  ['named', "import unused, { n } from 'edge'; __log(n());", fromDb, starFromLeaf, '1:number'],
+  [
+    'namespace',
+    "import unused, * as ns from 'edge'; __log(ns.n());",
+    fromDb,
+    starFromLeaf,
+    '1:number',
+  ],
+  ['stars', readStar, "export { default } from 'db'; export * from 'db';", fromLeaf, '1:number'],
+])(
+  'initializes a skipped star re-export only when used (%s)',
+  async (name, main, edge, db, expected) => {
+    const built = await buildCase(`reexport-skipped-star-${name}`, 'off', {
+      input: { main: 'main' },
+      inputOptions: { treeshake: { moduleSideEffects: (id) => id !== 'edge' } },
+      output: { strictExecutionOrder: false },
+      modules: {
+        main,
+        api: "export { default } from 'edge'; export * from 'edge'; export { n as client } from 'leaf';",
+        edge,
+        db: `globalThis.ready = 1; ${db}`,
+        leaf: 'export default 4; export function n() { return globalThis.ready }',
+      },
+    });
+    expect(runRoot(built, 'main.js')).toMatchObject({ error: null, logs: [expected] });
+  },
+);
+
+// Both barrels in the cycle list the other one first. A live read must still reach db.
+const cyclicStars = "export * from 'relay'; export * from 'db.ts';";
+test.each([
+  ['cycle', "import { n } from 'edge'; __log(n());", cyclicStars, '1:number'],
+  [
+    'direct',
+    "import { n as dead } from 'edge'; import { n } from 'leaf'; __log(n());",
+    cyclicStars,
+    'undefined',
+  ],
+  [
+    'recursive-namespace',
+    "import * as x from 'edge'; __log(x.ns.ns.n());",
+    "export { n } from 'db.ts'; export * as ns from 'edge';",
+    '1:number',
+  ],
+  [
+    'inlined-enum',
+    "import { n, Mode } from 'edge'; __log(Mode.On, globalThis.ready);",
+    "export { n, Mode } from 'db.ts';",
+    '42:number 1:number',
+  ],
+  [
+    'missing-member',
+    "import { n, ns } from 'edge'; __log(ns.missing, globalThis.ready);",
+    "export * as ns from 'db.ts'; export { n } from 'db.ts';",
+    'undefined 1:number',
+  ],
+])(
+  'preserves initialization along the consumed re-export (%s)',
+  async (name, main, edge, expected) => {
+    const built = await buildCase(`reexport-initialization-${name}`, 'off', {
+      input: { main: 'main' },
+      inputOptions: { treeshake: { moduleSideEffects: (id) => id !== 'edge' && id !== 'relay' } },
+      output: { strictExecutionOrder: false },
+      modules: {
+        main,
+        edge,
+        relay: "export * from 'edge'; export * from 'db.ts';",
+        'db.ts': "globalThis.ready = 1; export { n } from 'leaf'; export enum Mode { On = 42 }",
+        leaf: 'export function n() { return globalThis.ready }',
+      },
+    });
+    expect(runRoot(built, 'main.js')).toMatchObject({ error: null, logs: [expected] });
+  },
+);
+
+// The named import makes db reachable. Only the namespace read uses a binding.
+test.each([
+  ['edge', '1:number'],
+  ['leaf', 'undefined'],
+])('tracks live re-exports across files (%s)', async (source, expected) => {
+  const built = await buildCase(`reexport-across-files-${source}`, 'off', {
+    input: { main: 'main' },
+    inputOptions: { treeshake: { moduleSideEffects: (id) => id !== 'edge' } },
+    output: { strictExecutionOrder: false },
+    modules: {
+      main: "import { n } from 'edge'; import { client } from 'shared'; __log(client());",
+      shared: `import * as ns from '${source}'; export function client() { return ns.n() }`,
+      edge: "export * from 'db';",
+      db: "globalThis.ready = 1; export { n } from 'leaf';",
+      leaf: 'export function n() { return globalThis.ready }',
+    },
+  });
+  expect(runRoot(built, 'main.js')).toMatchObject({ error: null, logs: [expected] });
+});
+
+// The first import supplies ui when the conditional assignment does not run.
+test.each([
+  ['redeclared', 'var'],
+  ['assigned', ''],
+])('keeps initialization of a conditional namespace (%s)', async (name, declaration) => {
+  const built = await buildCase(`reexport-conditional-${name}`, 'off', {
+    input: { main: 'main' },
+    inputOptions: { treeshake: { moduleSideEffects: (id) => id !== 'edge' } },
+    output: { strictExecutionOrder: false },
+    modules: {
+      main: "import { run } from 'shared'; __log(await run());",
+      shared: `export function server() { return import('ui') }
+        export async function run() {
+          var ui = await import('ui')
+          if (globalThis.cond) { ${declaration} ui = await import('helper') }
+          return ui.other()
+        }`,
+      helper: 'export function other() { return -1 }',
+      ui: "export { other } from 'edge';",
+      edge: "export { other } from 'db';",
+      db: "globalThis.ready = 1; export { other } from 'leaf';",
+      leaf: 'export function other() { return globalThis.ready }',
+    },
+  });
+  expect(runRoot(built, 'main.js')).toMatchObject({ error: null, logs: ['1:number'] });
+});
+
 // #12162. Load only b so earlier entries cannot initialize the shared chunks for it.
 test.each([
   { pass: 1, binding: '{ K }', read: 'K' },

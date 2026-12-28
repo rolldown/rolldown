@@ -1,0 +1,24 @@
+{
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      },
+      {
+        "name": "used",
+        "import": "./used.js"
+      }
+    ]
+  },
+  "configVariants": [
+    {
+      "_configName": "inline-const-pass2",
+      "inlineConst": {
+        "mode": "all",
+        "pass": 2
+      },
+      "_snapshot": false
+    }
+  ]
+}

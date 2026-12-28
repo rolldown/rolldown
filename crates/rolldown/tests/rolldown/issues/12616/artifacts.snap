@@ -1,0 +1,31 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert/strict";
+// main.js
+assert.equal("ok", "ok");
+assert.deepEqual(globalThis.__ran ?? [], []);
+
+```
+
+## used.js
+
+```js
+import assert from "node:assert/strict";
+// db_used.js
+(globalThis.__ran ??= []).push("db_used");
+// db_folded.js
+(globalThis.__ran ??= []).push("db_folded");
+// folded.js
+const composed = 2;
+// used.js
+assert.equal(1, 1);
+assert.equal(composed, 2);
+assert.deepEqual(globalThis.__ran, ["db_used", "db_folded"]);
+
+```

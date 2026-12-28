@@ -139,11 +139,25 @@ impl LinkStage<'_> {
           }
         };
 
+        let note_reexport_chain_side_effects =
+          |sym_ref: SymbolRef, extended_dependencies: &mut FxIndexSet<ModuleIdx>| {
+            if let Some(reexports) = self.normal_symbol_exports_chain_map.get(&sym_ref) {
+              for reexport in reexports {
+                if self.metas[reexport.owner].is_included
+                  && self.module_table[reexport.owner].side_effects().has_side_effects()
+                {
+                  extended_dependencies.insert(reexport.owner);
+                }
+              }
+            }
+          };
+
         // Symbols from runtime are referenced by bundler not import statements.
         meta.referenced_symbols_by_entry_point_chunk.iter().for_each(
           |(symbol_ref, _came_from_cjs)| {
             let canonical_ref = self.symbols.canonical_ref_for(*symbol_ref);
             extended_dependencies.insert(canonical_ref.owner);
+            note_reexport_chain_side_effects(*symbol_ref, &mut extended_dependencies);
             // An entry export may resolve to a facade binding whose value lives on a CJS
             // module's namespace (e.g. re-exporting a name that a CJS module only provides
             // dynamically). Inclusion follows that alias (`follow_cjs_namespace_alias`), so the
@@ -184,6 +198,7 @@ impl LinkStage<'_> {
                 rolldown_common::SymbolOrMemberExprRef::Symbol(sym_ref) => {
                   let canonical_ref = self.symbols.canonical_ref_for(*sym_ref);
                   extended_dependencies.insert(canonical_ref.owner);
+                  note_reexport_chain_side_effects(*sym_ref, &mut extended_dependencies);
                   let symbol = self.symbols.get(canonical_ref);
                   if let Some(ns) = &symbol.namespace_alias {
                     extended_dependencies.insert(ns.namespace_ref.owner);
@@ -196,6 +211,22 @@ impl LinkStage<'_> {
                     Some(sym_ref) => {
                       let canonical_ref = self.symbols.canonical_ref_for(sym_ref);
                       extended_dependencies.insert(canonical_ref.owner);
+                      if let Some(resolution) =
+                        member_expr.resolution(&meta.resolved_member_expr_refs)
+                      {
+                        for dep in &resolution.depended_refs {
+                          if self.metas[dep.owner].is_included
+                            && self.module_table[dep.owner].side_effects().has_side_effects()
+                          {
+                            extended_dependencies.insert(dep.owner);
+                          }
+                        }
+                      } else {
+                        note_reexport_chain_side_effects(
+                          member_expr.object_ref,
+                          &mut extended_dependencies,
+                        );
+                      }
                       let symbol = self.symbols.get(canonical_ref);
                       if let Some(ns) = &symbol.namespace_alias {
                         extended_dependencies.insert(ns.namespace_ref.owner);
@@ -233,6 +264,7 @@ impl LinkStage<'_> {
                 extended_dependencies.insert(owner);
               }
             }
+            note_reexport_chain_side_effects(local_ref, &mut extended_dependencies);
           }
         }
         let needs_inherit_to_esm_runtime = meta.dependencies.iter().any(|dep_module_idx| {

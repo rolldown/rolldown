@@ -1,0 +1,13 @@
+{
+  "type": "module",
+  "sideEffects": [
+    "./main.js",
+    "./used.js",
+    "./mid.js",
+    "./db_unused.js",
+    "./db_ns_unused.js",
+    "./db_used.js",
+    "./db_folded.js",
+    "./other.js"
+  ]
+}

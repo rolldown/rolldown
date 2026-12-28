@@ -1016,7 +1016,8 @@ test.each([
         'lib/b.mjs': "export { g } from '../f.mjs';",
         'g.mjs': "export const g = 'G';",
         'f.mjs': "export { g } from './g.mjs'; console.log('f reads', globalThis.readT2());",
-        't1.mjs': "export { g } from './lib/b.mjs'; export const value = 't1';",
+        't1.mjs':
+          "import { g } from './lib/b.mjs'; globalThis.__g = g; export { g }; export const value = 't1';",
         't2.mjs': "export { g } from './lib/b.mjs'; export const value = 't2';",
         'setup.mjs': `import defer * as t2 from './t2.mjs';
           globalThis.readT2 = () => { try { return t2.value; } catch (e) { return e.name; } };`,
@@ -1052,7 +1053,7 @@ test.each([{}, { format: 'cjs' }, { strictExecutionOrder: true }] satisfies Outp
         'f1.mjs': "console.log('f1'); export const f1 = 'F1';",
         'f2.mjs': "export { g } from './g.mjs'; console.log('f2');",
         't1.mjs':
-          "export { g as g2 } from './lib/alt.mjs'; import './marker.mjs'; export { f1, g } from './lib/b.mjs'; export const value = 't1';",
+          "export { g as g2 } from './lib/alt.mjs'; import './marker.mjs'; import { f1, g } from './lib/b.mjs'; globalThis.__g = g; export { f1, g }; export const value = 't1';",
         't2.mjs': "import './x.mjs'; export const value = 't2';",
         'entry2.mjs': "import './f1.mjs'; export const e2 = 1;",
         'main.mjs': `import defer * as t1 from './t1.mjs';

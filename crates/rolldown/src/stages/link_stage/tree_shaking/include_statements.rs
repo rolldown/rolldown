@@ -679,6 +679,25 @@ fn retain_forwarding_declaration(ctx: &mut IncludeContext, forwarding_ref: Symbo
   }
 }
 
+/// Include a side-effectful intermediate module on a used re-export chain.
+fn include_module_if_side_effectful(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
+  if !ctx.is_module_included_vec.has_bit(module_idx)
+    && let Module::Normal(module) = &ctx.modules[module_idx]
+    && (!ctx.tree_shaking || module.side_effects.has_side_effects())
+  {
+    ctx.pending.push(WorkItem::Module(module_idx));
+  }
+}
+
+/// Include side-effectful intermediate modules along the re-export chain of a used symbol.
+fn include_reexport_chain_side_effects(ctx: &mut IncludeContext, symbol_ref: SymbolRef) {
+  if let Some(reexports) = ctx.normal_symbol_exports_chain_map.get(&symbol_ref) {
+    for reexport in reexports {
+      include_module_if_side_effectful(ctx, reexport.owner);
+    }
+  }
+}
+
 pub fn include_module(ctx: &mut IncludeContext, module: &NormalModule) {
   debug_assert!(ctx.pending.is_empty(), "engine queue must be empty between public entry points");
   ctx.pending.push(WorkItem::Module(module.idx));
@@ -896,6 +915,10 @@ fn handle_include_symbol(
     cache.symbol_state[sym_idx] = state | req;
   }
 
+  if !include_reason.contains(SymbolIncludeReason::SimulatedFacadeChunk) {
+    include_reexport_chain_side_effects(ctx, symbol_ref);
+  }
+
   let mut canonical_ref = ctx.symbols.canonical_ref_for(symbol_ref);
 
   if is_bypassed_inlined_constant(ctx, canonical_ref, include_reason) {
@@ -986,10 +1009,18 @@ fn retain_inlined_constant_side_effects(
 ) {
   let mut kept_owners = FxHashSet::default();
   retain_inlined_constant_owner(ctx, reader_symbol, canonical_ref, canonical_ref, &mut kept_owners);
-  let mut pending = constituent_inlined_constants(ctx, canonical_ref);
+  let (mut pending, chain_owners) = constituent_inlined_constants(ctx, canonical_ref);
   if pending.is_empty() {
     return;
   }
+  retain_inlined_constant_chain_owners(
+    ctx,
+    reader_symbol,
+    canonical_ref,
+    canonical_ref,
+    chain_owners,
+    &mut kept_owners,
+  );
   // Depth-first, in source order, and each constant only once: several folded constants can name
   // the same constant, and a walk per path grows with the number of paths, not of constants.
   let mut visited = FxHashSet::default();
@@ -1006,7 +1037,42 @@ fn retain_inlined_constant_side_effects(
       constant_ref,
       &mut kept_owners,
     );
-    pending.extend(constituent_inlined_constants(ctx, constant_ref).into_iter().rev());
+    let (next_constants, next_chain_owners) = constituent_inlined_constants(ctx, constant_ref);
+    retain_inlined_constant_chain_owners(
+      ctx,
+      reader_symbol,
+      canonical_ref,
+      constant_ref,
+      next_chain_owners,
+      &mut kept_owners,
+    );
+    pending.extend(next_constants.into_iter().rev());
+  }
+}
+
+fn retain_inlined_constant_chain_owners(
+  ctx: &mut IncludeContext<'_>,
+  reader_symbol: SymbolRef,
+  canonical_ref: SymbolRef,
+  constant_ref: SymbolRef,
+  chain_owners: Vec<ModuleIdx>,
+  kept_owners: &mut FxHashSet<ModuleIdx>,
+) {
+  for owner in chain_owners {
+    if !ctx.modules[owner].is_normal()
+      || !ctx.modules[owner].side_effects().has_side_effects()
+      || !kept_owners.insert(owner)
+    {
+      continue;
+    }
+    ctx.kept_inlined_constant_reads.insert(reader_symbol);
+    ctx.kept_inlined_constant_reads.insert(constant_ref);
+    if !ctx.is_module_included_vec.has_bit(owner) {
+      ctx.pending.push(WorkItem::Module(owner));
+    }
+    if owner != canonical_ref.owner {
+      ctx.inlined_constant_folded_owners.entry(canonical_ref).or_default().insert(owner);
+    }
   }
 }
 
@@ -1046,17 +1112,19 @@ fn inlined_constant_owner_has_side_effects(ctx: &mut IncludeContext<'_>, owner: 
   })
 }
 
-/// Constants named by the declaration of `canonical_ref`. A later inline pass substitutes them
-/// into the value, and the declaration itself is not included.
+/// Constants named by the declaration of `canonical_ref`, along with any intermediate re-export
+/// chain modules traversed by those references. A later inline pass substitutes them into the
+/// value, and the declaration itself is not included.
 fn constituent_inlined_constants(
   ctx: &IncludeContext<'_>,
   canonical_ref: SymbolRef,
-) -> Vec<SymbolRef> {
+) -> (Vec<SymbolRef>, Vec<ModuleIdx>) {
   let owner = canonical_ref.owner;
   if ctx.modules[owner].as_normal().is_none() {
-    return Vec::new();
+    return (Vec::new(), Vec::new());
   }
   let mut next = Vec::new();
+  let mut chain_owners = Vec::new();
   for &stmt_idx in ctx.stmt_infos[owner].declared_stmts_by_symbol(&canonical_ref) {
     for reference in &ctx.stmt_infos[owner][stmt_idx].referenced_symbols {
       let Some(symbol_ref) = (match reference {
@@ -1068,15 +1136,32 @@ fn constituent_inlined_constants(
         continue;
       };
       let next_canonical = ctx.symbols.canonical_ref_for(symbol_ref);
-      if next_canonical != canonical_ref
-        && ctx.constant_symbol_map.contains_key(&next_canonical)
-        && !next.contains(&next_canonical)
-      {
-        next.push(next_canonical);
+      if next_canonical != canonical_ref && ctx.constant_symbol_map.contains_key(&next_canonical) {
+        if !next.contains(&next_canonical) {
+          next.push(next_canonical);
+        }
+        match reference {
+          SymbolOrMemberExprRef::Symbol(sym_ref) => {
+            if let Some(reexports) = ctx.normal_symbol_exports_chain_map.get(sym_ref) {
+              chain_owners.extend(reexports.iter().map(|r| r.owner));
+            }
+          }
+          SymbolOrMemberExprRef::MemberExpr(member_expr) => {
+            if let Some(resolution) =
+              member_expr.resolution(&ctx.metas[owner].resolved_member_expr_refs)
+            {
+              chain_owners.extend(resolution.depended_refs.iter().map(|r| r.owner));
+            } else if let Some(reexports) =
+              ctx.normal_symbol_exports_chain_map.get(&member_expr.object_ref)
+            {
+              chain_owners.extend(reexports.iter().map(|r| r.owner));
+            }
+          }
+        }
       }
     }
   }
-  next
+  (next, chain_owners)
 }
 
 /// Demanding a user-declared side-effect-free module's own export (or its
@@ -1421,6 +1506,7 @@ fn handle_include_statement(
       if let Some(resolved_ref) = member_expr_resolution.resolved {
         member_expr_resolution.depended_refs.iter().for_each(|sym_ref| {
           retain_forwarding_declaration(ctx, *sym_ref);
+          include_module_if_side_effectful(ctx, sym_ref.owner);
         });
         push_symbol_work_item(ctx, resolved_ref, include_kind);
         // When the member expression resolves to a specific CJS export property
@@ -1441,6 +1527,7 @@ fn handle_include_statement(
         && let SymbolOrMemberExprRef::MemberExpr(member_expr_ref) = reference_ref
         && is_inlined_enum_member_access(ctx.modules, ctx.symbols, member_expr_ref)
       {
+        include_reexport_chain_side_effects(ctx, member_expr_ref.object_ref);
         return;
       }
       let original_ref = *reference_ref.symbol_ref();

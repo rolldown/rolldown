@@ -1,6 +1,5 @@
 ---
 source: crates/rolldown_testing/src/integration_test.rs
-assertion_line: 777
 ---
 # warnings
 
@@ -11,7 +10,7 @@ assertion_line: 777
   Cycle 1:
     node_modules/inner-effectful-barrel/index.js re-exports from node_modules/pure-nested-leaf/index.js
     node_modules/pure-boundary-barrel/index.js re-exports from node_modules/pure-boundary-barrel/cn.js
-    ancestor.js re-exports from node_modules/inner-effectful-barrel/index.js
+    main.js re-exports from node_modules/inner-effectful-barrel/index.js
     node_modules/effectful-clone/index.cjs imports \0rolldown/runtime.js
     main.js imports node_modules/pure-boundary-barrel/index.js
 
@@ -132,7 +131,7 @@ export { value };
   Cycle 1:
     node_modules/inner-effectful-barrel/index.js re-exports from node_modules/pure-nested-leaf/index.js
     node_modules/pure-boundary-barrel/index.js re-exports from node_modules/pure-boundary-barrel/cn.js
-    ancestor.js re-exports from node_modules/inner-effectful-barrel/index.js
+    main.js re-exports from node_modules/inner-effectful-barrel/index.js
     node_modules/effectful-clone/index.cjs imports \0rolldown/runtime.js
     main.js imports node_modules/pure-boundary-barrel/index.js
 

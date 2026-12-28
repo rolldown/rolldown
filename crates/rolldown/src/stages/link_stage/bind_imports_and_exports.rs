@@ -417,13 +417,6 @@ impl LinkStage<'_> {
       meta.resolved_exports = resolved_exports;
       meta.star_export_record_by_name = star_export_record_by_name.unwrap_or_default();
     });
-    let side_effects_modules = self
-      .module_table
-      .modules
-      .iter_enumerated()
-      .filter(|(_, item)| item.side_effects().has_side_effects())
-      .map(|(idx, _)| idx)
-      .collect::<FxHashSet<ModuleIdx>>();
     let mut normal_symbol_exports_chain_map = FxHashMap::default();
     let mut binding_ctx = BindImportsAndExportsContext {
       index_modules: &self.module_table.modules,
@@ -433,7 +426,6 @@ impl LinkStage<'_> {
       options: self.options,
       diagnostics: Diagnostics::new(),
       external_import_binding_merger: FxHashMap::default(),
-      side_effects_modules: &side_effects_modules,
       normal_symbol_exports_chain_map: &mut normal_symbol_exports_chain_map,
       star_reexport_records_by_imported_symbol: &mut self.star_reexport_records_by_imported_symbol,
       external_import_namespace_merger: FxHashMap::default(),
@@ -525,7 +517,7 @@ impl LinkStage<'_> {
     }
     self.record_namespace_consumed_star_reexport_paths();
     let exposed = self.update_cjs_module_meta();
-    self.resolve_member_expr_refs(&side_effects_modules, &normal_symbol_exports_chain_map, exposed);
+    self.resolve_member_expr_refs(&normal_symbol_exports_chain_map, exposed);
     self.normal_symbol_exports_chain_map = normal_symbol_exports_chain_map;
   }
 
@@ -1265,7 +1257,6 @@ impl LinkStage<'_> {
   #[expect(clippy::too_many_lines)]
   fn resolve_member_expr_refs(
     &mut self,
-    side_effects_modules: &FxHashSet<ModuleIdx>,
     normal_symbol_exports_chain_map: &FxHashMap<SymbolRef, Vec<SymbolRef>>,
     mut exposed: Option<IndexBitSet<ModuleIdx>>,
   ) {
@@ -1314,7 +1305,6 @@ impl LinkStage<'_> {
         Module::Normal(module) => {
           let mut resolved_map = FxHashMap::default();
           let mut folded_namespace_in_checks = FxHashMap::default();
-          let mut side_effects_dependency = vec![];
           let mut written_cjs_exports: Vec<SymbolRef> = vec![];
           let mut star_reexport_consumptions: Vec<MemberReadConsumption> = vec![];
           let mut deferred_access_targets = FxHashMap::default();
@@ -1605,11 +1595,6 @@ impl LinkStage<'_> {
                   depended_refs.push(export_symbol_ref);
                   if let Some(chains) = normal_symbol_exports_chain_map.get(&export_symbol_ref) {
                     depended_refs.extend(chains);
-                    for item in chains {
-                      if side_effects_modules.contains(&item.owner) {
-                        side_effects_dependency.push(item.owner);
-                      }
-                    }
                   }
                   canonical_ref = self.symbols.canonical_ref_for(export_symbol_ref);
                   // If the canonical ref points to an external module, we can't resolve
@@ -1916,7 +1901,6 @@ impl LinkStage<'_> {
           (
             resolved_map,
             folded_namespace_in_checks,
-            side_effects_dependency,
             written_cjs_exports,
             star_reexport_consumptions,
             deferred_access_targets,
@@ -1926,7 +1910,6 @@ impl LinkStage<'_> {
         Module::External(_) => (
           FxHashMap::default(),
           FxHashMap::default(),
-          vec![],
           vec![],
           vec![],
           FxHashMap::default(),
@@ -2002,7 +1985,7 @@ impl LinkStage<'_> {
         }
       }
     }
-    for (idx, (_, _, _, writes, _, _, _)) in self.metas.indices().zip(&resolved_meta_data) {
+    for (idx, (_, _, writes, _, _, _)) in self.metas.indices().zip(&resolved_meta_data) {
       // A barrel call can replace a sibling before a named import calls it.
       // Decide whether to bind the receiver only after resolving those calls.
       if let Some(exposed) = &exposed
@@ -2084,7 +2067,7 @@ impl LinkStage<'_> {
     // retains each recorded path while its reading statement is included.
     if strict_execution_order {
       let mut recorded = FxHashSet::default();
-      for (module, (_, _, _, _, star_reexport_consumptions, _, _)) in
+      for (module, (_, _, _, star_reexport_consumptions, _, _)) in
         self.module_table.modules.iter().zip(&resolved_meta_data)
       {
         for (stmt_info_idx, resolved, steps) in star_reexport_consumptions {
@@ -2123,7 +2106,6 @@ impl LinkStage<'_> {
         (
           resolved_map,
           folded_namespace_in_checks,
-          side_effects_dependency,
           _,
           _,
           deferred_access_targets,
@@ -2134,7 +2116,6 @@ impl LinkStage<'_> {
         meta.folded_namespace_in_checks = folded_namespace_in_checks;
         meta.deferred_access_targets = deferred_access_targets;
         meta.deferred_namespace_writes = deferred_namespace_writes;
-        meta.dependencies.extend(side_effects_dependency);
       },
     );
   }
@@ -2262,7 +2243,6 @@ struct BindImportsAndExportsContext<'a> {
   pub external_import_namespace_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
   /// The source phase imports of each external module: `import source x from 'ext'`.
   pub external_import_source_merger: FxHashMap<ModuleIdx, FxIndexSet<SymbolRef>>,
-  pub side_effects_modules: &'a FxHashSet<ModuleIdx>,
   pub normal_symbol_exports_chain_map: &'a mut FxHashMap<SymbolRef, Vec<SymbolRef>>,
   pub star_reexport_records_by_imported_symbol: &'a mut FxHashMap<SymbolRef, Vec<StarReexportPath>>,
   pub lazy_barrel_uncertain_bindings: Vec<SymbolRef>,
@@ -2430,11 +2410,6 @@ impl BindImportsAndExportsContext<'_> {
         MatchImportKind::Normal(MatchImportKindNormal { symbol, reexports })
         | MatchImportKind::LazyBarrelUnknown(MatchImportKindNormal { symbol, reexports })
         | MatchImportKind::LazyBarrelMaybeAmbiguous(MatchImportKindNormal { symbol, reexports }) => {
-          for r in &reexports {
-            if self.side_effects_modules.contains(&r.owner) {
-              self.metas[module_idx].dependencies.insert(r.owner);
-            }
-          }
           self.normal_symbol_exports_chain_map.insert(*imported_as_ref, reexports);
 
           self.symbol_db.link(*imported_as_ref, symbol);

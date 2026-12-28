@@ -97,7 +97,7 @@ jobs:
       # work to tokio and rayon threads, so they're counted only by seabed-valgrind below, which counts
       # every thread.
       - name: Count instructions
-        uses: oxc-project/seabed/actions/criterion@0fb5488d51688cfe1090c1d382d333301a053edc
+        uses: oxc-project/seabed/actions/criterion@e8d7d26903d4ddd5146af05fa7adb3f4125132e8
         with:
           benchmarks: ${{ steps.build.outputs.bench }}
           # size uploads the bench executable's size; it runs nothing.
@@ -105,14 +105,14 @@ jobs:
           exclude: '^bundle/'
 
       - name: Estimate cycles
-        uses: oxc-project/seabed/actions/criterion@0fb5488d51688cfe1090c1d382d333301a053edc
+        uses: oxc-project/seabed/actions/criterion@e8d7d26903d4ddd5146af05fa7adb3f4125132e8
         with:
           benchmarks: ${{ steps.build.outputs.bench }}
           tools: valgrind
 
       # Peak heap bytes and heap allocations of each routine, counted on every thread.
       - name: Measure memory
-        uses: oxc-project/seabed/actions/criterion@0fb5488d51688cfe1090c1d382d333301a053edc
+        uses: oxc-project/seabed/actions/criterion@e8d7d26903d4ddd5146af05fa7adb3f4125132e8
         with:
           benchmarks: ${{ steps.build-memory.outputs.bench }}
           tools: memory

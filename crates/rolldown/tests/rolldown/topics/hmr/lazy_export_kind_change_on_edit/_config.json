@@ -1,0 +1,8 @@
+{
+  "_comment": "An edit that adds a require of a data module makes it CommonJS after the client ran it as ESM. Its importers must read it the way the client ran it, before and after the data module itself changes.",
+  "config": {
+    "experimental": {
+      "devMode": {}
+    }
+  }
+}

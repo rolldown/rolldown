@@ -127,7 +127,8 @@ enum CjsObjectUseKind {
   Read,
   Call,
   /// Direct write to the object's own property (`x.prop = ...`, `Object.assign(x, ...)`).
-  /// Ignored only on `import defer * as ns` aliases (matching `origin/main`).
+  /// Ignored only on `import defer * as ns` aliases, because a deferred namespace rejects writes
+  /// to its own properties.
   DirectWrite,
   /// Nested write through a member lookup (`x.default.n = 2`, `x[key].n = 2`, `x.api.n = 2`).
   Write,
@@ -860,9 +861,9 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             [self.result.named_imports[&symbol].record_idx]
             .is_defer_phase();
           let mut flags = to_symbol_ref_flags(use_flags, is_defer_ns);
-          // Match `origin/main`: a direct local alias of an imported CJS/namespace binding
-          // exposes the receiver object through an untracked local name (e.g. `ns.lib`,
-          // inherited methods, or prototype getters).
+          // Static reads through a direct alias are not tracked, but they can still expose or
+          // change the exports object: `alias.lib` can return it from a barrel namespace, and an
+          // inherited method or getter can write to it. Treat the alias itself as an escape.
           if edge == CjsAliasEdgeKind::Direct {
             flags.insert(SymbolRefFlags::CjsObjectEscapes);
           }

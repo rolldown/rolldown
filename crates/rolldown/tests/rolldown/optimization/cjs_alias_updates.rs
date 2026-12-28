@@ -282,7 +282,7 @@ const CASES: &[Case] = &[
       ("barrel.js", "import lib from './lib.cjs'; export default lib; export * from './lib.cjs';"),
       (
         "main.js",
-        "import * as b from './barrel.js'; import lib from './lib.cjs'; lib.hook = function () { this.n = 2; }; const k = ['hook'].pop(); b.default[k](); console.log(lib.n);",
+        "import * as b from './barrel.js'; import lib from './lib.cjs'; function install(o) { o.hook = function () { this.n = 2; }; } install(lib); const k = ['hook'].pop(); b.default[k](); console.log(lib.n);",
       ),
     ],
     "2",

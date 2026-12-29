@@ -387,16 +387,19 @@ pub fn prepare_build_context(
   let mut experimental = raw_options.experimental.unwrap_or_default();
   if experimental.dev_mode.is_some() {
     experimental.incremental_build = Some(true);
-    // Dev mode requires treeshaking to be disabled, and lazy barrel relies on
-    // treeshaking, so it must be disabled as well.
+    // Dev mode requires treeshaking to be disabled.
     raw_treeshake = TreeshakeOptions::Boolean(false);
-    experimental.lazy_barrel = Some(false);
     // Dev rebuilds write only the changed chunks, so cleaning the output
     // directory would delete chunks the browser can still ask for.
     clean_dir = false;
     // Dev mode has no HMR support for `import defer` yet. Each deferred import becomes a normal
     // import, with a warning (`pre_process_ecma_ast`).
     experimental.import_defer = Some(false);
+  }
+  if matches!(raw_treeshake, TreeshakeOptions::Boolean(false)) {
+    // Lazy barrel leaves out imports that only unused statements read. Without treeshaking those
+    // statements stay in the output.
+    experimental.lazy_barrel = Some(false);
   }
 
   if experimental.attach_debug_info.is_none() {

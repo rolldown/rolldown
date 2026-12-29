@@ -1,0 +1,48 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+import assert from "node:assert";
+// main.js
+assert.deepStrictEqual(["item", "dark"], ["item", "dark"]);
+
+```
+
+# Variant: wrap-all: [on_demand_wrapping: false]
+
+## Assets
+
+### main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+// item.js
+var Item;
+function init_item() {
+	return (init_item = __esmMin((() => {
+		Item = "item";
+	})))();
+}
+// ui.js
+var theme;
+function init_ui() {
+	return (init_ui = __esmMin((() => {
+		init_item();
+		theme = "dark";
+	})))();
+}
+// main.js
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_ui();
+		assert.deepStrictEqual([Item, theme], ["item", "dark"]);
+	})))();
+}
+init_main();
+
+```

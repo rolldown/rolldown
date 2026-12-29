@@ -10,8 +10,8 @@
   },
   "devDependencies": {
     "@rolldown/workerd": "workspace:*",
-    "miniflare": "5.20261210.1",
-    "playwright": "^1.66.0",
+    "miniflare": "catalog:",
+    "playwright": "catalog:",
     "rolldown": "workspace:*"
   }
 }

@@ -136,7 +136,7 @@
     "@napi-rs/cli": "catalog:",
     "@napi-rs/wasm-runtime": "catalog:",
     "@oxc-node/cli": "catalog:",
-    "@rolldown/notify": "0.2.0",
+    "@rolldown/notify": "catalog:",
     "cac": "catalog:",
     "emnapi": "catalog:",
     "execa": "catalog:",

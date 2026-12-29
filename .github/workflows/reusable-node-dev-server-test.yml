@@ -27,7 +27,7 @@ jobs:
       # On Windows, steps that start at the same time can fail with "event.json
       # is being used by another process". So Windows runs them one by one.
       - parallel:
-          - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+          - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
             with:
               version: '1.12.0'
               node-version: ${{ inputs.node-version }}

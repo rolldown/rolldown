@@ -1,6 +1,6 @@
 #![expect(clippy::inherent_to_string)]
 
-use napi::bindgen_prelude::{Array, Either, This, Undefined};
+use napi::bindgen_prelude::{Array, Either, ObjectFinalize, This, Undefined};
 use napi::{Env, JsString};
 use napi_derive::napi;
 use oxc_napi::JsRegExp;
@@ -9,6 +9,8 @@ use rolldown_utils::base64::to_standard_base64;
 use rolldown_utils::js_regex::{HybridMatch, HybridRegex};
 use serde::Serialize;
 use string_wizard::{MagicString, MagicStringOptions, SourceMapOptions, UpdateOptions};
+
+use super::output_external_memory::TrackedExternalMemory;
 
 /// Internal representation preserving the original JS format (flat `[start, end]` vs nested
 /// `[[start, end], ...]`) so the getter returns the same shape the user passed in.
@@ -201,6 +203,10 @@ impl Utf16ToByteMapper {
     let len = self.utf16_len();
     if len > 0 && index < 0 { ((index % len) + len) % len } else { index }
   }
+
+  fn heap_bytes(&self) -> usize {
+    self.entries.capacity() * size_of::<Utf16Mapping>()
+  }
 }
 
 #[napi(object)]
@@ -265,18 +271,61 @@ pub struct BindingSourceMapOptions {
   pub hires: Option<Either<bool, String>>,
 }
 
+fn json_sourcemap_bytes(json: &JSONSourceMap) -> usize {
+  let file_bytes = json.file.as_ref().map_or(0, String::len);
+  let sources_bytes: usize = json.sources.iter().flatten().map(String::len).sum();
+  let contents_bytes: usize =
+    json.sources_content.as_ref().map_or(0, |sc| sc.iter().flatten().map(String::len).sum());
+  let names_bytes: usize = json.names.iter().map(String::len).sum();
+  file_bytes + sources_bytes + contents_bytes + names_bytes + json.mappings.capacity()
+}
+
 /// A source map object with properties matching the SourceMap V3 specification.
-#[napi]
+#[napi(custom_finalize)]
 pub struct BindingSourceMap {
   json: JSONSourceMap,
+  external_memory: TrackedExternalMemory,
+}
+
+impl BindingSourceMap {
+  fn new(env: &Env, json: JSONSourceMap) -> napi::Result<Self> {
+    let external_memory = TrackedExternalMemory::track_if_large(env, json_sourcemap_bytes(&json))?;
+    Ok(Self { json, external_memory })
+  }
+}
+
+impl ObjectFinalize for BindingSourceMap {
+  fn finalize(mut self, env: Env) -> napi::Result<()> {
+    self.external_memory.untrack(&env)
+  }
 }
 
 /// A decoded source map with mappings as an array of arrays instead of VLQ-encoded string.
-#[napi]
+#[napi(custom_finalize)]
 pub struct BindingDecodedMap {
   inner: SourceMap,
   json: JSONSourceMap,
   generated_line_count: usize,
+  external_memory: TrackedExternalMemory,
+}
+
+impl BindingDecodedMap {
+  fn new(
+    env: &Env,
+    inner: SourceMap,
+    json: JSONSourceMap,
+    generated_line_count: usize,
+  ) -> napi::Result<Self> {
+    let bytes = json_sourcemap_bytes(&json) + super::binding_output_chunk::sourcemap_bytes(&inner);
+    let external_memory = TrackedExternalMemory::track_if_large(env, bytes)?;
+    Ok(Self { inner, json, generated_line_count, external_memory })
+  }
+}
+
+impl ObjectFinalize for BindingDecodedMap {
+  fn finalize(mut self, env: Env) -> napi::Result<()> {
+    self.external_memory.untrack(&env)
+  }
 }
 
 #[napi]
@@ -415,7 +464,7 @@ impl BindingDecodedMap {
   }
 }
 
-#[napi]
+#[napi(custom_finalize)]
 pub struct BindingMagicString<'a> {
   inner: MagicString<'a>,
   utf16_to_byte_mapper: Utf16ToByteMapper,
@@ -426,6 +475,13 @@ pub struct BindingMagicString<'a> {
   /// The JS object outlives that move, so every method that touches `inner` has to refuse
   /// rather than silently operate on the empty `MagicString` left behind.
   consumed: bool,
+  external_memory: TrackedExternalMemory,
+}
+
+impl ObjectFinalize for BindingMagicString<'_> {
+  fn finalize(mut self, env: Env) -> napi::Result<()> {
+    self.external_memory.untrack(&env)
+  }
 }
 
 impl<'a> BindingMagicString<'a> {
@@ -433,14 +489,49 @@ impl<'a> BindingMagicString<'a> {
   /// instance unusable. Errors if the instance was already consumed: repeating the transfer
   /// would hand the empty `MagicString` left behind by the first move to the sourcemap
   /// channel, silently replacing the real map. See [`Self::consumed`].
-  pub(crate) fn take_inner(&mut self) -> napi::Result<MagicString<'a>> {
+  pub(crate) fn take_inner(&mut self, env: &Env) -> napi::Result<MagicString<'a>> {
     self.ensure_live()?;
+    self.external_memory.untrack(env)?;
     self.consumed = true;
     // Every method that reads the UTF-16 mapping table refuses a consumed instance, so free it
     // now rather than when the JS wrapper is garbage collected: it holds 8 bytes per byte of the
     // original source.
     self.utf16_to_byte_mapper.entries = Vec::new();
     Ok(std::mem::take(&mut self.inner))
+  }
+
+  fn from_parts(
+    env: &Env,
+    inner: MagicString<'a>,
+    utf16_to_byte_mapper: Utf16ToByteMapper,
+    offset: i64,
+    indent_exclusion_ranges: Option<IndentExclusionRanges>,
+    ignore_list: bool,
+  ) -> napi::Result<Self> {
+    let native_bytes = inner.source().len() + utf16_to_byte_mapper.heap_bytes();
+    // Charge V8 external memory only here, after all fallible validation has succeeded, so an
+    // error return never leaves an unbalanced positive charge without a JS finalizer.
+    let external_memory = TrackedExternalMemory::track_if_large(env, native_bytes)?;
+    Ok(Self {
+      inner,
+      utf16_to_byte_mapper,
+      offset,
+      indent_exclusion_ranges,
+      ignore_list,
+      consumed: false,
+      external_memory,
+    })
+  }
+
+  fn copy_with_inner(&self, env: &Env, inner: MagicString<'a>) -> napi::Result<Self> {
+    Self::from_parts(
+      env,
+      inner,
+      self.utf16_to_byte_mapper.clone(),
+      self.offset,
+      self.indent_exclusion_ranges.clone(),
+      self.ignore_list,
+    )
   }
 
   /// Errors if this instance was already consumed by `sendMagicString`.
@@ -491,8 +582,11 @@ impl<'a> BindingMagicString<'a> {
 #[napi]
 impl BindingMagicString<'_> {
   #[napi(constructor)]
-  pub fn new(source: String, options: Option<BindingMagicStringOptions>) -> napi::Result<Self> {
-    let utf16_to_byte_mapper = Utf16ToByteMapper::new(&source);
+  pub fn new(
+    env: Env,
+    source: String,
+    options: Option<BindingMagicStringOptions>,
+  ) -> napi::Result<Self> {
     let opts = options.unwrap_or_default();
     let offset = opts.offset.unwrap_or(0);
     let indent_exclusion_ranges =
@@ -511,15 +605,16 @@ impl BindingMagicString<'_> {
         )));
       }
     };
+    let utf16_to_byte_mapper = Utf16ToByteMapper::new(&source);
     let magic_string_options = MagicStringOptions { filename: opts.filename, ignore_list, hires };
-    Ok(Self {
-      inner: MagicString::with_options(source, magic_string_options),
+    Self::from_parts(
+      &env,
+      MagicString::with_options(source, magic_string_options),
       utf16_to_byte_mapper,
       offset,
       indent_exclusion_ranges,
       ignore_list,
-      consumed: false,
-    })
+    )
   }
 
   /// @group Properties
@@ -1162,16 +1257,9 @@ impl BindingMagicString<'_> {
   ///
   /// Later edits to either string do not affect the other.
   #[napi(js_name = "clone")]
-  pub fn clone_instance(&self) -> napi::Result<Self> {
+  pub fn clone_instance(&self, env: Env) -> napi::Result<Self> {
     self.ensure_live()?;
-    Ok(Self {
-      inner: self.inner.clone(),
-      utf16_to_byte_mapper: self.utf16_to_byte_mapper.clone(),
-      offset: self.offset,
-      indent_exclusion_ranges: self.indent_exclusion_ranges.clone(),
-      ignore_list: self.ignore_list,
-      consumed: false,
-    })
+    self.copy_with_inner(&env, self.inner.clone())
   }
 
   /// Returns the last character of the generated string, or an empty string if empty.
@@ -1201,7 +1289,7 @@ impl BindingMagicString<'_> {
 
   /// Returns a clone with content outside the specified range removed.
   #[napi]
-  pub fn snip(&self, start: u32, end: u32) -> napi::Result<Self> {
+  pub fn snip(&self, env: Env, start: u32, end: u32) -> napi::Result<Self> {
     self.ensure_live()?;
     let start_byte = self
       .utf16_to_byte_mapper
@@ -1211,14 +1299,8 @@ impl BindingMagicString<'_> {
       .utf16_to_byte_mapper
       .utf16_to_byte(self.apply_offset_u32(end)?)
       .ok_or_else(|| napi::Error::from_reason("Invalid end character index"))?;
-    Ok(Self {
-      inner: self.inner.snip(start_byte, end_byte).map_err(napi::Error::from_reason)?,
-      utf16_to_byte_mapper: self.utf16_to_byte_mapper.clone(),
-      offset: self.offset,
-      indent_exclusion_ranges: self.indent_exclusion_ranges.clone(),
-      ignore_list: self.ignore_list,
-      consumed: false,
-    })
+    let inner = self.inner.snip(start_byte, end_byte).map_err(napi::Error::from_reason)?;
+    self.copy_with_inner(&env, inner)
   }
 
   /// Resets the portion of the string from `start` to `end` to its original content.
@@ -1396,6 +1478,7 @@ impl BindingMagicString<'_> {
   #[napi]
   pub fn generate_map(
     &mut self,
+    env: Env,
     options: Option<BindingSourceMapOptions>,
   ) -> napi::Result<BindingSourceMap> {
     let (source_map, generated_line_count) = self.build_source_map(options)?;
@@ -1407,7 +1490,7 @@ impl BindingMagicString<'_> {
       .map_or(1, |token| token.get_dst_line() as usize + 1);
     let mut json = source_map.to_json();
     json.mappings.extend(std::iter::repeat_n(';', generated_line_count - encoded_line_count));
-    Ok(BindingSourceMap { json })
+    BindingSourceMap::new(&env, json)
   }
 
   /// Generates a decoded source map for the transformations applied to this MagicString.
@@ -1417,11 +1500,12 @@ impl BindingMagicString<'_> {
   #[napi]
   pub fn generate_decoded_map(
     &mut self,
+    env: Env,
     options: Option<BindingSourceMapOptions>,
   ) -> napi::Result<BindingDecodedMap> {
     let (source_map, generated_line_count) = self.build_source_map(options)?;
     let json = source_map.to_json();
-    Ok(BindingDecodedMap { inner: source_map, json, generated_line_count })
+    BindingDecodedMap::new(&env, source_map, json, generated_line_count)
   }
 }
 

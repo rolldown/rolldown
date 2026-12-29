@@ -21,8 +21,13 @@ pub struct BindingOutputChunk {
 #[napi]
 impl BindingOutputChunk {
   pub fn new(inner: Arc<rolldown_common::OutputChunk>) -> Self {
-    let bytes = inner.code.len() + inner.map.as_ref().map_or(0, sourcemap_bytes);
-    Self { inner, external_memory: ExternalMemory::new(bytes) }
+    Self { inner, external_memory: ExternalMemory::new(0) }
+  }
+
+  pub(super) fn estimated_native_bytes(&self) -> usize {
+    let modules_bytes: usize =
+      self.inner.modules.values.iter().map(|m| m.rendered_byte_length()).sum();
+    self.inner.code.len() + modules_bytes + self.inner.map.as_ref().map_or(0, sourcemap_bytes)
   }
 
   #[napi]
@@ -204,7 +209,9 @@ impl ObjectFinalize for BindingOutputChunk {
   }
 }
 
-fn sourcemap_bytes(map: &SourceMap) -> usize {
+pub(super) fn sourcemap_bytes(map: &SourceMap) -> usize {
   let contents: usize = map.get_source_contents().flatten().map(str::len).sum();
-  contents + map.get_tokens().len() * size_of::<oxc_sourcemap::Token>()
+  let sources: usize = map.get_sources().flatten().map(str::len).sum();
+  let names: usize = map.get_names().map(str::len).sum();
+  contents + sources + names + map.get_tokens().len() * size_of::<oxc_sourcemap::Token>()
 }

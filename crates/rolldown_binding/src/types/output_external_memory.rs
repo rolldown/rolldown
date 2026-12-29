@@ -8,7 +8,7 @@ use super::{binding_output_asset::BindingOutputAsset, binding_output_chunk::Bind
 /// Native memory that an output object keeps alive, and whether V8 has been told about it.
 pub struct ExternalMemory {
   bytes: i64,
-  tracked: bool,
+  pub(super) tracked: bool,
 }
 
 impl ExternalMemory {
@@ -30,6 +30,38 @@ impl ExternalMemory {
   }
 }
 
+/// Native memory already reported to V8 for an individual binding wrapper (`0` when below the
+/// tracking threshold or already released).
+pub(super) struct TrackedExternalMemory {
+  bytes: i64,
+}
+
+impl TrackedExternalMemory {
+  /// Report `BindingMagicString`, `BindingSourceMap`, and `BindingDecodedMap` wrappers
+  /// individually when their estimated native size reaches 64 KiB. Skip smaller wrappers to avoid
+  /// an N-API call for every module.
+  const MIN_BYTES: usize = 64 * 1024;
+
+  pub(super) fn track_if_large(env: &Env, bytes: usize) -> napi::Result<Self> {
+    if bytes < Self::MIN_BYTES {
+      return Ok(Self { bytes: 0 });
+    }
+    let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
+    env.adjust_external_memory(bytes)?;
+    Ok(Self { bytes })
+  }
+
+  /// Subtracts the charge once when JS stops retaining the allocation (on `send_magic_string`
+  /// handoff or in the object finalizer).
+  pub(super) fn untrack(&mut self, env: &Env) -> napi::Result<()> {
+    let bytes = std::mem::replace(&mut self.bytes, 0);
+    if bytes != 0 {
+      env.adjust_external_memory(-bytes)?;
+    }
+    Ok(())
+  }
+}
+
 /// Tells V8 how much native memory these output objects keep alive. V8 cannot see it, so
 /// without this a small JS heap gives it no reason to collect them. Each object gives its share
 /// back when it is finalized.
@@ -43,6 +75,11 @@ pub fn track_output_external_memory(
   mut chunks: Vec<ClassInstance<BindingOutputChunk>>,
   mut assets: Vec<ClassInstance<BindingOutputAsset>>,
 ) -> napi::Result<()> {
+  for chunk in &mut chunks {
+    if !chunk.external_memory.tracked {
+      chunk.external_memory = ExternalMemory::new(chunk.estimated_native_bytes());
+    }
+  }
   let total = chunks
     .iter()
     .map(|chunk| chunk.external_memory.untracked_bytes())

@@ -14,7 +14,7 @@ on:
       - 'scripts/misc/setup-benchmark-input/**'
       - '.github/workflows/benchmark-rust.yml'
   pull_request:
-    types: [opened, synchronize, ready_for_review]
+    types: [opened, synchronize]
     paths:
       - '**/*.rs'
       - 'Cargo.lock'
@@ -34,9 +34,7 @@ jobs:
   # a baseline.
   seabed:
     name: Seabed
-    if: >
-      github.repository == 'rolldown/rolldown' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.draft != true)
+    if: github.repository == 'rolldown/rolldown'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -49,7 +47,7 @@ jobs:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
       - parallel:
-          - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+          - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
             with:
               version: '1.12.0'
               cache: true
@@ -99,7 +97,7 @@ jobs:
       # work to tokio and rayon threads, so they're counted only by seabed-valgrind below, which counts
       # every thread.
       - name: Count instructions
-        uses: oxc-project/seabed/actions/criterion@0fb5488d51688cfe1090c1d382d333301a053edc
+        uses: oxc-project/seabed/actions/criterion@e8d7d26903d4ddd5146af05fa7adb3f4125132e8
         with:
           benchmarks: ${{ steps.build.outputs.bench }}
           # size uploads the bench executable's size; it runs nothing.
@@ -107,14 +105,14 @@ jobs:
           exclude: '^bundle/'
 
       - name: Estimate cycles
-        uses: oxc-project/seabed/actions/criterion@0fb5488d51688cfe1090c1d382d333301a053edc
+        uses: oxc-project/seabed/actions/criterion@e8d7d26903d4ddd5146af05fa7adb3f4125132e8
         with:
           benchmarks: ${{ steps.build.outputs.bench }}
           tools: valgrind
 
       # Peak heap bytes and heap allocations of each routine, counted on every thread.
       - name: Measure memory
-        uses: oxc-project/seabed/actions/criterion@0fb5488d51688cfe1090c1d382d333301a053edc
+        uses: oxc-project/seabed/actions/criterion@e8d7d26903d4ddd5146af05fa7adb3f4125132e8
         with:
           benchmarks: ${{ steps.build-memory.outputs.bench }}
           tools: memory

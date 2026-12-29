@@ -117,6 +117,10 @@ pub fn merge_transform_options_with_tsconfig(
 
     if compiler_options.experimental_decorators.is_some() {
       decorator.legacy = compiler_options.experimental_decorators;
+      if decorator.legacy == Some(true) {
+        // `lower` only applies to standard decorators, and Oxc warns when both are set.
+        decorator.lower = None;
+      }
     }
 
     if compiler_options.emit_decorator_metadata.is_some() {

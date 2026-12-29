@@ -48,11 +48,11 @@ jobs:
           git switch "$branch"
           echo "branch=${branch}" >> "$GITHUB_OUTPUT"
 
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: just
 
-      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
         with:
           version: '1.12.0'
           cache: true
@@ -124,7 +124,7 @@ jobs:
           # release does not end the range of the next release on main.
           args: --unreleased --use-branch-tags --exclude-path "packages/perf-kit/**" --exclude-path "packages/workerd/**" --exclude-path "packages/workerd-tests/**" --exclude-path "packages/rolldown/src/workerd/**" --prepend CHANGELOG.md --tag ${{ env.VERSION }}
 
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app-token
         with:
           client-id: ${{ secrets.APP_ID }}

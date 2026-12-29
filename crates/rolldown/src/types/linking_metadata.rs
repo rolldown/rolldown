@@ -127,8 +127,11 @@ pub struct LinkingMetadata {
   // The second element means if the symbol is a facade symbol.
   pub referenced_symbols_by_entry_point_chunk: Vec<(SymbolRef, bool)>,
 
-  /// The dependencies of the module. It means if you want include this module, you need to include these dependencies too.
+  /// Direct import targets, followed by dependencies added during linking.
   pub dependencies: FxIndexSet<ModuleIdx>,
+  /// Only the import-record prefix is unconditional. Effects reached through a skipped
+  /// re-export are demanded by reads of the corresponding binding.
+  pub direct_dependency_count: usize,
   /// The subset of module graph edges that force the target module to be loaded when this module
   /// executes, used by code splitting to compute per-entry reachability
   /// (`determine_reachable_modules_for_entry`):

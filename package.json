@@ -21,13 +21,13 @@
     "@oxc-node/core": "catalog:",
     "@oxc-project/runtime": "catalog:",
     "@types/node": "catalog:",
-    "cjs-module-lexer": "^2.3.0",
-    "knip": "^6.56.0",
-    "playwright-chromium": "^1.66.0",
-    "publint": "^0.3.21",
+    "cjs-module-lexer": "catalog:",
+    "knip": "catalog:",
+    "playwright-chromium": "catalog:",
+    "publint": "catalog:",
     "rolldown": "workspace:*",
     "typescript": "catalog:",
-    "vite-plus": "^1.8.0"
+    "vite-plus": "catalog:"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"

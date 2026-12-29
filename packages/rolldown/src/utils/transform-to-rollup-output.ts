@@ -15,6 +15,13 @@ import { OutputChunkImpl } from '../types/output-chunk-impl';
 import type { OutputAsset, OutputChunk, RolldownOutput, SourceMap } from '../types/rolldown-output';
 import { bindingifySourcemap } from '../types/sourcemap';
 import { type AssetSource, bindingAssetSource, transformAssetSource } from './asset-source';
+import {
+  defineOwnAccessor,
+  defineOwnHiddenValue,
+  defineOwnValue,
+  ownGetter,
+  type OwnAccessorDescriptor,
+} from './define-own-property';
 import { transformChunkModules } from './transform-rendered-chunk';
 
 export function transformToRollupSourceMap(map: string): SourceMap {
@@ -55,68 +62,80 @@ function transformToRollupOutputChunk(bindingChunk: BindingOutputChunk): OutputC
   return new OutputChunkImpl(bindingChunk);
 }
 
+const kMutableChunkState: unique symbol = Symbol('__mutable_chunk_state__');
+
+interface MutableChunkState {
+  bindingChunk: BindingOutputChunk;
+  fileName: string;
+  codeCache: Map<string, OutputCodeCacheEntry> | undefined;
+}
+
+interface MutableChunkCarrier {
+  readonly [kMutableChunkState]: MutableChunkState;
+}
+
+function chunkGetter<V>(
+  read: (chunk: BindingOutputChunk) => V,
+): OwnAccessorDescriptor<MutableChunkCarrier, V> {
+  return ownGetter(function (this: MutableChunkCarrier): V {
+    return read(this[kMutableChunkState].bindingChunk);
+  });
+}
+
+const CHUNK_CODE_DESC = ownGetter(function (this: MutableChunkCarrier): string {
+  const { bindingChunk, fileName, codeCache } = this[kMutableChunkState];
+  if (!codeCache) return bindingChunk.getCode();
+  const identity = bindingChunk.getCodeIdentity();
+  const hit = codeCache.get(fileName);
+  if (hit && hit.identity === identity) return hit.code;
+  const code = bindingChunk.getCode();
+  codeCache.set(fileName, { identity, holder: bindingChunk, code });
+  return code;
+});
+const CHUNK_IMMUTABLE_DESC = chunkGetter((c) => c.getImmutable());
+const CHUNK_NAME_DESC = chunkGetter((c) => c.getName());
+const CHUNK_MODULES_DESC = chunkGetter((c) => transformChunkModules(c.getModules()));
+const CHUNK_IMPORTS_DESC = chunkGetter((c) => c.getImports());
+const CHUNK_DYNAMIC_IMPORTS_DESC = chunkGetter((c) => c.getDynamicImports());
+const CHUNK_EXPORTS_DESC = chunkGetter((c) => c.getExports());
+const CHUNK_IS_ENTRY_DESC = chunkGetter((c) => c.getIsEntry());
+const CHUNK_FACADE_MODULE_ID_DESC = chunkGetter((c) => c.getFacadeModuleId() || null);
+const CHUNK_IS_DYNAMIC_ENTRY_DESC = chunkGetter((c) => c.getIsDynamicEntry());
+const CHUNK_MODULE_IDS_DESC = chunkGetter((c) => c.getModuleIds());
+const CHUNK_MAP_DESC = chunkGetter((c) => {
+  const map = c.getMap();
+  return map ? transformToRollupSourceMap(map) : null;
+});
+const CHUNK_SOURCEMAP_FILE_NAME_DESC = chunkGetter((c) => c.getSourcemapFileName() || null);
+const CHUNK_PRELIMINARY_FILE_NAME_DESC = chunkGetter((c) => c.getPreliminaryFileName());
+
 function transformToMutableRollupOutputChunk(
   bindingChunk: BindingOutputChunk,
   changed: ChangedOutputs,
   codeCache?: Map<string, OutputCodeCacheEntry>,
 ): OutputChunk {
   const fileName = bindingChunk.getFileName();
-  const chunk = {
-    type: 'chunk',
-    get code() {
-      if (!codeCache) return bindingChunk.getCode();
-      const identity = bindingChunk.getCodeIdentity();
-      const hit = codeCache.get(fileName);
-      if (hit && hit.identity === identity) return hit.code;
-      const code = bindingChunk.getCode();
-      codeCache.set(fileName, { identity, holder: bindingChunk, code });
-      return code;
-    },
-    get immutable() {
-      return bindingChunk.getImmutable();
-    },
-    fileName,
-    // Metadata is read lazily: the bundle is rebuilt for every JS `generateBundle`/`writeBundle`
-    // hook, and most hooks read only a few fields of a few outputs. Each read crosses NAPI, and
-    // the Proxy below caches the first read, so a field is still fetched at most once per hook.
-    get name() {
-      return bindingChunk.getName();
-    },
-    get modules() {
-      return transformChunkModules(bindingChunk.getModules());
-    },
-    get imports() {
-      return bindingChunk.getImports();
-    },
-    get dynamicImports() {
-      return bindingChunk.getDynamicImports();
-    },
-    get exports() {
-      return bindingChunk.getExports();
-    },
-    get isEntry() {
-      return bindingChunk.getIsEntry();
-    },
-    get facadeModuleId() {
-      return bindingChunk.getFacadeModuleId() || null;
-    },
-    get isDynamicEntry() {
-      return bindingChunk.getIsDynamicEntry();
-    },
-    get moduleIds() {
-      return bindingChunk.getModuleIds();
-    },
-    get map() {
-      const map = bindingChunk.getMap();
-      return map ? transformToRollupSourceMap(map) : null;
-    },
-    get sourcemapFileName() {
-      return bindingChunk.getSourcemapFileName() || null;
-    },
-    get preliminaryFileName() {
-      return bindingChunk.getPreliminaryFileName();
-    },
-  } as OutputChunk;
+  // Metadata is read lazily: the bundle is rebuilt for every JS `generateBundle`/`writeBundle`
+  // hook, and most hooks read only a few fields of a few outputs. Each read crosses NAPI, and
+  // the Proxy below caches the first read, so a field is still fetched at most once per hook.
+  // Shared descriptors keep the original property order while letting V8 reuse accessor transitions.
+  const chunk: { type: 'chunk' } = { type: 'chunk' };
+  defineOwnHiddenValue(chunk, kMutableChunkState, { bindingChunk, fileName, codeCache });
+  defineOwnAccessor(chunk, 'code', CHUNK_CODE_DESC);
+  defineOwnAccessor(chunk, 'immutable', CHUNK_IMMUTABLE_DESC);
+  defineOwnValue(chunk, 'fileName', fileName);
+  defineOwnAccessor(chunk, 'name', CHUNK_NAME_DESC);
+  defineOwnAccessor(chunk, 'modules', CHUNK_MODULES_DESC);
+  defineOwnAccessor(chunk, 'imports', CHUNK_IMPORTS_DESC);
+  defineOwnAccessor(chunk, 'dynamicImports', CHUNK_DYNAMIC_IMPORTS_DESC);
+  defineOwnAccessor(chunk, 'exports', CHUNK_EXPORTS_DESC);
+  defineOwnAccessor(chunk, 'isEntry', CHUNK_IS_ENTRY_DESC);
+  defineOwnAccessor(chunk, 'facadeModuleId', CHUNK_FACADE_MODULE_ID_DESC);
+  defineOwnAccessor(chunk, 'isDynamicEntry', CHUNK_IS_DYNAMIC_ENTRY_DESC);
+  defineOwnAccessor(chunk, 'moduleIds', CHUNK_MODULE_IDS_DESC);
+  defineOwnAccessor(chunk, 'map', CHUNK_MAP_DESC);
+  defineOwnAccessor(chunk, 'sourcemapFileName', CHUNK_SOURCEMAP_FILE_NAME_DESC);
+  defineOwnAccessor(chunk, 'preliminaryFileName', CHUNK_PRELIMINARY_FILE_NAME_DESC);
   const cache: Record<string | symbol, any> = {};
   let assigned: Set<string | symbol> | undefined;
   return new Proxy(chunk, {
@@ -246,34 +265,42 @@ function transformToRollupOutputAsset(bindingAsset: BindingOutputAsset): OutputA
   return new OutputAssetImpl(bindingAsset);
 }
 
+const kMutableAssetState: unique symbol = Symbol('__mutable_asset_state__');
+
+interface MutableAssetCarrier {
+  readonly [kMutableAssetState]: BindingOutputAsset;
+}
+
+function assetGetter<V>(
+  read: (asset: BindingOutputAsset) => V,
+): OwnAccessorDescriptor<MutableAssetCarrier, V> {
+  return ownGetter(function (this: MutableAssetCarrier): V {
+    return read(this[kMutableAssetState]);
+  });
+}
+
+const ASSET_IMMUTABLE_DESC = assetGetter((a) => a.getImmutable());
+const ASSET_ORIGINAL_FILE_NAME_DESC = assetGetter((a) => a.getOriginalFileName() || null);
+const ASSET_ORIGINAL_FILE_NAMES_DESC = assetGetter((a) => a.getOriginalFileNames());
+const ASSET_SOURCE_DESC = assetGetter((a): AssetSource => transformAssetSource(a.getSource()));
+const ASSET_NAME_DESC = assetGetter((a) => a.getName() ?? undefined);
+const ASSET_NAMES_DESC = assetGetter((a) => a.getNames());
+
 function transformToMutableRollupOutputAsset(
   bindingAsset: BindingOutputAsset,
   changed: ChangedOutputs,
 ): OutputAsset {
   const fileName = bindingAsset.getFileName();
-  const asset = {
-    type: 'asset',
-    get immutable() {
-      return bindingAsset.getImmutable();
-    },
-    fileName,
-    // Lazy for the same reason as chunk metadata above.
-    get originalFileName() {
-      return bindingAsset.getOriginalFileName() || null;
-    },
-    get originalFileNames() {
-      return bindingAsset.getOriginalFileNames();
-    },
-    get source(): AssetSource {
-      return transformAssetSource(bindingAsset.getSource());
-    },
-    get name() {
-      return bindingAsset.getName() ?? undefined;
-    },
-    get names() {
-      return bindingAsset.getNames();
-    },
-  } as OutputAsset;
+  // Lazy for the same reason as chunk metadata above.
+  const asset: { type: 'asset' } = { type: 'asset' };
+  defineOwnHiddenValue(asset, kMutableAssetState, bindingAsset);
+  defineOwnAccessor(asset, 'immutable', ASSET_IMMUTABLE_DESC);
+  defineOwnValue(asset, 'fileName', fileName);
+  defineOwnAccessor(asset, 'originalFileName', ASSET_ORIGINAL_FILE_NAME_DESC);
+  defineOwnAccessor(asset, 'originalFileNames', ASSET_ORIGINAL_FILE_NAMES_DESC);
+  defineOwnAccessor(asset, 'source', ASSET_SOURCE_DESC);
+  defineOwnAccessor(asset, 'name', ASSET_NAME_DESC);
+  defineOwnAccessor(asset, 'names', ASSET_NAMES_DESC);
   const cache: Record<string | symbol, any> = {};
   let immutableAssigned = false;
   return new Proxy(asset, {

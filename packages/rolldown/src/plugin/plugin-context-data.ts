@@ -58,6 +58,18 @@ export interface OutputCodeCacheEntry {
 }
 
 /**
+ * Overwrites each value slot with `undefined` before clearing the map so obsolete V8 hash-table
+ * arrays do not retain old-to-new references.
+ */
+function detachMapValues(map: Map<unknown, unknown>): void {
+  if (map.size === 0) return;
+  for (const key of map.keys()) {
+    map.set(key, undefined);
+  }
+  map.clear();
+}
+
+/**
  * Returns `next`, or the first receipt after it that no map in `maps` uses. The counter wraps at
  * 2^32 so the receipt stays a valid `u32`. After a wrap, receipts that are still in use are
  * skipped.
@@ -381,15 +393,16 @@ export class PluginContextData {
    * fetches the module again.
    */
   resetModuleOptions(ids: string[] | null): void {
-    this.loadModulePromiseMap.clear();
-    this.loadModuleWithDependenciesPromiseMap.clear();
+    detachMapValues(this.loadModulePromiseMap);
+    detachMapValues(this.loadModuleWithDependenciesPromiseMap);
     if (!ids) {
-      this.moduleOptionMap.clear();
-      this.resolvedModuleOptionMap.clear();
-      this.resolutionOptionsMap.clear();
-      this.olderResolutionOptionsMap.clear();
+      detachMapValues(this.moduleOptionMap);
+      detachMapValues(this.resolvedModuleOptionMap);
+      detachMapValues(this.resolutionOptionsMap);
+      detachMapValues(this.olderResolutionOptionsMap);
       return;
     }
+    detachMapValues(this.olderResolutionOptionsMap);
     this.olderResolutionOptionsMap = this.resolutionOptionsMap;
     this.resolutionOptionsMap = new Map();
     for (const id of ids) {
@@ -405,14 +418,14 @@ export class PluginContextData {
 
   clear(): void {
     this.renderedChunkMeta = null;
-    this.loadModulePromiseMap.clear();
-    this.loadModuleWithDependenciesPromiseMap.clear();
+    detachMapValues(this.loadModulePromiseMap);
+    detachMapValues(this.loadModuleWithDependenciesPromiseMap);
     // Watch mode reuses this object across rebuilds; entries hold the previous build's chunk data.
-    this.outputCodeCache.clear();
+    detachMapValues(this.outputCodeCache);
     // Options of resolutions that created no module. The receipt counter keeps going, so a
     // receipt of this build never finds options of a later one.
-    this.resolutionOptionsMap.clear();
-    this.olderResolutionOptionsMap.clear();
+    detachMapValues(this.resolutionOptionsMap);
+    detachMapValues(this.olderResolutionOptionsMap);
     // `resolveOptionsMap` and its receipt counter stay as they are: a `this.resolve` call of the
     // previous build may still be in flight, and its receipt must not be given out again.
   }

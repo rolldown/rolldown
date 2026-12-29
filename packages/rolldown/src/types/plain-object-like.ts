@@ -1,4 +1,34 @@
-const LAZY_FIELDS_KEY: unique symbol = Symbol('__lazy_fields__');
+import { defineOwnHiddenValue } from '../utils/define-own-property';
+
+const LAZY_CACHE_KEY: unique symbol = Symbol('__lazy_cache__');
+
+export interface LazyCacheCarrier {
+  [LAZY_CACHE_KEY]?: Record<string, unknown>;
+}
+
+const lazyFieldsRegistry = new WeakMap<Function, Map<string, PropertyDescriptor>>();
+
+function lookupLazyFields(ctor: object | null): Map<string, PropertyDescriptor> | undefined {
+  let cur: object | null = ctor;
+  while (typeof cur === 'function') {
+    const found = lazyFieldsRegistry.get(cur);
+    if (found) return found;
+    cur = Reflect.getPrototypeOf(cur);
+  }
+  return undefined;
+}
+
+/**
+ * @internal
+ */
+export function getOrCreateOwnLazyFields(ctor: Function): Map<string, PropertyDescriptor> {
+  let fields = lazyFieldsRegistry.get(ctor);
+  if (!fields) {
+    fields = new Map<string, PropertyDescriptor>(lookupLazyFields(Reflect.getPrototypeOf(ctor)));
+    lazyFieldsRegistry.set(ctor, fields);
+  }
+  return fields;
+}
 
 /**
  * Base class for classes that use `@lazyProp` decorated properties.
@@ -47,26 +77,19 @@ export class PlainObjectLike {
  * @param instance - The instance to set up lazy properties on
  * @internal
  */
-function setupLazyProperties(instance: any): void {
-  const lazyFields = instance.constructor[LAZY_FIELDS_KEY];
+function setupLazyProperties(instance: PlainObjectLike): void {
+  const lazyFields = lookupLazyFields(instance.constructor);
   if (!lazyFields) return;
 
-  for (const [propertyKey, originalGetter] of lazyFields.entries()) {
-    let cachedValue: any;
-    let hasValue = false;
+  // Allocate the backing cache object upfront so `Object.freeze(instance)` before the first read
+  // still permits lazy population, and re-entrant sibling `@lazyProp` getters share one cache.
+  const cache: Record<string, unknown> = {};
+  defineOwnHiddenValue(instance, LAZY_CACHE_KEY, cache);
 
-    // Define an own enumerable getter that caches the result
-    Object.defineProperty(instance, propertyKey, {
-      get(this: any) {
-        if (!hasValue) {
-          cachedValue = originalGetter.call(this);
-          hasValue = true;
-        }
-        return cachedValue;
-      },
-      enumerable: true,
-      configurable: true,
-    });
+  // Reuse the per-(Class, propertyKey) shared descriptor created by `@lazyProp` so V8 reuses
+  // accessor transitions across instances instead of allocating per-instance closures.
+  for (const [propertyKey, descriptor] of lazyFields) {
+    Object.defineProperty(instance, propertyKey, descriptor);
   }
 }
 
@@ -76,8 +99,8 @@ function setupLazyProperties(instance: any): void {
  * @param instance - Instance to inspect
  * @returns Set of lazy property names
  */
-export function getLazyFields(instance: any): Set<string> {
-  const lazyFields = instance.constructor[LAZY_FIELDS_KEY];
+export function getLazyFields(instance: PlainObjectLike): Set<string> {
+  const lazyFields = lookupLazyFields(instance.constructor);
   return lazyFields ? new Set(lazyFields.keys()) : new Set();
 }
 
@@ -85,4 +108,4 @@ export function getLazyFields(instance: any): Set<string> {
  * @internal
  * Export the symbol for use by the lazyProp decorator
  */
-export { LAZY_FIELDS_KEY };
+export { LAZY_CACHE_KEY };

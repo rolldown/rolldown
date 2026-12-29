@@ -225,35 +225,62 @@ function bindingifyResolveDynamicImportResult(
   return result;
 }
 
+const kTransformMetaState: unique symbol = Symbol('__transform_meta_state__');
+
+interface TransformMetaState {
+  code: string;
+  meta: Pick<TransformExtraOptions, 'moduleType'>;
+  magicString: RolldownMagicString | undefined;
+  ast: Program | undefined;
+}
+
+interface TransformMetaCarrier {
+  [kTransformMetaState]?: TransformMetaState;
+}
+
+const TRANSFORM_MAGIC_STRING_DESC: PropertyDescriptor = {
+  get(this: TransformMetaCarrier): RolldownMagicString | undefined {
+    const state = this?.[kTransformMetaState];
+    if (!state) return undefined;
+    return (state.magicString ??= createMagicString(state.code));
+  },
+};
+
+const TRANSFORM_AST_DESC: PropertyDescriptor = {
+  get(this: TransformMetaCarrier): Program | undefined {
+    const state = this?.[kTransformMetaState];
+    if (!state) return undefined;
+    return (state.ast ??= parseTransformAst(state.code, state.meta.moduleType));
+  },
+};
+
 /**
  * The `meta` argument of the `transform` hook. `magicString` and `ast` are own, non-enumerable
- * getters that close over this call, so a copy made from the property descriptors of `meta`, as
- * Vite makes, still has them. A literal with the binding's keys, in the same order as a spread
- * copy, keeps a fixed object shape. `satisfies` makes a key added to the binding a type error.
- * `phase` takes the place of the binding's `sourcePhase`.
+ * getters backed by shared descriptors and a non-enumerable symbol state slot, so a copy that
+ * includes symbol property descriptors still has them and V8 reuses accessor transitions across
+ * `transform` calls. A literal with the binding's keys, in the same order as a spread copy, keeps
+ * a fixed object shape. `satisfies` makes a key added to the binding a type error. `phase` takes
+ * the place of the binding's `sourcePhase`.
  */
 function createTransformHookMeta(
   bindingMeta: BindingTransformHookExtraArgs,
   id: string,
   code: string,
 ): TransformExtraOptions {
-  const meta = {
+  const phase: 'source' | 'evaluation' = bindingMeta.sourcePhase ? 'source' : 'evaluation';
+  const meta: TransformExtraOptions = {
     moduleType: bindingMeta.moduleType,
     rawId: bindingMeta.rawId ?? id,
     attributes: bindingMeta.attributes ?? {},
-    phase: bindingMeta.sourcePhase ? 'source' : 'evaluation',
+    phase,
   } satisfies Record<
     Exclude<keyof BindingTransformHookExtraArgs, 'sourcePhase'> | 'phase',
     unknown
-  > as TransformExtraOptions;
-  let magicString: RolldownMagicString | undefined;
-  let ast: Program | undefined;
-  Object.defineProperty(meta, 'magicString', {
-    get: () => (magicString ??= createMagicString(code)),
-  });
-  Object.defineProperty(meta, 'ast', {
-    get: () => (ast ??= parseTransformAst(code, meta.moduleType)),
-  });
+  >;
+  const state: TransformMetaState = { code, meta, magicString: undefined, ast: undefined };
+  Object.defineProperty(meta, kTransformMetaState, { value: state });
+  Object.defineProperty(meta, 'magicString', TRANSFORM_MAGIC_STRING_DESC);
+  Object.defineProperty(meta, 'ast', TRANSFORM_AST_DESC);
   return meta;
 }
 

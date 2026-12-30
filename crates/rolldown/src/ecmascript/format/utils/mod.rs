@@ -56,6 +56,24 @@ pub fn external_import_kind<'a>(
   importee.side_effects.has_side_effects().then_some(ExternalImportKind::SideEffectOnly(importee))
 }
 
+/// Externals that a chunk reads only through symbols whose importing or re-exporting module was
+/// tree-shaken, for example a re-export of a side-effect-free node: builtin on platform node.
+/// CommonJS renders these from import_symbol_from_external_modules; IIFE and UMD pass them as
+/// wrapper parameters, so they have to be listed there as well (issue #12639).
+pub fn append_indirect_external_imports<'a>(
+  ctx: &'a GenerateContext<'_>,
+  externals: &mut Vec<&'a ExternalModule>,
+) {
+  for &id in &ctx.chunk.import_symbol_from_external_modules {
+    if externals.iter().any(|external| external.idx == id) {
+      continue;
+    }
+    if let Some(external) = ctx.link_output.module_table[id].as_external() {
+      externals.push(external);
+    }
+  }
+}
+
 pub fn render_factory_parameters(
   ctx: &GenerateContext<'_>,
   externals: &[&ExternalModule],

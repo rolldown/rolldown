@@ -443,7 +443,6 @@ impl LinkStage<'_> {
     self.module_table.modules.iter().for_each(|module| {
       binding_ctx.match_imports_with_exports(module.idx());
     });
-    // Matching can move a circular `export *` winner to another record, so record paths after it.
     if self.options.is_strict_execution_order_enabled() {
       self.module_table.modules.iter().for_each(|module| {
         binding_ctx.record_star_reexport_paths(module.idx());
@@ -3006,8 +3005,6 @@ impl BindImportsAndExportsContext<'_> {
   }
 }
 
-/// The first `export *` record of `module_idx` that leads to the module exporting `symbol_ref` as
-/// `name`.
 fn find_star_export_record(
   modules: &IndexModules,
   module_idx: ModuleIdx,
@@ -3024,7 +3021,6 @@ fn find_star_export_record(
       let Some(module) = modules[idx].as_normal() else { continue };
       match module.named_exports.get(name) {
         Some(export) if export.referenced == symbol_ref => return Some(record_idx),
-        // An explicit export hides the names behind this module's own `export *` records.
         Some(_) => {}
         None => stack.extend(module.star_export_module_ids()),
       }

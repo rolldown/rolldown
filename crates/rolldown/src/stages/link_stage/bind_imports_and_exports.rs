@@ -3026,7 +3026,7 @@ fn find_star_export_record(
         Some(export) if export.referenced == symbol_ref => return Some(record_idx),
         // An explicit export hides the names behind this module's own `export *` records.
         Some(_) => {}
-        None => stack.extend(module.star_export_records().map(|(_, idx)| idx)),
+        None => stack.extend(module.star_export_module_ids()),
       }
     }
     None

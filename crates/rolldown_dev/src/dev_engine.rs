@@ -5830,6 +5830,70 @@ __rolldown_payload__.catchUp([{gen:2,changedIds:["utils.js"],staleIds:["utils.js
     assert_ne!(after.sourcemap, before.sourcemap);
   }
 
+  /// Editing a sidecar `.map` file and running `ScanMode::Partial` rescans the owning module via
+  /// `transform_dependencies` without bumping its HMR stamp. `forget_rendered_factories` must
+  /// evict the owning module from `hmr_render_cache` so the next `render_patch` neither panics on
+  /// the debug consistency check nor serves a stale sourcemap.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn sidecar_sourcemap_partial_scan_evicts_hmr_render_cache() {
+    use rolldown_common::{ClientHave, HmrNumSet, ScanMode};
+
+    let (dir, engine) = lazy_fixture_with_files(
+      "render-cache-sidecar-5561",
+      &[
+        ("main.js", "import './a.js';\n"),
+        ("a.js", "export const a = 1;\nimport.meta.hot.accept();\n//# sourceMappingURL=a.js.map\n"),
+        ("a.js.map", r#"{"version":3,"sources":["first.ts"],"names":[],"mappings":"AAAA;AAAA"}"#),
+      ],
+    );
+    engine.set_hmr_epoch_for_testing(7).await;
+    engine.run().await.unwrap();
+    let query = {
+      let bundler = engine.bundler.lock().await;
+      let session = bundler.hmr_session().lock();
+      ClientHave {
+        epoch: 7,
+        update: HmrNumSet::from_nums([session.num_of("a.js").unwrap()]),
+        executed: HmrNumSet::from_nums([session.num_of("main.js").unwrap()]),
+        ..ClientHave::default()
+      }
+      .to_query()
+    };
+    let before = expect_payload(engine.render_patch(&query).await.unwrap());
+    assert!(
+      before.sourcemap.as_deref().unwrap().contains("first.ts"),
+      "expected first.ts before edit, got {:?}",
+      before.sourcemap
+    );
+
+    std::fs::write(
+      dir.join("a.js.map"),
+      r#"{"version":3,"sources":["second.ts"],"names":[],"mappings":"AAAA;AAAA"}"#,
+    )
+    .unwrap();
+    let map_path = dir.join("a.js.map").to_string_lossy().into_owned();
+    engine
+      .bundler
+      .lock()
+      .await
+      .incremental_generate(ScanMode::Partial(vec![map_path.into()]))
+      .await
+      .unwrap();
+
+    let after = expect_payload(engine.render_patch(&query).await.unwrap());
+    let after_cached = expect_payload(engine.render_patch(&query).await.unwrap());
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let after_map = after.sourcemap.as_deref().unwrap();
+    assert!(
+      after_map.contains("second.ts") && !after_map.contains("first.ts"),
+      "expected fresh second.ts sourcemap, got {after_map}"
+    );
+    assert_eq!(after_cached.sourcemap.as_deref(), Some(after_map));
+  }
+
   /// A failed HMR scan queues its file in `pending_rescans`, and the next partial scan reads it
   /// again. Until then a pull renders the old graph into the render cache. A build reads the
   /// queued file again and stamps nothing, so a lazy visit after it would get the cached factory,

@@ -2532,6 +2532,7 @@ dependencies = [
  "anyhow",
  "append-only-vec",
  "arcstr",
+ "base64-simd",
  "bitflags",
  "cow-utils",
  "dashmap",

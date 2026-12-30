@@ -1,6 +1,7 @@
 use std::{sync::Arc, thread};
 
 use arcstr::ArcStr;
+use dashmap::DashMap;
 use oxc::span::Span;
 use oxc_index::IndexVec;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
@@ -8,12 +9,13 @@ use rolldown_common::SourceMapGenMsg;
 use rolldown_common::{
   EntryPoint, FileEmitter, FlatOptions, HybridIndexVec, Module, ModuleId, ModuleIdx,
   ModuleLoaderMsg, ModuleTable, PreserveEntrySignatures, ResolvedId, RuntimeModuleBrief, ScanMode,
-  StmtInfos, SymbolRefDb, side_effects::HookSideEffects,
+  StmtInfos, SymbolRefDb, WatchPath, side_effects::HookSideEffects,
 };
 use rolldown_ecmascript::EcmaAst;
 use rolldown_error::{BuildDiagnostic, BuildResult};
 use rolldown_fs::FileSystem;
-use rolldown_plugin::SharedPluginDriver;
+use rolldown_plugin::{PluginDriver, SharedPluginDriver};
+use rolldown_utils::indexmap::FxIndexSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sugar_path::SugarPath;
 
@@ -190,7 +192,7 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
     let fetch_mode = match mode {
       ScanMode::Full => ScanMode::Full,
       ScanMode::Partial(changed_ids) => {
-        let resolved_ids = changed_resolved_ids(&changed_ids, cache);
+        let resolved_ids = changed_resolved_ids(&changed_ids, cache, &self.plugin_driver);
         if let Err(err) = self.reset_changed_modules(&resolved_ids, &cache.pending_rescans).await {
           // `fetch_modules` has not taken the changed modules yet. Queue them for the next scan,
           // as a failed fetch does (`ModuleLoader::revert_partial_scan`).
@@ -312,11 +314,43 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
   }
 }
 
+/// Returns every `ModuleIdx` whose `transform_dependencies` contain a non-empty ancestor of any
+/// path in `changed_ids`, in deterministic `(stable_id, idx)` order.
+pub fn transform_dependency_owners(
+  changed_ids: &[ArcStr],
+  transform_dependencies: &DashMap<ModuleIdx, FxHashSet<WatchPath>>,
+  snapshot: &NormalizedScanStageOutput,
+) -> Vec<ModuleIdx> {
+  if changed_ids.is_empty() || transform_dependencies.is_empty() {
+    return Vec::new();
+  }
+  let mut changed_paths = FxHashSet::default();
+  for changed_id in changed_ids {
+    let path = std::path::Path::new(changed_id.as_str());
+    changed_paths.extend(path.ancestors().filter(|p| !p.as_os_str().is_empty()));
+  }
+  if changed_paths.is_empty() {
+    return Vec::new();
+  }
+  let mut owners = transform_dependencies
+    .iter()
+    .filter(|entry| entry.value().iter().any(|dep| changed_paths.contains(dep.as_path())))
+    .filter_map(|entry| {
+      let idx = *entry.key();
+      snapshot.module_table.modules.get(idx).map(|module| (idx, module.stable_id()))
+    })
+    .collect::<Vec<_>>();
+  // The order of the concurrent map must not decide the order of the hooks.
+  owners.sort_unstable_by_key(|&(idx, stable_id)| (stable_id, idx));
+  owners.into_iter().map(|(idx, _)| idx).collect()
+}
+
 /// The resolutions that created the changed modules. A partial scan fetches each changed module
 /// again from the resolution that created it, as an HMR update does, so no `resolveId` hook runs
 /// again. A `resolveId` hook gets a specifier, not a resolved id, so calling it with the id of the
-/// module can resolve to another module, for example for a virtual module. A changed file that
-/// is not a module, such as a file that a plugin added with `addWatchFile`, is skipped.
+/// module can resolve to another module, for example for a virtual module. A changed file can
+/// also be a transform dependency of other modules, such as an input sourcemap, whether or not
+/// it is itself a module in the graph.
 ///
 /// A changed external module is not fetched, because it has no hooks to run. It is marked as
 /// invalidated, so the first resolution of its id in this scan sets its kind again: a changed
@@ -325,7 +359,11 @@ impl<Fs: FileSystem + Clone + 'static> ScanStage<Fs> {
 /// A deleted module is not fetched either, as in an HMR update. Its importers are fetched in its
 /// place, so one that still imports the deleted file reports the missing file, also when a
 /// `hotUpdate` hook kept the HMR stage from fetching them.
-fn changed_resolved_ids(changed_ids: &[ArcStr], cache: &mut ScanStageCache) -> Vec<ResolvedId> {
+fn changed_resolved_ids(
+  changed_ids: &[ArcStr],
+  cache: &mut ScanStageCache,
+  plugin_driver: &PluginDriver,
+) -> Vec<ResolvedId> {
   let Some(snapshot) = cache.snapshot() else {
     return Vec::new();
   };
@@ -333,19 +371,28 @@ fn changed_resolved_ids(changed_ids: &[ArcStr], cache: &mut ScanStageCache) -> V
   let mut external_ids = Vec::new();
   let mut deleted_modules = FxHashSet::default();
   let mut importers_of_deleted = Vec::new();
+  let mut changed_modules = FxIndexSet::default();
   for changed_id in changed_ids {
     // The dev engine passes file paths for edits, and module ids for lazy compilation.
     let module_id = ModuleId::new(changed_id.as_str());
     let idx = match cache.module_id_to_idx.get(&module_id) {
       Some(state) => state.idx(),
       None => {
-        let path = std::path::Path::new(changed_id.as_str()).to_slash();
-        let Some(&idx) = cache.module_idx_by_abs_path.get(&*path) else {
+        let path = std::path::Path::new(changed_id.as_str());
+        let Some(&idx) = cache.module_idx_by_abs_path.get(&*path.to_slash()) else {
           continue;
         };
         idx
       }
     };
+    changed_modules.insert(idx);
+  }
+  changed_modules.extend(transform_dependency_owners(
+    changed_ids,
+    &plugin_driver.transform_dependencies,
+    snapshot,
+  ));
+  for idx in changed_modules {
     match snapshot.module_table.modules.get(idx) {
       Some(Module::Normal(module)) if cache.is_deleted_module(&module.id) => {
         cache.add_live_importers_of_deleted(idx, &mut deleted_modules, &mut importers_of_deleted);
@@ -497,5 +544,85 @@ mod tests {
     assert!(result.is_err(), "scan must fail when buildStart errors");
 
     assert_file_emitter_sender_cleared(&bundle.file_emitter);
+  }
+
+  #[tokio::test]
+  async fn changed_resolved_ids_ignores_out_of_bounds_transform_dep_and_handles_dual_role() {
+    let tmp = rolldown_workspace::TestDir::new("rolldown-scan-stage-changed-ids");
+    let dir = dunce::canonicalize(tmp.path()).unwrap();
+    std::fs::write(
+      dir.join("stage.mjs"),
+      "export const v = 1;\n//# sourceMappingURL=stage.mjs.map\n",
+    )
+    .unwrap();
+    std::fs::write(
+      dir.join("stage.mjs.map"),
+      r#"{"version":3,"sources":["first.ts"],"names":[],"mappings":"AAAA"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+      dir.join("entry.mjs"),
+      "import { v } from './stage.mjs';\nimport map from './stage.mjs.map';\nconsole.log(v, map);\n",
+    )
+    .unwrap();
+
+    let mut factory = BundleFactory::new(BundleFactoryOptions {
+      bundler_options: BundlerOptions {
+        cwd: Some(dir.clone()),
+        input: Some(vec![InputItem { import: "./entry.mjs".to_string(), ..Default::default() }]),
+        sourcemap: Some(rolldown_common::SourceMapType::File),
+        module_types: Some(rustc_hash::FxHashMap::from_iter([(
+          "map".to_string(),
+          rolldown_common::ModuleType::Json,
+        )])),
+        experimental: Some(rolldown_common::ExperimentalOptions {
+          incremental_build: Some(true),
+          ..Default::default()
+        }),
+        ..Default::default()
+      },
+      disable_tracing_setup: true,
+      ..Default::default()
+    })
+    .expect("create bundle factory");
+    let mut bundle = factory
+      .create_bundle(
+        BundleMode::IncrementalBuild,
+        Some(crate::types::scan_stage_cache::ScanStageCache::default()),
+      )
+      .unwrap();
+
+    let output = ScanStage::new(
+      Arc::clone(&bundle.options),
+      Arc::clone(&bundle.plugin_driver),
+      bundle.fs.clone(),
+      Arc::clone(&bundle.resolver),
+      bundle.persistent_cache.clone(),
+    )
+    .scan(ScanMode::Full, &mut bundle.cache, ScanWarningsMode::Keep, &mut vec![])
+    .await
+    .unwrap();
+    bundle.cache.set_snapshot(output.try_into().unwrap());
+
+    let map_path = dir.join("stage.mjs.map");
+    let stage_path = dir.join("stage.mjs");
+    // Register a stale out-of-bounds ModuleIdx for the same dependency path to prove `.get(idx)`
+    // never panics when resolving owners.
+    let oob_idx = rolldown_common::ModuleIdx::from_usize(999_999);
+    bundle
+      .plugin_driver
+      .add_transform_dependency(oob_idx, rolldown_common::WatchPath::new(&map_path, &dir));
+
+    let changed = vec![arcstr::ArcStr::from(map_path.to_string_lossy().as_ref())];
+    let resolved = super::changed_resolved_ids(&changed, &mut bundle.cache, &bundle.plugin_driver);
+    let ids: Vec<&str> = resolved.iter().map(|r| r.id.as_str()).collect();
+    assert!(
+      ids.iter().any(|id| std::path::Path::new(id) == map_path),
+      "expected imported map module in resolved ids, got: {ids:?}"
+    );
+    assert!(
+      ids.iter().any(|id| std::path::Path::new(id) == stage_path),
+      "expected sidecar owner module in resolved ids, got: {ids:?}"
+    );
   }
 }

@@ -33,7 +33,7 @@ use crate::{
   },
   types::module_factory::{CreateModuleContext, CreateModuleViewArgs},
   utils::{
-    load_source::{emit_new_url_asset, load_source},
+    load_source::{emit_new_url_asset, input_sourcemap_url, load_input_sourcemap, load_source},
     transform_source::transform_source,
   },
 };
@@ -282,6 +282,25 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
       ecma_view,
       originative_resolved_id: self.resolved_id.clone(),
     };
+
+    // Discover input maps after the hooks and outside the persistent transform cache. A plugin
+    // map takes precedence, and the sidecar can change without the module changing.
+    if is_read_from_disk
+      && self.ctx.options.is_sourcemap_enabled()
+      && module.ecma_view.sourcemap_chain.is_empty()
+      && matches!(module_type, ModuleType::Js | ModuleType::Jsx | ModuleType::Ts | ModuleType::Tsx)
+      && let Some(url) = input_sourcemap_url(&module.source, &ecma_related.ast.program().comments)
+      && let Some(map) = load_input_sourcemap(
+        url,
+        &module.id,
+        self.module_idx,
+        &self.ctx.plugin_driver,
+        self.ctx.fs.clone(),
+      )
+      .await
+    {
+      Arc::make_mut(&mut module.ecma_view.sourcemap_chain).push(SourcemapChainElement::Load(map));
+    }
 
     // A `this.load` without `resolveDependencies` returns here, before the imports are
     // resolved, so its module info has no imported ids yet.

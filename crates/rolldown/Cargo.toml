@@ -23,6 +23,7 @@ skip_runtime_host_order_assert = []
 anyhow = { workspace = true }
 append-only-vec = { workspace = true }
 arcstr = { workspace = true }
+base64-simd = { workspace = true }
 dashmap = { workspace = true }
 bitflags = { workspace = true }
 futures = { workspace = true }

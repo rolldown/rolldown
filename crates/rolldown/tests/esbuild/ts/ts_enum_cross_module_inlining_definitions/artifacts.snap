@@ -6,18 +6,21 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## entry.js
 
 ```js
+// enums.ts
+let a = {};
+(function(a) {
+	a[a["implicit_number"] = 0] = "implicit_number";
+	a[a["explicit_number"] = 123] = "explicit_number";
+	a["explicit_string"] = "xyz";
+	a[a["non_constant"] = foo] = "non_constant";
+	return a;
+})(a);
 // entry.ts
 console.log([
 	0,
 	123,
 	"xyz",
-	(/* @__PURE__ */ function(a) {
-		a[a["implicit_number"] = 0] = "implicit_number";
-		a[a["explicit_number"] = 123] = "explicit_number";
-		a["explicit_string"] = "xyz";
-		a[a["non_constant"] = foo] = "non_constant";
-		return a;
-	}({})).non_constant
+	a.non_constant
 ]);
 
 ```

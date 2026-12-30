@@ -173,12 +173,15 @@ export function parseCliArguments(): NormalizedCliOptions & {
 
   // Unknown option detection + warning
   const unknownKeys = Object.keys(parsedOptions).filter((k) => !knownKeys.has(k));
+  // Like in Rollup, `--config*` is left for config functions to read.
+  // See internal-docs/cli/implementation.md.
+  const warningKeys = unknownKeys.filter((k) => !k.startsWith('config'));
 
-  if (unknownKeys.length > 0 && !silent) {
-    unknownKeys.sort();
-    const single = unknownKeys.length === 1;
+  if (warningKeys.length > 0 && !silent) {
+    warningKeys.sort();
+    const single = warningKeys.length === 1;
     logger.warn(
-      `Option \`${unknownKeys.join(',')}\` ${single ? 'is' : 'are'} unrecognized. ` +
+      `Option \`${warningKeys.join(',')}\` ${single ? 'is' : 'are'} unrecognized. ` +
         `We will ignore ${single ? 'this' : 'those'} option${single ? '' : 's'}.`,
     );
   }

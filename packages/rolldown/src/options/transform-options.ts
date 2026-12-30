@@ -20,11 +20,9 @@ export interface TransformOptions extends Omit<
   /**
    * Configure how TypeScript is transformed.
    *
-   * `typescript.declaration` is evaluated before all transforms.
-   *
    * @see {@link https://oxc.rs/docs/guide/usage/transformer/typescript}
    */
-  typescript?: Omit<TypeScriptOptions, 'optimizeConstEnums' | 'optimizeEnums'>;
+  typescript?: Omit<TypeScriptOptions, 'optimizeConstEnums' | 'optimizeEnums' | 'declaration'>;
   /**
    * Third-party plugins to use.
    * @see {@link https://oxc.rs/docs/guide/usage/transformer/plugins}

@@ -1666,7 +1666,8 @@ mod tests {
     let module_id = ModuleId::new("dropped-before-start");
 
     // Register a `this.load()` waiter before the unstarted task drops.
-    let mut waiter = Box::pin(plugin_driver.wait_for_module_load_completion(&module_id, true));
+    let mut waiter =
+      std::pin::pin!(plugin_driver.wait_for_module_load_completion(&module_id, true));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(
       matches!(waiter.as_mut().poll(&mut cx), Poll::Pending),

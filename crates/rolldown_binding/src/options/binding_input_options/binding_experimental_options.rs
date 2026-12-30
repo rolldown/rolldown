@@ -97,7 +97,7 @@ impl TryFrom<BindingExperimentalOptions> for rolldown_common::ExperimentalOption
       wasm_source_phase: value
         .wasm_source_phase
         .as_deref()
-        .map(rolldown_common::WasmSourcePhase::try_from)
+        .map(str::parse::<rolldown_common::WasmSourcePhase>)
         .transpose()
         .map_err(napi::Error::from_reason)?,
     })

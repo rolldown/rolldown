@@ -12,7 +12,6 @@ on:
     branches:
       - main
       - 'v[0-9]*' # Maintenance branches
-      - 'renovate/**' # For renovate bot "automerge": true
   workflow_dispatch:
 
 concurrency:
@@ -273,9 +272,9 @@ jobs:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
       - parallel:
-          - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+          - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
             with:
-              version: '1.11.1'
+              version: '1.12.0'
               cache: true
 
           - name: Download Native Rolldown Build
@@ -321,9 +320,9 @@ jobs:
 
       # No `parallel` here. On Windows, steps that start at the same time can
       # fail with "event.json is being used by another process".
-      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
         with:
-          version: '1.11.1'
+          version: '1.12.0'
           cache: true
 
       - name: Download Native Rolldown Build
@@ -378,11 +377,11 @@ jobs:
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
-      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
         id: vp-setup
         background: true
         with:
-          version: '1.11.1'
+          version: '1.12.0'
           cache: true
 
       - parallel:
@@ -446,9 +445,9 @@ jobs:
               save-cache: ${{ github.ref_name == 'main' }}
               components: rustfmt
 
-          - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+          - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
             with:
-              version: '1.11.1'
+              version: '1.12.0'
               cache: true
 
       - name: Lint Filename

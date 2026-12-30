@@ -1,0 +1,38 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+__rolldown_runtime__.registerGraph({
+	ids: ["empty.js", "main.js"],
+	localCount: 2,
+	edges: [[], [0]],
+	nums: [0, 1],
+	epoch: 0,
+	entries: [1]
+});
+// empty.js
+var empty_exports = /* @__PURE__ */ __exportAll({});
+function init_empty() {
+	return (init_empty = __esmMin((() => {
+		__rolldown_runtime__.createModuleHotContext("empty.js");
+		__rolldown_runtime__.registerModule("empty.js", { exports: empty_exports });
+	})))();
+}
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({});
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_empty();
+		__rolldown_runtime__.createModuleHotContext("main.js");
+		__rolldown_runtime__.registerModule("main.js", { exports: main_exports });
+		console.log("main");
+	})))();
+}
+init_main();
+
+```

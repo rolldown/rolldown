@@ -13,12 +13,13 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // b.ts
-let Foo = /* @__PURE__ */ function(Foo) {
+let Foo = {};
+(function(Foo) {
 	Foo[Foo["X"] = 0] = "X";
 	Foo[Foo["Y"] = 1] = "Y";
 	Foo[Foo["Z"] = Foo] = "Z";
 	return Foo;
-}({});
+})(Foo);
 export { Foo };
 
 ```

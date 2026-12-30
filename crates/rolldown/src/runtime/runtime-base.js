@@ -201,13 +201,20 @@ export var __esmAsync = /* @__PURE__ */ (() => {
     };
   };
 })();
-export var __commonJS = (cb, mod) =>
-  () => (
-    mod || ((0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports
-  );
-export var __commonJSMin = (cb, mod) => () => (
-  mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports
-);
+export var __commonJS = (cb, mod) => () => {
+  if (!mod) try {
+    (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod, mod.exports);
+    cb = null;
+  } finally { if (cb) mod = void 0; }
+  return mod.exports;
+};
+export var __commonJSMin = (cb, mod) => () => {
+  if (!mod) try {
+    cb((mod = { exports: {} }).exports, mod, mod.exports);
+    cb = null;
+  } finally { if (cb) mod = void 0; }
+  return mod.exports;
+};
 // `__exportAll` creates a module namespace object with the shape of a native one. The object has
 // a null prototype, and it accepts no new properties. If `flags & 1` is set, the object has no
 // `Symbol.toStringTag`. If `flags & 2` is set, the object stays open (it accepts new properties),

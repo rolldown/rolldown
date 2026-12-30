@@ -69,6 +69,8 @@ export default async (env: any) => {
   // environment was not built in the same run; the worker-only rebuild puts it back.
   const savedAssets = new Map<string, unknown>();
   return mergeConfig(resolved, {
+    // React Router first empties its build folder, which holds the regular server build.
+    ...(attrib ? { build: { emptyOutDir: false } } : {}),
     ...(workerOnly
       ? {
           builder: {
@@ -111,13 +113,26 @@ export default async (env: any) => {
           // rolldown's preserveModules output ends every CommonJS file with an eager
           // \`export default require_x();\`. In a require cycle that call reaches a wrapper whose
           // file has not run yet ("require_x is not a function"), and the attribution build
-          // throws at import (rolldown#11348). Its importers use the named wrapper, so this build drops the eager
-          // line; the cycle then resolves at the require site, as in node. The line is the last
-          // one of the file, so the sourcemap of the lines above stays right. The entry keeps
+          // throws at import (rolldown#11348). Most importers use the named wrapper, so this build drops the eager
+          // line where no file imports the default export; the cycle then resolves at the require site, as in node.
+          // The line is the last one of the file, so the sourcemap of the lines above stays right. The entry keeps
           // its default export: that is the Worker's interface, and perf-kit imports it.
           if (!attrib) return;
+          const chunks = Object.values(bundle).filter((file) => file.type === 'chunk');
+          const defaultUsed = new Set<string>(chunks.flatMap((chunk) => chunk.dynamicImports));
+          for (const file of chunks.flatMap((chunk) => chunk.imports)) defaultUsed.delete(file);
+          // The files that startup loads. One of them keeps the line only if another one imports its default export.
+          const startup = new Set(chunks.filter((chunk) => chunk.isEntry).map((chunk) => chunk.fileName));
+          for (const file of startup) for (const next of bundle[file]?.imports ?? []) startup.add(next);
+          for (const { fileName, code } of chunks) {
+            for (const node of this.parse(code).body) {
+              if (node.type !== 'ImportDeclaration' || node.specifiers[0]?.type !== 'ImportDefaultSpecifier') continue;
+              const file = path.posix.join(path.posix.dirname(fileName), node.source.value);
+              if (startup.has(fileName) || !startup.has(file)) defaultUsed.add(file);
+            }
+          }
           for (const chunk of Object.values(bundle)) {
-            if (chunk.type !== 'chunk' || chunk.isEntry) continue;
+            if (chunk.type !== 'chunk' || chunk.isEntry || defaultUsed.has(chunk.fileName)) continue;
             const code = chunk.code.replace(/^export default require_[\\w$]+\\(\\);\\n?/m, '');
             if (code !== chunk.code) chunk.code = code;
           }
@@ -126,7 +141,7 @@ export default async (env: any) => {
           const worker = name !== 'client';
           return {
             build: {
-              ...(attrib && worker ? { outDir: \`${ATTRIB_DIR}/\${name}\`, minify: false } : {}),
+              ...(attrib && worker ? { outDir: \`${ATTRIB_DIR}/\${name}\`, emptyOutDir: true, minify: false } : {}),
               sourcemap: worker,
               rolldownOptions: {
                 ...(attrib && worker

@@ -86,11 +86,11 @@ jobs:
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
-      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
         id: vp-setup
         background: true
         with:
-          version: '1.11.1'
+          version: '1.12.0'
           cache: true
 
       - name: Setup Rust
@@ -113,7 +113,7 @@ jobs:
             if: ${{ contains(matrix.target, 'ohos') }}
             uses: Boshen/setup-ohos-sdk@edb865a89a712f1f15dbad932dfa9cfce849d95c # v1.0.0
 
-          - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+          - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
             if: ${{ contains(matrix.target, 'musl') }}
             env:
               GITHUB_TOKEN: ${{ github.token }}
@@ -207,7 +207,7 @@ jobs:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
       - name: Build
         id: build
-        uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360 # v1.8.0
+        uses: cross-platform-actions/action@db61eca8a6cb4d8310b1822dc596b86eac820d4e # v1.9.0
         env:
           DEBUG: napi:*
           RUSTUP_IO_THREADS: 1
@@ -255,9 +255,9 @@ jobs:
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
-      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
         with:
-          version: '1.11.1'
+          version: '1.12.0'
           cache: true
 
       - name: Build Node binding
@@ -299,11 +299,11 @@ jobs:
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
-      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+      - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
         id: vp-setup
         background: true
         with:
-          version: '1.11.1'
+          version: '1.12.0'
           cache: true
 
       - name: Setup Rust
@@ -364,9 +364,9 @@ jobs:
               restore-cache: false
               save-cache: false
 
-          - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+          - uses: voidzero-dev/setup-vp@f73b5bad028718b08aaee25279c97aecd73644b3 # v1.23.2
             with:
-              version: '1.11.1'
+              version: '1.12.0'
               cache: true
 
       - name: Build `@rolldown/debug`

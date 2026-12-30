@@ -3,6 +3,7 @@ import type { InputOptions } from '../options/input-options';
 import { logOptionWarnings, PluginDriver } from '../plugin/plugin-driver';
 import { createBundlerOptions } from '../utils/create-bundler-option';
 import { unwrapBindingResult } from '../utils/error';
+import { noop } from '../utils/misc';
 import { validateOption } from '../utils/validator';
 
 /**
@@ -56,7 +57,7 @@ export const scan = async (
     const result = await bundler.scan(bundlerOptions);
     unwrapBindingResult(result);
   } catch (err) {
-    await cleanup();
+    await cleanup().catch(noop);
     throw err;
   } finally {
     cleanupPromise = cleanup();

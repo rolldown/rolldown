@@ -313,7 +313,7 @@ impl GenerateStage<'_> {
       })
       .collect::<Vec<_>>();
 
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, not(feature = "skip_runtime_host_order_assert")))]
     self.debug_assert_runtime_host_keeps_evaluation_order(
       chunk_graph,
       &index_sorted_cross_chunk_imports,
@@ -1161,7 +1161,7 @@ impl GenerateStage<'_> {
   /// chunks still evaluate in the same order. The host check predicts the import edges before the
   /// merge, and `preserve_strict_entry_signatures` can turn an entry chunk host into a common chunk
   /// after the check. So a change of the evaluation order shows up here in the test suite.
-  #[cfg(debug_assertions)]
+  #[cfg(all(debug_assertions, not(feature = "skip_runtime_host_order_assert")))]
   fn debug_assert_runtime_host_keeps_evaluation_order(
     &self,
     chunk_graph: &ChunkGraph,

@@ -16,10 +16,12 @@ let foo;
 	}(_foo.x || {});
 })(foo || (foo = {}));
 (function(_foo2) {
-	_foo2.x = /* @__PURE__ */ function(x) {
+	let x = _foo2.x || (_foo2.x = {});
+	(function(x) {
 		x[x["z"] = y + 1] = "z";
 		return x;
-	}(_foo2.x || {});
+	})(x);
+	_foo2.x = x;
 })(foo || (foo = {}));
 (function(_foo3) {
 	let x;
@@ -44,19 +46,22 @@ let n;
 	}(_n.a || {});
 })(n || (n = {}));
 (function(_n2) {
-	_n2.x = /* @__PURE__ */ function(x) {
+	let x = _n2.x || (_n2.x = {});
+	(function(x) {
 		x[x["c"] = n.a.b] = "c";
 		x[x["d"] = x.c * 2] = "d";
 		x[x["e"] = x.d ** 2] = "e";
 		x[x["f"] = x["e"] / 4] = "f";
 		return x;
-	}(_n2.x || {});
+	})(x);
+	_n2.x = x;
 })(n || (n = {}));
 (function(_n3) {
-	let x = /* @__PURE__ */ function(x) {
+	let x = _n3.x || (_n3.x = {});
+	(function(x) {
 		x[x["g"] = f >> 4] = "g";
 		return x;
-	}(_n3.x || {});
+	})(x);
 	_n3.x = x;
 	console.log(a.b, n.a.b, n["a"]["b"], x.g, n.x.g, n["x"]["g"]);
 })(n || (n = {}));
@@ -77,10 +82,12 @@ let foo;
 	}(_foo.x || {});
 })(foo || (foo = {}));
 (function(_foo2) {
-	_foo2.x = /* @__PURE__ */ function(x) {
+	let x = _foo2.x || (_foo2.x = {});
+	(function(x) {
 		x[x["z"] = y] = "z";
 		return x;
-	}(_foo2.x || {});
+	})(x);
+	_foo2.x = x;
 })(foo || (foo = {}));
 (function(_foo3) {
 	let x;

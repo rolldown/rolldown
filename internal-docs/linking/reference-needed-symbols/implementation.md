@@ -204,6 +204,21 @@ A bug in any of (1)–(4) typically surfaces as a tree-shaking false-positive (h
 
 ## Forwarding declarations in `include_statements`
 
+The dependency set starts with direct import targets. Binding appends side-effectful
+intermediates so chunk placement can reach them even through a skipped barrel. Ordinary
+imports follow only the direct targets unconditionally. For a live read, entry export or
+folded constant, `include_reexport_effects` follows the original binding through each
+module's resolved exports (#12616). It records the target even if the read folds away.
+Two barrels can each list the other first in their `export *` declarations, so the walk
+visits all sources of a star binding. Its cycle check includes the namespace property
+index because a repeated property can return the same namespace before reaching a value.
+
+An intermediate needs both a live read through it and a dependency from an included
+module. The two can come from different files. For example, a named import can supply
+the dependency while a namespace read in another file needs the initializer. Two bit
+sets track these facts in either order, leaving chunk placement unchanged.
+Deferred wrappers keep their [eager initialization dependencies](../../import-defer/implementation.md).
+
 Binding demand retains initialization as well as the declaration. In
 `tree_shaking/include_statements.rs`, `demand_esm_initialization` retains a wrapped ESM owner's
 wrapper and, through `retain_forwarding_declarations`, the import or re-export statements that
@@ -221,7 +236,7 @@ builds emit a chunk no entry loads. The consumer then initializes the canonical 
 
 ## Implementation constraints
 
-- **Parallel mutation through raw-pointer casts.** The pass walks modules in parallel via `par_iter()` (which yields `&NormalModule`) but writes to two of the importer's fields, `stmt_infos` and `depended_runtime_helper`. Both are mutated through `addr_of!(...).cast_mut()`. Safety relies on per-module isolation: each closure mutates only the importer it was handed, and all cross-module reads (e.g. `self.module_table[importee_idx]`, `self.metas[..]`) touch other modules' state through `&self`. Don't widen the casts beyond those two fields without rebuilding the safety argument.
+- **The parallel walk writes only to the importer's own data.** The symbol database, `stmt_infos` and `depended_runtime_helper` are tables outside the module, with one entry per module. The pass zips `par_iter()` over the modules with `par_iter_mut()` over these tables, so each closure can change only the entries of its importer. It reads other modules through `&self`.
 - **Cross-record metadata writes are deferred.** The parallel walk borrows each importer as `&NormalModule`. It collects `CallRuntimeRequire` and `UseCachedEsmRequire` with their record IDs in the per-module `record_meta_pairs`. A serial pass applies the flags after the parallel walk joins.
 
 ## Notes for editors

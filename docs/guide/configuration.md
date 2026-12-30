@@ -54,6 +54,8 @@ export default defineConfig(({ watch }) => ({
 
 Run `npx rolldown -c -w` for source maps or `npx rolldown -c` for minified output. To override that setting for a single build, run `npx rolldown -c --no-minify`.
 
+Your own arguments are passed too. Start their names with `config`, for example `--configDebug`, so that Rolldown doesn't warn about an unrecognized option.
+
 ## Build more than one target
 
 Each build has one `platform`, so a browser client and a Node.js server need separate builds.

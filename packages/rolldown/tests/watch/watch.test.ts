@@ -543,7 +543,7 @@ test.concurrent.for(['result.close()', 'watcher.close()'] as const)(
 );
 
 test.concurrent(
-  'watch ERROR result.close() runs later closeBundle hooks after a hook fails',
+  'watch ERROR reports the build error and result.close() runs later closeBundle hooks after a hook fails',
   { retry: TEST_RETRY, timeout: TEST_TIMEOUT },
   async ({ task, expect, onTestFinished }) => {
     const retryCount = task.result?.retryCount ?? 0;
@@ -581,17 +581,17 @@ test.concurrent(
       }
     });
 
-    let resolveResultClosed!: (closing: Promise<void>) => void;
-    const resultClosed = new Promise<void>((resolve) => (resolveResultClosed = resolve));
+    let resolveErrorHandled!: (error: Promise<Error>) => void;
+    const errorHandled = new Promise<Error>((resolve) => (resolveErrorHandled = resolve));
     watcher.on('event', async (event) => {
       if (event.code === 'ERROR') {
         const closing = event.result.close();
-        resolveResultClosed(closing);
+        resolveErrorHandled(closing.then(() => event.error));
         await closing;
       }
     });
 
-    await resultClosed;
+    expect((await errorHandled).message).toContain('transform failed');
     expect(closeCalls).toEqual([
       ['first', true],
       ['first', false],

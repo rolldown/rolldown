@@ -653,21 +653,17 @@ impl<'ast> VisitJsMut<'ast> for ScopeHoistingFinalizer<'_, 'ast> {
         .map_or(self.ctx.module.default_export_ref, |symbol_id| (self.ctx.idx, symbol_id).into());
       self.ctx.used_symbol_refs.contains(&symbol_ref)
     };
-    let preserve_comments = if self.comment_moves.is_some()
+    let preserve_comments = self.comment_moves.is_some()
       && self.state.contains(TraverseState::TopLevel)
       && self.needs_hosted_top_level_binding
-    {
-      match it {
+      && match it {
         ast::Statement::VariableDeclaration(decl) => decl
           .declarations
           .iter()
           .any(|declarator| declarator.id.get_binding_identifiers().iter().any(|id| is_used(id))),
         ast::Statement::ClassDeclaration(class) => class.id.as_ref().is_some_and(is_used),
         _ => false,
-      }
-    } else {
-      false
-    };
+      };
 
     walk_js_mut::walk_statement(self, it);
 

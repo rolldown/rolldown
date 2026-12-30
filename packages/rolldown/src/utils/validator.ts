@@ -362,12 +362,6 @@ function createSchemas() {
     allowNamespaces: v.optional(v.boolean()),
     allowDeclareFields: v.optional(v.boolean()),
     removeClassFieldsWithoutInitializer: v.optional(v.boolean()),
-    declaration: v.optional(
-      v.object({
-        stripInternal: v.optional(v.boolean()),
-        sourcemap: v.optional(v.boolean()),
-      }),
-    ),
     rewriteImportExtensions: v.optional(RewriteImportExtensionsSchema),
   });
   isTypeTrue<

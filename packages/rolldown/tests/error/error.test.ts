@@ -202,6 +202,160 @@ describe('Plugin closeBundle hook', async () => {
     expect(closeBundleFn).toHaveBeenCalledTimes(1);
   });
 
+  test('preserves the build failure when closeBundle fails', async () => {
+    const closeArguments: (Error | undefined)[] = [];
+    await expect(
+      rolldownBuild({
+        input: './main.js',
+        cwd: import.meta.dirname,
+        write: false,
+        plugins: [
+          {
+            name: 'test',
+            buildStart() {
+              this.error('build failed');
+            },
+            closeBundle(error) {
+              closeArguments.push(error);
+              throw new Error('cleanup failed');
+            },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      errors: [{ message: 'build failed' }],
+    });
+    expect(closeArguments).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('build failed') }),
+      undefined,
+    ]);
+  });
+
+  test('preserves the render failure when closeBundle fails in finally', async () => {
+    const closeBundle = vi.fn(() => {
+      throw new Error('cleanup failed');
+    });
+    const bundle = await rolldown({
+      input: './main.js',
+      cwd: import.meta.dirname,
+      plugins: [
+        {
+          name: 'test',
+          renderChunk() {
+            this.error('render failed');
+          },
+          closeBundle,
+        },
+      ],
+    });
+    async function generateAndClose() {
+      try {
+        await bundle.generate();
+      } finally {
+        await bundle.close();
+      }
+    }
+    await expect(generateAndClose()).rejects.toThrow('render failed');
+    expect(closeBundle).toHaveBeenCalledTimes(1);
+  });
+
+  test('preserves a throwing onLog when closeBundle fails', async () => {
+    await expect(
+      rolldownBuild({
+        input: './main.js',
+        cwd: import.meta.dirname,
+        write: false,
+        onLog(_level, log) {
+          if (log.code === 'UNRESOLVED_IMPORT') throw new Error('onLog failed');
+        },
+        plugins: [
+          {
+            name: 'test',
+            load: () => 'import "missing-package";',
+            closeBundle() {
+              throw new Error('cleanup failed');
+            },
+          },
+        ],
+      }),
+    ).rejects.toThrow('onLog failed');
+  });
+
+  test('preserves a failed output alongside an overlapping successful output', async () => {
+    let startFailedOutput!: () => void;
+    const failedOutputStarted = new Promise<void>((resolve) => (startFailedOutput = resolve));
+    let releaseFailedOutput!: () => void;
+    const waitForSuccessfulOutput = new Promise<void>((resolve) => (releaseFailedOutput = resolve));
+    const bundle = await rolldown({
+      input: './main.js',
+      cwd: import.meta.dirname,
+      plugins: [
+        {
+          name: 'test',
+          async renderStart(options) {
+            if (options.format === 'es') {
+              startFailedOutput();
+              await waitForSuccessfulOutput;
+              throw new Error('render failed');
+            }
+          },
+          closeBundle() {
+            throw new Error('cleanup failed');
+          },
+        },
+      ],
+    });
+    const failedOutput = bundle.generate({ format: 'es' });
+    await failedOutputStarted;
+    const successfulOutput = bundle.generate({ format: 'cjs' }).finally(releaseFailedOutput);
+    await expect(
+      Promise.all([failedOutput, successfulOutput]).finally(() => bundle.close()),
+    ).rejects.toThrow('render failed');
+    await expect(successfulOutput).resolves.toBeDefined();
+  });
+
+  test('preserves an invalid output option error after a successful output', async () => {
+    const bundle = await rolldown({
+      input: ['./main.js', './main.cjs'],
+      cwd: import.meta.dirname,
+      plugins: [
+        {
+          name: 'test',
+          closeBundle() {
+            throw new Error('cleanup failed');
+          },
+        },
+      ],
+    });
+    const outputs = bundle.generate().then(() => bundle.generate({ codeSplitting: false }));
+    await expect(outputs.finally(() => bundle.close())).rejects.toThrow(
+      'multiple inputs are not supported',
+    );
+  });
+
+  test('reports a failed closeBundle when close refuses calls made before and after it', async () => {
+    const bundle = await rolldown({
+      input: './main.js',
+      cwd: import.meta.dirname,
+      plugins: [
+        {
+          name: 'test',
+          closeBundle() {
+            throw new Error('cleanup failed');
+          },
+        },
+      ],
+    });
+    await bundle.generate();
+    const calledBeforeClose = bundle.generate();
+    const closed = bundle.close();
+    await Promise.all([
+      expect(calledBeforeClose).rejects.toThrow('ALREADY_CLOSED'),
+      expect(bundle.generate()).rejects.toThrow('ALREADY_CLOSED'),
+      expect(closed).rejects.toThrow('cleanup failed'),
+    ]);
+  });
+
   test('call closeBundle hook with error argument when build fails', async () => {
     let receivedError: Error | undefined;
     const error = await buildWithPlugin({

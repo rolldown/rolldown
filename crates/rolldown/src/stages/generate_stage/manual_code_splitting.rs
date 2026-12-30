@@ -1086,7 +1086,8 @@ fn derive_entries_aware_chunk_name(
   let full_name = if entry_names.is_empty() {
     group_name.to_string()
   } else {
-    concat_string!(group_name, "~", entry_names.join("~"))
+    // A separator in an entry name must not create a directory for the shared chunk.
+    concat_string!(group_name, "~", entry_names.join("~").replace(['/', '\\'], "_"))
   };
 
   if full_name.len() > MAX_CHUNK_NAME_LEN {

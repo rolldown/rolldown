@@ -226,8 +226,6 @@ impl<'a> GenerateStage<'a> {
     let used_symbol_refs = used_symbol_refs_builder.seal();
     self.compute_retained_export_symbols(&used_symbol_refs);
 
-    let ast_table = std::mem::take(&mut self.ast_table);
-
     // Cross-chunk linking in two halves. `inlineChunks` decides on the derived
     // final edges and registers the registry's runtime demand; a second derivation then carries
     // that demand (it only adds edges to the runtime chunk) into the one commit. Records stay
@@ -357,6 +355,7 @@ impl<'a> GenerateStage<'a> {
     let resolved_file_urls = self.resolve_file_urls(&chunk_graph).await?;
     let placements = self.plan_declarations(&mut chunk_graph, &order_state);
     self.group_deferred_modules(&mut chunk_graph, &final_esm_init_metadata);
+    let ast_table = std::mem::take(&mut self.ast_table);
     let ast_bytes =
       ast_table.iter().flatten().map(rolldown_ecmascript::EcmaAst::arena_used_bytes).sum();
     let printed_modules = self.finalize_modules(

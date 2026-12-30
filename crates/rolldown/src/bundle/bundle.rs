@@ -304,15 +304,17 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       errors.extend(BatchedBuildDiagnostic::from(error).into_vec());
       return errors;
     }
-    match self
+    // Report only the build errors when a closeBundle hook fails too. The plugins after it were not
+    // called, so the flag stays unset and closing the bundle runs the hooks again.
+    if self
       .plugin_driver
       .close_bundle(Some(&HookCloseBundleArgs { errors: &errors, cwd: &self.options.cwd }))
       .await
-      .inspect(|()| self.close_hooks_completed.store(true, Ordering::SeqCst))
+      .is_ok()
     {
-      Ok(()) => errors,
-      Err(error) => error.into(),
+      self.close_hooks_completed.store(true, Ordering::SeqCst);
     }
+    errors
   }
 
   /// Leaves the cache whole after a build failed between updating it and `bundle_up`, and queues

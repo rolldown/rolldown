@@ -1283,6 +1283,20 @@ impl GenerateStage<'_> {
     };
     matches!(module.exports_kind, ExportsKind::Esm | ExportsKind::None)
       && matches!(self.link_output.metas[module_idx].wrap_kind(), WrapKind::None)
+      && !self.is_order_wrap_exempt(module_idx)
+  }
+
+  /// A module with no code has nothing for a wrapper to delay. A wrapper would only make its chunk
+  /// export an `init_*` that no chunk imports, and import the runtime for it (#12576).
+  ///
+  /// An entry keeps its wrapper, because the `init_*()` call is its trigger. In dev mode every module
+  /// keeps it, because it holds the module's HMR header.
+  pub(super) fn is_order_wrap_exempt(&self, module_idx: ModuleIdx) -> bool {
+    !self.options.is_dev_mode_enabled()
+      && !self.link_output.entries.contains_key(&module_idx)
+      && self.ast_table[module_idx]
+        .as_ref()
+        .is_some_and(|ast| ast.contains_only_named_exports_and_functions(false))
   }
 }
 

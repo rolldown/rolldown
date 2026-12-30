@@ -1,0 +1,89 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## empty-lazy.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// empty-lazy.js
+function init_empty_lazy() {
+	return (init_empty_lazy = __esmMin((() => {})))();
+}
+init_empty_lazy();
+
+```
+
+## empty.js
+
+```js
+import { t as init_empty } from "./empty2.js";
+init_empty();
+
+```
+
+## empty2.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// empty.js
+function init_empty() {
+	return (init_empty = __esmMin((() => {})))();
+}
+export { init_empty as t };
+
+```
+
+## main.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import "./empty2.js";
+// main.js
+var lazy;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		globalThis.events.push("main");
+		lazy = import("./empty-lazy.js");
+	})))();
+}
+init_main();
+export { lazy };
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as t };
+
+```
+
+# Variant: on-demand: [on_demand_wrapping: true]
+
+## Assets
+
+### empty-lazy.js
+
+```js
+
+```
+
+### empty.js
+
+```js
+
+```
+
+### main.js
+
+```js
+import "./empty.js";
+// main.js
+globalThis.events.push("main");
+const lazy = import("./empty-lazy.js");
+export { lazy };
+
+```

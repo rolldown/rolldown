@@ -62,20 +62,15 @@ export function bindingifyRenderChunk(
         chunks: args.pluginContextData.getRenderChunkMeta()!.chunks,
       };
 
-      // Add lazy-loaded magicString. Clear `chunkCode` once instantiated so retaining
-      // `meta` does not pin both the JS string and the native wrapper.
-      let chunkCode: string | undefined = code;
-      let magicStringInstance: RolldownMagicString | undefined;
+      // Add lazy-loaded magicString. Overwrite the captured string on first access so
+      // retaining `meta` does not pin both the JS string and the native wrapper.
+      let magicString: string | RolldownMagicString | undefined = code;
       Object.defineProperty(renderChunkMeta, 'magicString', {
         get() {
-          if (magicStringInstance) {
-            return magicStringInstance;
+          if (typeof magicString === 'string') {
+            magicString = createMagicString(magicString);
           }
-          if (chunkCode !== undefined) {
-            magicStringInstance = createMagicString(chunkCode);
-            chunkCode = undefined;
-          }
-          return magicStringInstance;
+          return magicString;
         },
         configurable: true,
       });
@@ -89,10 +84,9 @@ export function bindingifyRenderChunk(
         renderChunkMeta,
       );
 
-      if (isPromiseLike(ret)) {
-        return Promise.resolve(ret).then((ret) => bindingifyRenderChunkResult(ret));
-      }
-      return bindingifyRenderChunkResult(ret);
+      return isPromiseLike(ret)
+        ? Promise.resolve(ret).then(bindingifyRenderChunkResult)
+        : bindingifyRenderChunkResult(ret);
     },
     filter: bindingifyRenderChunkFilter(options.filter),
   }));
@@ -107,31 +101,22 @@ function bindingifyRenderChunkResult(
 function bindingifyRenderedCode(
   ret: Exclude<ReturnType<FunctionPluginHooks['renderChunk']>, NullValue>,
 ): BindingHookRenderChunkOutput {
-  // Pass native MagicString instances directly to Rust so code and sourcemap
-  // generation run off the JS thread and native buffers are released immediately.
-  if (ret instanceof RolldownMagicString) {
+  if (typeof ret === 'string' || ret instanceof RolldownMagicString) {
     return { code: ret };
   }
+  const { code, map } = ret;
+  return { code, map: map === null ? null : bindingifySourcemap(map) };
+}
 
-  if (typeof ret === 'string') {
-    return { code: ret };
-  }
-
-  // Handle object return `{ code, map? }` for both plain strings and native MagicString
-  // instances. If `map` is explicitly `null`, opt out of sourcemap generation; if `map` is
-  // `undefined` and `code` is a native MagicString, Rust auto-generates the map when
-  // sourcemaps are enabled.
-  if (ret.map === null) {
-    return { code: ret.code, map: null };
-  }
-  if (ret.map === undefined) {
-    return { code: ret.code };
-  }
-
-  return {
-    code: ret.code,
-    map: bindingifySourcemap(ret.map),
-  };
+function bindingifyRenderBundleEdits(
+  edits: Awaited<ReturnType<FunctionPluginHooks['renderBundle']>>,
+): BindingRenderBundleEdit[] | undefined {
+  return edits == null
+    ? undefined
+    : Array.from(edits, ([fileName, output]) => ({
+        fileName,
+        output: bindingifyRenderedCode(output),
+      }));
 }
 
 export function bindingifyRenderBundle(
@@ -164,16 +149,9 @@ export function bindingifyRenderBundle(
         }),
       );
       const ret = handler.call(createPluginContext(args, ctx), outputOptions, bundle);
-      const bindingifyEdits = (
-        edits: Awaited<ReturnType<FunctionPluginHooks['renderBundle']>>,
-      ): BindingRenderBundleEdit[] | undefined =>
-        edits == null
-          ? undefined
-          : Array.from(edits, ([fileName, output]) => ({
-              fileName,
-              output: bindingifyRenderedCode(output),
-            }));
-      return isPromiseLike(ret) ? Promise.resolve(ret).then(bindingifyEdits) : bindingifyEdits(ret);
+      return isPromiseLike(ret)
+        ? Promise.resolve(ret).then(bindingifyRenderBundleEdits)
+        : bindingifyRenderBundleEdits(ret);
     },
   }));
 }

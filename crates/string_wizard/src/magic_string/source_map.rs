@@ -65,9 +65,7 @@ impl MagicString<'_> {
     &mut self,
     opts: SourceMapOptions,
   ) -> oxc_sourcemap::SourceMap<'static> {
-    let mut map = self.build_source_map(opts, false).0;
-    map.set_source_contents(Vec::new());
-    map
+    self.build_source_map(opts, false).0
   }
 
   /// Returns the source map and the number of output lines.
@@ -93,8 +91,7 @@ impl MagicString<'_> {
     }
     let mut source_builder = SourcemapBuilder::new(opts.hires, &self.sourcemap_locations);
 
-    let source_content = if copy_content { self.source.as_ref() } else { "" };
-    source_builder.set_source_and_content(&opts.source, source_content);
+    source_builder.set_source_and_content(&opts.source, &self.source);
 
     let locator = Locator::new(&self.source);
 
@@ -138,13 +135,15 @@ impl MagicString<'_> {
 
     let generated_line_count = source_builder.generated_line_count();
     let mut source_map = source_builder.into_source_map();
-
+    if !copy_content {
+      source_map.set_source_contents(Vec::new());
+    }
     if self.ignore_list {
       // The source is always at index 0 for a single MagicString instance.
       source_map.set_ignore_list(vec![0]);
     }
 
-    (source_map, generated_line_count)
+    (source_map.into_owned(), generated_line_count)
   }
 }
 

@@ -415,9 +415,8 @@ impl BindingDecodedMap {
   }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ConsumedState {
-  Live,
+#[derive(Clone, Copy)]
+pub(crate) enum ConsumedBy {
   SendMagicString,
   RenderChunk,
 }
@@ -432,27 +431,16 @@ pub struct BindingMagicString<'a> {
   /// Set once `sendMagicString` or a `renderChunk`/`renderBundle` return has moved `inner` out to
   /// native code. The JS object outlives that move, so every method that touches `inner` has to
   /// refuse rather than silently operate on the empty `MagicString` left behind.
-  consumed: ConsumedState,
+  consumed: Option<ConsumedBy>,
 }
 
 impl<'a> BindingMagicString<'a> {
-  /// Moves the inner `MagicString` out for delivery to the sourcemap worker, marking this
-  /// instance unusable. Errors if the instance was already consumed: repeating the transfer
-  /// would hand the empty `MagicString` left behind by the first move to the sourcemap
-  /// channel, silently replacing the real map. See [`Self::consumed`].
-  pub(crate) fn take_inner(&mut self) -> napi::Result<MagicString<'a>> {
-    self.take_inner_with(ConsumedState::SendMagicString)
-  }
-
-  /// Moves the inner `MagicString` out when returned from `renderChunk` or `renderBundle`,
-  /// freeing the UTF-16 mapper immediately and marking this JS wrapper unusable.
-  pub(crate) fn take_inner_for_render_chunk(&mut self) -> napi::Result<MagicString<'a>> {
-    self.take_inner_with(ConsumedState::RenderChunk)
-  }
-
-  fn take_inner_with(&mut self, state: ConsumedState) -> napi::Result<MagicString<'a>> {
+  /// Moves the inner `MagicString` out and marks this JS wrapper unusable, freeing the UTF-16
+  /// mapping table immediately. A second transfer errors instead of handing the empty leftover
+  /// to native code. See [`Self::consumed`].
+  pub(crate) fn take_inner(&mut self, by: ConsumedBy) -> napi::Result<MagicString<'a>> {
     self.ensure_live()?;
-    self.consumed = state;
+    self.consumed = Some(by);
     // Every method that reads the UTF-16 mapping table refuses a consumed instance, so free it
     // now rather than when the JS wrapper is garbage collected: it holds 8 bytes per byte of the
     // original source.
@@ -464,13 +452,13 @@ impl<'a> BindingMagicString<'a> {
   /// `renderBundle` return.
   fn ensure_live(&self) -> napi::Result<()> {
     match self.consumed {
-      ConsumedState::Live => Ok(()),
-      ConsumedState::SendMagicString => Err(napi::Error::from_reason(
+      None => Ok(()),
+      Some(ConsumedBy::SendMagicString) => Err(napi::Error::from_reason(
         "This MagicString was already passed to `sendMagicString()`, which moves its contents \
          into the native sourcemap channel. Finish reading and editing it before returning it \
          from the `transform` hook.",
       )),
-      ConsumedState::RenderChunk => Err(napi::Error::from_reason(
+      Some(ConsumedBy::RenderChunk) => Err(napi::Error::from_reason(
         "This MagicString was already returned from a `renderChunk` or `renderBundle` hook, \
          which moves its contents to native code. Finish reading and editing it before \
          returning it, or call `.clone()` if you need to keep using it.",
@@ -541,7 +529,7 @@ impl BindingMagicString<'_> {
       offset,
       indent_exclusion_ranges,
       ignore_list,
-      consumed: ConsumedState::Live,
+      consumed: None,
     })
   }
 
@@ -1193,7 +1181,7 @@ impl BindingMagicString<'_> {
       offset: self.offset,
       indent_exclusion_ranges: self.indent_exclusion_ranges.clone(),
       ignore_list: self.ignore_list,
-      consumed: ConsumedState::Live,
+      consumed: None,
     })
   }
 
@@ -1240,7 +1228,7 @@ impl BindingMagicString<'_> {
       offset: self.offset,
       indent_exclusion_ranges: self.indent_exclusion_ranges.clone(),
       ignore_list: self.ignore_list,
-      consumed: ConsumedState::Live,
+      consumed: None,
     })
   }
 

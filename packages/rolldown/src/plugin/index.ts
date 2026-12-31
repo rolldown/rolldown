@@ -408,6 +408,7 @@ export type RenderedChunkMeta = {
   /**
    * A lazily-created MagicString instance for the chunk's code.
    * Use this to perform string transformations with automatic source map support.
+   * Returning this instance from `renderChunk` consumes it; call `.clone()` if you need to keep using it.
    */
   magicString?: RolldownMagicString;
 };

@@ -32,10 +32,8 @@ impl<'a> SourcemapBuilder<'a> {
     }
   }
 
-  pub fn into_source_map(self) -> oxc_sourcemap::SourceMap<'static> {
-    // The oxc builder borrows its strings for `'a`; copy them once into a
-    // `'static` sourcemap so the result can be stored independently.
-    self.source_map_builder.into_owned_sourcemap().into_inner()
+  pub fn into_source_map(self) -> oxc_sourcemap::SourceMap<'a> {
+    self.source_map_builder.into_sourcemap()
   }
 
   pub fn generated_line_count(&self) -> usize {

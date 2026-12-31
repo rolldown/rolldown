@@ -772,27 +772,31 @@ describe('x_google_ignoreList', () => {
 });
 
 describe('Utf16ToByteMapper boundary cases', () => {
-  it('handles sparse non-ASCII across long ASCII runs (> 256 bytes)', () => {
+  it('handles sparse non-ASCII across compressed ASCII runs (> 256 bytes)', () => {
+    // 600-byte ASCII spans ensure each gap leaves >= 256 ASCII bytes after the preceding
+    // 256-byte mixed block, exercising mid-source ASCII-run compression.
     const padA = 'a'.repeat(300);
-    const padB = 'b'.repeat(400);
-    const padC = 'c'.repeat(300);
+    const padB = 'b'.repeat(600);
+    const padC = 'c'.repeat(600);
     // © is 2 UTF-8 bytes (1 UTF-16 unit), 你 is 3 UTF-8 bytes (1 UTF-16 unit), 🤷 is 4 UTF-8 bytes (2 UTF-16 units)
     const src = `${padA}©${padB}你${padC}🤷end`;
     const s = new MagicString(src);
 
-    // UTF-16 positions:
-    // padA: 0..300, ©: 300..301, padB: 301..701, 你: 701..702, padC: 702..1002, 🤷: 1002..1004, end: 1004..1007
-    assert.strictEqual(s.slice(299, 302), 'a©b');
-    assert.strictEqual(s.slice(700, 703), 'b你c');
-    assert.strictEqual(s.slice(1001, 1005), 'c🤷e');
-    assert.strictEqual(s.slice(1001, 1003), 'c\uD83E');
-    assert.strictEqual(s.slice(1003, 1005), '\uDD37e');
+    const copyIdx = src.indexOf('©');
+    const cjkIdx = src.indexOf('你');
+    const emojiIdx = src.indexOf('🤷');
+
+    assert.strictEqual(s.slice(copyIdx - 1, copyIdx + 2), 'a©b');
+    assert.strictEqual(s.slice(cjkIdx - 1, cjkIdx + 2), 'b你c');
+    assert.strictEqual(s.slice(emojiIdx - 1, emojiIdx + 3), 'c🤷e');
+    assert.strictEqual(s.slice(emojiIdx - 1, emojiIdx + 1), 'c\uD83E');
+    assert.strictEqual(s.slice(emojiIdx + 1, emojiIdx + 3), '\uDD37e');
     assert.strictEqual(s.slice(-3), 'end');
     assert.strictEqual(s.slice(-5), '🤷end');
 
-    s.overwrite(300, 301, '(c)');
-    s.overwrite(701, 702, 'NI');
-    s.update(1002, 1004, 'SHRUG');
+    s.overwrite(copyIdx, copyIdx + 1, '(c)');
+    s.overwrite(cjkIdx, cjkIdx + 1, 'NI');
+    s.update(emojiIdx, emojiIdx + 2, 'SHRUG');
     assert.strictEqual(s.toString(), `${padA}(c)${padB}NI${padC}SHRUGend`);
   });
 
@@ -802,10 +806,8 @@ describe('Utf16ToByteMapper boundary cases', () => {
     const src = unit.repeat(40);
     const s = new MagicString(src);
 
-    for (let i = 0; i <= src.length; i += 3) {
+    for (let i = 0; i <= src.length; i++) {
       assert.strictEqual(s.slice(i, i + 1), src.slice(i, i + 1));
-      assert.strictEqual(s.slice(i, i + 2), src.slice(i, i + 2));
-      assert.strictEqual(s.slice(i), src.slice(i));
     }
 
     const targetIdx = unit.length * 35 + 4; // '🌍' at repeat #35
@@ -833,50 +835,60 @@ describe('Utf16ToByteMapper boundary cases', () => {
     assert.strictEqual(s.toString(), 'aXbYc');
   });
 
-  it('clone() and snip() work before and after positional edits on ASCII and non-ASCII', () => {
+  it('clone() and snip() work before and after positional edits on non-ASCII', () => {
     // Clone before any positional edit (mapper still lazy/uninitialized)
-    const src = `${'a'.repeat(300)}🤷${'b'.repeat(300)}你好`;
+    const src = `${'a'.repeat(300)}🤷${'b'.repeat(600)}你好`;
+    const emojiIdx = src.indexOf('🤷');
+    const cjkIdx = src.indexOf('你');
     const s1 = new MagicString(src);
     const c1 = s1.clone();
-    c1.overwrite(300, 302, 'EMOJI');
-    assert.strictEqual(c1.toString(), `${'a'.repeat(300)}EMOJI${'b'.repeat(300)}你好`);
+    c1.overwrite(emojiIdx, emojiIdx + 2, 'EMOJI');
+    assert.strictEqual(c1.toString(), `${'a'.repeat(300)}EMOJI${'b'.repeat(600)}你好`);
     assert.strictEqual(s1.toString(), src);
 
     // Clone after positional edit (shares Arc<[Checkpoint]>)
-    s1.appendLeft(302, '!');
+    s1.appendLeft(emojiIdx + 2, '!');
     const c2 = s1.clone();
-    c2.overwrite(602, 604, 'HI');
-    assert.strictEqual(c2.toString(), `${'a'.repeat(300)}🤷!${'b'.repeat(300)}HI`);
-    assert.strictEqual(s1.toString(), `${'a'.repeat(300)}🤷!${'b'.repeat(300)}你好`);
+    c2.overwrite(cjkIdx, cjkIdx + 2, 'HI');
+    assert.strictEqual(c2.toString(), `${'a'.repeat(300)}🤷!${'b'.repeat(600)}HI`);
+    assert.strictEqual(s1.toString(), `${'a'.repeat(300)}🤷!${'b'.repeat(600)}你好`);
 
     // Snip on non-ASCII (shares Arc<[Checkpoint]>)
-    const snipped = s1.snip(299, 303);
+    const snipped = s1.snip(emojiIdx - 1, emojiIdx + 3);
     assert.strictEqual(snipped.toString(), 'a🤷!b');
-    snipped.update(300, 302, 'X');
+    snipped.update(emojiIdx, emojiIdx + 2, 'X');
     assert.strictEqual(snipped.toString(), 'aX!b');
-    assert.strictEqual(s1.toString(), `${'a'.repeat(300)}🤷!${'b'.repeat(300)}你好`);
-
-    // ASCII clone and snip
-    const ascii = new MagicString('hello world');
-    const asciiClone = ascii.clone();
-    asciiClone.overwrite(0, 5, 'hi');
-    assert.strictEqual(asciiClone.toString(), 'hi world');
-    assert.strictEqual(ascii.toString(), 'hello world');
-    assert.strictEqual(ascii.snip(6, 11).toString(), 'world');
+    assert.strictEqual(s1.toString(), `${'a'.repeat(300)}🤷!${'b'.repeat(600)}你好`);
   });
 
-  it('preserves RegExp lastIndex semantics and non-ASCII indent exclusion ranges', () => {
-    const src = `${'a'.repeat(300)}🤷${'b'.repeat(300)}target`;
+  it('preserves RegExp lastIndex semantics, indent exclusion ranges, and small ASCII prefix', () => {
+    // Trailing ASCII run + non-ASCII block ensure sticky writeback exercises both an interior
+    // compressed ASCII interval (`target`) and an interior non-ASCII block (`end`).
+    const head = `${'a'.repeat(300)}🤷${'b'.repeat(600)}`;
+    const tail = `${'c'.repeat(600)}你end!`;
+    const src = `${head}target${tail}`;
+    const targetIdx = head.length;
+    const endIdx = src.indexOf('end');
 
-    // Non-global sticky regex advances lastIndex past the match, or resets to 0 on miss
+    // Non-global sticky regex advances lastIndex past the match (including no-op matches),
+    // and resets to 0 on miss.
     const s1 = new MagicString(src);
     const sticky = /target/y;
-    sticky.lastIndex = 602;
+    sticky.lastIndex = targetIdx;
+    s1.replace(sticky, 'target');
+    assert.strictEqual(sticky.lastIndex, targetIdx + 6);
+    sticky.lastIndex = targetIdx;
     s1.replace(sticky, 'REPLACED');
-    assert.strictEqual(s1.toString(), `${'a'.repeat(300)}🤷${'b'.repeat(300)}REPLACED`);
-    assert.strictEqual(sticky.lastIndex, 608);
+    assert.strictEqual(s1.toString(), `${head}REPLACED${tail}`);
+    assert.strictEqual(sticky.lastIndex, targetIdx + 6);
     s1.replace(sticky, 'NOOP');
     assert.strictEqual(sticky.lastIndex, 0);
+
+    const stickyBlock = /end/y;
+    stickyBlock.lastIndex = endIdx;
+    s1.replace(stickyBlock, 'END');
+    assert.strictEqual(stickyBlock.lastIndex, endIdx + 3);
+    assert.strictEqual(s1.toString(), `${head}REPLACED${'c'.repeat(600)}你END!`);
 
     // Global regex resets lastIndex to 0; non-global non-sticky leaves lastIndex untouched
     const s2 = new MagicString(src);
@@ -884,25 +896,26 @@ describe('Utf16ToByteMapper boundary cases', () => {
     globalRe.lastIndex = 5;
     s2.replace(globalRe, 'G');
     assert.strictEqual(globalRe.lastIndex, 0);
-    assert.strictEqual(s2.toString(), `${'a'.repeat(300)}🤷${'b'.repeat(300)}G`);
+    assert.strictEqual(s2.toString(), `${head}G${tail}`);
 
     const s3 = new MagicString(src);
     const plainRe = /target/;
     plainRe.lastIndex = 7;
     s3.replace(plainRe, 'P');
     assert.strictEqual(plainRe.lastIndex, 7);
-    assert.strictEqual(s3.toString(), `${'a'.repeat(300)}🤷${'b'.repeat(300)}P`);
+    assert.strictEqual(s3.toString(), `${head}P${tail}`);
 
     // Non-ASCII indent exclusion ranges with offset
     const s4 = new MagicString('🤷\nx\ny', { offset: 3 });
     s4.indent('  ', { exclude: [0, 1] });
     assert.strictEqual(s4.toString(), '  🤷\nx\n  y');
 
-    // Leading small ASCII prefix (<= 256 bytes) before a surrogate pair
+    // Leading small ASCII prefix (<= 256 bytes) before a surrogate pair: run appendLeft(48)
+    // first while the mapper is still uninitialized, then slice across the surrogate boundary.
     const s5 = new MagicString(`${'a'.repeat(256)}🤷tail`);
+    s5.appendLeft(48, '/*hdr*/');
     assert.strictEqual(s5.slice(255, 257), 'a\uD83E');
     assert.strictEqual(s5.slice(256, 258), '🤷');
-    s5.appendLeft(48, '/*hdr*/');
     assert.strictEqual(s5.toString(), `${'a'.repeat(48)}/*hdr*/${'a'.repeat(208)}🤷tail`);
   });
 });

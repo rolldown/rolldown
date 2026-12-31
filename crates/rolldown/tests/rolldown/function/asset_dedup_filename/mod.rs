@@ -251,6 +251,21 @@ async fn bundle_with_options(
   asset_filenames: &str,
   dev_mode: bool,
 ) -> Vec<Arc<OutputAsset>> {
+  generate_outputs(plugin, asset_filenames, dev_mode)
+    .await
+    .into_iter()
+    .filter_map(|output| match output {
+      Output::Asset(asset) => Some(asset),
+      Output::Chunk(_) => None,
+    })
+    .collect()
+}
+
+async fn generate_outputs(
+  plugin: SharedPluginable,
+  asset_filenames: &str,
+  dev_mode: bool,
+) -> Vec<Output> {
   let mut bundler = Bundler::with_plugins(
     BundlerOptions {
       input: Some(vec![InputItem {
@@ -271,17 +286,16 @@ async fn bundle_with_options(
   )
   .expect("failed to create bundler");
 
-  bundler
-    .generate()
-    .await
-    .expect("build should succeed")
-    .assets
-    .into_iter()
-    .filter_map(|output| match output {
-      Output::Asset(asset) => Some(asset),
-      Output::Chunk(_) => None,
-    })
-    .collect()
+  bundler.generate().await.expect("build should succeed").assets
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn entry_avoids_explicit_asset_name_that_differs_only_in_case() {
+  let plugin =
+    Plugin::new_shared(EmitPlugin { emits: vec![Emit::explicit("ENTRY.js")], concurrent: false });
+  let outputs = generate_outputs(plugin, "[name][extname]", false).await;
+  assert!(outputs.iter().any(|o| matches!(o, Output::Asset(a) if a.filename == "ENTRY.js")));
+  assert!(outputs.iter().any(|o| matches!(o, Output::Chunk(c) if c.filename == "entry2.js")));
 }
 
 async fn emit_assets(emits: Vec<Emit>) -> Vec<Arc<OutputAsset>> {

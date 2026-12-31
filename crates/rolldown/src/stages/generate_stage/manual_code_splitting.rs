@@ -140,7 +140,7 @@ struct GroupPlanner<'a> {
   index_splitting_info: &'a IndexSplittingInfo,
   options: &'a SharedOptions,
   chunking_options: &'a ManualCodeSplittingOptions,
-  match_groups: Vec<&'a MatchGroup>,
+  match_groups: &'a [MatchGroup],
   /// Precomputed tag bitsets per match group (parallel to `match_groups`).
   /// `None` if the group has no `tags` filter.
   match_group_required_tags: Vec<Option<ModuleTagBitSet>>,
@@ -233,7 +233,7 @@ impl GroupPlanner<'_> {
       Arc::clone(&self.plugin_driver.module_side_effects_overrides),
     );
 
-    for (match_group_index, match_group) in self.match_groups.iter().copied().enumerate() {
+    for (match_group_index, match_group) in self.match_groups.iter().enumerate() {
       let matched = test_group(match_group, &candidate_modules).await?;
       let captured = candidate_modules
         .iter()
@@ -547,7 +547,7 @@ struct GroupEmitter<'a> {
   link_output: &'a LinkStageOutput,
   index_splitting_info: &'a IndexSplittingInfo,
   options: &'a SharedOptions,
-  match_groups: &'a [&'a MatchGroup],
+  match_groups: &'a [MatchGroup],
   input_base: &'a ArcStr,
   chunk_graph: &'a mut ChunkGraph,
   module_to_assigned: &'a mut IndexBitSet<ModuleIdx>,
@@ -656,11 +656,7 @@ impl GenerateStage<'_> {
     let Some(chunking_options) = &self.options.manual_code_splitting else {
       return Ok(None);
     };
-    let Some(match_groups) = chunking_options
-      .groups
-      .as_ref()
-      .filter(|groups| !groups.is_empty())
-      .map(|groups| groups.iter().collect::<Vec<_>>())
+    let Some(match_groups) = chunking_options.groups.as_deref().filter(|groups| !groups.is_empty())
     else {
       return Ok(None);
     };
@@ -697,7 +693,7 @@ impl GenerateStage<'_> {
   async fn plan_manual_groups(
     &self,
     chunking_options: &ManualCodeSplittingOptions,
-    match_groups: Vec<&MatchGroup>,
+    match_groups: &[MatchGroup],
     index_splitting_info: &IndexSplittingInfo,
     module_to_assigned: &IndexBitSet<ModuleIdx>,
     tag_registry: &ModuleTagRegistry,
@@ -733,15 +729,10 @@ impl GenerateStage<'_> {
       return Ok(());
     };
 
-    let Some(match_groups) =
-      chunking_options.groups.as_ref().map(|inner| inner.iter().collect::<Vec<_>>())
+    let Some(match_groups) = chunking_options.groups.as_deref().filter(|groups| !groups.is_empty())
     else {
       return Ok(());
     };
-
-    if match_groups.is_empty() {
-      return Ok(());
-    }
 
     let plan = match plan {
       Some(plan) => {
@@ -757,7 +748,7 @@ impl GenerateStage<'_> {
         self
           .plan_manual_groups(
             chunking_options,
-            match_groups.clone(),
+            match_groups,
             index_splitting_info,
             module_to_assigned,
             tag_registry,
@@ -770,7 +761,7 @@ impl GenerateStage<'_> {
         link_output: self.link_output,
         index_splitting_info,
         options: self.options,
-        match_groups: &match_groups,
+        match_groups,
         input_base,
         chunk_graph,
         module_to_assigned,

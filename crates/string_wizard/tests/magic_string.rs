@@ -552,7 +552,7 @@ mod slice {
   use super::*;
 
   #[test]
-  fn try_slice_handles_interior_byte_offsets_inserts_edits_and_moves() {
+  fn slice_bytes_handles_interior_byte_offsets_inserts_edits_and_moves() {
     // Non-char-boundary offsets widen non-empty ranges to whole touched characters
     // while keeping empty/reversed ranges empty.
     let mut s = MagicString::new("🤷abc");
@@ -566,21 +566,21 @@ mod slice {
     s.prepend("PRE").prepend_left(0, "L").unwrap().prepend_right(0, "R").unwrap();
     s.append_left(4, "E").unwrap();
     assert_eq!(s.slice(0, Some(0)).unwrap(), "R🤷Eabc");
-    assert_eq!(s.try_slice(0, 1), Ok("R🤷".into()));
-    assert_eq!(s.try_slice(1, 4), Ok("🤷E".into()));
+    assert_eq!(s.slice_bytes(0, 1), Ok("R🤷".into()));
+    assert_eq!(s.slice_bytes(1, 4), Ok("🤷E".into()));
 
     // Moved leading character still includes chunk intro on cross-chunk slice.
     s.relocate(0, 4, 6).unwrap();
-    assert_eq!(s.try_slice(4, 1), Ok("abR🤷".into()));
+    assert_eq!(s.slice_bytes(4, 1), Ok("abR🤷".into()));
 
     // Overwritten and removed chunks reject interior byte anchors.
     let mut edited = MagicString::new("🤷abc");
     edited.overwrite(0, 4, "X");
-    assert_eq!(edited.try_slice(0, 1), Err(SliceAnchorError::End));
-    assert_eq!(edited.try_slice(1, 4), Err(SliceAnchorError::Start));
+    assert_eq!(edited.slice_bytes(0, 1), Err(SliceAnchorError::End));
+    assert_eq!(edited.slice_bytes(1, 4), Err(SliceAnchorError::Start));
     let mut removed = MagicString::new("🤷abc");
     removed.remove(0, 4).unwrap();
-    assert_eq!(removed.try_slice(0, 1), Err(SliceAnchorError::End));
+    assert_eq!(removed.slice_bytes(0, 1), Err(SliceAnchorError::End));
 
     // `SliceAnchorError` formats caller indices and implements `Display` + `Error`.
     assert_eq!(

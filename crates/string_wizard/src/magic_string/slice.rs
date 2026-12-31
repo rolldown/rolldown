@@ -33,17 +33,21 @@ impl<'text> MagicString<'text> {
   /// Returns the content of the generated string that corresponds to the original
   /// positions from `start` to `end`.
   ///
-  /// If `end` is `None`, it defaults to the original string length.
+  /// If `end` is `None`, it defaults to the original string length. Byte offsets inside a
+  /// multi-byte character follow [`Self::slice_bytes`]: they act as interior positions for
+  /// chunk checks and widen non-empty ranges to full characters.
   ///
   /// # Errors
   ///
   /// Returns `Err` if `start` or `end` falls strictly inside an edited chunk.
   pub fn slice(&self, start: u32, end: Option<u32>) -> Result<String, String> {
     let end = end.unwrap_or(self.source.len() as u32);
-    self.try_slice(start, end).map_err(|err| err.message(start, end))
+    self.slice_bytes(start, end).map_err(|err| err.message(start, end))
   }
 
-  /// Slices the generated string between two UTF-8 byte offsets in the original source.
+  /// Slices the generated string between two explicit UTF-8 byte offsets in the original
+  /// source, returning a typed [`SliceAnchorError`] so callers can format errors in their
+  /// own coordinate system (for example, UTF-16 indices).
   ///
   /// `start` and `end` do not need to lie on UTF-8 character boundaries: a byte offset
   /// strictly inside a multi-byte character acts as an interior position for chunk,
@@ -54,7 +58,7 @@ impl<'text> MagicString<'text> {
   ///
   /// Returns [`SliceAnchorError::Start`] or [`SliceAnchorError::End`] if `start` or `end`
   /// falls strictly inside an edited chunk.
-  pub fn try_slice(&self, start: u32, end: u32) -> Result<String, SliceAnchorError> {
+  pub fn slice_bytes(&self, start: u32, end: u32) -> Result<String, SliceAnchorError> {
     // Find start chunk
     let mut chunk_idx = Some(self.first_chunk_idx);
     while let Some(idx) = chunk_idx {

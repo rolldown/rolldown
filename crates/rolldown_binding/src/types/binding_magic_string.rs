@@ -90,8 +90,8 @@ struct Utf16Mapping {
   /// UTF-8 byte offset at this UTF-16 position.
   byte_offset: u32,
   /// Raw UTF-16 code unit value. 0 for BMP characters and the end sentinel.
-  /// High surrogates (0xD800–0xDBFF) and low surrogates (0xDC00–0xDFFF)
-  /// store their actual code unit value, used to emit lone surrogates in `slice`.
+  /// Surrogate pairs store their code units so [`Self::is_low_surrogate`] can detect
+  /// indices that land strictly inside a 4-byte UTF-8 character.
   surrogate: u16,
 }
 
@@ -200,10 +200,12 @@ impl Utf16ToByteMapper {
   /// indices past `utf16_len()` map to `total_len().saturating_add(1)` so `chunk.end() >= end`
   /// stays `false` for every chunk.
   fn slice_offset(&self, utf16_index: i64) -> (u32, bool) {
+    debug_assert!(utf16_index >= 0, "slice_offset expects a normalized non-negative index");
     if let Ok(idx) = u32::try_from(utf16_index)
       && let Some(entry) = self.get(idx)
     {
       if entry.is_low_surrogate() {
+        debug_assert!(idx > 0, "low surrogate cannot appear at index 0");
         let char_start = self.entries[idx as usize - 1].byte_offset;
         return (char_start + 1, true);
       }
@@ -1282,6 +1284,8 @@ impl BindingMagicString<'_> {
     end: Option<i64>,
   ) -> napi::Result<JsString<'env>> {
     self.ensure_live()?;
+    // An empty source always slices to "" (even with `prependRight(0, ...)`),
+    // and returning early guarantees `normalize_index` below produces non-negative indices.
     if self.inner.source().is_empty() {
       return env.create_string("");
     }
@@ -1298,7 +1302,6 @@ impl BindingMagicString<'_> {
     };
 
     // Handle negative indices (matching original magic-string behavior).
-    // Because the source is non-empty, both normalized indices are >= 0.
     let start = self.utf16_to_byte_mapper.normalize_index(start);
     let end = self.utf16_to_byte_mapper.normalize_index(end);
 
@@ -1307,7 +1310,7 @@ impl BindingMagicString<'_> {
 
     let content = self
       .inner
-      .try_slice(start_byte, end_byte)
+      .slice_bytes(start_byte, end_byte)
       .map_err(|err| napi::Error::from_reason(err.message(start, end)))?;
 
     // Fast path: empty result or no lone surrogates to trim — return UTF-8 directly.
@@ -1315,7 +1318,7 @@ impl BindingMagicString<'_> {
       return env.create_string(&content);
     }
 
-    // `try_slice` widened each interior endpoint to include its full 4-byte character
+    // `slice_bytes` widened each interior endpoint to include its full 4-byte character
     // (with no intro before an interior start and no outro after an interior end), so
     // trimming one UTF-16 code unit from each interior edge leaves the exact lone surrogate.
     let utf16_buf: Vec<u16> = content.encode_utf16().collect();

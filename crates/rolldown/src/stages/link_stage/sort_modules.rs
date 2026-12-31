@@ -258,13 +258,16 @@ impl LinkStage<'_> {
           let exclusive = rest.iter().all(|&entry| {
             !importers.has_bit(entry) || ranges[z.index()].contains(&ranges[entry.index()].start)
           });
+          if !exclusive {
+            continue;
+          }
           let mut loaded = IndexBitSet::new(modules.len());
           let ordered = static_reach(z, &mut loaded).into_iter().all(|idx| match &modules[idx] {
             Module::Normal(module) => !module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait),
             // Any `node:` or `bun:` id is a built-in, and no built-in uses top-level await.
             Module::External(module) => is_node_like_builtin(&module.id),
           });
-          if exclusive && ordered {
+          if ordered {
             order.push(z);
             pending.retain(|&idx| !loaded.has_bit(idx));
           }

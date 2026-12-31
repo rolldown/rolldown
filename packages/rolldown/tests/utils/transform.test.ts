@@ -217,6 +217,15 @@ console.log(JSON.stringify({ code: sync.code, errors: async.errors.length }));
       expect(result.errors).toHaveLength(0);
     });
 
+    it('uses legacy decorators from tsconfig with lower enabled', () => {
+      const code = 'function dec(target: any) { return target; } @dec class Foo {}';
+      const tsconfig = { compilerOptions: { experimentalDecorators: true } };
+      const result = transformSync('test.ts', code, { tsconfig, decorator: { lower: true } });
+      expect(result.errors).toHaveLength(0);
+      expect(result.warnings).toHaveLength(0);
+      expect(result.code).toBe(transformSync('test.ts', code, { tsconfig }).code);
+    });
+
     it('should use raw tsconfig target options', async () => {
       const result = await transform('test.ts', 'const x: number = 1;', {
         tsconfig: {

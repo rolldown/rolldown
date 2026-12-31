@@ -1,0 +1,8 @@
+{
+  "config": {
+    "external": ["node:assert/strict"],
+    "transform": { "target": "es2021" }
+  },
+  "snapshot": false,
+  "configVariants": [{ "minify": true }]
+}

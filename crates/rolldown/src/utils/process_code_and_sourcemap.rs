@@ -37,7 +37,7 @@ const SOURCEMAP_FILENAME_ENCODE_SET: &AsciiSet = &CONTROLS
 pub fn prepare_sourcemap<'a>(
   options: &'a NormalizedBundlerOptions,
   map: &'a mut SourceMap,
-  file_dir: &'a Path,
+  file_dir: PathBuf,
   filename: &str,
 ) -> impl Future<Output = BuildResult<()>> + 'a {
   // An empty filename has no basename; output validation rejects it later.
@@ -51,7 +51,7 @@ pub fn prepare_sourcemap<'a>(
   if options.sourcemap_path_transform.is_none()
     && !matches!(options.sourcemap_ignore_list, Some(SourceMapIgnoreList::Fn(_)))
   {
-    set_relative_sources(map, file_dir, options.sourcemap_ignore_list.as_ref());
+    set_relative_sources(map, &file_dir, options.sourcemap_ignore_list.as_ref());
     return Either::Left(ready(Ok(())));
   }
   let map_filename = format!("{}.map", file_base_name.to_string_lossy());
@@ -63,14 +63,14 @@ pub fn prepare_sourcemap<'a>(
 async fn prepare_sourcemap_with_callbacks(
   options: &NormalizedBundlerOptions,
   map: &mut SourceMap,
-  file_dir: &Path,
+  file_dir: PathBuf,
   map_path: PathBuf,
 ) -> BuildResult<()> {
   if let Some(source_map_ignore_list) = &options.sourcemap_ignore_list {
     let relative_sources = map
       .get_sources()
       .flatten()
-      .map(|source| source.as_path().relative(file_dir).to_string_lossy().into_owned())
+      .map(|source| source.as_path().relative(&file_dir).to_string_lossy().into_owned())
       .collect::<Vec<_>>();
 
     let ignored = match source_map_ignore_list {
@@ -121,7 +121,7 @@ async fn prepare_sourcemap_with_callbacks(
     let relative_sources = map
       .get_sources()
       .flatten()
-      .map(|source| source.as_path().relative(file_dir).to_string_lossy().into_owned())
+      .map(|source| source.as_path().relative(&file_dir).to_string_lossy().into_owned())
       .collect::<Vec<_>>();
     let source_count = relative_sources.len();
 
@@ -157,7 +157,7 @@ async fn prepare_sourcemap_with_callbacks(
       map.set_sources(sources);
     }
   } else {
-    set_relative_sources(map, file_dir, None);
+    set_relative_sources(map, &file_dir, None);
   }
   Ok(())
 }
@@ -335,7 +335,7 @@ mod tests {
       Box::new([]),
       None,
     );
-    prepare_sourcemap(&options, &mut map, &dir, "out.js").await.unwrap();
+    prepare_sourcemap(&options, &mut map, dir, "out.js").await.unwrap();
     assert_eq!(map.get_sources().collect::<Vec<_>>(), [None, Some("renamed.js")]);
     assert_eq!(map.get_ignore_list(), Some(&[1][..]));
   }
@@ -353,9 +353,7 @@ mod tests {
       Box::new([]),
       None,
     );
-    prepare_sourcemap(&NormalizedBundlerOptions::default(), &mut map, &dir, "out.js")
-      .await
-      .unwrap();
+    prepare_sourcemap(&NormalizedBundlerOptions::default(), &mut map, dir, "out.js").await.unwrap();
     assert_eq!(map.get_sources().collect::<Vec<_>>(), [None, Some("input.js")]);
   }
 
@@ -378,7 +376,7 @@ mod tests {
       Box::new([]),
       None,
     );
-    prepare_sourcemap(&options, &mut map, &dir, "out.js").await.unwrap();
+    prepare_sourcemap(&options, &mut map, dir, "out.js").await.unwrap();
     assert_eq!(
       map.get_sources().collect::<Vec<_>>(),
       [Some("app.js"), None, Some("vendor/lib.js")]

@@ -14,7 +14,7 @@ pub use crate::{
   joiner::{Joiner, JoinerOptions},
   magic_string::{
     MagicString, MagicStringOptions, indent::IndentOptions, replace::ReplaceOptions,
-    update::UpdateOptions,
+    slice::SliceAnchorError, update::UpdateOptions,
   },
 };
 

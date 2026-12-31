@@ -545,3 +545,53 @@ mod trim {
     assert_eq!(s.to_string(), "A X");
   }
 }
+
+mod slice {
+  use string_wizard::SliceAnchorError;
+
+  use super::*;
+
+  #[test]
+  fn try_slice_handles_interior_byte_offsets_inserts_edits_and_moves() {
+    // Non-char-boundary offsets widen non-empty ranges to whole touched characters
+    // while keeping empty/reversed ranges empty.
+    let mut s = MagicString::new("🤷abc");
+    assert_eq!(s.slice(1, Some(1)).unwrap(), "");
+    assert_eq!(s.slice(2, Some(1)).unwrap(), "");
+    assert_eq!(s.slice(0, Some(1)).unwrap(), "🤷");
+    assert_eq!(s.slice(1, Some(2)).unwrap(), "🤷");
+    assert_eq!(s.slice(1, None).unwrap(), "🤷abc");
+
+    // `slice(0, 0)` compatibility and chunk intro/outro with interior byte offset.
+    s.prepend("PRE").prepend_left(0, "L").unwrap().prepend_right(0, "R").unwrap();
+    s.append_left(4, "E").unwrap();
+    assert_eq!(s.slice(0, Some(0)).unwrap(), "R🤷Eabc");
+    assert_eq!(s.try_slice(0, 1), Ok("R🤷".into()));
+    assert_eq!(s.try_slice(1, 4), Ok("🤷E".into()));
+
+    // Moved leading character still includes chunk intro on cross-chunk slice.
+    s.relocate(0, 4, 6).unwrap();
+    assert_eq!(s.try_slice(4, 1), Ok("abR🤷".into()));
+
+    // Overwritten and removed chunks reject interior byte anchors.
+    let mut edited = MagicString::new("🤷abc");
+    edited.overwrite(0, 4, "X");
+    assert_eq!(edited.try_slice(0, 1), Err(SliceAnchorError::End));
+    assert_eq!(edited.try_slice(1, 4), Err(SliceAnchorError::Start));
+    let mut removed = MagicString::new("🤷abc");
+    removed.remove(0, 4).unwrap();
+    assert_eq!(removed.try_slice(0, 1), Err(SliceAnchorError::End));
+
+    // `SliceAnchorError` formats caller indices and implements `Display` + `Error`.
+    assert_eq!(
+      SliceAnchorError::Start.message(1, 4),
+      "Cannot use replaced character 1 as slice start anchor."
+    );
+    assert_eq!(
+      SliceAnchorError::End.message(0, 2),
+      "Cannot use replaced character 2 as slice end anchor."
+    );
+    let err: Box<dyn std::error::Error> = Box::new(SliceAnchorError::Start);
+    assert_eq!(err.to_string(), "Cannot use replaced character as slice start anchor.");
+  }
+}

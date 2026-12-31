@@ -190,9 +190,26 @@ impl Utf16ToByteMapper {
   }
 
   /// Returns the total UTF-8 byte length of the original string.
-  /// This is the correct sentinel for out-of-bounds index clamping in `slice`.
   fn total_len(&self) -> u32 {
     self.entries.last().map_or(0, |e| e.byte_offset)
+  }
+
+  /// Resolves a normalized non-negative UTF-16 index into `(byte_offset, is_low_surrogate)`.
+  ///
+  /// A low surrogate maps to `char_start + 1` (strictly inside the 4-byte UTF-8 character);
+  /// indices past `utf16_len()` map to `total_len().saturating_add(1)` so `chunk.end() >= end`
+  /// stays `false` for every chunk.
+  fn slice_offset(&self, utf16_index: i64) -> (u32, bool) {
+    if let Ok(idx) = u32::try_from(utf16_index)
+      && let Some(entry) = self.get(idx)
+    {
+      if entry.is_low_surrogate() {
+        let char_start = self.entries[idx as usize - 1].byte_offset;
+        return (char_start + 1, true);
+      }
+      return (entry.byte_offset, false);
+    }
+    (self.total_len().saturating_add(1), false)
   }
 
   /// Normalizes a potentially negative index to a positive index.
@@ -1265,7 +1282,11 @@ impl BindingMagicString<'_> {
     end: Option<i64>,
   ) -> napi::Result<JsString<'env>> {
     self.ensure_live()?;
-    // Apply offset to both start and end (including defaults), then normalize negatives
+    if self.inner.source().is_empty() {
+      return env.create_string("");
+    }
+
+    // Apply offset to both start and end (including defaults), then normalize negatives.
     let start = self.apply_offset_i64(start.unwrap_or(0));
 
     // When end is omitted, default to the internal string end (char_count) directly,
@@ -1276,91 +1297,32 @@ impl BindingMagicString<'_> {
       None => self.utf16_to_byte_mapper.utf16_len(),
     };
 
-    // Handle negative indices (matching original magic-string behavior)
+    // Handle negative indices (matching original magic-string behavior).
+    // Because the source is non-empty, both normalized indices are >= 0.
     let start = self.utf16_to_byte_mapper.normalize_index(start);
     let end = self.utf16_to_byte_mapper.normalize_index(end);
 
-    #[expect(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-    let start_u32 = start as u32;
-    #[expect(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-    let end_u32 = end as u32;
+    let (start_byte, start_is_low) = self.utf16_to_byte_mapper.slice_offset(start);
+    let (end_byte, end_is_low) = self.utf16_to_byte_mapper.slice_offset(end);
 
-    // Fetch the mapping entries once. If start/end fall on a low surrogate (middle
-    // of a surrogate pair), we need special handling:
-    // - start at LOW: prepend the lone low surrogate, UTF-8 slice starts after the char.
-    // - end at LOW: use the previous entry's byte offset (before the char) and append
-    //   the lone high surrogate.
-    // - HIGH surrogate positions already have the correct byte offset (before the char).
-    let total_len = self.utf16_to_byte_mapper.total_len();
-    let start_entry = self.utf16_to_byte_mapper.get(start_u32);
-    let end_entry = self.utf16_to_byte_mapper.get(end_u32);
+    let content = self
+      .inner
+      .try_slice(start_byte, end_byte)
+      .map_err(|err| napi::Error::from_reason(err.message(start, end)))?;
 
-    // When start == end, the result is always empty regardless of surrogate position.
-    // Only check surrogates when the range is non-empty.
-    let (start_is_low, end_is_low, end_prev_entry) = if start_u32 == end_u32 {
-      (false, false, None)
-    } else {
-      let start_is_low = start_entry.is_some_and(Utf16Mapping::is_low_surrogate);
-      let end_is_low = end_entry.is_some_and(Utf16Mapping::is_low_surrogate);
-      // For forward ranges (start < end), when end is a low surrogate we adjust the
-      // byte offset to exclude the character entirely and later append the high surrogate.
-      // For reversed/moved ranges (start > end) this byte-offset trick does not work
-      // because the inner slice sees the end chunk before the start chunk, so we
-      // post-process instead (see below).
-      let end_prev = if end_is_low && start_u32 < end_u32 {
-        debug_assert!(end_u32 > 0, "low surrogate cannot appear at index 0");
-        self.utf16_to_byte_mapper.get(end_u32 - 1)
-      } else {
-        None
-      };
-      (start_is_low, end_is_low, end_prev)
-    };
-
-    let start_byte = start_entry.map_or(total_len, |e| e.byte_offset);
-    let end_byte = if let Some(prev) = end_prev_entry {
-      // End falls on a low surrogate (forward range) — use the high surrogate's byte_offset
-      // (before the character) so the UTF-8 slice excludes it.
-      prev.byte_offset
-    } else {
-      end_entry.map_or(total_len, |e| e.byte_offset)
-    };
-    let utf8_result =
-      self.inner.slice(start_byte, Some(end_byte)).map_err(napi::Error::from_reason)?;
-
-    // Fast path: no lone surrogates involved — return the UTF-8 string directly,
-    // avoiding the UTF-16 transcoding and allocation.
-    if !start_is_low && !end_is_low {
-      return env.create_string(&utf8_result);
+    // Fast path: empty result or no lone surrogates to trim — return UTF-8 directly.
+    if content.is_empty() || !(start_is_low || end_is_low) {
+      return env.create_string(&content);
     }
 
-    // Slow path: build UTF-16 buffer with lone surrogates at the boundaries.
-    let mut utf16_buf: Vec<u16> = Vec::new();
-
-    // Only prepend the start's low surrogate for forward ranges. For reversed ranges
-    // without moves the inner slice returns "" and we should return "" unchanged.
-    if start_u32 < end_u32 {
-      if let Some(entry) = start_entry.filter(|e| e.is_low_surrogate()) {
-        utf16_buf.push(entry.surrogate);
-      }
-    }
-
-    utf16_buf.extend(utf8_result.encode_utf16());
-
-    if let Some(high_entry) = end_prev_entry {
-      // Forward range: emoji was excluded by byte-offset adjustment, append the high surrogate.
-      utf16_buf.push(high_entry.surrogate);
-    } else if end_is_low && !utf8_result.is_empty() {
-      // Reversed/moved range: the inner slice included the full emoji character.
-      // Remove the trailing low surrogate to leave only the high surrogate,
-      // matching JS String.prototype.slice behavior at surrogate boundaries.
-      if let Some(&last) = utf16_buf.last() {
-        if (0xDC00..=0xDFFF).contains(&last) {
-          utf16_buf.pop();
-        }
-      }
-    }
-
-    env.create_string_utf16(&utf16_buf)
+    // `try_slice` widened each interior endpoint to include its full 4-byte character
+    // (with no intro before an interior start and no outro after an interior end), so
+    // trimming one UTF-16 code unit from each interior edge leaves the exact lone surrogate.
+    let utf16_buf: Vec<u16> = content.encode_utf16().collect();
+    let trim_start = usize::from(start_is_low);
+    let trim_end = usize::from(end_is_low);
+    debug_assert!(utf16_buf.len() >= trim_start + trim_end);
+    env.create_string_utf16(&utf16_buf[trim_start..utf16_buf.len() - trim_end])
   }
 
   /// Returns the UTF-16 indices in the original source that `addSourcemapLocation()` registers.

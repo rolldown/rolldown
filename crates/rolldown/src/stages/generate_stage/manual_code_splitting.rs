@@ -124,16 +124,6 @@ fn sorted_candidate_modules(
     .collect_vec()
 }
 
-async fn test_group(match_group: &MatchGroup, modules: &[&NormalModule]) -> BuildResult<Vec<bool>> {
-  match &match_group.test {
-    None => Ok(vec![true; modules.len()]),
-    Some(test) => {
-      let ids = modules.iter().map(|module| module.id.as_str()).collect_vec();
-      match_module_ids(test, &ids, "a `codeSplitting` group `test` function").await
-    }
-  }
-}
-
 /// Decides which modules each group chunk takes, without creating chunks.
 struct GroupPlanner<'a> {
   link_output: &'a LinkStageOutput,
@@ -233,8 +223,17 @@ impl GroupPlanner<'_> {
       Arc::clone(&self.plugin_driver.module_side_effects_overrides),
     );
 
+    let mut candidate_ids = None;
     for (match_group_index, match_group) in self.match_groups.iter().enumerate() {
-      let matched = test_group(match_group, &candidate_modules).await?;
+      let matched = match &match_group.test {
+        Some(test) => {
+          let ids = candidate_ids.get_or_insert_with(|| {
+            candidate_modules.iter().map(|module| module.id.as_str()).collect_vec()
+          });
+          match_module_ids(test, ids, "a `codeSplitting` group `test` function").await?
+        }
+        None => vec![true; candidate_modules.len()],
+      };
       let captured = candidate_modules
         .iter()
         .copied()

@@ -631,19 +631,24 @@ impl<'a> GenerateStage<'a> {
     };
 
     let normalize = |path: &Path| path.normalize().expect_to_slash();
+    let filename_key = |path: &Path| {
+      let mut key = normalize(path);
+      key.make_ascii_lowercase();
+      key
+    };
     let removed = &chunk_graph.post_chunk_optimization_operations;
     let fixed_names: FxHashSet<_> = chunk_graph
       .chunk_idx_to_reference_ids
       .keys()
       .filter(|idx| !removed.contains_key(idx))
       .filter_map(|&idx| chunk_graph.chunk_table[idx].file_name.as_ref())
-      .map(|name| normalize(name.as_path()))
+      .map(|name| filename_key(name.as_path()))
       .chain(
         self
           .plugin_driver
           .file_emitter
           .asset_and_prebuilt_chunk_filenames()
-          .map(|name| normalize(name.as_path())),
+          .map(|name| filename_key(name.as_path())),
       )
       .collect();
     if fixed_names.is_empty() {
@@ -660,8 +665,7 @@ impl<'a> GenerateStage<'a> {
         && name.hash_placeholder().is_none()
         && !removed.contains_key(idx)
       {
-        let name = normalize(name.as_path());
-        if !fixed_names.contains(&name) {
+        if !fixed_names.contains(&filename_key(name.as_path())) {
           continue;
         }
         let reserved = reserved_names.get_or_insert_with(|| {
@@ -684,7 +688,7 @@ impl<'a> GenerateStage<'a> {
           }
           reserved
         });
-        let name = ArcStr::from(name);
+        let name = ArcStr::from(normalize(name.as_path()));
         let implicit_map = map_files && chunk.preliminary_sourcemap_filename.is_none();
         let mut candidate = make_unique_name(&name, reserved);
         while implicit_map && !try_reserve_unique_name(&map_name(&candidate), reserved) {

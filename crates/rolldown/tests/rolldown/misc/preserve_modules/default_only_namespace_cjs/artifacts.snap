@@ -7,10 +7,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-const require_hello = require("./hello.cjs");
 const hello_exports = Object.freeze(Object.defineProperty({
 	__proto__: null,
-	default: require_hello
+	default: require("./hello.cjs")
 }, Symbol.toStringTag, { value: "Module" }));
 // consumer.js
 const getStatic = () => hello_exports;
@@ -36,10 +35,9 @@ module.exports = hello_default;
 
 ```js
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-const require_hello = require("./hello.cjs");
 const hello_exports = Object.freeze(Object.defineProperty({
 	__proto__: null,
-	default: require_hello
+	default: require("./hello.cjs")
 }, Symbol.toStringTag, { value: "Module" }));
 Object.defineProperty(exports, "hello", {
 	enumerable: true,

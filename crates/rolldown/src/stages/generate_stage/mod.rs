@@ -401,12 +401,8 @@ impl<'a> GenerateStage<'a> {
     let index_pre_generated_names_futures = chunk_table.iter_enumerated().map(|(idx, chunk)| {
       let is_record = self.inline_state.is_record(idx);
       let loaded_record = self.inline_state.loaded_record(idx);
-      let sanitize_filename = self.options.sanitize_filename.clone();
-      let preserve_modules_root = self.options.preserve_modules_root.clone();
-      let input_base = chunk.input_base.clone();
-      let virtual_dirname = self.options.virtual_dirname.clone();
-      let cwd = self.options.cwd.clone();
       async move {
+        let sanitize_filename = &self.options.sanitize_filename;
         if let Some(name) = &chunk.name {
           let name = sanitize_filename.call(name).await?;
           return anyhow::Ok(PreGeneratedChunkName {
@@ -442,9 +438,9 @@ impl<'a> GenerateStage<'a> {
                 // and letting them fall into the `virtual_dirname` join below
                 // would discard the prefix and leak the leading slash into
                 // `[name]`.
-                if let Some(abs) = node_style_absolute(&p, &cwd) {
+                if let Some(abs) = node_style_absolute(&p, &self.options.cwd) {
                   let stripped_by_root =
-                    preserve_modules_root.as_ref().and_then(|preserve_modules_root| {
+                    self.options.preserve_modules_root.as_ref().and_then(|preserve_modules_root| {
                       // See internal-docs/module-id/implementation.md: output paths may normalize separators even
                       // when module ids keep native separators.
                       strip_path_prefix_to_slash(&abs, preserve_modules_root.as_path())
@@ -452,10 +448,10 @@ impl<'a> GenerateStage<'a> {
                   if let Some(relative_path) = stripped_by_root {
                     relative_path
                   } else {
-                    relative_path_to_slash(abs, input_base.as_str())
+                    relative_path_to_slash(abs, chunk.input_base.as_str())
                   }
                 } else {
-                  path_buf_to_slash(PathBuf::from(virtual_dirname.as_str()).join(p))
+                  path_buf_to_slash(PathBuf::from(self.options.virtual_dirname.as_str()).join(p))
                 }
               };
               // The chunk name is also the `[name]` placeholder. Like Rollup, it keeps the

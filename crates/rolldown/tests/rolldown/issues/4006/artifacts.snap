@@ -8,32 +8,32 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // a.js
 /**
-* default export function
-*/
+ * default export function
+ */
 function a() {}
 // b.js
 /**
-* default export class
-*/
+ * default export class
+ */
 var b = class {};
 // main.js
 /**
-* named export function
-*/
+ * named export function
+ */
 function foo() {
 	return a + b;
 }
 /**
-* named export class
-*/
+ * named export class
+ */
 var Bar = class {};
 /**
-* named export const decl
-*/
+ * named export const decl
+ */
 var Baz = "baz";
 /**
-* stmt
-*/
+ * stmt
+ */
 console.log(666);
 export { Bar, Baz, Baz as default, foo };
 

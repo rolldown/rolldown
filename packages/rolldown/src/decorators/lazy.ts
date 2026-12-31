@@ -1,7 +1,6 @@
 import {
   getOrCreateOwnLazyFields,
   LAZY_CACHE_KEY,
-  type LazyCacheCarrier,
   type PlainObjectLike,
 } from '../types/plain-object-like';
 
@@ -44,7 +43,7 @@ export function lazyProp<T>(
   // Create one shared caching descriptor per `(Class, propertyKey)` at decoration time so every
   // instance reuses the same `JSFunction` and V8 accessor transition.
   getOrCreateOwnLazyFields(target.constructor).set(propertyKey, {
-    get(this: LazyCacheCarrier): unknown {
+    get(this: { [LAZY_CACHE_KEY]?: Record<string, unknown> }): unknown {
       const cache = this[LAZY_CACHE_KEY];
       if (cache !== undefined && Object.hasOwn(cache, propertyKey)) {
         return cache[propertyKey];

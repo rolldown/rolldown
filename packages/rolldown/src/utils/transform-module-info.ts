@@ -1,12 +1,6 @@
 import type { BindingModuleInfo, BindingPluginContext } from '../binding.cjs';
 import type { JsModuleOptions } from '../plugin/plugin-context-data';
 import type { ModuleInfo } from '../types/module-info';
-import {
-  defineOwnAccessor,
-  defineOwnHiddenValue,
-  ownAccessor,
-  ownGetter,
-} from './define-own-property';
 import { unsupported } from './misc';
 
 /**
@@ -32,32 +26,38 @@ interface ModuleInfoState {
   warnWriteAfterBuildEnd: (moduleId: string) => void;
 }
 
-interface ModuleInfoCarrier {
-  readonly [kModuleInfoState]: ModuleInfoState;
-}
+const MODULE_INFO_AST_DESC: PropertyDescriptor = {
+  get(): ModuleInfo['ast'] {
+    return unsupported('ModuleInfo#ast');
+  },
+  enumerable: true,
+  configurable: true,
+};
 
-const MODULE_INFO_AST_DESC = ownGetter(function (): never {
-  return unsupported('ModuleInfo#ast');
-});
-
-const MODULE_INFO_CODE_DESC = ownGetter(function (this: ModuleInfoCarrier): string | null {
-  return this[kModuleInfoState].info.code;
-});
+const MODULE_INFO_CODE_DESC: PropertyDescriptor = {
+  get(this: { [kModuleInfoState]: ModuleInfoState }): ModuleInfo['code'] {
+    return this[kModuleInfoState].info.code;
+  },
+  enumerable: true,
+  configurable: true,
+};
 
 // Each read asks Rust, so an info object that a plugin keeps stays current.
-const MODULE_INFO_SIDE_EFFECTS_DESC = ownAccessor(
-  function (this: ModuleInfoCarrier): ModuleInfo['moduleSideEffects'] {
+const MODULE_INFO_SIDE_EFFECTS_DESC: PropertyDescriptor = {
+  get(this: { [kModuleInfoState]: ModuleInfoState }): ModuleInfo['moduleSideEffects'] {
     const state = this[kModuleInfoState];
     return state.access.getModuleSideEffects(state.id, state.callOption);
   },
-  function (this: ModuleInfoCarrier, value: ModuleInfo['moduleSideEffects']): void {
+  set(this: { [kModuleInfoState]: ModuleInfoState }, value: ModuleInfo['moduleSideEffects']): void {
     const state = this[kModuleInfoState];
     // Tree shaking has used the values after `buildEnd`, so Rust ignores a later write.
     if (state.access.setModuleSideEffects(state.id, value, state.callOption)) {
       state.warnWriteAfterBuildEnd(state.id);
     }
   },
-);
+  enumerable: true,
+  configurable: true,
+};
 
 export function transformModuleInfo(
   info: BindingModuleInfo,
@@ -67,17 +67,21 @@ export function transformModuleInfo(
   warnWriteAfterBuildEnd: (moduleId: string) => void,
 ): ModuleInfo {
   const id = info.id;
-  const base: object = {};
-  defineOwnHiddenValue(base, kModuleInfoState, {
+  const state: ModuleInfoState = {
     info,
     id,
     access,
     callOption,
     warnWriteAfterBuildEnd,
+  };
+  const obj = {};
+  Object.defineProperty(obj, kModuleInfoState, {
+    value: state,
+    configurable: true,
   });
-  defineOwnAccessor(base, 'ast', MODULE_INFO_AST_DESC);
-  defineOwnAccessor(base, 'code', MODULE_INFO_CODE_DESC);
-  const obj = Object.assign(base, {
+  Object.defineProperty(obj, 'ast', MODULE_INFO_AST_DESC);
+  Object.defineProperty(obj, 'code', MODULE_INFO_CODE_DESC);
+  Object.assign(obj, {
     id,
     importers: info.importers,
     dynamicImporters: info.dynamicImporters,
@@ -87,7 +91,7 @@ export function transformModuleInfo(
     isEntry: info.isEntry,
     inputFormat: info.inputFormat,
     meta: option.meta,
-  });
-  defineOwnAccessor(obj, 'moduleSideEffects', MODULE_INFO_SIDE_EFFECTS_DESC);
-  return obj;
+  } satisfies Omit<ModuleInfo, 'ast' | 'code' | 'moduleSideEffects'>);
+  Object.defineProperty(obj, 'moduleSideEffects', MODULE_INFO_SIDE_EFFECTS_DESC);
+  return obj as ModuleInfo;
 }

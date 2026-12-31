@@ -69,12 +69,8 @@ interface RenderChunkMetaState {
   magicString: RolldownMagicString | undefined;
 }
 
-interface RenderChunkMetaCarrier {
-  [kRenderChunkMetaState]?: RenderChunkMetaState;
-}
-
 const RENDER_CHUNK_MAGIC_STRING_DESC: PropertyDescriptor = {
-  get(this: RenderChunkMetaCarrier): RolldownMagicString | undefined {
+  get(this: { [kRenderChunkMetaState]?: RenderChunkMetaState }): RolldownMagicString | undefined {
     const state = this?.[kRenderChunkMetaState];
     if (!state) return undefined;
     return (state.magicString ??= createMagicString(state.code));

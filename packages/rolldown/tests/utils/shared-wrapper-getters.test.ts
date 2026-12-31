@@ -119,6 +119,18 @@ test('hook and output wrappers share constant getter functions and preserve desc
   expect(getterOf(transformMetas[0], 'ast')).toBe(getterOf(transformMetas[1], 'ast'));
   expect(entryBAstType).toBe('Program');
 
+  // Wrapping `meta` in a Proxy that wraps returned objects must not hit a non-configurable invariant.
+  const wrapProxy = <T extends object>(target: T): T =>
+    new Proxy(target, {
+      get(obj, prop, receiver) {
+        const value: unknown = Reflect.get(obj, prop, receiver);
+        return typeof value === 'object' && value !== null ? wrapProxy(value) : value;
+      },
+    });
+  const proxiedTransformMeta = wrapProxy(transformMetas[0]);
+  expect(proxiedTransformMeta.ast?.type).toBe('Program');
+  expect(proxiedTransformMeta.magicString).toBeDefined();
+
   expect(moduleInfos).toHaveLength(3);
   expect(getterOf(moduleInfos[0], 'code')).toBe(getterOf(moduleInfos[1], 'code'));
   expect(getterOf(moduleInfos[0], 'moduleSideEffects')).toBe(

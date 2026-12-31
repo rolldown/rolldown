@@ -1,10 +1,4 @@
-import { defineOwnHiddenValue } from '../utils/define-own-property';
-
 const LAZY_CACHE_KEY: unique symbol = Symbol('__lazy_cache__');
-
-export interface LazyCacheCarrier {
-  [LAZY_CACHE_KEY]?: Record<string, unknown>;
-}
 
 const lazyFieldsRegistry = new WeakMap<Function, Map<string, PropertyDescriptor>>();
 
@@ -84,7 +78,10 @@ function setupLazyProperties(instance: PlainObjectLike): void {
   // Allocate the backing cache object upfront so `Object.freeze(instance)` before the first read
   // still permits lazy population, and re-entrant sibling `@lazyProp` getters share one cache.
   const cache: Record<string, unknown> = {};
-  defineOwnHiddenValue(instance, LAZY_CACHE_KEY, cache);
+  Object.defineProperty(instance, LAZY_CACHE_KEY, {
+    value: cache,
+    configurable: true,
+  });
 
   // Reuse the per-(Class, propertyKey) shared descriptor created by `@lazyProp` so V8 reuses
   // accessor transitions across instances instead of allocating per-instance closures.

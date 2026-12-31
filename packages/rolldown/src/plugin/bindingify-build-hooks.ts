@@ -234,12 +234,8 @@ interface TransformMetaState {
   ast: Program | undefined;
 }
 
-interface TransformMetaCarrier {
-  [kTransformMetaState]?: TransformMetaState;
-}
-
 const TRANSFORM_MAGIC_STRING_DESC: PropertyDescriptor = {
-  get(this: TransformMetaCarrier): RolldownMagicString | undefined {
+  get(this: { [kTransformMetaState]?: TransformMetaState }): RolldownMagicString | undefined {
     const state = this?.[kTransformMetaState];
     if (!state) return undefined;
     return (state.magicString ??= createMagicString(state.code));
@@ -247,7 +243,7 @@ const TRANSFORM_MAGIC_STRING_DESC: PropertyDescriptor = {
 };
 
 const TRANSFORM_AST_DESC: PropertyDescriptor = {
-  get(this: TransformMetaCarrier): Program | undefined {
+  get(this: { [kTransformMetaState]?: TransformMetaState }): Program | undefined {
     const state = this?.[kTransformMetaState];
     if (!state) return undefined;
     return (state.ast ??= parseTransformAst(state.code, state.meta.moduleType));
@@ -278,7 +274,7 @@ function createTransformHookMeta(
     unknown
   >;
   const state: TransformMetaState = { code, meta, magicString: undefined, ast: undefined };
-  Object.defineProperty(meta, kTransformMetaState, { value: state });
+  Object.defineProperty(meta, kTransformMetaState, { value: state, configurable: true });
   Object.defineProperty(meta, 'magicString', TRANSFORM_MAGIC_STRING_DESC);
   Object.defineProperty(meta, 'ast', TRANSFORM_AST_DESC);
   return meta;

@@ -242,7 +242,7 @@ mod tests {
 
   #[test]
   fn modern_targets_skip_plain_js_without_decorators() {
-    for target in ["es2026", "esnext", "chrome134"] {
+    for target in ["es2027", "esnext", "chrome134"] {
       let engine_targets = EngineTargets::from_target(target).expect("target should parse");
       let options =
         TransformOptions::new(OxcTransformOptions::default(), engine_targets, JsxPreset::default());
@@ -251,8 +251,8 @@ mod tests {
   }
 
   #[test]
-  fn target_below_es2026_still_lowers_using() {
-    for target in ["es2024", "es2025", "chrome133"] {
+  fn targets_without_explicit_resource_management_lower_using() {
+    for target in ["es2024", "es2025", "es2026", "chrome133"] {
       let engine_targets = EngineTargets::from_target(target).expect("target should parse");
       let options =
         TransformOptions::new(OxcTransformOptions::default(), engine_targets, JsxPreset::default());

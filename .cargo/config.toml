@@ -1,6 +1,8 @@
 # reference: https://github.com/rust-lang/cargo/issues/3946
 [env]
 WORKSPACE_DIR = { value = "", relative = true }
+# With `RUST_BACKTRACE=1`, `anyhow` errors print a backtrace, which breaks the error snapshots.
+RUST_LIB_BACKTRACE = "0"
 
 [alias]
 ck = "check --workspace --all-features --all-targets --locked"

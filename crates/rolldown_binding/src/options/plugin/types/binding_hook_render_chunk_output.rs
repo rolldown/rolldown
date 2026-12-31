@@ -45,6 +45,15 @@ impl FromNapiValue for BindingRenderChunkCode {
             .and_then(|_| Reference::<BindingMagicString<'static>>::from_napi_value(env, napi_val))
         }
         .map_err(normalize_invalid_code_error)?;
+        // `Reference::deref_mut` bypasses `napi`'s `NATIVE_BORROWS` table, so acquire an
+        // exclusive borrow guard first to prevent re-entrant `&mut` aliasing.
+        let mut raw = std::ptr::null_mut();
+        napi::check_status!(unsafe { sys::napi_unwrap(env, napi_val, &raw mut raw) })?;
+        let _borrow = napi::bindgen_prelude::acquire_native_borrow_with_env(
+          env,
+          raw.cast::<BindingMagicString<'static>>(),
+          true,
+        )?;
         Ok(Self::MagicString(Box::new(magic_string.take_inner(ConsumedBy::RenderChunk)?)))
       }
       _ => Err(invalid_code_error()),

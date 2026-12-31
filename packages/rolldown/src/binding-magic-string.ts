@@ -205,7 +205,8 @@ NativeBindingMagicString.prototype.replace = function (
   if (searchValue.global) {
     searchValue.lastIndex = 0;
   }
-  // replaceRegex returns the UTF-16 offset past the last match, or -1 if no match.
+  // replaceRegex returns the UTF-16 offset past the match for non-global sticky regexes,
+  // or -1 otherwise (including when no match was found).
   const lastMatchEnd: number = (this as any).replaceRegex(searchValue, replacement);
   // Update lastIndex to match JS semantics:
   // - Global: reset to 0 (exec loop exhaustion)

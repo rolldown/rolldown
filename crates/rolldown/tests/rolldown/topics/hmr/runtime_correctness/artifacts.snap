@@ -252,7 +252,7 @@ init_trigger_dep();
 __rolldown_runtime__.createModuleHotContext("cases/imported_callee_this/index.js");
 __rolldown_runtime__.registerModule("cases/imported_callee_this/index.js", { exports: imported_callee_this_exports });
 assert.strictEqual(getThis(), void 0);
-assert.strictEqual(getThis?.(), void 0);
+assert.strictEqual(getThis(), void 0);
 assert.strictEqual(getThis`x`, void 0);
 assert.strictEqual(getThisDefault(), void 0);
 assert.strictEqual(getThis(), void 0);

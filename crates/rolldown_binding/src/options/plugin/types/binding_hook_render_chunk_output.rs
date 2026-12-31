@@ -54,7 +54,7 @@ impl FromNapiValue for BindingRenderChunkCode {
           raw.cast::<BindingMagicString<'static>>(),
           true,
         )?;
-        Ok(Self::MagicString(Box::new(magic_string.take_inner(ConsumedBy::RenderChunk)?)))
+        Ok(Self::MagicString(Box::new(magic_string.take_inner(ConsumedBy::RenderHook)?)))
       }
       _ => Err(invalid_code_error()),
     }

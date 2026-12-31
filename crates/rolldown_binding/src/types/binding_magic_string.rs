@@ -418,7 +418,7 @@ impl BindingDecodedMap {
 #[derive(Clone, Copy)]
 pub(crate) enum ConsumedBy {
   SendMagicString,
-  RenderChunk,
+  RenderHook,
 }
 
 #[napi]
@@ -458,7 +458,7 @@ impl<'a> BindingMagicString<'a> {
          into the native sourcemap channel. Finish reading and editing it before returning it \
          from the `transform` hook.",
       )),
-      Some(ConsumedBy::RenderChunk) => Err(napi::Error::from_reason(
+      Some(ConsumedBy::RenderHook) => Err(napi::Error::from_reason(
         "This MagicString was already returned from a `renderChunk` or `renderBundle` hook, \
          which moves its contents to native code. Finish reading and editing it before \
          returning it, or call `.clone()` if you need to keep using it.",

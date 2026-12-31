@@ -8,7 +8,6 @@ import type {
   BindingRenderBundleEdit,
 } from '../binding.cjs';
 import { createMagicString, RolldownMagicString } from '../binding-magic-string';
-import type { NormalizedOutputOptions } from '../options/normalized-output-options';
 import { bindingifySourcemap } from '../types/sourcemap';
 import type { NullValue } from '../types/utils';
 import { aggregateBindingErrorsIntoJsError, unwrapBindingResult } from '../utils/error';
@@ -41,27 +40,6 @@ export function bindingifyRenderStart(
   }));
 }
 
-// Rolldown composes this map with the chunk's map and with the maps of later steps such as
-// minification. A line-level map (`hires: false`, the default of `generateMap`) would make
-// every token on a line resolve to that line's first mapping, so the default keeps the word
-// boundaries. The `hires` option of the MagicString overrides it.
-function generateSourcemap(
-  magicString: RolldownMagicString,
-  outputOptions: NormalizedOutputOptions,
-) {
-  if (!outputOptions.sourcemap) {
-    return undefined;
-  }
-  const generatedMap = magicString.generateMap({ hires: magicString.hires ?? 'boundary' });
-  return bindingifySourcemap({
-    file: generatedMap.file,
-    mappings: generatedMap.mappings,
-    names: generatedMap.names,
-    sources: generatedMap.sources,
-    sourcesContent: generatedMap.sourcesContent.map((s) => s ?? null),
-  });
-}
-
 export function bindingifyRenderChunk(
   args: BindingifyPluginArgs,
 ): PluginHookWithBindingExt<BindingPluginOptions['renderChunk'], BindingHookFilter | undefined> {
@@ -84,14 +62,19 @@ export function bindingifyRenderChunk(
         chunks: args.pluginContextData.getRenderChunkMeta()!.chunks,
       };
 
-      // Add lazy-loaded magicString
+      // Add lazy-loaded magicString. Clear `chunkCode` once instantiated so retaining
+      // `meta` does not pin both the JS string and the native wrapper.
+      let chunkCode: string | undefined = code;
       let magicStringInstance: RolldownMagicString | undefined;
       Object.defineProperty(renderChunkMeta, 'magicString', {
         get() {
           if (magicStringInstance) {
             return magicStringInstance;
           }
-          magicStringInstance = createMagicString(code);
+          if (chunkCode !== undefined) {
+            magicStringInstance = createMagicString(chunkCode);
+            chunkCode = undefined;
+          }
           return magicStringInstance;
         },
         configurable: true,
@@ -107,9 +90,9 @@ export function bindingifyRenderChunk(
       );
 
       if (isPromiseLike(ret)) {
-        return Promise.resolve(ret).then((ret) => bindingifyRenderChunkResult(ret, outputOptions));
+        return Promise.resolve(ret).then((ret) => bindingifyRenderChunkResult(ret));
       }
-      return bindingifyRenderChunkResult(ret, outputOptions);
+      return bindingifyRenderChunkResult(ret);
     },
     filter: bindingifyRenderChunkFilter(options.filter),
   }));
@@ -117,44 +100,32 @@ export function bindingifyRenderChunk(
 
 function bindingifyRenderChunkResult(
   ret: Awaited<ReturnType<FunctionPluginHooks['renderChunk']>>,
-  outputOptions: NormalizedOutputOptions,
 ): BindingHookRenderChunkOutput | undefined {
-  return ret == null ? undefined : bindingifyRenderedCode(ret, outputOptions);
+  return ret == null ? undefined : bindingifyRenderedCode(ret);
 }
 
 function bindingifyRenderedCode(
   ret: Exclude<ReturnType<FunctionPluginHooks['renderChunk']>, NullValue>,
-  outputOptions: NormalizedOutputOptions,
 ): BindingHookRenderChunkOutput {
-  // Handle MagicString return value directly
+  // Pass native MagicString instances directly to Rust so code and sourcemap
+  // generation run off the JS thread and native buffers are released immediately.
   if (ret instanceof RolldownMagicString) {
-    return { code: ret.toString(), map: generateSourcemap(ret, outputOptions) };
+    return { code: ret };
   }
 
   if (typeof ret === 'string') {
     return { code: ret };
   }
 
-  // Handle object return with code as MagicString
-  if (ret.code instanceof RolldownMagicString) {
-    const magicString = ret.code as RolldownMagicString;
-    const normalizedCode = magicString.toString();
-    // If map is explicitly null, don't generate sourcemap (opt-out)
-    // If map is undefined, auto-generate from MagicString
-    if (ret.map === null) {
-      return { code: normalizedCode, map: null };
-    }
-    if (ret.map === undefined) {
-      return { code: normalizedCode, map: generateSourcemap(magicString, outputOptions) };
-    }
-    return {
-      code: normalizedCode,
-      map: bindingifySourcemap(ret.map),
-    };
-  }
-
+  // Handle object return `{ code, map? }` for both plain strings and native MagicString
+  // instances. If `map` is explicitly `null`, opt out of sourcemap generation; if `map` is
+  // `undefined` and `code` is a native MagicString, Rust auto-generates the map when
+  // sourcemaps are enabled.
   if (ret.map === null) {
     return { code: ret.code, map: null };
+  }
+  if (ret.map === undefined) {
+    return { code: ret.code };
   }
 
   return {
@@ -200,7 +171,7 @@ export function bindingifyRenderBundle(
           ? undefined
           : Array.from(edits, ([fileName, output]) => ({
               fileName,
-              output: bindingifyRenderedCode(output, outputOptions),
+              output: bindingifyRenderedCode(output),
             }));
       return isPromiseLike(ret) ? Promise.resolve(ret).then(bindingifyEdits) : bindingifyEdits(ret);
     },

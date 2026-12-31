@@ -55,7 +55,19 @@ impl MagicString<'_> {
   /// Generates a source map.
   /// For [`Hires::False`], this method sorts the registered indices in place if necessary.
   pub fn source_map(&mut self, opts: SourceMapOptions) -> oxc_sourcemap::SourceMap<'static> {
-    self.build_source_map(opts).0
+    self.build_source_map(opts, true).0
+  }
+
+  /// Generates a source map without copying `self.source` into `sourcesContent`.
+  /// Useful for intermediate maps composed onto an earlier map (for example in `renderChunk`),
+  /// where only `tokens` and `names` are read.
+  pub fn source_map_without_content(
+    &mut self,
+    opts: SourceMapOptions,
+  ) -> oxc_sourcemap::SourceMap<'static> {
+    let mut map = self.build_source_map(opts, false).0;
+    map.set_source_contents(Vec::new());
+    map
   }
 
   /// Returns the source map and the number of output lines.
@@ -64,7 +76,7 @@ impl MagicString<'_> {
     &mut self,
     opts: SourceMapOptions,
   ) -> (oxc_sourcemap::SourceMap<'static>, usize) {
-    let (map, line_count) = self.build_source_map(opts);
+    let (map, line_count) = self.build_source_map(opts, true);
     // The global outro adds no mapping segments, so the builder skips it.
     // Count the newlines in the global outro separately.
     let outro_lines = self.outro.iter().map(|frag| frag.matches('\n').count()).sum::<usize>();
@@ -74,13 +86,15 @@ impl MagicString<'_> {
   fn build_source_map(
     &mut self,
     opts: SourceMapOptions,
+    copy_content: bool,
   ) -> (oxc_sourcemap::SourceMap<'static>, usize) {
     if matches!(opts.hires, Hires::False) {
       self.sort_sourcemap_locations();
     }
     let mut source_builder = SourcemapBuilder::new(opts.hires, &self.sourcemap_locations);
 
-    source_builder.set_source_and_content(&opts.source, &self.source);
+    let source_content = if copy_content { self.source.as_ref() } else { "" };
+    source_builder.set_source_and_content(&opts.source, source_content);
 
     let locator = Locator::new(&self.source);
 

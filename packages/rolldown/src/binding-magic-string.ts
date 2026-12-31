@@ -259,6 +259,14 @@ export interface RolldownMagicString extends NativeBindingMagicString {
    */
   readonly isRolldownMagicString: true;
   /**
+   * Returns an independent copy of this RolldownMagicString instance.
+   */
+  clone(): RolldownMagicString;
+  /**
+   * Returns a clone with content outside the specified range removed.
+   */
+  snip(start: number, end: number): RolldownMagicString;
+  /**
    * Accepts a string or RegExp pattern with a string replacement (`$&`, `$$`,
    * and `$N` substitutions are supported), or a replacer function invoked like
    * `String.prototype.replace`.

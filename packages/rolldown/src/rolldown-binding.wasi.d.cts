@@ -2793,7 +2793,7 @@ export interface BindingHookLoadOutput {
 }
 
 export interface BindingHookRenderChunkOutput {
-  code: string
+  code: string | BindingMagicString
   /**
    * A sourcemap, or `null` to explicitly signal "no sourcemap" (distinct from
    * omitting the field, which mirrors Rollup's "possibly broken" semantics).

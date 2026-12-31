@@ -124,7 +124,9 @@ The map includes no segments for inserted text.
 
 When Rolldown composes the maps, a position resolves to the last segment at or before it on its line. If the position is before the first segment of its line, it resolves to that first segment. If its line has no segment, the position has no mapping.
 
-To use a different resolution, create the MagicString with the `hires` option. `meta.magicString` has no options, because Rolldown creates it, so create your own instance from `code`. With this option, Rolldown still generates the `transform` map on a background thread when source maps are on.
+To use a different resolution, create the MagicString with the `hires` option. `meta.magicString` has no options, because Rolldown creates it, so create your own instance from `code`. With this option, Rolldown still generates the `transform`, `renderChunk`, and `renderBundle` maps on a background thread when source maps are on.
+
+Returning a native MagicString from `renderChunk` or `renderBundle` moves its contents to native code and releases the underlying buffers immediately. Finish reading and editing the instance before you return it, or call `.clone()` if you need to keep using it.
 
 You can also return your own map with the MagicString, for example `{ code: magicString, map: magicString.generateMap({ hires: 'boundary' }) }`. Rolldown then uses your map and does not generate one, but your hook generates that map on the JS thread. `map: null` tells Rolldown that the step did not move code, so Rolldown does not generate a map for it. If the step moved code, the output source map points to wrong positions.
 

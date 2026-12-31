@@ -171,22 +171,6 @@ impl LinkStage<'_> {
       order.extend(rest);
       return order;
     }
-    // Marks `idx` and what it statically imports, directly or transitively, in `reached`, and
-    // returns the modules it marked.
-    let static_reach = |idx: ModuleIdx, reached: &mut IndexBitSet<ModuleIdx>| {
-      let mut marked = vec![];
-      let mut stack = vec![idx];
-      while let Some(idx) = stack.pop() {
-        if reached.set_bit(idx) {
-          marked.push(idx);
-          let records = modules[idx].import_records().iter();
-          stack.extend(
-            records.filter(|rec| rec.kind.is_static()).filter_map(|rec| rec.resolved_module),
-          );
-        }
-      }
-      marked
-    };
     let node = |idx: ModuleIdx| NodeIndex::new(idx.index());
     // Dominators in the import graph, rooted at the input and emitted entries, and the positions
     // a depth-first walk of the dominator tree gives each module and the modules it dominates:
@@ -230,11 +214,11 @@ impl LinkStage<'_> {
     });
     let mut evaluated = IndexBitSet::new(modules.len());
     for &idx in &order {
-      static_reach(idx, &mut evaluated);
+      self.static_reach(idx, &mut evaluated).for_each(drop);
     }
     for &x in &rest {
       // The modules first walked from `x`.
-      let mut pending = static_reach(x, &mut evaluated);
+      let mut pending: Vec<_> = self.static_reach(x, &mut evaluated).collect();
       // Only an entry among them can be walked before `x`: build the dominator tree only then.
       if pending.iter().any(|&idx| idx != x && self.entries.contains_key(&idx)) {
         let (dominators, ranges) = &*dominators;
@@ -262,7 +246,7 @@ impl LinkStage<'_> {
             continue;
           }
           let mut loaded = IndexBitSet::new(modules.len());
-          let ordered = static_reach(z, &mut loaded).into_iter().all(|idx| match &modules[idx] {
+          let ordered = self.static_reach(z, &mut loaded).all(|idx| match &modules[idx] {
             Module::Normal(module) => !module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait),
             // Any `node:` or `bun:` id is a built-in, and no built-in uses top-level await.
             Module::External(module) => is_node_like_builtin(&module.id),
@@ -276,5 +260,27 @@ impl LinkStage<'_> {
       order.push(x);
     }
     order
+  }
+
+  /// Marks and yields newly reached modules as the caller walks static imports.
+  fn static_reach(
+    &self,
+    idx: ModuleIdx,
+    reached: &mut IndexBitSet<ModuleIdx>,
+  ) -> impl Iterator<Item = ModuleIdx> {
+    let modules = &self.module_table.modules;
+    let mut stack = vec![idx];
+    iter::from_fn(move || {
+      while let Some(idx) = stack.pop() {
+        if reached.set_bit(idx) {
+          let records = modules[idx].import_records().iter();
+          stack.extend(
+            records.filter(|rec| rec.kind.is_static()).filter_map(|rec| rec.resolved_module),
+          );
+          return Some(idx);
+        }
+      }
+      None
+    })
   }
 }

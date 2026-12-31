@@ -127,7 +127,7 @@ import{n as e}from"./internal.js";function t(){return e()}export{t as b};
 ### internal.js
 
 ```js
-let e=!1;function t(){e=!0}function n(){throw Error(`dead helper retained`)}function r(){return`live`}function i(){return`mutable`}const a={method(){return this}};export{t as a,a as i,r as n,e as o,i as r,n as t};
+let e=!1;function a(){e=!0}function t(){throw Error(`dead helper retained`)}function n(){return`live`}function r(){return`mutable`}const i={method(){return this}};export{a,i,n,e as o,r,t};
 ```
 
 # Variant: [inline_const: Config(InlineConstConfig { mode: Some(All), pass: 1 })]

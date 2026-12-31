@@ -1414,7 +1414,9 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
   /// Wrapped entries initialize their dependencies through their own wrapper in source order
   /// and do not need this fallback.
   fn entry_reexported_wrapper_init_prelude(&mut self) -> Vec<Statement<'ast>> {
-    if self.ctx.options.is_strict_execution_order_enabled() {
+    if self.ctx.options.is_strict_execution_order_enabled()
+      && self.ctx.order_wrap_state.esm_init_target(self.ctx.idx, self.ctx.linking_info).is_some()
+    {
       return vec![];
     }
     let ChunkKind::EntryPoint { module: entry_id, .. } = self.ctx.chunk.kind else {

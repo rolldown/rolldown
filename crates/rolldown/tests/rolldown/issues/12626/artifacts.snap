@@ -1,0 +1,95 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## 12626.js
+
+```js
+import { n as __esmMin } from "./rolldown-runtime.js";
+// icon.js
+var Icon;
+var init_icon = __esmMin((() => {
+	Icon = "icon";
+}));
+// index.js
+function init__12626() {
+	return (init__12626 = __esmMin((() => {
+		init_icon();
+	})))();
+}
+init__12626();
+export { Icon };
+
+```
+
+## main.js
+
+```js
+import { n as __esmMin, t as __commonJSMin } from "./rolldown-runtime.js";
+var init_setup = __esmMin((() => {}));
+// setup.cjs
+var require_setup = /* @__PURE__ */ __commonJSMin((() => {
+	init_setup();
+})), 
+// main.js
+Icon;
+function init_main() {
+	return (init_main = __esmMin((async () => {
+		require_setup();
+		({Icon} = await import("./12626.js"));
+		if (Icon !== "icon") throw new Error(`expected icon, got ${Icon}`);
+		console.log(Icon);
+	})))();
+}
+await init_main();
+
+```
+
+## rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as n, __exportAll as r, __commonJSMin as t };
+
+```
+
+# Variant: on-demand: [on_demand_wrapping: true]
+
+## Assets
+
+### 12626.js
+
+```js
+import { n as __esmMin } from "./rolldown-runtime.js";
+// icon.js
+var Icon;
+// index.js
+__esmMin((() => {
+	Icon = "icon";
+}))();
+export { Icon };
+
+```
+
+### main.js
+
+```js
+import { n as __esmMin, t as __commonJSMin } from "./rolldown-runtime.js";
+var init_setup = __esmMin((() => {}));
+(/* @__PURE__ */ __commonJSMin((() => {
+	init_setup();
+})))();
+const { Icon } = await import("./12626.js");
+if (Icon !== "icon") throw new Error(`expected icon, got ${Icon}`);
+console.log(Icon);
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as n, __exportAll as r, __commonJSMin as t };
+
+```

@@ -1696,8 +1696,11 @@ fn lower_order_state(
 
 /// Mint the per-record [`OrderImportOverlay`]s for the current plan: a wrapper-referencing overlay
 /// for a re-export/execution-dependency import of a planned direct target, and a
-/// retained-re-export-path overlay for a re-export that itself reaches the plan through a
-/// tree-shaken barrel. Split out of [`lower_order_state`] so the emergent-cycle fixpoint projector
+/// retained-re-export-path overlay for a re-export that itself reaches a wrapped initializer through
+/// a tree-shaken barrel. The wrapped initializer is either an order-plan member or an included
+/// interop `WrapKind::Esm` module: a CommonJS `require` of ESM wraps that graph at link time, so the
+/// leaf is not planned again, and an excluded `export *` still has to call its wrapper before the
+/// binding is read. Split out of [`lower_order_state`] so the emergent-cycle fixpoint projector
 /// can populate an identical set of overlays on its probe state — the overlays and the nested
 /// re-export records are what let the final metadata pass's `transitive_esm_init_targets` restrict
 /// a barrel's hop walk to its retained path, so projection stays byte-faithful to the real
@@ -1710,14 +1713,20 @@ pub(super) fn populate_order_import_overlays(
   state: &mut OrderWrapState,
   reverse_static_imports: &oxc_index::IndexVec<ModuleIdx, Vec<ModuleIdx>>,
 ) {
-  // Backward closure of the plan over the reverse static-import index: one walk answers every
-  // record's "does this importee's static-import subtree reach a plan member" instead of a
-  // per-record DFS.
-  let mut reaches_plan = FxHashSet::default();
+  // Backward closure over the reverse static-import index: one walk answers every record's
+  // "does this importee's static-import subtree reach a wrapped initializer" instead of a
+  // per-record DFS. Seeds are order-plan members and included interop ESM wrappers. An interop
+  // wrapper is not an order-plan member, so seeding only the plan dropped a consumed `export *`
+  // whose side-effect-free leaf was already wrapped because a CommonJS module required it.
+  let mut reaches_wrapped_init = FxHashSet::default();
+  let wrapped_init_seeds =
+    input.plan.modules().chain(input.linking.iter_enumerated().filter_map(|(idx, meta)| {
+      (meta.is_included && matches!(meta.wrap_kind(), WrapKind::Esm)).then_some(idx)
+    }));
   super::order_analysis::grow_static_import_backward_closure(
     reverse_static_imports,
-    input.plan.modules(),
-    &mut reaches_plan,
+    wrapped_init_seeds,
+    &mut reaches_wrapped_init,
   );
   for (importer_idx, module) in input.modules.iter_enumerated() {
     let Some(importer) = module.as_normal() else {
@@ -1747,7 +1756,7 @@ pub(super) fn populate_order_import_overlays(
         };
         if !direct_target_is_planned {
           if let Some(retained_reexport_path) = retained_reexport_path
-            && reaches_plan.contains(&importee_idx)
+            && reaches_wrapped_init.contains(&importee_idx)
           {
             state.insert_import_overlay(
               OrderImportKey { importer: importer_idx, statement: stmt_info_idx, record: rec_idx },

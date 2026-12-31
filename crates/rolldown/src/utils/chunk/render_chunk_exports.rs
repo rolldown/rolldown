@@ -166,9 +166,13 @@ fn render_entry_reexported_wrapper_init_calls(
   entry_id: ModuleIdx,
   entry_meta: &crate::types::linking_metadata::LinkingMetadata,
 ) -> Option<String> {
-  if ctx.options.is_strict_execution_order_enabled() {
-    // Strict execution order routes entry initialization through order-wrap lowering
-    // (consumer-local targets and entry facades) instead.
+  if ctx.options.is_strict_execution_order_enabled()
+    && ctx.order_wrap_state.esm_init_target(entry_id, entry_meta).is_some()
+  {
+    // A wrapped strict entry initializes re-exported modules through its own wrapper.
+    // An unwrapped strict entry — on-demand wrapping can leave a pure `export *` barrel
+    // unwrapped — still has to call the interop wrappers of the bindings it re-exports.
+    // Those wrappers are lazy, and no included statement remains to call them.
     return None;
   }
   if ctx.chunk_graph.module_to_chunk[entry_id] == Some(ctx.chunk_idx) {

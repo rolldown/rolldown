@@ -1,0 +1,17 @@
+{
+  "config": {
+    "input": [{ "name": "main", "import": "./main.js" }],
+    "strictExecutionOrder": true
+  },
+  "configVariants": [
+    {
+      "_configName": "on-demand",
+      "onDemandWrapping": true
+    },
+    {
+      "_configName": "loose",
+      "strictExecutionOrder": false,
+      "_snapshot": false
+    }
+  ]
+}

@@ -8,7 +8,7 @@ use rolldown_common::{
   EcmaModuleAstUsage, EntryPointKind, Module, ModuleIdx, ResolvedImportRecord,
 };
 use rolldown_error::{BuildDiagnostic, EventKindSwitcher};
-use rolldown_utils::{IndexBitSet, node_builtin::is_node_like_builtin, rustc_hash::FxHashSetExt};
+use rolldown_utils::{IndexBitSet, node_builtin::is_node_like_builtin};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::LinkStage;
@@ -48,7 +48,8 @@ impl LinkStage<'_> {
 
     let mut next_exec_order = 0;
 
-    let mut executed_ids = FxHashSet::with_capacity(self.module_table.modules.len());
+    // See internal-docs/linking/module-execution-order/implementation.md.
+    let mut executed_ids = IndexBitSet::new(self.module_table.modules.len());
     let mut stack_indexes_of_executing_id = FxHashMap::default();
 
     let mut sorted_modules = Vec::with_capacity(self.module_table.modules.len());
@@ -61,28 +62,7 @@ impl LinkStage<'_> {
     while let Some(status) = execution_stack.pop() {
       match status {
         Status::ToBeExecuted(id) => {
-          if executed_ids.contains(&id) {
-            // Try to check if there is a circular dependency
-            if let Some(index) = stack_indexes_of_executing_id.get(&id).copied() {
-              let (root, start) = open_cycle.unwrap_or((index, next_exec_order));
-              open_cycle = Some((index.min(root), start));
-              if self.options.checks.contains(EventKindSwitcher::CircularDependency) {
-                // Executing
-                let cycles = execution_stack[index..]
-                  .iter()
-                  .filter_map(|action| match action {
-                    // Only modules with `Status::WaitForExit` are on the execution chain
-                    Status::ToBeExecuted(_) => None,
-                    Status::WaitForExit(id) => Some(*id),
-                  })
-                  .chain(iter::once(id))
-                  .collect::<Box<[_]>>();
-                circular_dependencies.insert(cycles);
-              }
-            }
-            // It's already executed in other import chain, no need to execute again
-          } else {
-            executed_ids.insert(id);
+          if executed_ids.set_bit(id) {
             execution_stack.push(Status::WaitForExit(id));
             debug_assert!(
               !stack_indexes_of_executing_id.contains_key(&id),
@@ -106,6 +86,22 @@ impl LinkStage<'_> {
                 .rev()
                 .map(Status::ToBeExecuted),
             );
+          } else if let Some(index) = stack_indexes_of_executing_id.get(&id).copied() {
+            let (root, start) = open_cycle.unwrap_or((index, next_exec_order));
+            open_cycle = Some((index.min(root), start));
+            if self.options.checks.contains(EventKindSwitcher::CircularDependency) {
+              // Executing
+              let cycles = execution_stack[index..]
+                .iter()
+                .filter_map(|action| match action {
+                  // Only modules with `Status::WaitForExit` are on the execution chain
+                  Status::ToBeExecuted(_) => None,
+                  Status::WaitForExit(id) => Some(*id),
+                })
+                .chain(iter::once(id))
+                .collect::<Box<[_]>>();
+              circular_dependencies.insert(cycles);
+            }
           }
         }
         Status::WaitForExit(id) => {

@@ -21,7 +21,7 @@ Hash computation lives in `crates/rolldown/src/utils/chunk/finalize_chunks.rs::f
   ↓ chunk.content (string) + chunk.preliminary_filename (with placeholder)
 [finalize_assets]
   ├─ prepare sourcemaps with preliminary chunk names
-  ├─ Phase 1 (parallel):  per-chunk standalone content hash
+  ├─ Phase 1 (parallel):  per-chunk standalone content hash and direct dependencies
   ├─ Phase 2 (parallel):  per-chunk final hash from standalone hashes and repeated references
   ├─ Phase 3 (sequential): deconflict file names by rehashing on collision
   ├─ replace placeholders in content + filename with final hashes
@@ -49,7 +49,13 @@ let mut hasher = Xxh3::default();
 visit_with_placeholders_defaulted(
   content,
   &HASH_PLACEHOLDER_LEFT_FINDER,
-  |placeholder| ins_chunk_idx_by_placeholder.contains_key(placeholder),
+  |placeholder| {
+    let Some(&idx) = ins_chunk_idx_by_placeholder.get(placeholder) else {
+      return false;
+    };
+    dependencies.push(idx);
+    true
+  },
   |bytes| hasher.update(bytes),
 );
 let standalone = to_url_safe_base64(hasher.digest128().to_le_bytes());

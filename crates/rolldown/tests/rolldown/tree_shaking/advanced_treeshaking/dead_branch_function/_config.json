@@ -1,0 +1,12 @@
+{
+  "_comment": "A dead `if` branch in sloppy code can declare a plain function, not only a `var`. Annex B.3.2.1 hoists that declaration to a binding of the enclosing function too, initialized to `undefined`, whether or not the branch ever runs. `withBlock`, `mixed`, `tryWrapped`, and `unused` cover the fixed case: a braced declaration (directly, and nested inside a `try` that is itself an unbraced `if` body), read with and without a `var` alongside it in the same branch, and one no included code reads (stays fully gone, like an unused `var`). `asyncGen` covers a declaration Annex B does not hoist at all. `noBlock`, `lexicalConflict`, `catchParam`, and `dualDecl` are known, narrower gaps the fix declines rather than risk invalid syntax or a wrong value for: an unbraced declaration, a declaration whose Annex B binding's scope has an intervening lexical declaration of the same name (plus the one Annex B.3.4 itself permits, a matching `catch` parameter), and two declarations of the same name where only one conflicts. A build with the option off already gives the right `undefined` for three of those four (`noBlock`, `catchParam`, `dualDecl`); only `lexicalConflict` throws there too, since the conflict is real in plain JS as well. `helper.cjs` has no exports and is only reachable through `onDemandWrapping.commonjs`, the shape internal-docs/advanced-tree-shaking/design.md names under \"Known limitations\".",
+  "config": {
+    "format": "cjs",
+    "experimental": {
+      "advancedTreeshaking": true,
+      "onDemandWrapping": {
+        "commonjs": true
+      }
+    }
+  }
+}

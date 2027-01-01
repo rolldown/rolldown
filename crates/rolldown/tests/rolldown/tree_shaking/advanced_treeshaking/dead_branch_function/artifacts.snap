@@ -1,0 +1,111 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// helper.cjs
+globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+function withBlock() {
+	var helper;
+	let result;
+	try {
+		result = String(helper);
+	} catch (e) {
+		result = e.constructor.name;
+	}
+	return result;
+}
+log(`withBlock_${withBlock()}`);
+function noBlock() {
+	let result;
+	try {
+		result = String(bare);
+	} catch (e) {
+		result = e.constructor.name;
+	}
+	return result;
+}
+log(`noBlock_${noBlock()}`);
+function mixed() {
+	var kept, mixedFn;
+	let result;
+	try {
+		result = String(mixedFn);
+	} catch (e) {
+		result = e.constructor.name;
+	}
+	return `${kept}_${result}`;
+}
+log(`mixed_${mixed()}`);
+function unused() {
+	return "unused_done";
+}
+log(unused());
+function asyncGen() {
+	let asyncResult;
+	try {
+		asyncResult = String(asyncFn);
+	} catch (e) {
+		asyncResult = e.constructor.name;
+	}
+	let genResult;
+	try {
+		genResult = String(genFn);
+	} catch (e) {
+		genResult = e.constructor.name;
+	}
+	return `${asyncResult}_${genResult}`;
+}
+log(`asyncGen_${asyncGen()}`);
+function lexicalConflict() {
+	for (let conflictFn = 0; conflictFn < 1; conflictFn++);
+	let result;
+	try {
+		result = String(conflictFn);
+	} catch (e) {
+		result = e.constructor.name;
+	}
+	return result;
+}
+log(`lexicalConflict_${lexicalConflict()}`);
+function catchParam() {
+	try {
+		throw 1;
+	} catch (conflictFn) {}
+	let result;
+	try {
+		result = String(conflictFn);
+	} catch (e) {
+		result = e.constructor.name;
+	}
+	return result;
+}
+log(`catchParam_${catchParam()}`);
+function dualDecl() {
+	for (let conflictFn2 = 0; conflictFn2 < 1; conflictFn2++);
+	let result;
+	try {
+		result = String(conflictFn2);
+	} catch (e) {
+		result = e.constructor.name;
+	}
+	return result;
+}
+log(`dualDecl_${dualDecl()}`);
+function tryWrapped() {
+	var tryFn;
+	let result;
+	try {
+		result = String(tryFn);
+	} catch (e) {
+		result = e.constructor.name;
+	}
+	return result;
+}
+log(`tryWrapped_${tryWrapped()}`);
+
+```

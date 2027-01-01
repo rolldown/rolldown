@@ -6,9 +6,10 @@ use oxc::{
     AstKind,
     ast::{
       Argument, ArrowFunctionExpression, BindingPattern, CallExpression, Class, ClassElement,
-      Expression, FormalParameters, Function, FunctionBody, IdentifierReference, ObjectExpression,
+      DoWhileStatement, Expression, ForInStatement, ForOfStatement, ForStatement, FormalParameters,
+      Function, FunctionBody, IdentifierReference, IfStatement, LabeledStatement, ObjectExpression,
       ObjectMethodKind, ObjectPropertyKind, Program, PropertyKey, Statement, SwitchCase,
-      TryStatement, VariableDeclarationKind,
+      TryStatement, VariableDeclarationKind, WhileStatement,
     },
   },
   ast_visit::{VisitJs, walk_js},
@@ -271,34 +272,119 @@ pub fn contains_return(stmt: &Statement) -> bool {
   finder.found
 }
 
-/// Whether `stmt` declares a `var` of the current function. Removing such a statement would
-/// remove the declaration.
+/// Whether removing `stmt` would remove a `var`, or a sloppy-mode function declaration (Annex
+/// B.3.2.1 hoists it to a `var` binding too; see `var_bindings`).
 pub fn contains_var_decl(stmt: &Statement) -> bool {
-  let mut finder = Finder {
-    matches: |kind: &AstKind| matches!(kind, AstKind::VariableDeclaration(decl) if decl.kind == VariableDeclarationKind::Var),
-    into_arrows: false,
-    into_classes: false,
-    found: false,
-  };
-  finder.visit_statement(stmt);
-  finder.found
+  let (vars, fns) = var_bindings(stmt, false);
+  !vars.is_empty() || !fns.is_empty()
 }
 
-/// The bindings that the `var` declarations of the current function in `stmt` declare, in
-/// source order and without duplicates. Like `contains_var_decl`, it does not look into nested
-/// functions or classes.
-pub fn var_bindings(stmt: &Statement) -> Vec<SymbolId> {
+/// `var` bindings declared in `stmt`, and separately the plain (non-`async`, non-generator)
+/// function declarations in it, each paired with the scope its params and body introduce.
+/// Both lists are in source order, deduped, and skip nested functions and classes. A function
+/// declaration that is itself the unbraced body of an `if`/`for`/`while`/`do...while`/label is
+/// left out of `fns`: Annex B.3.3 wraps it in an implicit block first, which the caller's scope
+/// walk doesn't model (see `is_hoistable_fn_decl`). `in_body_position` is that same concern for
+/// `stmt` itself: pass `true` when the caller took it as an `if`'s consequent/alternate
+/// (`walk_if`'s `dead`), `false` for a statement-list item.
+pub fn var_bindings(
+  stmt: &Statement,
+  in_body_position: bool,
+) -> (Vec<SymbolId>, Vec<(SymbolId, Option<ScopeId>)>) {
   let mut collector = VarBindings::default();
-  collector.visit_statement(stmt);
-  collector.symbols
+  if in_body_position {
+    collector.visit_body(stmt);
+  } else {
+    collector.visit_statement(stmt);
+  }
+  (collector.vars, collector.fns)
 }
 
 #[derive(Default)]
 struct VarBindings {
-  symbols: Vec<SymbolId>,
+  vars: Vec<SymbolId>,
+  fns: Vec<(SymbolId, Option<ScopeId>)>,
+}
+
+impl VarBindings {
+  /// A single-statement position (`if` consequent/alternate, loop body, label body): skip a
+  /// bare function declaration there (Annex B.3.3's implicit-block case), visit anything else
+  /// normally.
+  fn visit_body<'v>(&mut self, stmt: &Statement<'v>) {
+    if matches!(stmt, Statement::FunctionDeclaration(_)) {
+      return;
+    }
+    self.visit_statement(stmt);
+  }
 }
 
 impl<'v> VisitJs<'v> for VarBindings {
+  // Same as the default `walk_js::walk_*` for each, just routing the single-statement body
+  // through `visit_body` instead of `visit_statement`.
+
+  fn visit_if_statement(&mut self, it: &IfStatement<'v>) {
+    self.visit_expression(&it.test);
+    self.visit_body(&it.consequent);
+    if let Some(alternate) = &it.alternate {
+      self.visit_body(alternate);
+    }
+  }
+
+  fn visit_for_statement(&mut self, it: &ForStatement<'v>) {
+    if let Some(init) = &it.init {
+      self.visit_for_statement_init(init);
+    }
+    if let Some(test) = &it.test {
+      self.visit_expression(test);
+    }
+    if let Some(update) = &it.update {
+      self.visit_expression(update);
+    }
+    self.visit_body(&it.body);
+  }
+
+  fn visit_for_in_statement(&mut self, it: &ForInStatement<'v>) {
+    self.visit_for_statement_left(&it.left);
+    self.visit_expression(&it.right);
+    self.visit_body(&it.body);
+  }
+
+  fn visit_for_of_statement(&mut self, it: &ForOfStatement<'v>) {
+    self.visit_for_statement_left(&it.left);
+    self.visit_expression(&it.right);
+    self.visit_body(&it.body);
+  }
+
+  fn visit_while_statement(&mut self, it: &WhileStatement<'v>) {
+    self.visit_expression(&it.test);
+    self.visit_body(&it.body);
+  }
+
+  fn visit_do_while_statement(&mut self, it: &DoWhileStatement<'v>) {
+    self.visit_body(&it.body);
+    self.visit_expression(&it.test);
+  }
+
+  fn visit_labeled_statement(&mut self, it: &LabeledStatement<'v>) {
+    self.visit_body(&it.body);
+  }
+
+  fn visit_function(&mut self, it: &Function<'v>, _flags: ScopeFlags) {
+    if it.is_declaration()
+      && !it.r#async
+      && !it.generator
+      && let Some(id) = &it.id
+      && let Some(symbol_id) = id.symbol_id.get()
+      && !self.fns.iter().any(|&(existing, _)| existing == symbol_id)
+    {
+      self.fns.push((symbol_id, it.scope_id.get()));
+    }
+  }
+
+  fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'v>) {}
+
+  fn visit_class(&mut self, _it: &Class<'v>) {}
+
   fn enter_node(&mut self, kind: AstKind<'v>) {
     if let AstKind::VariableDeclaration(decl) = kind
       && decl.kind == VariableDeclarationKind::Var
@@ -306,20 +392,14 @@ impl<'v> VisitJs<'v> for VarBindings {
       for declarator in &decl.declarations {
         for id in declarator.id.get_binding_identifiers() {
           if let Some(symbol_id) = id.symbol_id.get()
-            && !self.symbols.contains(&symbol_id)
+            && !self.vars.contains(&symbol_id)
           {
-            self.symbols.push(symbol_id);
+            self.vars.push(symbol_id);
           }
         }
       }
     }
   }
-
-  fn visit_function(&mut self, _it: &Function<'v>, _flags: ScopeFlags) {}
-
-  fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'v>) {}
-
-  fn visit_class(&mut self, _it: &Class<'v>) {}
 }
 
 /// Whether `try_stmt` can discard a throw of its block: it has a `catch` clause, or its `finally`

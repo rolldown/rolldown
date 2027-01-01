@@ -12,7 +12,7 @@ use oxc::{
     },
   },
   ast_visit::VisitJs,
-  semantic::SymbolId,
+  semantic::{ScopeId, SymbolId},
 };
 use rolldown_common::{ModuleIdx, SymbolRef};
 
@@ -187,19 +187,59 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
     self.excluded.push(Excluded::Expr(expr));
   }
 
-  /// Exclude `stmt`, a statement that never runs: the dead branch of a folded `if` statement or
-  /// a statement after a jump. Its `var` declarations still declare bindings of the function, so
-  /// the bindings that included code can use stay as `var a, b;` (see
-  /// `TreeShakingRewrites::hoisted_vars`).
-  fn exclude_dead_stmt(&mut self, stmt: &'a Statement<'a>) {
+  /// Exclude `stmt`, a statement that never runs (a folded `if`'s dead branch, or one after a
+  /// jump). Its `var` declarations still bind the function, so code that uses them keeps a
+  /// rewritten `var a, b;` (see `TreeShakingRewrites::hoisted_vars`); a sloppy-mode function
+  /// declaration does too (design.md S4, `is_fn_decl_unused`). `in_body_position` forwards to
+  /// `collect::var_bindings`: `true` for an `if`'s consequent/alternate, `false` for a
+  /// statement-list item.
+  fn exclude_dead_stmt(&mut self, stmt: &'a Statement<'a>, in_body_position: bool) {
     self.exclude_stmt(stmt);
-    let symbols = collect::var_bindings(stmt)
+    let (vars, fns) = collect::var_bindings(stmt, in_body_position);
+    let symbols = vars
       .into_iter()
+      .chain(
+        fns
+          .into_iter()
+          .filter(|&(symbol_id, fn_scope)| self.is_hoistable_fn_decl(symbol_id, fn_scope))
+          .map(|(symbol_id, _)| symbol_id),
+      )
       .filter(|symbol_id| self.is_var_kept(*symbol_id))
       .collect::<Vec<_>>();
     if !symbols.is_empty() {
       self.rewrites.hoisted_vars.insert(stmt.node_id(), symbols);
     }
+  }
+
+  /// Whether rewriting the function declaration that binds `symbol_id` as `var name;` is sound:
+  /// Annex B hoists it to a `var` of its enclosing function (`fn_scope`), and no lexical binding
+  /// of the same name sits between that scope and the `var`'s target scope — the same reach
+  /// FunctionDeclarationInstantiation and oxc's own symbol move both use. `scope_flags(target)
+  /// .is_var()` is a second, independent guard: a non-function, non-module-top target was never
+  /// this binding's real scope. `fn_scope` is `None` with no scope to check from (a function
+  /// expression, or no semantic analysis), so decline.
+  fn is_hoistable_fn_decl(&self, symbol_id: SymbolId, fn_scope: Option<ScopeId>) -> bool {
+    let Some(fn_scope) = fn_scope else { return false };
+    self.an.env.module(self.module).is_some_and(|facts| {
+      let scoping = facts.scopes.scoping();
+      let target = scoping.symbol_scope_id(symbol_id);
+      let target_flags = scoping.scope_flags(target);
+      if !target_flags.is_var() || target_flags.is_strict_mode() {
+        return false;
+      }
+      let name = scoping.symbol_name(symbol_id);
+      let mut current = fn_scope;
+      loop {
+        let Some(parent) = scoping.scope_parent_id(current) else { return false };
+        if parent == target {
+          return true;
+        }
+        if scoping.scope_has_binding(parent, name.into()) {
+          return false;
+        }
+        current = parent;
+      }
+    })
   }
 
   /// Whether the declaration of the `var` binding `symbol_id` must stay when the statement that
@@ -697,7 +737,7 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
     let mut reachable = true;
     for stmt in stmts {
       if !reachable && (!stmt.is_declaration() || is_var_stmt(stmt)) {
-        self.exclude_dead_stmt(stmt);
+        self.exclude_dead_stmt(stmt, false);
         self.rewrites.removed_stmts.insert(stmt.node_id());
         continue;
       }
@@ -902,7 +942,7 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
         (if_stmt.alternate.as_ref(), Some(&if_stmt.consequent))
       };
       if let Some(dead) = dead {
-        self.exclude_dead_stmt(dead);
+        self.exclude_dead_stmt(dead, true);
       }
       if let Some(live) = live {
         self.walk_branch(live);

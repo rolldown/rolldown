@@ -220,10 +220,12 @@ pub fn emit_sourcemap(
   map: &mut SourceMap,
   map_filename: &str,
   debug_id: u128,
+  mut serialized: Option<String>,
 ) -> BuildResult<Option<OutputAsset>> {
   if options.sourcemap_debug_ids && options.sourcemap.is_some() {
     let debug_id_str = uuid_v4_string_from_u128(debug_id);
     map.set_debug_id(&debug_id_str);
+    serialized = None;
 
     process_sourcemap_related_reference(code, |source| {
       source.push_str("# debugId=");
@@ -237,7 +239,7 @@ pub fn emit_sourcemap(
       SourceMapType::File | SourceMapType::Hidden => {
         // `to_json_string` reserves up to six times the string bytes of a small map, and this
         // string stays alive as the `.map` asset.
-        let mut source = map.to_json_string();
+        let mut source = serialized.unwrap_or_else(|| map.to_json_string());
         source.shrink_to_fit();
         if matches!(sourcemap, SourceMapType::File) {
           process_sourcemap_related_reference(code, |source| {
@@ -255,10 +257,12 @@ pub fn emit_sourcemap(
         }));
       }
       SourceMapType::Inline => {
-        let data_url = map.to_data_url();
+        let encoded = rolldown_utils::base64::to_standard_base64(
+          serialized.unwrap_or_else(|| map.to_json_string()),
+        );
         process_sourcemap_related_reference(code, |source| {
-          source.push_str("# sourceMappingURL=");
-          source.push_str(&data_url);
+          source.push_str("# sourceMappingURL=data:application/json;charset=utf-8;base64,");
+          source.push_str(&encoded);
           Ok(())
         })?;
       }
@@ -385,13 +389,38 @@ mod tests {
   }
 
   #[test]
+  fn hashed_sourcemap_emission_uses_final_map_contents() {
+    for kind in [SourceMapType::File, SourceMapType::Hidden, SourceMapType::Inline] {
+      for debug_ids in [false, true] {
+        let options = NormalizedBundlerOptions {
+          sourcemap: Some(kind),
+          sourcemap_debug_ids: debug_ids,
+          ..Default::default()
+        };
+        let mut map = SourceMapBuilder::default().into_sourcemap().into_owned();
+        map.set_file("main.js");
+        let json = map.to_json_string();
+        let mut code = String::new();
+        let asset =
+          emit_sourcemap(&options, &mut code, &mut map, "main.map", 42, Some(json)).unwrap();
+        if matches!(kind, SourceMapType::Inline) {
+          assert!(asset.is_none());
+          assert!(code.ends_with(&map.to_data_url()));
+        } else {
+          assert_eq!(asset.unwrap().source.as_bytes(), map.to_json_string().as_bytes());
+        }
+      }
+    }
+  }
+
+  #[test]
   fn sourcemap_filenames_remain_in_comments() {
     let options =
       NormalizedBundlerOptions { sourcemap: Some(SourceMapType::File), ..Default::default() };
     let mut map = SourceMapBuilder::default().into_sourcemap().into_owned();
     let filename = "test\u{2028}(filename,{}).map";
     let mut code = String::from("export const value = 42;");
-    let asset = emit_sourcemap(&options, &mut code, &mut map, filename, 0).unwrap().unwrap();
+    let asset = emit_sourcemap(&options, &mut code, &mut map, filename, 0, None).unwrap().unwrap();
     assert_eq!(asset.filename.as_str(), filename);
     assert_eq!(
       code,
@@ -416,7 +445,7 @@ mod tests {
         };
         let mut map = SourceMapBuilder::default().into_sourcemap().into_owned();
         let mut code = String::new();
-        emit_sourcemap(&options, &mut code, &mut map, filename, 0).unwrap();
+        emit_sourcemap(&options, &mut code, &mut map, filename, 0, None).unwrap();
         let base_url = base_url.unwrap_or_default();
         assert_eq!(code, format!("\n//# sourceMappingURL={base_url}{encoded_filename}"));
       }

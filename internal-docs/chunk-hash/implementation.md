@@ -125,7 +125,7 @@ The sourcemap sequence is:
 1. Prepare each sourcemap using preliminary chunk names: set `file`, apply `sourcemapExcludeSources`, `sourcemapIgnoreList`, and `sourcemapPathTransform`, and make source paths relative to the chunk directory.
 2. Resolve chunk hashes and final chunk file names, then update the map's `file` and substitute chunk placeholders in source paths.
 3. If the sourcemap file-name pattern contains `[hash]`, hash the prepared map's serialized JSON.
-4. Resolve the sourcemap file name, then add debug IDs and emit the inline comment or separate asset.
+4. Each worker resolves its map’s file name and reuses the serialized JSON for the inline comment or separate asset. Adding a debug ID changes the JSON after hashing, so those maps are serialized again.
 
 Static path and ignore-list options let each chunk prepare its map on Rayon. When a path transform or ignore list uses a callback, the caller passes the futures to `try_join_all` in chunk order. After hashes are resolved, each worker serializes its chunk's map and updates that chunk's comment. The collector appends the resulting map assets in the original chunk order.
 

@@ -22,7 +22,7 @@ use rolldown_utils::{
     IntoParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator,
   },
   rustc_hash::FxHashSetExt,
-  xxhash::{encode_hash_with_base, xxhash_base64_url},
+  xxhash::{encode_hash_with_base, xxhash_base64_url, xxhash_with_base},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use xxhash_rust::xxh3::{Xxh3, Xxh3Default};
@@ -314,14 +314,7 @@ fn hash_sourcemap_comment(
           &map_hasher.digest128().to_le_bytes(),
           options.hash_characters.base(),
         );
-        let map_hashes = placeholders
-          .iter()
-          .map(|placeholder| (placeholder.as_str(), &map_hash[..placeholder.len()]))
-          .collect();
-        map_filename = Cow::Owned(
-          replace_placeholder_with_hash(&map_filename, &map_hashes, &HASH_PLACEHOLDER_LEFT_FINDER)
-            .into_owned(),
-        );
+        map_filename = Cow::Owned(resolve_sourcemap_hash(&map_filename, placeholders, &map_hash));
       }
       // Normalize the raw filename before URL encoding escapes the placeholder delimiters.
       let mut normalized_filename = Vec::with_capacity(map_filename.len());
@@ -346,37 +339,29 @@ fn finalize_sourcemaps(
   options: &NormalizedBundlerOptions,
   hash_base: u8,
 ) -> BuildResult<()> {
-  // Inline sourcemaps also resolve `[hash]`: the name is still reported on the output chunk
-  // even though no `.map` asset is written.
-  let sourcemap_final_hashes =
-    generate_sourcemap_hashes_by_idx(assets, index_sourcemap_hash_placeholders, hash_base);
-  let sourcemap_hashes_by_placeholder =
-    get_sourcemap_hashes_by_placeholder(&sourcemap_final_hashes, index_sourcemap_hash_placeholders)
-      .collect::<FxHashMap<_, _>>();
-
   let derived = assets
     .par_iter_mut()
-    .map(|asset| -> BuildResult<_> {
+    .zip(index_sourcemap_hash_placeholders.par_iter())
+    .map(|(asset, placeholders)| -> BuildResult<_> {
       let InstantiationKind::Ecma(meta) = &mut asset.meta else {
         return Ok(None);
       };
-      if let Some(filename) = &mut meta.sourcemap_filename
-        && let Cow::Owned(replaced) = replace_placeholder_with_hash(
-          filename,
-          &sourcemap_hashes_by_placeholder,
-          &HASH_PLACEHOLDER_LEFT_FINDER,
-        )
-      {
-        *filename = replaced;
-      }
-
       let mut code = mem::take(&mut asset.content).try_into_string()?;
       let emitted = if let Some(map) = &mut asset.map {
+        // Inline maps also report a filename. Hash before adding debug IDs.
+        // See internal-docs/chunk-hash/implementation.md.
+        let mut serialized = None;
+        if let (Some(filename), Some(placeholders)) = (&mut meta.sourcemap_filename, placeholders) {
+          let json = map.to_json_string();
+          let hash = xxhash_with_base(json.as_bytes(), hash_base);
+          *filename = resolve_sourcemap_hash(filename, placeholders, &hash);
+          serialized = Some(json);
+        }
         let filename = meta
           .sourcemap_filename
           .as_deref()
           .map_or_else(|| Cow::Owned(concat_string!(asset.filename, ".map")), Cow::Borrowed);
-        emit_sourcemap(options, &mut code, map, &filename, meta.debug_id)?
+        emit_sourcemap(options, &mut code, map, &filename, meta.debug_id, serialized)?
       } else {
         None
       };
@@ -429,40 +414,12 @@ fn replace_sourcemap_source_placeholders(
   }
 }
 
-fn generate_sourcemap_hashes_by_idx(
-  assets: &AssetVec,
-  index_sourcemap_hash_placeholders: &IndexVec<InsChunkIdx, Option<Vec<String>>>,
-  hash_base: u8,
-) -> Vec<(InsChunkIdx, String)> {
-  assets
-    .par_iter()
-    .enumerate()
-    .filter_map(|(idx, asset)| {
-      let idx = InsChunkIdx::from(idx);
-      let (Some(map), InstantiationKind::Ecma(_)) = (&asset.map, &asset.meta) else {
-        return None;
-      };
-      index_sourcemap_hash_placeholders[idx].as_ref()?;
-      let mut hasher = Xxh3::default();
-      hasher.update(map.to_json_string().as_bytes());
-      let hash = encode_hash_with_base(&hasher.digest128().to_le_bytes(), hash_base);
-      Some((idx, hash))
-    })
-    .collect()
-}
-
-fn get_sourcemap_hashes_by_placeholder<'a>(
-  sourcemap_final_hashes: &'a [(InsChunkIdx, String)],
-  index_sourcemap_hash_placeholders: &'a IndexVec<InsChunkIdx, Option<Vec<String>>>,
-) -> impl Iterator<Item = (&'a str, &'a str)> {
-  sourcemap_final_hashes
+fn resolve_sourcemap_hash(filename: &str, placeholders: &[String], hash: &str) -> String {
+  let hashes = placeholders
     .iter()
-    .filter_map(|(idx, hash)| {
-      index_sourcemap_hash_placeholders[*idx].as_ref().map(|placeholders| {
-        placeholders.iter().map(|placeholder| (placeholder.as_str(), &hash[..placeholder.len()]))
-      })
-    })
-    .flatten()
+    .map(|placeholder| (placeholder.as_str(), &hash[..placeholder.len()]))
+    .collect();
+  replace_placeholder_with_hash(filename, &hashes, &HASH_PLACEHOLDER_LEFT_FINDER).into_owned()
 }
 
 // Bound the memory retained by each thread even when the walk records many repeated references.

@@ -19,6 +19,10 @@ impl PreliminaryFilename {
   pub fn hash_placeholder(&self) -> Option<&[String]> {
     self.hash_placeholder.as_deref()
   }
+
+  pub fn take_hash_placeholder(&mut self) -> Option<Vec<String>> {
+    self.hash_placeholder.take()
+  }
 }
 
 impl Deref for PreliminaryFilename {

@@ -1,0 +1,8 @@
+{
+  "_comment": "A binding with more than one declaration (two `var`s, or a `var` of the name of a parameter) can hold the value of each initializer. A write through it must reach each of them.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

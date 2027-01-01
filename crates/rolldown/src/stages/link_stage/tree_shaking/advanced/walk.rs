@@ -479,7 +479,20 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
       self.an.register_local_decl(declarator, self.site);
       self.walk_pattern_parts(&declarator.id);
       if let Some(init) = &declarator.init {
-        let demand = self.init_demand(&declarator.id, init);
+        // A binding with another declaration (a `var` declared again, or a `var` of the name of
+        // a parameter or a function) can hold the value of each declaration, and the facts
+        // follow only one of them. So each initializer escapes.
+        let redeclared = self.an.env.module(self.module).is_none_or(|facts| {
+          declarator.id.get_binding_identifiers().iter().any(|id| {
+            id.symbol_id.get().is_none_or(|symbol_id| {
+              // oxc records no redeclaration for a `var` of the name of a simple parameter.
+              !facts.scopes.scoping().symbol_redeclarations(symbol_id).is_empty()
+                || self.an.state.params.contains_key(&(self.module, symbol_id))
+            })
+          })
+        });
+        let demand =
+          if redeclared { PathTree::whole() } else { self.init_demand(&declarator.id, init) };
         self.walk_expr(init, &demand);
       }
     }

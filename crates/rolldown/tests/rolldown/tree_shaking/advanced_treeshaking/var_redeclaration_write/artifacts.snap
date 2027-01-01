@@ -1,0 +1,36 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+var f = { x: true };
+var b = { x: true };
+var f = b;
+f.x = false;
+function local() {
+	var c = { x: true };
+	var g = { x: 1 };
+	var g = c;
+	g.x = false;
+	if (c.x) return "stale";
+	return "written";
+}
+function param(h) {
+	var d = { x: true };
+	var h = d;
+	h.x = false;
+	if (d.x) return "stale";
+	return "written";
+}
+const results = [
+	b.x ? "stale" : "written",
+	local(),
+	param({ x: 1 })
+];
+export { results };
+
+```

@@ -338,6 +338,13 @@ impl<'a> Analyzer<'_, 'a> {
       pattern => Some(pattern),
     };
     for id in declarator.id.get_binding_identifiers() {
+      // A `var` of the name of a parameter writes the parameter, and oxc records no
+      // redeclaration or write reference for it.
+      if let Some(symbol_id) = id.symbol_id.get()
+        && self.state.params.contains_key(&(site.module, symbol_id))
+      {
+        self.state.mark_reassigned(SymbolRef::from((site.module, symbol_id)));
+      }
       if let Some(symbol_id) = id.symbol_id.get()
         && !self.env.symbols.is_declared_in_root_scope((site.module, symbol_id).into())
       {

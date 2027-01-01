@@ -162,7 +162,10 @@ pub fn replace_placeholder_with_hash<'a>(
   final_hashes_by_placeholder: &FxHashMap<impl Borrow<str> + Eq + Hash, &'a str>,
   finder: &'a Finder<'static>,
 ) -> Cow<'a, str> {
-  // Check for placeholders directly
+  if final_hashes_by_placeholder.is_empty() {
+    return Cow::Borrowed(source);
+  }
+
   let mut placeholders = find_hash_placeholders(source, finder).peekable();
   if placeholders.peek().is_none() {
     return Cow::Borrowed(source);
@@ -286,6 +289,13 @@ fn test_find_hash_placeholders_multi_byte_chars() {
   let placeholders: Vec<_> = find_hash_placeholders(s, &HASH_PLACEHOLDER_LEFT_FINDER).collect();
   assert_eq!(placeholders.len(), 1);
   assert_eq!(placeholders[0].2, "!~{001}~");
+}
+
+#[test]
+fn test_empty_hash_map_borrows_source() {
+  let hashes = FxHashMap::<&str, &str>::default();
+  let result = replace_placeholder_with_hash("!~{000}~", &hashes, &HASH_PLACEHOLDER_LEFT_FINDER);
+  assert!(matches!(result, Cow::Borrowed("!~{000}~")));
 }
 
 #[test]

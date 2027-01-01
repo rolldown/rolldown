@@ -51,12 +51,10 @@ pub async fn finalize_assets(
     .par_iter_mut()
     .filter_map(|chunk| {
       let map = chunk.map.as_mut()?;
-      let ecma_meta = &mut chunk.ecma_meta;
       let filename = chunk.preliminary_filename.as_str();
-      let file_path = options.cwd.join(&options.out_dir).join(filename);
-      ecma_meta.file_dir =
-        file_path.parent().expect("chunk file name should have a parent").to_path_buf();
-      Some(prepare_sourcemap(options, map, &ecma_meta.file_dir, filename))
+      let mut file_dir = options.cwd.join(&options.out_dir).join(filename);
+      assert!(file_dir.pop(), "chunk file name should have a parent");
+      Some(prepare_sourcemap(options, map, file_dir, filename))
     })
     .collect::<Vec<_>>();
   try_join_all(maps).await?;
@@ -199,9 +197,6 @@ pub async fn finalize_assets(
         .into()
       });
       if let Some(map) = &mut instantiated_chunk.map {
-        let file_path = options.cwd.join(&options.out_dir).join(filename.as_str());
-        ecma_meta.file_dir =
-          file_path.parent().expect("chunk file name should have a parent").to_path_buf();
         // An empty filename has no basename; output validation rejects it later.
         let filename_path = Path::new(filename.as_str());
         map.set_file(filename_path.file_name().map_or(filename.as_str(), |n| n.to_str().unwrap()));

@@ -1053,7 +1053,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       return Ok(None);
     };
     let file_dir = self.options.cwd.as_path().join(&self.options.out_dir);
-    prepare_sourcemap(&self.options, &mut map, &file_dir, HMR_PATCH_FILENAME).await?;
+    prepare_sourcemap(&self.options, &mut map, file_dir, HMR_PATCH_FILENAME).await?;
     match self.options.sourcemap {
       Some(SourceMapType::File | SourceMapType::Hidden) => Ok(Some(map.to_json_string())),
       Some(SourceMapType::Inline) => {

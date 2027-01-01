@@ -111,7 +111,7 @@ impl<'a> VisitJs<'a> for WriteDeopter<'_, '_, 'a> {
           .visit_simple_assignment_target(target),
       },
       AstKind::UnaryExpression(unary) if unary.operator == UnaryOperator::Delete => {
-        if let Some(member) = unary.argument.without_parentheses().as_member_expression() {
+        if let Some(member) = delete_target(&unary.argument) {
           self.an.deopt_member_delete(member, self.site);
         }
       }
@@ -1917,7 +1917,7 @@ impl<'a> Analyzer<'_, 'a> {
     cx: Cx<'a>,
   ) -> bool {
     match unary.operator {
-      UnaryOperator::Delete => match unary.argument.without_parentheses().as_member_expression() {
+      UnaryOperator::Delete => match delete_target(&unary.argument) {
         Some(member) => self.delete_effects(member, cx),
         None => true,
       },
@@ -2008,5 +2008,14 @@ impl<'a> Analyzer<'_, 'a> {
       .env
       .module(cx.site.module)
       .is_none_or(|facts| member.may_have_side_effects(&OxcCtx { env: self.env, facts }))
+  }
+}
+
+/// The member expression that `delete arg` removes. An optional chain (`delete a?.b`,
+/// `delete (a?.b.c)`) deletes its last member when the chain does not short-circuit.
+pub fn delete_target<'a>(arg: &'a Expression<'a>) -> Option<&'a MemberExpression<'a>> {
+  match arg.without_parentheses() {
+    Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
+    arg => arg.as_member_expression(),
   }
 }

@@ -1331,13 +1331,12 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
   }
 
   fn walk_delete(&mut self, arg: &'a Expression<'a>) {
-    match arg.without_parentheses() {
-      target @ oxc::ast::match_member_expression!(Expression) => {
-        let member = target.to_member_expression();
+    match super::effects::delete_target(arg) {
+      Some(member) => {
         self.an.deopt_member_delete(member, self.site);
         self.walk_member_write(member, false, None);
       }
-      arg => self.walk_expr(arg, &PathTree::default()),
+      None => self.walk_expr(arg, &PathTree::default()),
     }
   }
 }

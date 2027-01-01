@@ -1,0 +1,8 @@
+{
+  "_comment": "`delete` of an optional chain is a `delete` of its last member, so later reads of the property do not fold.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

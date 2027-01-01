@@ -315,7 +315,7 @@ fn hash_sourcemap_comment(
         );
         let map_hashes = placeholders
           .iter()
-          .map(|placeholder| (placeholder.clone(), &map_hash[..placeholder.len()]))
+          .map(|placeholder| (placeholder.as_str(), &map_hash[..placeholder.len()]))
           .collect();
         map_filename = Cow::Owned(
           replace_placeholder_with_hash(&map_filename, &map_hashes, &HASH_PLACEHOLDER_LEFT_FINDER)
@@ -452,13 +452,13 @@ fn generate_sourcemap_hashes_by_idx(
 
 fn get_sourcemap_hashes_by_placeholder<'a>(
   sourcemap_final_hashes: &'a [(InsChunkIdx, String)],
-  index_sourcemap_hash_placeholders: &IndexVec<InsChunkIdx, Option<Vec<String>>>,
-) -> impl Iterator<Item = (String, &'a str)> {
+  index_sourcemap_hash_placeholders: &'a IndexVec<InsChunkIdx, Option<Vec<String>>>,
+) -> impl Iterator<Item = (&'a str, &'a str)> {
   sourcemap_final_hashes
     .iter()
     .filter_map(|(idx, hash)| {
       index_sourcemap_hash_placeholders[*idx].as_ref().map(|placeholders| {
-        placeholders.iter().map(|placeholder| (placeholder.clone(), &hash[..placeholder.len()]))
+        placeholders.iter().map(|placeholder| (placeholder.as_str(), &hash[..placeholder.len()]))
       })
     })
     .flatten()

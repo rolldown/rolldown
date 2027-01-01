@@ -1,4 +1,5 @@
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
+use std::hash::Hash;
 use std::sync::LazyLock;
 
 use memchr::memmem::Finder;
@@ -158,7 +159,7 @@ impl HashPlaceholderGenerator {
 #[expect(clippy::implicit_hasher)]
 pub fn replace_placeholder_with_hash<'a>(
   source: &'a str,
-  final_hashes_by_placeholder: &FxHashMap<String, &'a str>,
+  final_hashes_by_placeholder: &FxHashMap<impl Borrow<str> + Eq + Hash, &'a str>,
   finder: &'a Finder<'static>,
 ) -> Cow<'a, str> {
   // Check for placeholders directly

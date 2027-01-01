@@ -52,8 +52,7 @@ pub async fn finalize_assets(
     .filter_map(|chunk| {
       let map = chunk.map.as_mut()?;
       let filename = chunk.preliminary_filename.as_str();
-      let mut file_dir = options.cwd.join(&options.out_dir);
-      file_dir.push(filename);
+      let mut file_dir = options.cwd.join(&options.out_dir).join(filename);
       assert!(file_dir.pop(), "chunk file name should have a parent");
       Some(prepare_sourcemap(options, map, file_dir, filename))
     })

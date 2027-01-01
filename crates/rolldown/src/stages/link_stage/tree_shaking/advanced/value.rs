@@ -1217,7 +1217,12 @@ impl<'a> Analyzer<'_, 'a> {
       return false;
     };
     if !func.is_function_declaration() {
-      return false;
+      // The function's own name can call it or pass it on, and we don't track that reference.
+      return func.id.as_ref().and_then(|id| id.symbol_id.get()).is_some_and(|symbol_id| {
+        self.env.module(module).is_none_or(|facts| {
+          !facts.scopes.scoping().get_resolved_reference_ids(symbol_id).is_empty()
+        })
+      });
     }
     let Some(holder) = self.fn_decl_holder(module, func) else {
       return true;

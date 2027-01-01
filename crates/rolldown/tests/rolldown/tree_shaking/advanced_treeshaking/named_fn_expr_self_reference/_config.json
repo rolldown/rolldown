@@ -1,0 +1,8 @@
+{
+  "_comment": "A reference to the own name of a function expression can call it or pass it to unknown code. So the function escapes and its parameters are unknown.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

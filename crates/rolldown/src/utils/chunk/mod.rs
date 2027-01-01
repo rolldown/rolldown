@@ -33,14 +33,14 @@ pub fn generate_pre_rendered_chunk(
     is_dynamic_entry,
     facade_module_id: match &chunk.kind {
       ChunkKind::EntryPoint { module, .. } => {
-        Some(graph.module_table[*module].id().as_str().into())
+        Some(graph.module_table[*module].id().as_arc_str().clone().into())
       }
       ChunkKind::Common => None,
     },
     module_ids: chunk
       .modules
       .iter()
-      .map(|id| graph.module_table[*id].id().as_str().into())
+      .map(|id| graph.module_table[*id].id().as_arc_str().clone().into())
       .collect(),
     exports,
   }

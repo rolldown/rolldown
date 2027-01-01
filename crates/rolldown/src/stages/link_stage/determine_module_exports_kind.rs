@@ -10,15 +10,6 @@ use super::LinkStage;
 impl LinkStage<'_> {
   #[tracing::instrument(level = "debug", skip_all)]
   pub(super) fn determine_module_exports_kind(&mut self) {
-    // Iterate by index so that we can release the iterator borrow on `module_table`
-    // before mutating an importee's `exports_kind` via `as_normal_mut`.
-    let importer_indices: Vec<_> = self
-      .module_table
-      .modules
-      .iter_enumerated()
-      .filter_map(|(idx, m)| matches!(m, Module::Normal(_)).then_some(idx))
-      .collect();
-
     // Wrap every required module, and make one without module syntax CommonJS, before the walk,
     // whose order varies between builds. When code splitting is disabled, `import()` behaves like
     // a `require()` that returns a promise. See
@@ -56,7 +47,7 @@ impl LinkStage<'_> {
       }
     }
 
-    for importer_idx in importer_indices {
+    for importer_idx in self.module_table.modules.indices() {
       let n_records = match &self.module_table[importer_idx] {
         Module::Normal(m) => m.import_records.len(),
         Module::External(_) => continue,

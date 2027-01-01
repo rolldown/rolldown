@@ -175,22 +175,6 @@ impl LinkStage<'_> {
       order.extend(rest);
       return order;
     }
-    // Marks `idx` and what it statically imports, directly or transitively, in `reached`, and
-    // returns the modules it marked.
-    let static_reach = |idx: ModuleIdx, reached: &mut IndexBitSet<ModuleIdx>| {
-      let mut marked = vec![];
-      let mut stack = vec![idx];
-      while let Some(idx) = stack.pop() {
-        if reached.set_bit(idx) {
-          marked.push(idx);
-          let records = modules[idx].import_records().iter();
-          stack.extend(
-            records.filter(|rec| rec.kind.is_static()).filter_map(|rec| rec.resolved_module),
-          );
-        }
-      }
-      marked
-    };
     let node = |idx: ModuleIdx| NodeIndex::new(idx.index());
     // Dominators in the import graph, rooted at the input and emitted entries, and the positions
     // a depth-first walk of the dominator tree gives each module and the modules it dominates:
@@ -233,9 +217,9 @@ impl LinkStage<'_> {
       (dominators, ranges)
     });
     // Whether `z` and what it statically imports run one after another, without interleaving.
-    let runs_in_order = |z: ModuleIdx| {
-      let mut loaded = IndexBitSet::new(modules.len());
-      static_reach(z, &mut loaded).into_iter().all(|idx| match &modules[idx] {
+    // Marks them in `loaded`: all of them when the answer is yes.
+    let runs_in_order = |z: ModuleIdx, loaded: &mut IndexBitSet<ModuleIdx>| {
+      self.static_reach(z, loaded).all(|idx| match &modules[idx] {
         Module::Normal(module) => !module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait),
         // Any `node:` or `bun:` id is a built-in, and no built-in uses top-level await.
         Module::External(module) => is_node_like_builtin(&module.id),
@@ -282,11 +266,11 @@ impl LinkStage<'_> {
     };
     let mut evaluated = IndexBitSet::new(modules.len());
     for &idx in &order {
-      static_reach(idx, &mut evaluated);
+      self.static_reach(idx, &mut evaluated).for_each(drop);
     }
     for &x in &rest {
       // The modules first walked from `x`.
-      let mut pending = static_reach(x, &mut evaluated);
+      let mut pending: Vec<_> = self.static_reach(x, &mut evaluated).collect();
       // Only an entry among them can be walked before `x`: build the dominator tree only then.
       if pending.iter().any(|&idx| idx != x && self.entries.contains_key(&idx)) {
         let (dominators, ranges) = &*dominators;
@@ -310,10 +294,12 @@ impl LinkStage<'_> {
           let exclusive = rest.iter().all(|&entry| {
             !importers.has_bit(entry) || ranges[z.index()].contains(&ranges[entry.index()].start)
           });
-          if exclusive && runs_in_order(z) {
+          if !exclusive {
+            continue;
+          }
+          let mut loaded = IndexBitSet::new(modules.len());
+          if runs_in_order(z, &mut loaded) {
             order.push(z);
-            let mut loaded = IndexBitSet::new(modules.len());
-            static_reach(z, &mut loaded);
             pending.retain(|&idx| !loaded.has_bit(idx));
           }
         }
@@ -323,12 +309,34 @@ impl LinkStage<'_> {
       if pending.iter().any(|&idx| idx != x && self.entries.contains_key(&idx))
         && let Some(z) = first_loaded_entry(&pending)
         && z != x
-        && runs_in_order(z)
+        && runs_in_order(z, &mut IndexBitSet::new(modules.len()))
       {
         order.push(z);
       }
       order.push(x);
     }
     order
+  }
+
+  /// Marks and yields newly reached modules as the caller walks static imports.
+  fn static_reach(
+    &self,
+    idx: ModuleIdx,
+    reached: &mut IndexBitSet<ModuleIdx>,
+  ) -> impl Iterator<Item = ModuleIdx> {
+    let modules = &self.module_table.modules;
+    let mut stack = vec![idx];
+    iter::from_fn(move || {
+      while let Some(idx) = stack.pop() {
+        if reached.set_bit(idx) {
+          let records = modules[idx].import_records().iter();
+          stack.extend(
+            records.filter(|rec| rec.kind.is_static()).filter_map(|rec| rec.resolved_module),
+          );
+          return Some(idx);
+        }
+      }
+      None
+    })
   }
 }

@@ -22,22 +22,22 @@ impl GenerateStage<'_> {
       return Ok(());
     };
     let runtime_idx = self.link_output.runtime.id();
-    let candidates = self
-      .link_output
-      .module_table
-      .modules
-      .iter()
-      .filter_map(Module::as_normal)
-      .filter(|module| module.idx != runtime_idx && self.link_output.metas[module.idx].is_included)
-      .sorted_unstable_by(|a, b| a.stable_id.cmp(&b.stable_id))
-      .collect_vec();
+    let included_modules =
+      self.link_output.module_table.modules.iter().filter_map(Module::as_normal).filter(|module| {
+        module.idx != runtime_idx && self.link_output.metas[module.idx].is_included
+      });
 
     let mut excluded_modules = FxHashSet::default();
-    for module in &candidates {
+    let mut candidates = Vec::new();
+    for module in included_modules {
       if DECLARATION_FILE_SUFFIXES.iter().any(|suffix| module.id.as_str().ends_with(suffix)) {
         excluded_modules.insert(module.idx);
       }
+      if !options.exclude.is_empty() {
+        candidates.push(module);
+      }
     }
+    candidates.sort_unstable_by(|a, b| a.stable_id.cmp(&b.stable_id));
     let ids = candidates.iter().map(|module| module.id.as_str()).collect_vec();
     for test in &options.exclude {
       let matched =

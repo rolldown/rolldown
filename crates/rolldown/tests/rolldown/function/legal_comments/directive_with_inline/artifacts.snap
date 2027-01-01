@@ -8,8 +8,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // main.js
 /*!
-* legal comment
-*/
+ * legal comment
+ */
 const foo = "foo";
 export { foo };
 

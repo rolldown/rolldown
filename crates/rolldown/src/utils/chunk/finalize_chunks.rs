@@ -496,6 +496,10 @@ fn visit_transitive_dependencies(
   index_direct_dependencies: &IndexVec<InsChunkIdx, Vec<InsChunkIdx>>,
   mut visit: impl FnMut(InsChunkIdx),
 ) -> Option<u128> {
+  if index_direct_dependencies[index].is_empty() {
+    return None;
+  }
+
   TRANSITIVE_DEPS_SCRATCH.with_borrow_mut(|scratch| {
     let TransitiveDepsScratch { ordinals, touched, stack, repeated_refs } = scratch;
     if ordinals.len() < index_direct_dependencies.len() {

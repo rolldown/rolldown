@@ -11,9 +11,9 @@
     "test:webcontainer-fallback": "node ./scripts/prepare-fixture.mjs webcontainer-fallback && vitest run --project webcontainer-fallback"
   },
   "devDependencies": {
-    "@vitest/browser-playwright": "^4.1.6",
-    "@webcontainer/test": "^0.3.0",
-    "playwright": "^1.66.0",
+    "@vitest/browser-playwright": "catalog:",
+    "@webcontainer/test": "catalog:",
+    "playwright": "catalog:",
     "rolldown": "workspace:*",
     "vitest": "catalog:"
   }

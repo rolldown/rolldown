@@ -401,12 +401,8 @@ impl<'a> GenerateStage<'a> {
     let index_pre_generated_names_futures = chunk_table.iter_enumerated().map(|(idx, chunk)| {
       let is_record = self.inline_state.is_record(idx);
       let loaded_record = self.inline_state.loaded_record(idx);
-      let sanitize_filename = self.options.sanitize_filename.clone();
-      let preserve_modules_root = self.options.preserve_modules_root.clone();
-      let input_base = chunk.input_base.clone();
-      let virtual_dirname = self.options.virtual_dirname.clone();
-      let cwd = self.options.cwd.clone();
       async move {
+        let sanitize_filename = &self.options.sanitize_filename;
         if let Some(name) = &chunk.name {
           let name = sanitize_filename.call(name).await?;
           return anyhow::Ok(PreGeneratedChunkName {
@@ -442,9 +438,9 @@ impl<'a> GenerateStage<'a> {
                 // and letting them fall into the `virtual_dirname` join below
                 // would discard the prefix and leak the leading slash into
                 // `[name]`.
-                if let Some(abs) = node_style_absolute(&p, &cwd) {
+                if let Some(abs) = node_style_absolute(&p, &self.options.cwd) {
                   let stripped_by_root =
-                    preserve_modules_root.as_ref().and_then(|preserve_modules_root| {
+                    self.options.preserve_modules_root.as_ref().and_then(|preserve_modules_root| {
                       // See internal-docs/module-id/implementation.md: output paths may normalize separators even
                       // when module ids keep native separators.
                       strip_path_prefix_to_slash(&abs, preserve_modules_root.as_path())
@@ -452,10 +448,10 @@ impl<'a> GenerateStage<'a> {
                   if let Some(relative_path) = stripped_by_root {
                     relative_path
                   } else {
-                    relative_path_to_slash(abs, input_base.as_str())
+                    relative_path_to_slash(abs, chunk.input_base.as_str())
                   }
                 } else {
-                  path_buf_to_slash(PathBuf::from(virtual_dirname.as_str()).join(p))
+                  path_buf_to_slash(PathBuf::from(self.options.virtual_dirname.as_str()).join(p))
                 }
               };
               // The chunk name is also the `[name]` placeholder. Like Rollup, it keeps the
@@ -635,19 +631,24 @@ impl<'a> GenerateStage<'a> {
     };
 
     let normalize = |path: &Path| path.normalize().expect_to_slash();
+    let filename_key = |path: &Path| {
+      let mut key = normalize(path);
+      key.make_ascii_lowercase();
+      key
+    };
     let removed = &chunk_graph.post_chunk_optimization_operations;
     let fixed_names: FxHashSet<_> = chunk_graph
       .chunk_idx_to_reference_ids
       .keys()
       .filter(|idx| !removed.contains_key(idx))
       .filter_map(|&idx| chunk_graph.chunk_table[idx].file_name.as_ref())
-      .map(|name| normalize(name.as_path()))
+      .map(|name| filename_key(name.as_path()))
       .chain(
         self
           .plugin_driver
           .file_emitter
           .asset_and_prebuilt_chunk_filenames()
-          .map(|name| normalize(name.as_path())),
+          .map(|name| filename_key(name.as_path())),
       )
       .collect();
     if fixed_names.is_empty() {
@@ -664,8 +665,7 @@ impl<'a> GenerateStage<'a> {
         && name.hash_placeholder().is_none()
         && !removed.contains_key(idx)
       {
-        let name = normalize(name.as_path());
-        if !fixed_names.contains(&name) {
+        if !fixed_names.contains(&filename_key(name.as_path())) {
           continue;
         }
         let reserved = reserved_names.get_or_insert_with(|| {
@@ -688,7 +688,7 @@ impl<'a> GenerateStage<'a> {
           }
           reserved
         });
-        let name = ArcStr::from(name);
+        let name = ArcStr::from(normalize(name.as_path()));
         let implicit_map = map_files && chunk.preliminary_sourcemap_filename.is_none();
         let mut candidate = make_unique_name(&name, reserved);
         while implicit_map && !try_reserve_unique_name(&map_name(&candidate), reserved) {

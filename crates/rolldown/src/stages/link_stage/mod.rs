@@ -253,6 +253,7 @@ impl<'a> LinkStage<'a> {
           _ => rec.resolved_module,
         })
         .collect();
+      meta.direct_dependency_count = meta.dependencies.len();
       meta.star_exports_from_external_modules = module
         .as_normal()
         .map_or(vec![], |inner| inner.star_exports_from_external_modules(modules_ref).collect());

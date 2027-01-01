@@ -1,0 +1,7 @@
+{
+  "config": {
+    "external": ["node:assert/strict"]
+  },
+  "snapshot": false,
+  "configVariants": [{ "minify": true }]
+}

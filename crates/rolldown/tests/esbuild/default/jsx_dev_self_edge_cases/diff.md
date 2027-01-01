@@ -686,14 +686,15 @@ export {
 import { jsxDEV } from "react/jsx-dev-runtime";
 // typescript-enum.tsx
 var _jsxFileName = "typescript-enum.tsx";
-let Foo = /* @__PURE__ */ function(Foo) {
+let Foo = {};
+(function(Foo) {
 	Foo[Foo["foo"] = /* @__PURE__ */ jsxDEV("div", {}, void 0, false, {
 		fileName: _jsxFileName,
 		lineNumber: 1,
 		columnNumber: 25
 	}, this)] = "foo";
 	return Foo;
-}({});
+})(Foo);
 export { Foo };
 
 ```
@@ -702,13 +703,14 @@ export { Foo };
 ===================================================================
 --- esbuild	/out/typescript-enum.js
 +++ rolldown	typescript-enum.js
-@@ -1,10 +1,11 @@
+@@ -1,10 +1,12 @@
  import {jsxDEV} from "react/jsx-dev-runtime";
 -var Foo = (Foo2 => {
 -    Foo2[Foo2["foo"] = jsxDEV("div", {}, void 0, false, {
 -        fileName: "typescript-enum.tsx",
 +var _jsxFileName = "typescript-enum.tsx";
-+var Foo = (function (Foo) {
++var Foo = {};
++(function (Foo) {
 +    Foo[Foo["foo"] = jsxDEV("div", {}, void 0, false, {
 +        fileName: _jsxFileName,
          lineNumber: 1,
@@ -718,7 +720,7 @@ export { Foo };
 -})(Foo || ({}));
 +    }, this)] = "foo";
 +    return Foo;
-+})({});
++})(Foo);
  export {Foo};
 
 ```

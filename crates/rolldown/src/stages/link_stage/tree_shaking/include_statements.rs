@@ -467,6 +467,9 @@ impl LinkStage<'_> {
         &self.import_cycles,
         self.runtime.id(),
       ))));
+      if let Some(advanced) = context.advanced.as_deref_mut() {
+        advanced.escape_gated_stmts(&entry_module_idxs);
+      }
     }
 
     let (user_defined_entries, mut dynamic_entries): (Vec<_>, Vec<_>) =

@@ -1,0 +1,11 @@
+{
+  "_comment": "With moduleSideEffects false, the top-level statements of dep.js and dep2.js that write the exports join only when main.js uses an own export of the module. A fold of the read must not use the initial value, or the writes never join (rollup#5408).",
+  "config": {
+    "treeshake": {
+      "moduleSideEffects": false
+    },
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

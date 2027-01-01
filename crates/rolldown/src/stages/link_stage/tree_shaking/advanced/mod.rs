@@ -29,9 +29,10 @@ use self::{
   effects::Cx,
   env::Site,
   facts::{PathTree, State},
-  walk::Walker,
+  walk::{EscapeVisitor, Walker},
 };
 use super::include_statements::StmtInclusionVec;
+use oxc::ast_visit::VisitJs;
 
 /// The inputs and the facts, for the value, effect, and walk methods.
 pub struct Analyzer<'s, 'a> {
@@ -93,6 +94,58 @@ impl<'a> AdvancedTreeShaking<'a> {
       state: State::default(),
       walked: FxIndexMap::default(),
       candidates: FxIndexSet::default(),
+    }
+  }
+
+  /// A gated statement of a module whose side effects join on demand (see
+  /// `side_effects_included_on_demand`) runs when the engine includes an own export of the
+  /// module. A fold can remove the last read of that export, and then the sweep never checks the
+  /// statement, so its writes never change the facts. So the analysis gives up on the code that
+  /// such a statement can reach: each read in it escapes and each write makes its binding unknown.
+  pub fn escape_gated_stmts(&mut self, entries: &FxHashSet<ModuleIdx>) {
+    let env = &self.env;
+    let mut stmts = FxIndexSet::default();
+    for facts in env.facts.iter().flatten() {
+      if super::on_demand::side_effects_included_on_demand(facts.module, entries) {
+        for (stmt_idx, info) in env.stmt_infos[facts.idx].iter_enumerated_without_namespace_stmt() {
+          if super::on_demand::is_gated_side_effect_stmt(info) {
+            stmts.insert((facts.idx, stmt_idx));
+          }
+        }
+      }
+    }
+    let mut next = 0;
+    while let Some(&(module, stmt_idx)) = stmts.get_index(next) {
+      next += 1;
+      for reference in &env.stmt_infos[module].get(stmt_idx).referenced_symbols {
+        let symbol = match reference {
+          SymbolOrMemberExprRef::Symbol(symbol_ref) => *symbol_ref,
+          SymbolOrMemberExprRef::MemberExpr(member) => member.object_ref,
+        };
+        let canonical = env.symbols.canonical_ref_for(symbol);
+        let mut targets = vec![canonical];
+        if let Some(ns_module) = env.namespace_module(canonical) {
+          targets.extend(
+            env.metas[ns_module]
+              .sorted_and_non_ambiguous_resolved_exports
+              .keys()
+              .filter_map(|name| env.namespace_export(ns_module, name)),
+          );
+        }
+        for target in targets {
+          if env.module(target.owner).is_some() {
+            for &decl_stmt in env.stmt_infos[target.owner].declared_stmts_by_symbol(&target) {
+              stmts.insert((target.owner, decl_stmt));
+            }
+          }
+        }
+      }
+    }
+    let mut an = Analyzer { env, state: &mut self.state };
+    for (module, stmt_idx) in stmts {
+      if let Some(stmt) = env.module(module).and_then(|facts| facts.stmt(stmt_idx)) {
+        EscapeVisitor { an: &mut an, module }.visit_statement(stmt);
+      }
     }
   }
 

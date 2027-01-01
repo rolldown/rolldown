@@ -1,0 +1,30 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// dep2.js
+let indirect = false;
+(() => {
+	indirect = true;
+})();
+// dep.js
+let direct = false;
+direct = true;
+const options = { enabled: false };
+function enable() {
+	options.enabled = true;
+}
+enable();
+// main.js
+const results = [
+	direct ? "direct" : "no",
+	indirect ? "indirect" : "no",
+	options.enabled ? "enabled" : "no"
+];
+export { results };
+
+```

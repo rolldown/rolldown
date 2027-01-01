@@ -11,6 +11,11 @@ globalThis.log = [];
 function main() {
 	return 1;
 }
-export { main };
+const flags = { used: 1 };
+function write(root) {
+	const c = root.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n;
+	c.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.target.value = flags.used;
+}
+export { main, write };
 
 ```

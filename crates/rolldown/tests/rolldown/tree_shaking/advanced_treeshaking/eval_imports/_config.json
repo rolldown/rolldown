@@ -1,0 +1,9 @@
+{
+  "_comment": "A direct eval in a class field sees its imports. An unreachable eval in the dependency must not keep another module alive.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  },
+  "snapshot": false
+}

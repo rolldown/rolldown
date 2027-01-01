@@ -48,6 +48,23 @@ function shadowed() {
 }
 shadowed();
 if (new Uint8Array([257])[0] === 1) log("LIVE_typed_value");
+const table = /* @__PURE__ */ new Uint8Array(4);
+const alias = table;
+for (let i = 0; i < 2; i++) table[i] = table[i + 2] = 3;
+if (alias[3] === 3) log("LIVE_alias");
+const buffer = /* @__PURE__ */ new ArrayBuffer(2);
+const view = new Uint8Array(buffer);
+for (let i = 0; i < 2; i++) view[i] = 1;
+if (new Uint8Array(buffer)[1]) log("LIVE_buffer");
+const numbers = /* @__PURE__ */ new Uint8Array(1);
+numbers[0] = { valueOf() {
+	log("LIVE_convert");
+	return 1;
+} };
+const big = /* @__PURE__ */ new BigInt64Array(1);
+attempt("LIVE_bigint_write", () => {
+	big[0] = 1;
+});
 const done = true;
 export { done };
 

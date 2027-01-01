@@ -33,6 +33,9 @@ const log = (msg) => globalThis.log.push(msg);
 const globalThis$1 = Object.create(null, { key: { get: () => log("LIVE_shadowed_getter") } });
 globalThis$1.key;
 globalThis$1.key;
+const { key } = globalThis$1;
+const { missing = log("LIVE_default") } = Object;
+const { [log("LIVE_key")]: computed } = Object;
 // main.js
 const rejects = (promise) => promise.then(() => false, (error) => error instanceof TypeError);
 const rejected = Promise.all([

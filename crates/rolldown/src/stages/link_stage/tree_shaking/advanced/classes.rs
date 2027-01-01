@@ -4,11 +4,12 @@
 //! See internal-docs/advanced-tree-shaking/implementation.md.
 
 use oxc::ast::ast::{
-  Class, ClassElement, Expression, MethodDefinition, MethodDefinitionKind, NewExpression,
-  PropertyDefinition, PropertyKey,
+  Class, ClassElement, Expression, MemberExpression, MethodDefinition, MethodDefinitionKind,
+  NewExpression, PropertyDefinition, PropertyKey,
 };
 use oxc_str::CompactStr;
 use rolldown_common::SymbolRef;
+use rustc_hash::FxHashSet;
 
 use super::{
   Analyzer, collect,
@@ -79,6 +80,43 @@ pub enum ClassSlot<'a> {
   /// A computed key or an `accessor` property that the analysis does not know can define the
   /// key.
   Unknown,
+}
+
+/// The target of a simple property assignment to an unused class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClassWrite {
+  Static,
+  Prototype,
+  /// `this.prototype` during the class's own static initialization.
+  ThisPrototype,
+}
+
+impl ClassWrite {
+  /// A static method does not run when the class is defined. A static
+  /// initializer can expose or freeze the class before an external write.
+  /// Return `None` if the syntax alone cannot rule out an effect.
+  fn accessors(self, class: &Class) -> Option<FxHashSet<CompactStr>> {
+    let mut keys = FxHashSet::default();
+    for element in &class.body.body {
+      match element {
+        ClassElement::MethodDefinition(method) if method.decorators.is_empty() => {
+          if method.r#static == (self == Self::Static)
+            && matches!(method.kind, MethodDefinitionKind::Get | MethodDefinitionKind::Set)
+          {
+            if method.key.is_computed() {
+              return None;
+            }
+            keys.insert(static_key_name(&method.key)?);
+          }
+        }
+        ClassElement::PropertyDefinition(prop)
+          if prop.decorators.is_empty() && (self == Self::ThisPrototype || !prop.r#static) => {}
+        ClassElement::StaticBlock(_) if self == Self::ThisPrototype => {}
+        _ => return None,
+      }
+    }
+    Some(keys)
+  }
 }
 
 /// What `extends` gives a class.
@@ -179,7 +217,9 @@ impl<'a> Analyzer<'_, 'a> {
       Ctor::Function(func) => {
         !self.is_fn_object_escaped(&func) && !self.is_entity_key_deopted(func.key(), "prototype")
       }
-      Ctor::Class(class) => !self.is_class_escaped(&class),
+      Ctor::Class(class) => {
+        !self.is_class_escaped(&class) && !self.is_entity_key_deopted(class.key(), "prototype")
+      }
     }
   }
 
@@ -321,7 +361,10 @@ impl<'a> Analyzer<'_, 'a> {
     write: bool,
     defining: bool,
   ) -> bool {
-    if !defining && self.is_class_escaped(class) {
+    if !defining
+      && (self.is_class_escaped(class)
+        || (write && self.state.entity(class.key()).is_some_and(|entity| entity.frozen)))
+    {
       return true;
     }
     match key {
@@ -417,6 +460,98 @@ impl<'a> Analyzer<'_, 'a> {
     }
   }
 
+  /// A direct write to an unused class prototype can neither change a modeled
+  /// string property of the class nor run code when the chain has only data
+  /// properties. Check this before an unknown key would make the class escape.
+  /// See internal-docs/advanced-tree-shaking/implementation.md.
+  pub fn unused_prototype_write(&mut self, member: &'a MemberExpression<'a>, cx: Cx<'a>) -> bool {
+    let Expression::StaticMemberExpression(proto) = member.object().without_parentheses() else {
+      return false;
+    };
+    if proto.property.name != "prototype" || self.env.property_reads_always {
+      return false;
+    }
+    let (class, target) = match proto.object.without_parentheses() {
+      Expression::ThisExpression(_) => {
+        let ThisValue::Class(class) = cx.this else { return false };
+        (class, ClassWrite::ThisPrototype)
+      }
+      Expression::Identifier(_) if !self.expr_effects(&proto.object, cx) => {
+        let Value::Class(class) = self.value(&proto.object, cx.site) else { return false };
+        (class, ClassWrite::Prototype)
+      }
+      _ => return false,
+    };
+    let key = match member {
+      MemberExpression::StaticMemberExpression(m) if m.property.name != "__proto__" => {
+        Some(m.property.name.as_str())
+      }
+      MemberExpression::ComputedMemberExpression(m)
+        if (self.is_symbol_property(&m.expression, cx.site.module)
+          || matches!(self.value(&m.expression, cx.site), Value::Symbol))
+          && !self.expr_effects(&m.expression, cx) =>
+      {
+        None
+      }
+      _ => return false,
+    };
+    self.unused_class_property(class, key, target)
+  }
+
+  /// Whether an unused class and its ancestors have only data properties
+  /// at this key. For a symbol (`None`), bail out on any accessor.
+  pub fn unused_class_property(
+    &mut self,
+    class: ClassValue<'a>,
+    key: Option<&str>,
+    target: ClassWrite,
+  ) -> bool {
+    if self.state.depth >= MAX_DEPTH
+      || self.state.all_objects_deopted
+      || !class.node.decorators.is_empty()
+      || self.is_proto_exposed(class.holder, class.key())
+      || (target != ClassWrite::Static && self.is_entity_key_deopted(class.key(), "prototype"))
+      || self.state.entity(class.key()).is_some_and(|entity| entity.escaped || entity.frozen)
+      || (target != ClassWrite::ThisPrototype
+        && class
+          .holder
+          .is_none_or(|holder| self.state.is_included(holder) || self.state.is_escaped(holder)))
+      || (target == ClassWrite::Static
+        && matches!(
+          key,
+          Some("name" | "length" | "prototype" | "caller" | "arguments" | "__proto__")
+        ))
+    {
+      return false;
+    }
+    let Some(accessors) = self
+      .state
+      .syntax
+      .class_accessors
+      .entry((class.key(), target))
+      .or_insert_with(|| target.accessors(class.node))
+    else {
+      return false;
+    };
+    if key.map_or(!accessors.is_empty(), |key| accessors.contains(key)) {
+      return false;
+    }
+    match self.class_parent(&class) {
+      Parent::Builtin => true,
+      Parent::Ctor(Ctor::Class(parent)) => {
+        self.state.depth += 1;
+        let inherited = match target {
+          ClassWrite::Static => ClassWrite::Static,
+          ClassWrite::Prototype | ClassWrite::ThisPrototype => ClassWrite::Prototype,
+        };
+        let safe = self.unused_class_property(parent, key, inherited);
+        self.state.depth -= 1;
+        safe
+      }
+      _ => false,
+    }
+  }
+
   /// Whether the definition of the class runs code with effects: decorators, `extends`,
   /// computed keys, static fields, and static blocks. Like oxc, the analysis assumes that
   /// `extends` gets a constructor or `null`.
@@ -429,6 +564,10 @@ impl<'a> Analyzer<'_, 'a> {
     {
       return true;
     }
+    self.class_body_effects(class, cx)
+  }
+
+  pub fn class_body_effects(&mut self, class: &'a Class<'a>, cx: Cx<'a>) -> bool {
     for element in &class.body.body {
       let (decorators, key, is_static) = match element {
         ClassElement::MethodDefinition(method) => {
@@ -442,7 +581,10 @@ impl<'a> Analyzer<'_, 'a> {
         return true;
       }
       if let Some(key) = key.as_expression() {
-        if self.expr_effects(key, cx) || !is_primitive_key(&self.value(key, cx.site)) {
+        if self.expr_effects(key, cx)
+          || (!self.is_symbol_property(key, cx.site.module)
+            && !is_primitive_key(&self.value(key, cx.site)))
+        {
           return true;
         }
         // The `prototype` of a class is not configurable, so defining it throws.
@@ -654,7 +796,7 @@ impl<'a> Analyzer<'_, 'a> {
     if !node.decorators.is_empty() {
       return None;
     }
-    let cx = Cx { site: class.site.in_function(), callee_scope: None, this };
+    let cx = Cx { site: class.site.in_function(), callee_scope: None, this, in_loop: false };
     for element in &node.body.body {
       match element {
         ClassElement::PropertyDefinition(prop) => {

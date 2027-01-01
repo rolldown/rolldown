@@ -31,6 +31,11 @@ const objectKey = {
 };
 for (const key of [objectKey]) converted[key] = 1;
 
+for (const key of ['skip', objectKey]) {
+  if (key === 'skip') continue;
+  const label = `on${key}`;
+}
+
 const iterable = {
   *[Symbol.iterator]() {
     log('LIVE_user_iterator');

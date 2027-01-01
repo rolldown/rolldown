@@ -49,10 +49,10 @@ Object.freeze(FrozenClass);
 attempt("LIVE_frozen_class_write", () => {
 	FrozenClass.extra = 1;
 });
-Object.values({ get value() {
+new Set(Object.values({ get value() {
 	log("LIVE_values_getter");
 	return 1;
-} });
+} }));
 Object.entries({ get value() {
 	log("LIVE_entries_getter");
 	return 1;

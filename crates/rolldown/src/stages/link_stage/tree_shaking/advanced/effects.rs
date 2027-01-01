@@ -5,10 +5,11 @@ use oxc::{
       Argument, ArrayExpressionElement, AssignmentExpression, AssignmentOperator, AssignmentTarget,
       BinaryExpression, BinaryOperator, BindingPattern, CallExpression, ChainElement,
       ConditionalExpression, Declaration, ExportDefaultDeclarationKind, Expression, ForInStatement,
-      ForOfStatement, ForStatementLeft, IdentifierReference, LogicalExpression, LogicalOperator,
-      MemberExpression, NewExpression, ObjectExpression, ObjectMethodKind, ObjectPropertyKind,
-      SimpleAssignmentTarget, Statement, UnaryExpression, UnaryOperator, VariableDeclaration,
-      VariableDeclarationKind, VariableDeclarator,
+      ForOfStatement, ForStatement, ForStatementInit, ForStatementLeft, IdentifierReference,
+      LogicalExpression, LogicalOperator, MemberExpression, NewExpression, ObjectExpression,
+      ObjectMethodKind, ObjectPropertyKind, SimpleAssignmentTarget, Statement, UnaryExpression,
+      UnaryOperator, UpdateOperator, VariableDeclaration, VariableDeclarationKind,
+      VariableDeclarator,
     },
   },
   ast_visit::VisitJs,
@@ -21,7 +22,7 @@ use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 
 use super::{
   Analyzer,
-  classes::{ClassSlot, ThisValue},
+  classes::{ClassSlot, ClassWrite, ThisValue},
   collect,
   env::{DeclKind, Init, OxcCtx, Site, is_manual_pure},
   facts::{
@@ -136,11 +137,13 @@ pub struct Cx<'a> {
   pub callee_scope: Option<ScopeId>,
   /// The value of `this` in the code that the check analyzes.
   pub this: ThisValue<'a>,
+  /// Checking a whole loop, so an unlabeled jump stays inside the removed code.
+  pub in_loop: bool,
 }
 
 impl Cx<'_> {
   pub fn removal(site: Site) -> Self {
-    Self { site, callee_scope: None, this: ThisValue::Unknown }
+    Self { site, callee_scope: None, this: ThisValue::Unknown, in_loop: false }
   }
 }
 
@@ -195,6 +198,82 @@ impl<'a> Analyzer<'_, 'a> {
     }
   }
 
+  /// An ascending, bounded loop can initialize a private lookup table
+  /// without running user code. Only accept a fresh counter with an exact
+  /// increment and a body consisting entirely of numeric stores.
+  fn initializes_unused_array(&mut self, stmt: &'a ForStatement<'a>, site: Site) -> bool {
+    let Some(ForStatementInit::VariableDeclaration(decl)) = &stmt.init else { return false };
+    let [declarator] = decl.declarations.as_slice() else { return false };
+    let BindingPattern::BindingIdentifier(id) = &declarator.id else { return false };
+    let Some(counter) = id.symbol_id.get() else { return false };
+    let Some(Expression::BinaryExpression(test)) = &stmt.test else { return false };
+    let Expression::Identifier(tested) = &test.left else { return false };
+    let Some(Expression::UpdateExpression(update)) = &stmt.update else { return false };
+    let SimpleAssignmentTarget::AssignmentTargetIdentifier(updated) = &update.argument else {
+      return false;
+    };
+    let bounded = |expr: &Expression| {
+      matches!(expr, Expression::NumericLiteral(n)
+      if (0.0..=f64::from(u32::MAX)).contains(&n.value) && n.value.fract() == 0.0)
+    };
+    if decl.kind != VariableDeclarationKind::Let
+      || !declarator.init.as_ref().is_some_and(bounded)
+      || !matches!(test.operator, BinaryOperator::LessThan | BinaryOperator::LessEqualThan)
+      || self.resolve(site.module, tested) != Resolved::Local(counter)
+      || !bounded(&test.right)
+      || update.operator != UpdateOperator::Increment
+      || self.resolve(site.module, updated) != Resolved::Local(counter)
+    {
+      return false;
+    }
+    let body = match &stmt.body {
+      Statement::BlockStatement(block) if block.body.len() == 1 => &block.body[0],
+      body => body,
+    };
+    let Statement::ExpressionStatement(body) = body else { return false };
+    let Expression::AssignmentExpression(assign) = &body.expression else { return false };
+    self.unused_array_store(assign, site, Some(counter))
+  }
+
+  /// A chain like `table[i] = table[i + 32] = 3`. A numeric index cannot
+  /// invoke a setter on a typed array, and there is no tracked element
+  /// value to invalidate. See internal-docs/advanced-tree-shaking/implementation.md.
+  fn unused_array_store(
+    &mut self,
+    mut assign: &'a AssignmentExpression<'a>,
+    site: Site,
+    counter: Option<SymbolId>,
+  ) -> bool {
+    loop {
+      let AssignmentTarget::ComputedMemberExpression(member) = &assign.left else { return false };
+      if assign.operator != AssignmentOperator::Assign {
+        return false;
+      }
+      if !member.expression.is_number() {
+        let Some(counter) = counter else { return false };
+        let index = match &member.expression {
+          Expression::BinaryExpression(add)
+            if add.operator == BinaryOperator::Addition && add.right.is_number() =>
+          {
+            &add.left
+          }
+          index => index,
+        };
+        if !matches!(index, Expression::Identifier(i) if self.resolve(site.module, i) == Resolved::Local(counter))
+        {
+          return false;
+        }
+      }
+      if !self.is_unused_numeric_array(&member.object, site) {
+        return false;
+      }
+      match &assign.right {
+        Expression::AssignmentExpression(next) => assign = next,
+        value => return value.is_number(),
+      }
+    }
+  }
+
   /// A `for-in` loop over a known object enumerates its keys, which runs no user code.
   fn for_in_effects(&mut self, for_in: &'a ForInStatement<'a>, cx: Cx<'a>) -> bool {
     if !is_fresh_binding(&for_in.left) || self.expr_effects(&for_in.right, cx) {
@@ -207,7 +286,7 @@ impl<'a> Analyzer<'_, 'a> {
       Value::Lit(_) | Value::Prim(_) => true,
       _ => false,
     };
-    !enumerable || self.stmt_effects(&for_in.body, cx)
+    !enumerable || self.stmt_effects(&for_in.body, Cx { in_loop: true, ..cx })
   }
 
   /// A `for...of` loop over a string or an array literal that unknown code cannot see runs the
@@ -222,7 +301,7 @@ impl<'a> Analyzer<'_, 'a> {
       return true;
     }
     self.register_loop_var(for_of, cx.site);
-    self.stmt_effects(&for_of.body, cx)
+    self.stmt_effects(&for_of.body, Cx { in_loop: true, ..cx })
       || matches!(&value, Value::Array(arr) if !self.is_array_shape_known(arr))
   }
 
@@ -270,8 +349,11 @@ impl<'a> Analyzer<'_, 'a> {
       }
       Statement::VariableDeclaration(decl) => self.var_decl_effects(decl, cx),
       Statement::ClassDeclaration(class) => self.class_effects(class, cx),
+      Statement::ForStatement(stmt) => !self.initializes_unused_array(stmt, cx.site),
       Statement::ForInStatement(for_in) => self.for_in_effects(for_in, cx),
       Statement::ForOfStatement(for_of) => self.for_of_effects(for_of, cx),
+      Statement::ContinueStatement(jump) => !cx.in_loop || jump.label.is_some(),
+      Statement::BreakStatement(jump) => !cx.in_loop || jump.label.is_some(),
       // The code after a catching `try` block sees each throw of the block, also a throw of code
       // that oxc treats as pure. So such a block with code in it has an effect, like rollup's
       // `treeshake.tryCatchDeoptimization`. See internal-docs/advanced-tree-shaking/design.md.
@@ -319,7 +401,7 @@ impl<'a> Analyzer<'_, 'a> {
       }
       if !matches!(declarator.id, BindingPattern::BindingIdentifier(_)) {
         let value = self.value(init, cx.site);
-        if self.pattern_effects(&declarator.id, value, cx) {
+        if self.pattern_effects(&declarator.id, value, Some(init), cx) {
           return true;
         }
       }
@@ -347,10 +429,11 @@ impl<'a> Analyzer<'_, 'a> {
   }
 
   /// Whether destructuring `value` with `pattern` can run code or throw.
-  pub fn pattern_effects(
+  fn pattern_effects(
     &mut self,
     pattern: &'a BindingPattern<'a>,
     value: Value<'a>,
+    init: Option<&'a Expression<'a>>,
     cx: Cx<'a>,
   ) -> bool {
     match pattern {
@@ -371,14 +454,14 @@ impl<'a> Analyzer<'_, 'a> {
             Value::Array(_) => self.member_value(value.clone(), Some(&index.to_string()), cx.site),
             _ => Value::UNKNOWN,
           };
-          if self.pattern_effects(element, sub, cx) {
+          if self.pattern_effects(element, sub, None, cx) {
             return true;
           }
         }
         arr
           .rest
           .as_ref()
-          .is_some_and(|rest| self.pattern_effects(&rest.argument, Value::UNKNOWN, cx))
+          .is_some_and(|rest| self.pattern_effects(&rest.argument, Value::UNKNOWN, None, cx))
       }
       BindingPattern::AssignmentPattern(assign) => {
         // The default runs when the value is undefined.
@@ -390,19 +473,29 @@ impl<'a> Analyzer<'_, 'a> {
           Value::Prim(_) | Value::Unknown(_) => Value::UNKNOWN,
           value => value,
         };
-        self.pattern_effects(&assign.left, value, cx)
+        self.pattern_effects(&assign.left, value, None, cx)
       }
       BindingPattern::ObjectPattern(obj) => {
         if self.env.property_reads_always {
           return true;
         }
+        // Builtins have no Value of their own. Only the outer pattern reads the
+        // initializer directly. Defaults and nested patterns check their own values.
+        let check_reads = self.env.flat_options.property_read_side_effects();
+        let builtin = match value {
+          Value::Unknown(_) if check_reads && obj.rest.is_none() => {
+            init.and_then(|expr| self.builtin_object(expr, cx.site))
+          }
+          _ => None,
+        };
         let known = match &value {
           Value::Object(object) => !self.is_object_escaped(object),
+          Value::Namespace(_) => check_reads && obj.rest.is_none(),
           // Destructuring `null` or `undefined` throws.
           Value::Lit(Lit::Undefined | Lit::Null) => return true,
-          _ => false,
+          _ => builtin.is_some(),
         };
-        if !known && self.env.flat_options.property_read_side_effects() {
+        if !known && check_reads {
           // A getter can run, and a `null` or `undefined` value throws.
           return true;
         }
@@ -421,9 +514,24 @@ impl<'a> Analyzer<'_, 'a> {
               }
               self.member_value(value.clone(), key.as_deref(), cx.site)
             }
+            Value::Namespace(module) if known => {
+              let Some(key) = key.as_deref() else { return true };
+              // An external re-export can run a getter, and a cycle can read a
+              // lexical binding before it is initialized.
+              let Some(export) = self.env.namespace_export(*module, key) else { return true };
+              if self.env.module(export.owner).is_none() || self.tdz_effects(export, cx.site) {
+                return true;
+              }
+              self.binding_value(cx.site, export)
+            }
+            _ if builtin
+              .is_some_and(|object| key.as_deref().is_none_or(|k| !object.can_read(k))) =>
+            {
+              return true;
+            }
             _ => Value::UNKNOWN,
           };
-          if self.pattern_effects(&prop.value, sub, cx) {
+          if self.pattern_effects(&prop.value, sub, None, cx) {
             return true;
           }
         }
@@ -472,7 +580,10 @@ impl<'a> Analyzer<'_, 'a> {
           if self.expr_effects(expr, cx) {
             return true;
           }
-          all_primitive &= self.value(expr, cx.site).is_primitive();
+          all_primitive &= self.value(expr, cx.site).is_primitive()
+            || self.loop_array(expr, cx.site).is_some_and(|array| {
+              self.each_element(&array, &mut |_, element| element.is_primitive())
+            });
         }
         // Converting an object to a string can run user code.
         !all_primitive && self.oxc_effects(expr, cx)
@@ -633,7 +744,11 @@ impl<'a> Analyzer<'_, 'a> {
         (Some(key), Some(ctor)) if self.is_proto_known(ctor) => {
           self.instance_member_effects(ctor, key, false)
         }
-        (Some(key), _) if self.is_builtin_read(member.object(), key, cx.site) => false,
+        (Some(key), _)
+          if self.builtin_object(member.object(), cx.site).is_some_and(|o| o.can_read(key)) =>
+        {
+          false
+        }
         _ => self.oxc_member_effects(member, cx),
       },
     }
@@ -865,7 +980,8 @@ impl<'a> Analyzer<'_, 'a> {
     self.register_params(&func);
     let saved_assumption = std::mem::replace(&mut self.state.used_assumption, false);
     let saved_cut = std::mem::replace(&mut self.state.cut, false);
-    let cx = Cx { site: func.body_site(), callee_scope: func.node.scope_id(), this };
+    let cx =
+      Cx { site: func.body_site(), callee_scope: func.node.scope_id(), this, in_loop: false };
     // A generator call runs only the parameter defaults.
     let effects = self.params_effects(&func, cx)
       || (!func.node.is_generator()
@@ -901,7 +1017,7 @@ impl<'a> Analyzer<'_, 'a> {
         } else {
           self.arg_join(func.module, func.node, index)
         };
-        if self.pattern_effects(&item.pattern, value, cx) {
+        if self.pattern_effects(&item.pattern, value, None, cx) {
           return true;
         }
       }
@@ -953,6 +1069,9 @@ impl<'a> Analyzer<'_, 'a> {
   }
 
   fn assignment_effects(&mut self, assign: &'a AssignmentExpression<'a>, cx: Cx<'a>) -> bool {
+    if self.unused_array_store(assign, cx.site, None) {
+      return false;
+    }
     let compound = assign.operator != AssignmentOperator::Assign;
     let target_effects = match &assign.left {
       AssignmentTarget::AssignmentTargetIdentifier(ident) => {
@@ -1042,13 +1161,16 @@ impl<'a> Analyzer<'_, 'a> {
   /// A property write has no effect when nothing includes the object and the property has no
   /// accessor. The write still makes the property unknown. `assign` is the assignment of the
   /// write, and `None` is an update such as `++`.
-  fn member_write_effects(
+  pub fn member_write_effects(
     &mut self,
     member: &'a MemberExpression<'a>,
     assign: Option<&'a AssignmentExpression<'a>>,
     cx: Cx<'a>,
   ) -> bool {
     let compound = assign.is_none_or(|assign| assign.operator != AssignmentOperator::Assign);
+    if !compound && self.unused_prototype_write(member, cx) {
+      return false;
+    }
     match assign {
       Some(assign) => self.deopt_member_assign(assign, member, cx.site),
       None => self.deopt_member_write(member, cx.site),
@@ -1129,9 +1251,9 @@ impl<'a> Analyzer<'_, 'a> {
           || func.holder.is_none_or(|holder| self.state.is_included(holder))
       }
       Value::Class(class) => {
-        self.static_member_effects(class, key, true, false)
-          || self.state.entity(class.key()).is_some_and(|entity| entity.frozen)
-          || class.holder.is_none_or(|holder| self.state.is_included(holder))
+        class.holder.is_none_or(|holder| self.state.is_included(holder))
+          || (!self.unused_class_property(*class, Some(key), ClassWrite::Static)
+            && self.static_member_effects(class, key, true, false))
       }
       // A write to the prototype of a constructor.
       Value::Unknown(_) => match self.prototype_owner(member.object(), cx.site) {
@@ -1288,7 +1410,7 @@ impl<'a> Analyzer<'_, 'a> {
   /// `path` is a list of property keys below `expr`. `None` is an unknown key.
   fn deopt_path(
     &mut self,
-    expr: &'a Expression<'a>,
+    mut expr: &'a Expression<'a>,
     path: &[Option<CompactStr>],
     site: Site,
     depth: u32,
@@ -1297,16 +1419,34 @@ impl<'a> Analyzer<'_, 'a> {
       self.state.deopt_all_objects();
       return;
     }
+    // Collect a chain of keys once instead of copying the suffix at every
+    // member. The recursion budget is for following aliases and branches.
+    // Exhausting it would make every object in the build unknown.
+    let mut prefix = Vec::new();
+    loop {
+      expr = match expr {
+        Expression::ParenthesizedExpression(paren) => &paren.expression,
+        Expression::SequenceExpression(seq) => {
+          let Some(last) = seq.expressions.last() else { return };
+          last
+        }
+        oxc::ast::match_member_expression!(Expression) => {
+          let member = expr.to_member_expression();
+          prefix.push(self.member_key(member, site));
+          member.object()
+        }
+        _ => break,
+      };
+    }
+    let path = if prefix.is_empty() {
+      path
+    } else {
+      prefix.reverse();
+      prefix.extend_from_slice(path);
+      prefix.as_slice()
+    };
     let depth = depth + 1;
     match expr {
-      Expression::ParenthesizedExpression(paren) => {
-        self.deopt_path(&paren.expression, path, site, depth);
-      }
-      Expression::SequenceExpression(seq) => {
-        if let Some(last) = seq.expressions.last() {
-          self.deopt_path(last, path, site, depth);
-        }
-      }
       Expression::ConditionalExpression(cond) => {
         let test = self.value(&cond.test, site).truthy();
         if test != Some(false) {
@@ -1361,12 +1501,6 @@ impl<'a> Analyzer<'_, 'a> {
         if let Value::Function(func) = self.value(&call.callee, site) {
           self.deopt_returns(func, path, depth);
         }
-      }
-      oxc::ast::match_member_expression!(Expression) => {
-        let member = expr.to_member_expression();
-        let key = self.member_key(member, site);
-        let path = std::iter::once(key).chain(path.iter().cloned()).collect::<Vec<_>>();
-        self.deopt_path(member.object(), &path, site, depth);
       }
       // Other values are untracked, or escaped where they came from.
       _ => {}

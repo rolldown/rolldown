@@ -197,12 +197,21 @@ top-level statement, and whether the code is in a function body.
   (`is_decl_unused`), nested function declarations in strict code that no included code uses
   (`is_fn_decl_unused`, S4), and the dead parts of `if`, `?:`, `&&`, `||`, and `??`. `fold_bool`
   folds a comparison, a `!`, or `'k' in ns` with a known boolean value and no effects to the
-  boolean, also in a value position. Each removal goes into `excluded` (for the reference
+  boolean, also in a value position. A numeric operand in `!0` or `!1` has no references
+  to remove, so the walker keeps the compact spelling. Each removal goes into `excluded` (for the reference
   filter) and into `rewrites` (for the finalizer). `walk_class` makes each method, getter,
   setter, and constructor of a class escape, and then walks its body with `walk_function` (S3).
   So `arg_join` and `return_demand` treat it like a function that unknown code calls.
   `EscapeVisitor` visits the other parts of a class: decorators, parameter decorators, computed
   keys, `extends`, fields, static blocks, and `accessor` properties.
+- **Discarded results.** `walk_discarded` handles expression statements and initializers
+  of unused, uniquely declared module bindings. An empty demand alone is insufficient
+  because a condition still tests the truth value. An unused conditional can reduce to
+  its test or a short-circuit expression. If only the arguments of `new` have effects,
+  they run in order, including in a write to an unused class like `Tree.empty = new Tree(x.y)`.
+  A spread still needs its iterator, so the construction stays. An anonymous class used
+  only for its heritage keeps the class creation and `extends` but can lose the body.
+  Later uses of a binding cause a new walk and can restore all of these references.
 
 ## What the analysis models
 
@@ -305,6 +314,12 @@ top-level statement, and whether the code is in a function body.
   (`buffer_view_length`), a typed array with the same content type, an array literal of primitives,
   or an array-like object literal (`array_like_length`). The constructor ignores the other arguments
   of a non-object first argument. A BigInt typed array takes no array or array-like object.
+  `unused_array_store` recognizes numeric writes to an unread typed array created with
+  a numeric length. A buffer argument could share memory, and a BigInt array can reject
+  the conversion. `initializes_unused_array` also checks loops with a fresh `let` counter,
+  integer bounds, a unit increment and only these stores. An increment must make progress
+  all the way through the upper bound. `new Set(Object.values(o))` iterates a fresh array
+  without converting its elements. The argument check still accounts for getters of `o`.
   `Value::Symbol` is a primitive key, and a key of unknown identity.
 - **Regular expressions** (N10). A `RegExpValue` has entity facts. A write to it, and each place
   that the walker does not model, makes it escape. `exec` and `test` with primitive arguments
@@ -390,12 +405,14 @@ top-level statement, and whether the code is in a function body.
   global object is `globalThis`, `window`, or `self` as a global reference, or `globalThis` of the
   global object. A builtin is a global reference, or a property of the global object with its
   name. A binding of one of these works too, through `ident_init`. In `member_read_effects`, a read
-  of a key of an unknown value checks `is_builtin_read`: like in rollup, a read of any key of the
+  of a key of an unknown value checks `BuiltinObject::can_read`. Like in rollup, a read of any key of the
   global object, and of a key other than `caller` and `arguments` of a builtin, runs no code
   (case `8582-effect`, `instanceOf(globalThis.RegExp, ...)` and `Array.isArray` through
   `const Array = globalThis.Array`). Another property of the global object has an unknown value,
-  so a deeper read keeps the oxc rule. `pattern_effects` gets the value of the initializer, which is
-  unknown, so a destructuring like `const { defineProperty } = Object` keeps its effect.
+  so a deeper read keeps the oxc rule. `pattern_effects` checks the initializer of an outer
+  object pattern by the same rule, including `Object.prototype`. A namespace pattern can
+  read an analyzed export after initialization. Rest elements, external exports and possible
+  early reads stay conservative. Defaults, computed keys and nested patterns have their own checks.
 - **Classes, constructors, and `this`** (G14). `classes.rs`. `class_slot` finds a static or an
   instance member, and `class_parent` follows `extends`. `static_member_effects` and
   `instance_member_effects` check accessors and the prototype chain. `class_effects` checks the
@@ -414,6 +431,14 @@ top-level statement, and whether the code is in a function body.
   The cache key of a construction holds the class of `this`. `class_opaque` makes a class
   escape when its static code reads `this` or `super`, it has an `accessor` property, or a class
   expression refers to its own name.
+  A method that mentions the class need never run. For writes to an unused class or
+  its prototype, `unused_class_property` checks the inheritance chain for accessors
+  and static initializers that can expose the class. Cache the accessor names per
+  class and target so a sequence of writes scans the body once. Each pass still
+  checks for escape, freezing, and changes to the prototype. A symbol key can match
+  any computed accessor. A configurable `Object.defineProperty` on an unobserved class
+  prototype may repeat in a loop. Even when removed, it invalidates the prototype
+  so the next check of `new` accounts for any newly installed setter.
 - **Control flow** (G12, G13, S1). An optional read or call of a nullish value has no effect.
   The statements after a jump that always runs never run (`always_jumps`). The walker excludes
   such a statement and the dead branch of a folded `if` with `exclude_dead_stmt`, also when it
@@ -424,6 +449,9 @@ top-level statement, and whether the code is in a function body.
   `for...in` over a known object with a fresh `let` or `const` binding (`is_fresh_binding`) go
   when its body does. `for_of_effects` does the same for a `for...of` loop over a value that
   `iterate_effects` accepts, when the array keeps a known shape (`is_array_shape_known`).
+  Unlabeled jumps stay inside a loop when the analysis checks the whole loop.
+  Interpolating a loop variable in a template runs no user code when every known
+  array element is a primitive that converts without throwing.
   `register_loop_var` records the loop variable in `State::loop_vars`. Then `member_keys` gives a
   write with the variable as a computed key each element key, and `deopt_local` applies a write
   through the variable to an element at an unknown index. `for_of_demand` gives the array the
@@ -474,6 +502,10 @@ top-level statement, and whether the code is in a function body.
 - **Direct `eval`** (G15). `on_direct_eval` runs when the walker reaches a direct `eval` in
   included code. Each binding of the module becomes reassigned (apart from imports) and gets the
   demand `whole`, and `stmt_has_effects` keeps each declaration of the module.
+  Both the ordinary walk and `EscapeVisitor` report direct calls. `defer_eval_imports`
+  postpones the inclusion of named imports until a pass finds a live call. After
+  convergence, `apply_advanced_tree_shaking` clears the eval flag on the remaining
+  deferred modules so dependency and wrapping passes do not restore dead edges.
 - **Gated writes** (O1). With `propertyWriteSideEffects: false`, `run_pass` first applies
   `deopt_writes` to each statement of `Env::gated_writes` that the engine did not include.
 
@@ -589,8 +621,9 @@ the object of `__exportAll`.
 The finalizer applies the edits before it visits the children of a node, in `visit_statements`
 (`remove_tree_shaken_statements`), `visit_statement` (`fold_if_statement`), and `visit_expression`
 (`apply_tree_shaking_expr_rewrites`). `remove_unused_top_level_stmt` runs first, so the
-statement indexes of the program body are not affected. A removed argument that is not the last
-one becomes `void 0`, so the other arguments keep their positions. Synthetic nodes have
+statement indexes of the program body are not affected. A removed argument before a retained
+one becomes `0`. Only its position matters because the callee cannot observe the value
+through its parameters or `arguments`. Synthetic nodes have
 `NodeId::DUMMY` and never match an edit.
 
 A dead statement with `hoisted_vars` becomes `var a, b;` (`hoisted_var_declaration`). The
@@ -619,7 +652,9 @@ fold is done.
   bindings, locals, parameters (through `arg_deopts`), object and array literals, prototypes,
   getters and calls (`deopt_returns`), class members, and conditional and logical operands. A
   value that it cannot follow escaped where it came from. A deopt at a namespace object with the
-  path `[None]` deopts each export with `[None]`.
+  path `[None]` deopts each export with `[None]`. The walk collects consecutive member
+  keys from the outside in and reverses them before appending the path of the write.
+  This keeps key order and reserves recursion depth for following aliases and calls.
 - **A deopt that comes back widens.** `State::active_deopts` holds a frame (`DeoptNode`, path,
   `DeoptKind`) for each binding, parameter position, and function returns that a deopt is in.
   `widen_deopt` stops a deopt that a frame covers, and it turns a path `K + P` that comes back to

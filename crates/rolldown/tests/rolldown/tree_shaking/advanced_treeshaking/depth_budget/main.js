@@ -2405,3 +2405,12 @@ export function main() {
   if (f0()) log('DEAD_depth');
   return 1;
 }
+
+// A long member chain must not make unrelated objects escape.
+const flags = { used: 1, extra: 'DEAD_nearby' };
+export function write(root) {
+  const a = root.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n;
+  const b = a.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n;
+  const c = b.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n;
+  c.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.n.target.value = flags.used;
+}

@@ -8,15 +8,19 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // main.js
 globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
 const hasProperty = (self, property) => false;
 const isDateTime = (u) => hasProperty();
 const negate = (value) => false;
+log(1) ? log(2) : log(3);
 function main() {
 	return [
 		isDateTime(),
 		negate(),
 		false,
-		true
+		true,
+		!0,
+		!1
 	];
 }
 export { main };

@@ -46,6 +46,52 @@ class Block {
 class Proto {}
 Proto.prototype.value = 'DEAD_class_prototype';
 
+class Matcher {}
+Matcher.prototype[Symbol.for('DEAD_inspect')] = function () {};
+class Iterator {
+  [Symbol.asyncIterator]() {
+    return this;
+  }
+}
+if (typeof Symbol.asyncDispose === 'symbol') {
+  Iterator.prototype[Symbol.asyncDispose] = () => 'DEAD_async_dispose';
+}
+if (typeof Symbol.dispose === 'symbol') Iterator.prototype[Symbol.dispose] = () => 'DEAD_dispose';
+
+class Vector {
+  static {
+    this.prototype.isVector = true;
+  }
+  get width() {
+    return this.x;
+  }
+}
+class Track {
+  static toJSON() {
+    return this;
+  }
+}
+class ChildTrack extends Track {}
+ChildTrack.prototype.type = 'DEAD_type';
+
+const Driver = class Driver extends Track {
+  static create() {
+    return new Driver();
+  }
+};
+Driver.bufferSize = 'DEAD_bufferSize';
+
+class Tree {
+  constructor(value) {
+    this.value = value;
+  }
+  visit() {
+    return 'DEAD_tree';
+  }
+}
+globalThis.order = [];
+Tree.empty = new Tree(globalThis.order.push(1), 'DEAD_arg', globalThis.order.push(2));
+
 // Static fields fold branches, also through `extends`.
 class Config {
   static debug = false;

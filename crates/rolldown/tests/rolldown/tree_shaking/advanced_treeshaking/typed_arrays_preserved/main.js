@@ -64,4 +64,27 @@ shadowed();
 const typed = new Uint8Array([257]);
 if (typed[0] === 1) log('LIVE_typed_value');
 
+const table = new Uint8Array(4);
+const alias = table;
+for (let i = 0; i < 2; i++) table[i] = table[i + 2] = 3;
+if (alias[3] === 3) log('LIVE_alias');
+
+// A fresh view can write to somebody else's buffer.
+const buffer = new ArrayBuffer(2);
+const view = new Uint8Array(buffer);
+for (let i = 0; i < 2; i++) view[i] = 1;
+if (new Uint8Array(buffer)[1]) log('LIVE_buffer');
+
+const numbers = new Uint8Array(1);
+numbers[0] = {
+  valueOf() {
+    log('LIVE_convert');
+    return 1;
+  },
+};
+const big = new BigInt64Array(1);
+attempt('LIVE_bigint_write', () => {
+  big[0] = 1;
+});
+
 export const done = true;

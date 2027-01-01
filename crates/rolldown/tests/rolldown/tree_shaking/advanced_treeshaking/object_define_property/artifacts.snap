@@ -14,7 +14,6 @@ function RuleA(ctx) {
 }
 const usedRules = Object.freeze([RuleA]);
 // main.js
-const { defineProperty } = Object;
 function main() {
 	return usedRules.length;
 }

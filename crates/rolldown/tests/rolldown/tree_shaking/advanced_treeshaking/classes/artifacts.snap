@@ -7,6 +7,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // main.js
+globalThis.order = [];
+globalThis.order.push(1), globalThis.order.push(2);
 function main() {
 	return 1;
 }

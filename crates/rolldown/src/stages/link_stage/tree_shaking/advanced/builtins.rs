@@ -18,7 +18,9 @@ use oxc_str::CompactStr;
 use rolldown_common::{ModuleIdx, SymbolRef};
 
 use super::{
-  Analyzer, collect,
+  Analyzer,
+  classes::Ctor,
+  collect,
   effects::Cx,
   env::Site,
   facts::CallArgs,
@@ -177,6 +179,13 @@ pub enum BuiltinObject {
   Builtin,
 }
 
+impl BuiltinObject {
+  /// Builtin constructors inherit throwing accessors from `Function.prototype`.
+  pub fn can_read(self, key: &str) -> bool {
+    self == Self::Global || !matches!(key, "caller" | "arguments")
+  }
+}
+
 /// The builtin object with the global name `name`. Each engine has the builtin constructors and
 /// namespaces of ES2015 as properties of the global object, so `globalThis.Array` gives the
 /// builtin too. A later builtin can be missing, and then `globalThis.X.key` throws. `window` and
@@ -203,6 +212,34 @@ fn arity(methods: &[(&str, usize)], method: &str) -> Option<usize> {
 }
 
 impl<'a> Analyzer<'_, 'a> {
+  /// A well-known symbol is safe to convert to a property key. A newer key
+  /// can be missing on older engines, so don't fold its value to a symbol.
+  pub fn is_symbol_property(&self, expr: &Expression<'a>, module: ModuleIdx) -> bool {
+    let Expression::StaticMemberExpression(member) = expr.without_parentheses() else {
+      return false;
+    };
+    matches!(member.object.without_parentheses(), Expression::Identifier(id)
+      if id.name == "Symbol" && matches!(self.resolve(module, id), Resolved::Global))
+      && matches!(
+        member.property.name.as_str(),
+        "asyncDispose"
+          | "asyncIterator"
+          | "dispose"
+          | "hasInstance"
+          | "isConcatSpreadable"
+          | "iterator"
+          | "match"
+          | "matchAll"
+          | "replace"
+          | "search"
+          | "species"
+          | "split"
+          | "toPrimitive"
+          | "toStringTag"
+          | "unscopables"
+      )
+  }
+
   /// The effects of a call of a builtin method of a known value, apart from the effects of the
   /// callee expression and the arguments themselves. `None` when the call is not such a call.
   pub fn builtin_call_effects(&mut self, call: &'a CallExpression<'a>, cx: Cx<'a>) -> Option<bool> {
@@ -581,24 +618,16 @@ impl<'a> Analyzer<'_, 'a> {
         object
       }
       Expression::StaticMemberExpression(member) => {
+        if member.property.name == "prototype" && self.is_global_object(&member.object, site.module)
+        {
+          return Some(BuiltinObject::Builtin);
+        }
         if self.builtin_object(&member.object, site)? != BuiltinObject::Global {
           return None;
         }
         builtin_object_named(&member.property.name, false)
       }
       _ => None,
-    }
-  }
-
-  /// Whether a read of the key `key` of `object` reads a property of a builtin object. Like
-  /// rollup, such a read runs no code, also when the global object has no such property. A
-  /// builtin constructor gets `caller` and `arguments` from `Function.prototype`, whose accessors
-  /// throw.
-  pub fn is_builtin_read(&mut self, object: &'a Expression<'a>, key: &str, site: Site) -> bool {
-    match self.builtin_object(object, site) {
-      Some(BuiltinObject::Global) => true,
-      Some(BuiltinObject::Builtin) => !matches!(key, "caller" | "arguments"),
-      None => false,
     }
   }
 
@@ -685,6 +714,29 @@ impl<'a> Analyzer<'_, 'a> {
       // `collect::held_definitions` checks the keys.
       Expression::Identifier(_) if self.is_held_definition(call, cx.site.module) => {
         DefineTarget::Object
+      }
+      // A class creates its own extensible prototype with configurable
+      // properties. Repeated definitions (including in a loop) are safe only
+      // if they leave the property configurable. Any other use that can
+      // change this includes the class and makes us keep the definitions.
+      expr if !many => {
+        let Ctor::Class(class) = self.prototype_owner(expr, cx.site)? else { return None };
+        if self.is_class_escaped(&class) || self.state.is_included(class.holder?) {
+          return None;
+        }
+        let Value::Object(desc) = self.value(args.get(2)?.to_expression(), cx.site) else {
+          return None;
+        };
+        let Slot::Data(configurable) = self.own_slot(&desc, "configurable") else { return None };
+        if self.value(&configurable.value, desc.site).truthy() != Some(true)
+          || !self.descriptor_object_ok(&desc)
+          || !self.define_key_ok(args.get(1)?.to_expression(), DefineTarget::Object, cx)
+        {
+          return None;
+        }
+        // Even a removed definition can install an accessor reached by `new`.
+        self.state.deopt_entity_key(class.key(), Some("prototype"));
+        return Some(false);
       }
       _ => return None,
     };
@@ -892,14 +944,44 @@ impl<'a> Analyzer<'_, 'a> {
     }
   }
 
-  /// The effects of `new` of a builtin constructor. `None` when the analysis does not model it.
-  /// The analysis decides each `new` of a typed array, because oxc treats a length out of range
-  /// as pure.
+  /// A numeric view created with a length owns its buffer. A view created
+  /// with a buffer can affect other views even when nobody reads this one.
+  /// BigInt arrays throw when assigned a number.
+  pub fn is_unused_numeric_array(&mut self, object: &'a Expression<'a>, site: Site) -> bool {
+    let Expression::Identifier(id) = object.without_parentheses() else { return false };
+    let Some(init) = self.ident_init(id, site) else { return false };
+    if init.pattern.is_some() || self.is_holder_read((init.site.module, init.symbol_id).into()) {
+      return false;
+    }
+    let Expression::NewExpression(new) = init.init.without_parentheses() else { return false };
+    matches!(new.arguments.as_slice(), [Argument::NumericLiteral(_)])
+      && matches!(
+        self.new_buffer(new, Cx::removal(init.site)),
+        Some((Buffer::Typed { bigint: false, .. }, _))
+      )
+  }
+
+  /// The effects of a builtin constructor after checking the arguments.
   pub fn builtin_new_effects(&mut self, new: &'a NewExpression<'a>, cx: Cx<'a>) -> Option<bool> {
     let Expression::Identifier(ident) = new.callee.without_parentheses() else {
       return None;
     };
     let name = ident.name.as_str();
+    // These methods create a fresh ordinary array. Set iterates it without
+    // converting its elements. The argument check covers getters and throws.
+    if name == "Set"
+      && !self.env.property_reads_always
+      && matches!(self.resolve(cx.site.module, ident), Resolved::Global)
+      && let [Argument::CallExpression(call)] = new.arguments.as_slice()
+      && !call.optional
+      && matches!(
+        self.object_method(&call.callee, cx.site).as_deref(),
+        Some("values" | "entries" | "keys")
+      )
+    {
+      return Some(false);
+    }
+    // Decide each typed array here because oxc treats a length out of range as pure.
     if !(name == "ArrayBuffer" || TYPED_ARRAYS.iter().any(|(typed, ..)| *typed == name))
       || !matches!(self.resolve(cx.site.module, ident), Resolved::Global)
     {

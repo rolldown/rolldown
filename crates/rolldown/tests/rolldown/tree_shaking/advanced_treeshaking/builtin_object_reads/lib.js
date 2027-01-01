@@ -21,4 +21,8 @@ export const DEAD_imported_from = DEAD_ImportedArray.from;
 const DEAD_global = globalThis;
 export const DEAD_global_key = DEAD_global.DEAD_key;
 
+const { assign: DEAD_assign } = Object;
+const { hasOwnProperty: DEAD_hasOwn } = Object.prototype;
+const { from: DEAD_from_alias } = DEAD_ImportedArray;
+
 export const done = true;

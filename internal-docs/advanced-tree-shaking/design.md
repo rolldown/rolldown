@@ -23,7 +23,8 @@ The contract:
 - **Option on:** the output contains a subset of the code of the option-off output. The only new
   code is a folded form: `true` or `false` for `'k' in ns`, a comparison, or a `!`, the live
   branch of an `if`, a `?:`, or a `&&`/`||`/`??`, an empty statement for an `if` with no live
-  branch, and `void 0` for a removed argument that is not the last one.
+  branch, and `0` for a removed argument before a retained one. When a result is unused,
+  the output may contain only the tests or arguments that still have effects.
 - **Behavior stays the same:** evaluation order, effects, getters and setters that run, thrown
   errors (TDZ errors too), and live bindings. `moduleSideEffects`, `annotations`, and
   `manualPureFunctions` keep their meanings and still win.
@@ -114,8 +115,9 @@ The machinery is in [implementation.md](./implementation.md).
    below it than its share becomes `whole`. The top level has no limit, so an object with many
    read keys keeps its unread keys removable. Only a demand with more than one key on a level,
    such as a copy of the demand of a parameter, gets the width cap. A single path gets only the
-   depth cap. An evaluation deeper than 64 levels is unknown. A deopt chain deeper than 64 levels
-   makes every object literal unknown. A write deopt that comes back to a binding, a parameter
+   depth cap. An evaluation deeper than 64 levels is unknown. A deopt chain deeper than 64 recursive
+   calls makes every object literal unknown. Consecutive members form one path, so each additional
+   key costs no recursion. A write deopt that comes back to a binding, a parameter
    position, or the returns of a function with a longer path `K + P`, where `P` is the path in
    progress there, follows a cycle, for example a recursive call with `node.left`. It widens to
    `K + [None]`: the objects at `K` escape, and the walker gives `whole` to each value below an
@@ -138,7 +140,7 @@ The machinery is in [implementation.md](./implementation.md).
     code that the output does not contain.
 11. **Builtins, like rollup.** The analysis knows the builtin methods of primitives, arrays, regular
     expression literals, `Object.prototype`, `Symbol`, `Symbol.for`, `Object.freeze`,
-    `Object.defineProperty`, `Object.defineProperties`, `Object.values`, `Object.entries`,
+    `Object.defineProperty`, `Object.defineProperties`, `Object.values`, `Object.entries`, `Set`,
     `ArrayBuffer`, and the typed array constructors, and it assumes that no code replaces them. So a
     binding of a method of `Object`, like `const define = Object.defineProperty` or
     `const { defineProperty } = Object`, holds the same method. Rollup makes the same assumption.
@@ -214,7 +216,8 @@ are gone (G15, O1):
 - **Direct `eval`.** An `eval` in code that the output does not include never runs, so it changes
   no fact. When the walker reaches a direct `eval` in included code, every binding of the module
   escapes and becomes unknown (an import only escapes, because `eval` cannot write it). The sweep
-  then keeps each declaration of the module, like the existing `eval` bailout of the engine. An
+  then keeps the module's declarations and imports. Waiting for a live call matters because an
+  import kept too early can pull in another module with a dead `eval`. An
   indirect `eval` runs in the global scope and cannot see a module binding.
 - **Top-level await.** The output keeps the statement order of each module, and an importer runs
   only after the module with the `await` finishes. An `await` pauses the evaluation but does not
@@ -351,7 +354,10 @@ With the option off, `true` and `'always'` give the same flags, so a build witho
 
 ## Known limitations
 
-- A class never loses a member. The walker walks the body of each method, getter, setter, and
+- A class whose value is used keeps every member. An unused anonymous class can keep just
+  its `extends` clause when evaluating the body has no effects. For a named class, a closure
+  created in the `extends` clause can capture its name, so the body stays.
+  The walker walks the body of each retained method, getter, setter, and
   constructor like the body of a function that unknown code calls (S3). So the parameters of a
   method are unknown, and each value that a method returns escapes. Each value in the other parts
   of a class escapes: decorators, computed keys, `extends`, fields, static blocks, and `accessor`
@@ -413,9 +419,6 @@ With the option off, `true` and `'always'` give the same flags, so a build witho
 - A BigInt key in a binding stays, for example `const key = 1n` as the key of
   `Object.defineProperty({}, key, descriptor)`, because the value facts have no BigInt value. A
   BigInt literal in the call goes.
-- The destructuring `const { defineProperty } = Object` stays after its calls go. A member read of
-  `Object` has no effect (principle 11), but `pattern_effects` gets only the value of the
-  initializer, which is unknown. Rollup removes it.
 - A namespace object keeps the getter of each inlinable constant export and of each export that
   other code includes, also when no code reads its key through the namespace object. The
   finalizer emits these getters also when the namespace statement does not keep their exports, so

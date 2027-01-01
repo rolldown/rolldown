@@ -8,7 +8,7 @@ use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
-  classes::ThisValue,
+  classes::{ClassWrite, ThisValue},
   collect::{CaughtParams, LocalTdz},
   env::Site,
   value::{ArrValue, ClassValue, FnNode, FnValue, Value},
@@ -229,6 +229,9 @@ pub struct SyntaxCache {
   /// Whether code of a class can reach the class object in a way that the analysis does not
   /// track.
   pub class_opaque: FxHashMap<(ModuleIdx, NodeId), bool>,
+  /// The keys that can intercept a write, or `None` if any key can.
+  /// Cache only the syntax. The class or its prototype can still escape later.
+  pub class_accessors: FxHashMap<(NodeKey, ClassWrite), Option<FxHashSet<CompactStr>>>,
   /// The temporal dead zone facts of the local bindings of each top-level statement.
   pub local_tdz: FxHashMap<(ModuleIdx, StmtInfoIdx), LocalTdz>,
   /// The functions of each module that are methods, getters, setters, or constructors.

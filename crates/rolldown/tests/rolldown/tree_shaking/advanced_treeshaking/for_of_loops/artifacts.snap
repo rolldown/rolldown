@@ -8,6 +8,8 @@ source: crates/rolldown_testing/src/integration_test.rs
 ```js
 // main.js
 globalThis.log = [];
+const log = (msg) => globalThis.log.push(msg);
+log("LIVE_base");
 function main() {
 	return 1;
 }

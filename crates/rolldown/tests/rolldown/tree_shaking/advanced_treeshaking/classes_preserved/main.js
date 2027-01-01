@@ -43,6 +43,18 @@ class InstanceSetter {
 }
 new InstanceSetter();
 
+class SymbolSetter {
+  set [Symbol.for('inspect')](value) {
+    log(value);
+  }
+}
+class InheritsSetter extends SymbolSetter {}
+InheritsSetter.prototype[Symbol.for('inspect')] = 'LIVE_symbol_setter';
+
+class Inspected {}
+Inspected.prototype[Symbol.for('inspect')] = () => log('LIVE_symbol_method');
+new Inspected()[Symbol.for('inspect')]();
+
 // A new prototype brings a setter.
 function Es5Replaced() {
   this.v = 1;
@@ -72,11 +84,24 @@ class ClassDefined {
   }
 }
 Object.defineProperty(ClassDefined.prototype, 'v', {
+  configurable: true,
   set(x) {
     log('LIVE_class_define_setter');
   },
 });
 new ClassDefined();
+
+class StaticParent {
+  static set value(v) {
+    log(v);
+  }
+}
+const StaticChild = class Inner extends StaticParent {
+  static create() {
+    return new Inner();
+  }
+};
+StaticChild.value = 'LIVE_inherited_static_write';
 
 // Unknown code changes the prototype of the prototype.
 class ProtoChanged {
@@ -308,5 +333,26 @@ Object.freeze(Frozen.prototype);
 attempt('LIVE_frozen_prototype', () => {
   Frozen.prototype.x = 1;
 });
+
+class FrozenParent {
+  static x() {}
+}
+Object.freeze(FrozenParent);
+class InheritsFrozen extends FrozenParent {}
+attempt('LIVE_frozen_parent', () => {
+  InheritsFrozen.x = 1;
+});
+
+const WithStatic = class extends (log('LIVE_base'), Object) {
+  static {
+    new this().run();
+  }
+  run() {
+    log('LIVE_run');
+  }
+};
+class Observed {}
+Observed.value = new Observed(log('LIVE_arg'));
+if (Observed.value instanceof Observed) log('LIVE_assigned');
 
 export const done = true;

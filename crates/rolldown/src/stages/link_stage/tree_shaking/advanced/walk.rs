@@ -72,10 +72,20 @@ impl Analyzer<'_, '_> {
     }
   }
 
+  fn check_direct_eval(&mut self, module: ModuleIdx, call: &CallExpression<'_>) {
+    if !call.optional
+      && let Expression::Identifier(ident) = call.callee.without_parentheses()
+      && ident.name == "eval"
+      && matches!(self.resolve(module, ident), Resolved::Global)
+    {
+      self.on_direct_eval(module);
+    }
+  }
+
   /// A direct `eval` in included code can read and write each binding in its scope by name. The
   /// analysis does not track scopes, so every binding of the module escapes and becomes
   /// unknown. Then the statements that the `eval` bailout of the inclusion engine keeps stay too.
-  pub fn on_direct_eval(&mut self, module: ModuleIdx) {
+  fn on_direct_eval(&mut self, module: ModuleIdx) {
     if !self.state.mark_live_eval(module) {
       return;
     }
@@ -138,6 +148,7 @@ impl<'v> VisitJs<'v> for EscapeVisitor<'_, '_, '_> {
       AstKind::IdentifierReference(ident) => {
         self.an.use_ident(self.module, ident, &PathTree::whole());
       }
+      AstKind::CallExpression(call) => self.an.check_direct_eval(self.module, call),
       AstKind::ObjectExpression(obj) => self.an.state.escape_entity((self.module, obj.node_id())),
       AstKind::ArrayExpression(arr) => self.an.state.escape_entity((self.module, arr.node_id())),
       AstKind::RegExpLiteral(re) => self.an.state.escape_entity((self.module, re.node_id())),
@@ -479,6 +490,24 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
       self.an.register_local_decl(declarator, self.site);
       self.walk_pattern_parts(&declarator.id);
       if let Some(init) = &declarator.init {
+        // A declaration can be included solely for effects, before anything
+        // reads its binding. Revisit this choice when a later use appears.
+        if !self.catching
+          && !self.site.in_function
+          && matches!(
+            init,
+            Expression::ConditionalExpression(_)
+              | Expression::ClassExpression(_)
+              | Expression::NewExpression(_)
+          )
+          && let BindingPattern::BindingIdentifier(id) = &declarator.id
+          && let Some(symbol) = id.symbol_id.get()
+          && self.an.env.decl((self.module, symbol).into()).is_some_and(|decl| decl.unique)
+          && !self.is_pattern_read(self.module, &declarator.id)
+        {
+          self.walk_discarded(init);
+          continue;
+        }
         let demand = self.init_demand(&declarator.id, init);
         self.walk_expr(init, &demand);
       }
@@ -702,7 +731,9 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
         continue;
       }
       let removable = match stmt {
-        Statement::ExpressionStatement(_) | Statement::EmptyStatement(_) => true,
+        Statement::ExpressionStatement(_)
+        | Statement::EmptyStatement(_)
+        | Statement::ForStatement(_) => true,
         Statement::BlockStatement(_) | Statement::IfStatement(_) | Statement::ForOfStatement(_) => {
           !collect::contains_var_decl(stmt)
         }
@@ -790,9 +821,7 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
 
   fn walk_stmt(&mut self, stmt: &'a Statement<'a>) {
     match stmt {
-      Statement::ExpressionStatement(stmt) => {
-        self.walk_expr(&stmt.expression, &PathTree::default());
-      }
+      Statement::ExpressionStatement(stmt) => self.walk_discarded(&stmt.expression),
       Statement::BlockStatement(block) => self.walk_stmts(&block.body),
       Statement::IfStatement(if_stmt) => self.walk_if(if_stmt),
       Statement::ReturnStatement(ret) => {
@@ -916,6 +945,98 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
     }
   }
 
+  /// Walk a value used only for effects. An empty path demand alone is not
+  /// enough: a test also has an empty demand, but reads the truth value.
+  fn walk_discarded(&mut self, expr: &'a Expression<'a>) {
+    if self.catching {
+      return self.walk_expr(expr, &PathTree::default());
+    }
+    let cx = self.removal_cx();
+    match expr {
+      Expression::ConditionalExpression(cond)
+        if self.an.value(&cond.test, self.site).truthy().is_none() =>
+      {
+        self.walk_expr(&cond.test, &PathTree::default());
+        let consequent = self.an.expr_effects(&cond.consequent, cx);
+        let alternate = self.an.expr_effects(&cond.alternate, cx);
+        for (branch, keep) in [(&cond.consequent, consequent), (&cond.alternate, alternate)] {
+          if keep {
+            self.walk_discarded(branch);
+          } else {
+            self.exclude_expr(branch);
+          }
+        }
+        let fold = match (consequent, alternate) {
+          (true, true) => return,
+          (false, false) => FoldedExpr::ConditionalTest,
+          _ => FoldedExpr::ConditionalBranch(consequent),
+        };
+        self.rewrites.folded_exprs.insert(expr.node_id(), fold);
+      }
+      // Even an unused base can throw on evaluation. Keep `extends` and
+      // the class creation itself. A named class can escape via its name
+      // captured in the heritage expression.
+      Expression::ClassExpression(class)
+        if class.id.is_none()
+          && class.decorators.is_empty()
+          && let Some(heritage) = &class.heritage
+          && !self.an.class_body_effects(class, cx) =>
+      {
+        self.escape().visit_class_heritage(heritage);
+        self.excluded.push(Excluded::ClassBody(&class.body));
+        self.rewrites.folded_exprs.insert(expr.node_id(), FoldedExpr::EmptyClass);
+      }
+      Expression::NewExpression(_) | Expression::AssignmentExpression(_)
+        if self.walk_discarded_new(expr) => {}
+      _ => self.walk_expr(expr, &PathTree::default()),
+    }
+  }
+
+  /// A discarded `new` may stay solely because an argument has effects. This
+  /// also happens for `Tree.empty = new Tree(NodeType.none)` when nothing
+  /// reads the class. Keep those arguments without including the constructor.
+  fn walk_discarded_new(&mut self, expr: &'a Expression<'a>) -> bool {
+    let cx = self.removal_cx();
+    let (new, target) = match expr {
+      Expression::NewExpression(new) => (new, None),
+      Expression::AssignmentExpression(assign) if assign.operator == AssignmentOperator::Assign => {
+        let Expression::NewExpression(new) = &assign.right else { return false };
+        let AssignmentTarget::StaticMemberExpression(member) = &assign.left else { return false };
+        if !matches!(self.an.value(&member.object, self.site), Value::Class(_))
+          || self.an.member_write_effects(assign.left.to_member_expression(), Some(assign), cx)
+        {
+          return false;
+        }
+        (new, Some(&member.object))
+      }
+      _ => return false,
+    };
+    if new.arguments.iter().any(|arg| matches!(arg, Argument::SpreadElement(_)))
+      || self.an.expr_effects(&new.callee, cx)
+    {
+      return false;
+    }
+    let callee = self.an.value(&new.callee, self.site);
+    if self.an.construct_effects(&callee, new, self.site) != Some(false) {
+      return false;
+    }
+    if let Some(target) = target {
+      self.exclude_expr(target);
+      self.rewrites.folded_exprs.insert(expr.node_id(), FoldedExpr::AssignmentValue);
+    }
+    self.exclude_expr(&new.callee);
+    self.rewrites.folded_exprs.insert(new.node_id(), FoldedExpr::NewArguments);
+    for arg in &new.arguments {
+      if self.an.expr_effects(arg.to_expression(), cx) {
+        self.walk_expr(arg.to_expression(), &PathTree::default());
+      } else {
+        self.excluded.push(Excluded::Arg(arg));
+        self.rewrites.removed_args.insert(arg.node_id());
+      }
+    }
+    true
+  }
+
   /// Walk an expression whose value the context uses at the paths in `demand`.
   pub fn walk_expr(&mut self, expr: &'a Expression<'a>, demand: &PathTree) {
     match expr {
@@ -954,7 +1075,9 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
         element => self.walk_member(element.to_member_expression(), demand),
       },
       Expression::UnaryExpression(unary) => match unary.operator {
-        UnaryOperator::LogicalNot if self.fold_bool(expr) => {}
+        // The scan leaves compact booleans (!0, !1) intact. There are no references
+        // to drop, and spelling them out would grow unminified and DCE-only output.
+        UnaryOperator::LogicalNot if !unary.argument.is_number() && self.fold_bool(expr) => {}
         UnaryOperator::Typeof | UnaryOperator::Void | UnaryOperator::LogicalNot => {
           self.walk_expr(&unary.argument, &PathTree::default());
         }
@@ -1061,13 +1184,7 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
       self.an.record_call(func, call, self.site);
       self.an.state.add_return_demand(func.key(), demand);
     }
-    if !call.optional
-      && let Expression::Identifier(ident) = call.callee.without_parentheses()
-      && ident.name == "eval"
-      && matches!(self.an.resolve(self.module, ident), Resolved::Global)
-    {
-      self.an.on_direct_eval(self.module);
-    }
+    self.an.check_direct_eval(self.module, call);
     match call.callee.without_parentheses() {
       callee @ oxc::ast::match_member_expression!(Expression) => {
         let member = callee.to_member_expression();

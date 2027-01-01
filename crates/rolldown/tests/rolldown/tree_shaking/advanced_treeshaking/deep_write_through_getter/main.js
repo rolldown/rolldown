@@ -79,10 +79,10 @@ if (i.v) globalThis.log.push('LIVE_function_return');
 const j = { v: false };
 const methods = {
   m() {
-    return j;
+    return { outer: { inner: j } };
   },
 };
-methods.m().v = true;
+methods.m().outer.inner.v = true;
 if (j.v) globalThis.log.push('LIVE_method_return');
 const k = { v: false };
 const arrow = () => k;

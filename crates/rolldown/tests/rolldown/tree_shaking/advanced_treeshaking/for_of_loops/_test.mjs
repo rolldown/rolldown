@@ -11,5 +11,6 @@ const output = fs
 
 import { main } from './dist/main.js';
 assert.strictEqual(main(), 1);
+assert.deepStrictEqual(globalThis.log, ['LIVE_base']);
 assert.ok(!output.includes('DEAD_'), output);
 assert.ok(output.includes('LIVE_grow'), output);

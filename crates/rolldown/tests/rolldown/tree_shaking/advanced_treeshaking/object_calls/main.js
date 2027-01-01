@@ -18,5 +18,6 @@ export function main() {
   Object.entries({ x: 'DEAD_entries' });
   Object.values(['DEAD_values_array']);
   Object.values('DEAD_values_string');
+  new Set(Object.values({ x: 'DEAD_values_set' }));
   return 1;
 }

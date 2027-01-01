@@ -166,8 +166,40 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
             cond.alternate.take_in(self)
           };
         }
+        (FoldedExpr::ConditionalTest, Expression::ConditionalExpression(cond)) => {
+          *expr = cond.test.take_in(self);
+        }
+        (FoldedExpr::ConditionalBranch(then), Expression::ConditionalExpression(cond)) => {
+          let (op, right) = if then {
+            (ast::LogicalOperator::And, cond.consequent.take_in(self))
+          } else {
+            (ast::LogicalOperator::Or, cond.alternate.take_in(self))
+          };
+          *expr =
+            Expression::new_logical_expression(cond.span, cond.test.take_in(self), op, right, self);
+        }
+        (FoldedExpr::EmptyClass, Expression::ClassExpression(class)) => {
+          class.body.body.clear();
+          break;
+        }
         (FoldedExpr::Logical(keep_left), Expression::LogicalExpression(logical)) => {
           *expr = if keep_left { logical.left.take_in(self) } else { logical.right.take_in(self) };
+        }
+        (FoldedExpr::AssignmentValue, Expression::AssignmentExpression(assign)) => {
+          *expr = assign.right.take_in(self);
+        }
+        (FoldedExpr::NewArguments, Expression::NewExpression(new)) => {
+          let mut effects = allocator::Vec::new_in(self);
+          for arg in &mut new.arguments {
+            if !is_removed(&rewrites.removed_args, arg.node_id()) {
+              effects.push(arg.as_expression_mut().expect("no spread arguments").take_in(self));
+            }
+          }
+          *expr = match effects.len() {
+            0 => Expression::new_numeric_literal(SPAN, 0.0, None, self),
+            1 => effects.pop().unwrap(),
+            _ => Expression::new_sequence_expression(new.span, effects, self),
+          };
         }
         (FoldedExpr::Bool(value), _) => {
           *expr = Expression::new_boolean_literal(SPAN, value, self);
@@ -197,7 +229,9 @@ impl<'ast> ScopeHoistingFinalizer<'_, 'ast> {
     }
     for arg in arguments.iter_mut() {
       if is_removed(&rewrites.removed_args, arg.node_id()) {
-        *arg = ast::Argument::from(Expression::new_void_0(SPAN, self));
+        // The callee observes neither this parameter nor `arguments`. Only the
+        // positions of the following arguments matter.
+        *arg = ast::Argument::new_numeric_literal(SPAN, 0.0, None, self);
       }
     }
   }

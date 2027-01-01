@@ -5,10 +5,10 @@ use oxc::{
   ast::{
     AstKind,
     ast::{
-      Argument, ArrowFunctionExpression, BindingPattern, CallExpression, Class, ClassElement,
-      Expression, FormalParameters, Function, FunctionBody, IdentifierReference, ObjectExpression,
-      ObjectMethodKind, ObjectPropertyKind, Program, PropertyKey, Statement, SwitchCase,
-      TryStatement, VariableDeclarationKind,
+      Argument, ArrowFunctionExpression, BindingPattern, CallExpression, Class, ClassBody,
+      ClassElement, Expression, FormalParameters, Function, FunctionBody, IdentifierReference,
+      ObjectExpression, ObjectMethodKind, ObjectPropertyKind, Program, PropertyKey, Statement,
+      SwitchCase, TryStatement, VariableDeclarationKind,
     },
   },
   ast_visit::{VisitJs, walk_js},
@@ -28,6 +28,7 @@ use super::{
 pub enum Excluded<'a> {
   Stmt(&'a Statement<'a>),
   Expr(&'a Expression<'a>),
+  ClassBody(&'a ClassBody<'a>),
   Prop(&'a ObjectPropertyKind<'a>),
   Arg(&'a Argument<'a>),
 }
@@ -57,6 +58,7 @@ impl RefCollector<'_> {
     match part {
       Excluded::Stmt(stmt) => self.visit_statement(stmt),
       Excluded::Expr(expr) => self.visit_expression(expr),
+      Excluded::ClassBody(body) => self.visit_class_body(body),
       Excluded::Prop(prop) => self.visit_object_property_kind(prop),
       Excluded::Arg(arg) => self.visit_argument(arg),
     }

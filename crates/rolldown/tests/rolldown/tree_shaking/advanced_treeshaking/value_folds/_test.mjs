@@ -10,6 +10,7 @@ const output = fs
   .join('\n');
 
 import { main } from './dist/main.js';
-assert.deepStrictEqual(main(), [false, false, false, true]);
+assert.deepStrictEqual(main(), [false, false, false, true, true, false]);
 assert.ok(!output.includes('DEAD_'), output);
 assert.ok(!output.includes('typeof'), output);
+assert.deepStrictEqual(globalThis.log, [1, 2]);

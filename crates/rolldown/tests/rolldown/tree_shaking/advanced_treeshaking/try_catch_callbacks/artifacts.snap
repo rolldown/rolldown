@@ -44,7 +44,7 @@ function main() {
 	});
 	later(() => {})();
 	cleanup();
-	second(void 0, () => {});
+	second(0, () => {});
 	aliased(() => {});
 	return value;
 }

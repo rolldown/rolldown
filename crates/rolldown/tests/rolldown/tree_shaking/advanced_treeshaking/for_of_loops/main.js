@@ -12,6 +12,23 @@ for (let input of ['default', 'enqueue', 'drop']) {
 
 function registry() {}
 
+// Keep evaluation of the base even when the class loses its last reference.
+const Stream = class extends (log('LIVE_base'), Object) {
+  parse() {
+    return 'DEAD_stream';
+  }
+};
+for (let event of ['DEAD_open', 'error', 'close']) {
+  if (event === 'error') continue;
+  const key = `on${event}`;
+  Object.defineProperty(Stream.prototype, key, {
+    get() {
+      return this.parser[key];
+    },
+    configurable: true,
+  });
+}
+
 export function main() {
   for (const key of ['a', 'b']) {
     registry[key] = 'DEAD_registry';

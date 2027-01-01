@@ -12,7 +12,7 @@ pub struct TreeShakingRewrites {
   pub removed_stmts: FxHashSet<NodeId>,
   /// Object literal properties to remove.
   pub removed_props: FxHashSet<NodeId>,
-  /// Call arguments to remove. A trailing argument is dropped, others become `void 0`.
+  /// Call arguments to remove. Trailing arguments are dropped, others become `0`.
   pub removed_args: FxHashSet<NodeId>,
   /// `if` statements whose test value is known.
   pub folded_ifs: FxHashMap<NodeId, FoldedIf>,
@@ -58,8 +58,19 @@ pub struct FoldedIf {
 pub enum FoldedExpr {
   /// Replace a conditional expression with its consequent (`true`) or its alternate (`false`).
   Conditional(bool),
+  /// Both branches have no effects, and the result is unused.
+  ConditionalTest,
+  /// Keep the test and one effectful branch as `test && consequent` (`true`)
+  /// or `test || alternate` (`false`).
+  ConditionalBranch(bool),
+  /// An anonymous class is evaluated only for its heritage.
+  EmptyClass,
   /// Replace a logical expression with its left operand (`true`) or its right operand (`false`).
   Logical(bool),
+  /// Only the right hand side of the assignment runs.
+  AssignmentValue,
+  /// Only the effectful arguments of the construction run, in order.
+  NewArguments,
   /// Replace the expression with a boolean literal.
   Bool(bool),
 }

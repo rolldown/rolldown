@@ -55,6 +55,8 @@ struct StmtRecord {
 
 /// What one pass found.
 pub struct PassResult {
+  /// Imports that a newly reachable direct eval can read by name.
+  pub eval_imports: Vec<SymbolRef>,
   /// Statements that have effects now. The inclusion engine must include them.
   pub new_stmts: Vec<(ModuleIdx, StmtInfoIdx)>,
   /// Included statements that need more of their references, or whose excluded import records
@@ -72,6 +74,7 @@ pub struct AdvancedOutput {
   pub rewrites: Vec<(ModuleIdx, TreeShakingRewrites)>,
   /// Dynamic imports that only excluded parts contain.
   pub dead_dynamic_imports: Vec<(ModuleIdx, ImportRecordIdx)>,
+  pub dead_evals: Vec<ModuleIdx>,
 }
 
 /// The analysis is an optimistic fixpoint, like rollup's. It assumes that nothing is included,
@@ -84,6 +87,8 @@ pub struct AdvancedTreeShaking<'a> {
   walked: FxIndexMap<(ModuleIdx, StmtInfoIdx), StmtRecord>,
   /// Statements that the sweep would include, but that have no effects under the current facts.
   candidates: FxIndexSet<(ModuleIdx, StmtInfoIdx)>,
+  /// Modules whose direct eval has not been reached by a walk.
+  deferred_evals: Vec<ModuleIdx>,
 }
 
 impl<'a> AdvancedTreeShaking<'a> {
@@ -93,12 +98,23 @@ impl<'a> AdvancedTreeShaking<'a> {
       state: State::default(),
       walked: FxIndexMap::default(),
       candidates: FxIndexSet::default(),
+      deferred_evals: Vec::new(),
     }
   }
 
   /// Counts every fact change.
   pub fn generation(&self) -> u64 {
     self.state.generation
+  }
+
+  /// Wait for the same live-eval fact that keeps local declarations. Eagerly
+  /// including every import can pull in a second module with an unused eval.
+  pub fn defer_eval_imports(&mut self, module: ModuleIdx) -> bool {
+    if self.env.module(module).is_none() {
+      return false;
+    }
+    self.deferred_evals.push(module);
+    true
   }
 
   /// Whether the analysis walks the statement when the inclusion engine includes it. Import and
@@ -216,7 +232,18 @@ impl<'a> AdvancedTreeShaking<'a> {
         grown.push((module, stmt_idx, newly_kept));
       }
     }
+    let mut eval_imports = Vec::new();
+    self.deferred_evals.retain(|&module| {
+      if !self.state.live_evals.contains(&module) {
+        return true;
+      }
+      if let Some(facts) = self.env.module(module) {
+        eval_imports.extend(facts.module.named_imports.keys().copied());
+      }
+      false
+    });
     PassResult {
+      eval_imports,
       new_stmts,
       grown,
       needs_another_pass: skipped || self.state.generation != generation,
@@ -263,7 +290,12 @@ impl<'a> AdvancedTreeShaking<'a> {
         stmts.push((module_idx, stmt_idx, record.kept, record.excluded_records));
       }
     }
-    AdvancedOutput { stmts, rewrites: rewrites.into_iter().collect(), dead_dynamic_imports }
+    AdvancedOutput {
+      stmts,
+      rewrites: rewrites.into_iter().collect(),
+      dead_dynamic_imports,
+      dead_evals: self.deferred_evals,
+    }
   }
 
   fn stmt_has_effects(&mut self, module: ModuleIdx, stmt_idx: StmtInfoIdx) -> bool {

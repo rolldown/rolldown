@@ -11,4 +11,8 @@ assert.deepStrictEqual(globalThis.log, [
   'LIVE_array_like_length',
   'LIVE_shadowed_constructor',
   'LIVE_typed_value',
+  'LIVE_alias',
+  'LIVE_buffer',
+  'LIVE_convert',
+  'LIVE_bigint_write',
 ]);

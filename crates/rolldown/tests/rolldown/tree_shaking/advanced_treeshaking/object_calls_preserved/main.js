@@ -45,12 +45,14 @@ attempt('LIVE_frozen_class_write', () => {
 });
 
 // `Object.values` and `Object.entries` run getters and throw for `null` and `undefined`.
-Object.values({
-  get value() {
-    log('LIVE_values_getter');
-    return 1;
-  },
-});
+new Set(
+  Object.values({
+    get value() {
+      log('LIVE_values_getter');
+      return 1;
+    },
+  }),
+);
 Object.entries({
   get value() {
     log('LIVE_entries_getter');

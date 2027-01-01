@@ -1,7 +1,6 @@
 import { usedRules } from './lib.js';
 
 const define = Object.defineProperty;
-// The destructuring stays: for the analysis, a read of a property of a global can run a getter.
 const { defineProperty } = Object;
 const shared = { value: 'DEAD_shared_descriptor' };
 const sharedMap = { x: { value: 'DEAD_shared_map' } };

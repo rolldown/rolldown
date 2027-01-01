@@ -8,6 +8,7 @@ use oxc::{
     RegExpLiteral, Statement, UnaryExpression, UnaryOperator,
   },
   semantic::{NodeId, ReferenceId, ScopeId, SymbolId},
+  span::GetSpan,
 };
 use oxc_str::CompactStr;
 use rolldown_common::{ModuleIdx, StmtInfoIdx, SymbolRef, WrapKind};
@@ -629,6 +630,7 @@ pub struct IdentInit<'a> {
 }
 
 /// How an identifier resolves in an analyzed module.
+#[derive(PartialEq, Eq)]
 pub enum Resolved {
   /// An unresolved reference, which reads a global.
   Global,
@@ -1472,20 +1474,7 @@ impl<'a> Analyzer<'_, 'a> {
     let MemberExpression::ComputedMemberExpression(computed) = member else {
       return None;
     };
-    let Expression::Identifier(ident) = computed.expression.without_parentheses() else {
-      return None;
-    };
-    let Resolved::Local(symbol_id) = self.resolve(site.module, ident) else {
-      return None;
-    };
-    let key = (site.module, symbol_id);
-    let var = self.state.loop_vars.get(&key).copied()?;
-    if self.state.is_reassigned(SymbolRef::from(key)) {
-      return None;
-    }
-    let Value::Array(arr) = self.value(var.right, var.site) else {
-      return None;
-    };
+    let arr = self.loop_array(&computed.expression, site)?;
     let mut keys = Vec::new();
     let known = self.each_element(&arr, &mut |_, value| match lit_key(value) {
       Some(key) => {
@@ -1495,6 +1484,26 @@ impl<'a> Analyzer<'_, 'a> {
       None => false,
     });
     known.then_some(keys)
+  }
+
+  /// The array a fresh, unmodified `for...of` variable iterates. A reference
+  /// in the iterable itself precedes the initialization of the variable.
+  pub fn loop_array(&mut self, expr: &Expression<'a>, site: Site) -> Option<ArrValue<'a>> {
+    let Expression::Identifier(ident) = expr.without_parentheses() else {
+      return None;
+    };
+    let Resolved::Local(symbol_id) = self.resolve(site.module, ident) else {
+      return None;
+    };
+    let key = (site.module, symbol_id);
+    let var = self.state.loop_vars.get(&key).copied()?;
+    if ident.span.start < var.right.span().end || self.state.is_reassigned(SymbolRef::from(key)) {
+      return None;
+    }
+    let Value::Array(arr) = self.value(var.right, var.site) else {
+      return None;
+    };
+    Some(arr)
   }
 
   pub fn property_key(

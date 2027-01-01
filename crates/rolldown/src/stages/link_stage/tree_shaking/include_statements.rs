@@ -706,6 +706,13 @@ impl LinkStage<'_> {
     for (module_idx, rewrites) in output.rewrites {
       self.metas[module_idx].tree_shaking_rewrites = Some(Box::new(rewrites));
     }
+    // The later dependency and wrapping passes must not reconnect imports
+    // that only a removed direct eval could read.
+    for module_idx in output.dead_evals {
+      let module =
+        self.module_table[module_idx].as_normal_mut().expect("should be a normal module");
+      module.meta.remove(EcmaViewMeta::Eval);
+    }
     for (module_idx, record_idx) in output.dead_dynamic_imports {
       let module =
         self.module_table[module_idx].as_normal_mut().expect("should be a normal module");
@@ -718,11 +725,14 @@ impl LinkStage<'_> {
 pub(super) fn run_advanced_passes(ctx: &mut IncludeContext) {
   while let Some(advanced) = ctx.advanced.as_deref_mut() {
     let pass = advanced.run_pass(ctx.is_included_vec);
-    if pass.new_stmts.is_empty() && pass.grown.is_empty() {
+    if pass.new_stmts.is_empty() && pass.grown.is_empty() && pass.eval_imports.is_empty() {
       if pass.needs_another_pass {
         continue;
       }
       return;
+    }
+    for symbol in pass.eval_imports {
+      push_symbol_and_check_cjs_bailout(ctx, symbol, SymbolIncludeReason::Normal);
     }
     for (module_idx, stmt_info_idx) in pass.new_stmts {
       ctx.pending.push(WorkItem::Statement(module_idx, stmt_info_idx));
@@ -894,7 +904,10 @@ fn handle_include_module(ctx: &mut IncludeContext, module_idx: ModuleIdx) {
     }
   });
 
-  if module.meta.has_eval() && matches!(module.module_type, ModuleType::Js | ModuleType::Jsx) {
+  if module.meta.has_eval()
+    && matches!(module.module_type, ModuleType::Js | ModuleType::Jsx)
+    && !ctx.advanced.as_deref_mut().is_some_and(|advanced| advanced.defer_eval_imports(module.idx))
+  {
     // `eval` can observe any module-level binding, so every import must survive.
     module.named_imports.keys().for_each(|symbol| {
       push_symbol_and_check_cjs_bailout(ctx, *symbol, SymbolIncludeReason::Normal);

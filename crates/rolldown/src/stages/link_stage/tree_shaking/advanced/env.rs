@@ -337,7 +337,10 @@ impl<'a> Env<'a> {
       return false;
     }
     let same_cycle = self.import_cycles.same_cycle(self.modules, site.module, owner);
-    let owner_first = owner_module.exec_order < reader.module.exec_order && !same_cycle;
+    // An external import of the owner can load the reader before the owner finishes.
+    let owner_first = owner_module.exec_order < reader.module.exec_order
+      && !same_cycle
+      && !self.import_cycles.may_reach_external(self.modules, owner);
     if !site.in_function || !reader.in_cycle {
       return owner_first;
     }

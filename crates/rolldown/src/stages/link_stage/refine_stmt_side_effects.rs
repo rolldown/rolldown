@@ -35,6 +35,8 @@ struct Components {
   representatives: IndexVec<ModuleIdx, ModuleIdx>,
   /// Whether each module is in a cycle or can reach an external module.
   imports_may_run_later: IndexBitSet<ModuleIdx>,
+  /// Whether each module can reach an external module through static imports.
+  reaches_external: IndexBitSet<ModuleIdx>,
 }
 
 impl ImportCycles {
@@ -88,6 +90,7 @@ impl ImportCycles {
       }
       // An external module can import emitted modules and complete a cycle we cannot see.
       let reverse_graph = Reversed(&graph);
+      let mut reaches_external = IndexBitSet::new(modules.len());
       let mut dfs = Dfs::empty(reverse_graph);
       dfs.stack.extend(
         modules.iter().filter_map(|module| {
@@ -96,8 +99,9 @@ impl ImportCycles {
       );
       while let Some(node) = dfs.next(reverse_graph) {
         imports_may_run_later.set_bit(ModuleIdx::new(node.index()));
+        reaches_external.set_bit(ModuleIdx::new(node.index()));
       }
-      Components { representatives, imports_may_run_later }
+      Components { representatives, imports_may_run_later, reaches_external }
     })
   }
 
@@ -120,6 +124,12 @@ impl ImportCycles {
     module: ModuleIdx,
   ) -> bool {
     !self.components(modules).imports_may_run_later.has_bit(module)
+  }
+
+  /// Whether `module` can reach an external module through static imports. The external module
+  /// can import an emitted module, which then runs before `module` finishes.
+  pub(super) fn may_reach_external(&self, modules: &IndexModules, module: ModuleIdx) -> bool {
+    self.components(modules).reaches_external.has_bit(module)
   }
 }
 

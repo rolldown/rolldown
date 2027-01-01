@@ -1,0 +1,8 @@
+{
+  "_comment": "A property write on a function declaration, class, or constructor prototype inside a function stays when included code reads it. The holder is a local binding, which the inclusion engine does not track.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

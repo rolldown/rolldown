@@ -1,0 +1,30 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// main.js
+function fnDecl() {
+	function one() {}
+	one.h = 1;
+	return one.h;
+}
+function protoWrite() {
+	function Ctor() {}
+	Ctor.prototype.v = 2;
+	return new Ctor().v;
+}
+function unreadWrite() {
+	return 3;
+}
+const results = [
+	fnDecl(),
+	protoWrite(),
+	unreadWrite()
+];
+export { results };
+
+```

@@ -866,7 +866,7 @@ impl<'a> Analyzer<'_, 'a> {
 
   /// Whether included code reads the binding `holder`: the inclusion engine included the
   /// top-level binding, or included code reads the local.
-  fn is_holder_read(&self, holder: SymbolRef) -> bool {
+  pub fn is_holder_read(&self, holder: SymbolRef) -> bool {
     if self.env.symbols.is_declared_in_root_scope(holder) {
       self.state.is_included(holder)
     } else {

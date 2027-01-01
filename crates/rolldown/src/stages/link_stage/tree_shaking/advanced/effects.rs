@@ -1126,18 +1126,18 @@ impl<'a> Analyzer<'_, 'a> {
           || (key == "prototype" && !self.is_es5_ctor(func))
           || self.is_fn_object_escaped(func)
           || self.state.entity(func.key()).is_some_and(|entity| entity.frozen)
-          || func.holder.is_none_or(|holder| self.state.is_included(holder))
+          || func.holder.is_none_or(|holder| self.is_holder_read(holder))
       }
       Value::Class(class) => {
         self.static_member_effects(class, key, true, false)
           || self.state.entity(class.key()).is_some_and(|entity| entity.frozen)
-          || class.holder.is_none_or(|holder| self.state.is_included(holder))
+          || class.holder.is_none_or(|holder| self.is_holder_read(holder))
       }
       // A write to the prototype of a constructor.
       Value::Unknown(_) => match self.prototype_owner(member.object(), cx.site) {
         Some(ctor) => {
           self.instance_member_effects(ctor, key, true)
-            || ctor.holder().is_none_or(|holder| self.state.is_included(holder))
+            || ctor.holder().is_none_or(|holder| self.is_holder_read(holder))
         }
         None => true,
       },

@@ -5,6 +5,7 @@ use std::fmt::Debug;
 use crate::types::{
   binding_module_info::BindingModuleInfo,
   binding_normalized_options::BindingNormalizedOptions,
+  binding_output_hook_chunk::BindingOutputHookChunk,
   binding_outputs::{BindingOutputs, JsChangedOutputs},
   binding_rendered_chunk::BindingRenderedChunk,
   error::{BindingError, BindingResult},
@@ -123,14 +124,14 @@ pub struct BindingPluginOptions {
   pub build_end_meta: Option<BindingPluginHookMeta>,
 
   #[napi(
-    ts_type = "(ctx: BindingPluginContext, code: string, chunk: BindingRenderedChunk, opts: BindingNormalizedOptions, meta: BindingRenderedChunkMeta) => MaybePromise<VoidNullable<BindingHookRenderChunkOutput>>"
+    ts_type = "(ctx: BindingPluginContext, code: string, chunk: BindingOutputHookChunk, opts: BindingNormalizedOptions, meta: BindingRenderedChunkMeta) => MaybePromise<VoidNullable<BindingHookRenderChunkOutput>>"
   )]
   pub render_chunk: Option<
     MaybeAsyncJsCallback<
       FnArgs<(
         BindingPluginContext,
         BindingSharedString,
-        BindingRenderedChunk,
+        BindingOutputHookChunk,
         BindingNormalizedOptions,
         BindingRenderedChunkMeta,
       )>,
@@ -152,10 +153,10 @@ pub struct BindingPluginOptions {
   pub render_bundle_meta: Option<BindingPluginHookMeta>,
 
   #[napi(
-    ts_type = "(ctx: BindingPluginContext, chunk: BindingRenderedChunk) => MaybePromise<void | string>"
+    ts_type = "(ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => MaybePromise<void | string>"
   )]
   pub augment_chunk_hash: Option<
-    MaybeAsyncJsCallback<FnArgs<(BindingPluginContext, BindingRenderedChunk)>, Option<String>>,
+    MaybeAsyncJsCallback<FnArgs<(BindingPluginContext, BindingOutputHookChunk)>, Option<String>>,
   >,
   pub augment_chunk_hash_meta: Option<BindingPluginHookMeta>,
 

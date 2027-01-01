@@ -10,7 +10,9 @@ use oxc::{
   span::SourceType,
 };
 use oxc_allocator::AllocatorPool;
-use rolldown_common::{InstantiatedChunk, MinifyOptions, NormalizedBundlerOptions, Output};
+use rolldown_common::{
+  ChunkSourceType, InstantiatedChunk, MinifyOptions, NormalizedBundlerOptions, Output, OutputFormat,
+};
 use rolldown_ecmascript::{EcmaCompiler, MinifyMode};
 use rolldown_error::{BuildDiagnostic, BuildResult, Diagnostics, InvalidOptionType};
 use rolldown_sourcemap::{SourceMap, collapse_two_sourcemaps_owned};
@@ -27,7 +29,7 @@ pub struct ChunkMinifier {
   compress: bool,
   minify_options: OxcMinifierOptions,
   codegen_options: CodegenOptions,
-  source_type: SourceType,
+  format: OutputFormat,
   allocator_pool: AllocatorPool,
   property_mangle_cache: OnceLock<ManglePropertyCache>,
 }
@@ -81,7 +83,7 @@ impl ChunkMinifier {
       compress,
       minify_options: minify_options.clone(),
       codegen_options,
-      source_type: options.format.source_type().with_jsx(true),
+      format: options.format,
       allocator_pool: AllocatorPool::new(current_num_threads()),
       property_mangle_cache: OnceLock::new(),
     }))
@@ -98,6 +100,7 @@ impl ChunkMinifier {
   pub fn minify(
     &self,
     content: Arc<String>,
+    source_type: ChunkSourceType,
     map: Option<SourceMap>,
     filename: &str,
     keep_imports: bool,
@@ -113,6 +116,13 @@ impl ChunkMinifier {
     } else {
       MinifyMode::Dce
     };
+    // Keep the existing output-format default for chunks rendered in that format. For a
+    // different source type, Oxc defaults to preserving top-level names in classic scripts.
+    if source_type == self.format.source_type()
+      && let Some(mangle) = &mut minify_options.mangle
+    {
+      mangle.top_level.get_or_insert_with(|| self.format.default_mangle_top_level());
+    }
     if keep_imports && let Some(compress) = &mut minify_options.compress {
       // oxc reads this flag only to keep the bindings of an import declaration.
       compress.treeshake.invalid_import_side_effects = true;
@@ -122,7 +132,7 @@ impl ChunkMinifier {
       let (minified_content, new_map, chunk_property_mangle_cache) = EcmaCompiler::dce_or_minify(
         &allocator_guard,
         &content,
-        self.source_type,
+        SourceType::from(source_type).with_jsx(true),
         has_map,
         filename,
         mode,

@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use napi_derive::napi;
-use rolldown_common::RollupRenderedChunk;
+use rolldown_common::RenderedChunk;
 use rolldown_plugin::RenderBundleChunk;
 
-use crate::types::binding_rendered_chunk::BindingRenderedChunk;
+use crate::types::binding_output_hook_chunk::BindingOutputHookChunk;
 
 use super::{
   binding_hook_render_chunk_output::BindingHookRenderChunkOutput,
@@ -13,7 +13,7 @@ use super::{
 
 #[napi]
 pub struct BindingRenderBundleChunk {
-  chunk: Arc<RollupRenderedChunk>,
+  chunk: RenderedChunk,
   code: Option<BindingSharedString>,
 }
 
@@ -21,14 +21,14 @@ pub struct BindingRenderBundleChunk {
 impl BindingRenderBundleChunk {
   pub fn new(chunk: &RenderBundleChunk) -> Self {
     Self {
-      chunk: Arc::clone(&chunk.chunk),
+      chunk: chunk.chunk.clone(),
       code: Some(BindingSharedString::from(Arc::clone(&chunk.code))),
     }
   }
 
   #[napi(getter)]
-  pub fn get_chunk(&self) -> BindingRenderedChunk {
-    BindingRenderedChunk::new(Arc::clone(&self.chunk))
+  pub fn get_chunk(&self) -> BindingOutputHookChunk {
+    BindingOutputHookChunk::new(self.chunk.clone())
   }
 
   #[napi(ts_return_type = "string")]

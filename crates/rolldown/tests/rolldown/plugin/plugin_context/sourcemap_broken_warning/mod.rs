@@ -72,6 +72,7 @@ impl Plugin for NoMapRenderChunkPlugin {
     Ok(Some(rolldown_plugin::HookRenderChunkOutput {
       code: format!("{}\n// rendered by plugin", args.code),
       map: (self.output_map)(),
+      source_type: None,
     }))
   }
 }

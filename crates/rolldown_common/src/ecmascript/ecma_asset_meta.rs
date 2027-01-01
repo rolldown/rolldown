@@ -1,13 +1,13 @@
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use arcstr::ArcStr;
 
-use crate::{PreliminaryFilename, RollupRenderedChunk, StaticImport};
+use crate::{PreliminaryFilename, RenderedChunk, StaticImport};
 
 #[derive(Debug)]
 
 pub struct EcmaAssetMeta {
-  pub rendered_chunk: Arc<RollupRenderedChunk>,
+  pub rendered_chunk: RenderedChunk,
   pub debug_id: u128,
   /// Static imports of the rendered chunk, including chunk imports and emitted external imports.
   pub static_imports: Vec<StaticImport>,

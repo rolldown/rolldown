@@ -112,8 +112,10 @@ import type { TreeshakingOptions } from './types/module-side-effects';
 import type { OutputBundle } from './types/output-bundle';
 import type { RolldownOptions } from './types/rolldown-options';
 import type {
+  ChunkSourceType,
   OutputAsset,
   OutputChunk,
+  OutputHookChunk,
   RenderedChunk,
   RenderedModule,
   RolldownOutput,
@@ -148,6 +150,7 @@ export type {
   ChunkFileNamesFunction,
   ChunkingContext,
   ChunkOptimizationOptions,
+  ChunkSourceType,
   CodeSplittingNameFunction,
   CommentsOptions,
   ConfigExport,
@@ -194,6 +197,7 @@ export type {
   OutputAsset,
   OutputBundle,
   OutputChunk,
+  OutputHookChunk,
   OutputOptions,
   ParallelPluginHooks,
   PartialNull,

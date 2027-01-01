@@ -35,7 +35,7 @@ impl Plugin for InspectOrigin {
     _ctx: &PluginContext,
     args: &HookRenderChunkArgs<'_>,
   ) -> HookRenderChunkReturn {
-    assert!(Arc::ptr_eq(&args.chunk, &args.chunks[&args.chunk.filename]));
+    assert!(Arc::ptr_eq(&args.chunk.metadata, &args.chunks[&args.chunk.filename]));
     for chunk in args.chunks.values() {
       let logical = &args.chunk_table[chunk.originate_from];
       let ids: Vec<_> = logical.modules.iter().map(|&idx| args.module_table[idx].id()).collect();

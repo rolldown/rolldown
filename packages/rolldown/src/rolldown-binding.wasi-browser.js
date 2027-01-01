@@ -1967,6 +1967,7 @@ export const BindingModuleInfo = __napiModule.exports.BindingModuleInfo
 export const BindingNormalizedOptions = __napiModule.exports.BindingNormalizedOptions
 export const BindingOutputAsset = __napiModule.exports.BindingOutputAsset
 export const BindingOutputChunk = __napiModule.exports.BindingOutputChunk
+export const BindingOutputHookChunk = __napiModule.exports.BindingOutputHookChunk
 export const BindingPluginContext = __napiModule.exports.BindingPluginContext
 export const BindingRenderBundleChunk = __napiModule.exports.BindingRenderBundleChunk
 export const BindingRenderedChunk = __napiModule.exports.BindingRenderedChunk

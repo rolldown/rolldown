@@ -31,15 +31,16 @@ export function lazyProp(
   propertyKey: string,
   descriptor: PropertyDescriptor,
 ): PropertyDescriptor {
-  // Ensure the class constructor has a lazy fields registry
-  if (!target.constructor[LAZY_FIELDS_KEY]) {
-    target.constructor[LAZY_FIELDS_KEY] = new Map<string, () => any>();
+  const constructor = target.constructor;
+  // Copy inherited getters before registering the first getter on a subclass.
+  if (!Object.hasOwn(constructor, LAZY_FIELDS_KEY)) {
+    constructor[LAZY_FIELDS_KEY] = new Map<string, () => any>(constructor[LAZY_FIELDS_KEY]);
   }
 
   // Store the original getter function
   // eslint-disable-next-line typescript-eslint/unbound-method
   const originalGetter = descriptor.get!;
-  target.constructor[LAZY_FIELDS_KEY].set(propertyKey, originalGetter);
+  constructor[LAZY_FIELDS_KEY].set(propertyKey, originalGetter);
 
   // Return a non-enumerable descriptor for the prototype
   // This ensures the property won't show up when enumerating the prototype,

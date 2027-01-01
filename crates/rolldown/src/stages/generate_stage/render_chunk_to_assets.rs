@@ -124,7 +124,7 @@ impl GenerateStage<'_> {
             .is_some_and(|placeholders| !placeholders.is_empty());
           let preliminary_filename = ecma_meta.preliminary_filename.to_string();
           let (name, is_entry, is_dynamic_entry, facade_module_id, modules, exports, module_ids) =
-            match Arc::try_unwrap(ecma_meta.rendered_chunk) {
+            match Arc::try_unwrap(ecma_meta.rendered_chunk.metadata) {
               Ok(rc) => (
                 rc.name,
                 rc.is_entry,

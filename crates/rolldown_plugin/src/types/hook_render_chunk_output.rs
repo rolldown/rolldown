@@ -1,3 +1,5 @@
+use rolldown_common::ChunkSourceType;
+
 use crate::HookTransformOutputMap;
 
 #[derive(Debug)]
@@ -7,4 +9,6 @@ pub struct HookRenderChunkOutput {
   /// `renderChunk` can distinguish `map: null` (opt-out) from an omitted `map`
   /// (possibly broken sourcemap), mirroring Rollup.
   pub map: HookTransformOutputMap,
+  /// The source type of the returned code. Omit to keep the chunk's current source type.
+  pub source_type: Option<ChunkSourceType>,
 }

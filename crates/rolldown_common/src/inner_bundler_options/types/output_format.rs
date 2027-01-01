@@ -1,9 +1,10 @@
-use oxc::span::SourceType;
 #[cfg(feature = "deserialize_bundler_options")]
 use schemars::JsonSchema;
 #[cfg(feature = "deserialize_bundler_options")]
 use serde::Deserialize;
 use std::fmt::Display;
+
+use crate::ChunkSourceType;
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(
@@ -48,12 +49,16 @@ impl OutputFormat {
   }
 
   #[inline]
-  pub fn source_type(&self) -> SourceType {
+  pub fn source_type(&self) -> ChunkSourceType {
     match self {
-      Self::Esm => SourceType::mjs(),
-      Self::Cjs => SourceType::cjs(),
-      Self::Iife | Self::Umd => SourceType::cjs().with_script(true),
+      Self::Esm => ChunkSourceType::Module,
+      Self::Cjs => ChunkSourceType::CommonJs,
+      Self::Iife | Self::Umd => ChunkSourceType::Script,
     }
+  }
+
+  pub fn default_mangle_top_level(&self) -> bool {
+    !matches!(self, Self::Iife)
   }
 }
 

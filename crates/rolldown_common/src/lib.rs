@@ -219,7 +219,7 @@ pub use crate::{
   types::retained_export_symbols::RetainedExportSymbols,
   types::rollup_pre_rendered_asset::RollupPreRenderedAsset,
   types::rollup_pre_rendered_chunk::RollupPreRenderedChunk,
-  types::rollup_rendered_chunk::RollupRenderedChunk,
+  types::rollup_rendered_chunk::{ChunkSourceType, RenderedChunk, RollupRenderedChunk},
   types::scan_mode::ScanMode,
   types::side_effects,
   types::sourcemap_chain_element::{PendingSourcemap, SourcemapChainElement},

@@ -30,6 +30,7 @@ use super::{
 use crate::types::{
   binding_module_info::BindingModuleInfo,
   binding_normalized_options::BindingNormalizedOptions,
+  binding_output_hook_chunk::BindingOutputHookChunk,
   binding_outputs::{JsChangedOutputs, to_binding_error},
   binding_rendered_chunk::BindingRenderedChunk,
   js_callback::MaybeAsyncJsCallbackExt,
@@ -460,7 +461,7 @@ impl Plugin for JsPlugin {
         (
           ctx.clone().into(),
           BindingSharedString::from(Arc::clone(&args.code)),
-          BindingRenderedChunk::new(Arc::clone(&args.chunk)),
+          BindingOutputHookChunk::new(args.chunk.clone()),
           BindingNormalizedOptions::new(Arc::clone(args.options)),
           BindingRenderedChunkMeta::new(Arc::clone(&args.chunks)),
         )
@@ -515,7 +516,10 @@ impl Plugin for JsPlugin {
             let index = *chunk_indexes.get(edit.file_name.as_str()).with_context(|| {
               format!("renderBundle returned an edit for an unknown chunk: {}", edit.file_name)
             })?;
-            Ok((index, edit.output.try_into()?))
+            let output = edit.output.try_into().with_context(|| {
+              format!("Invalid renderBundle edit for chunk: {}", edit.file_name)
+            })?;
+            Ok((index, output))
           })
           .collect()
       })
@@ -529,11 +533,11 @@ impl Plugin for JsPlugin {
   async fn augment_chunk_hash(
     &self,
     ctx: &rolldown_plugin::PluginContext,
-    chunk: Arc<rolldown_common::RollupRenderedChunk>,
+    chunk: rolldown_common::RenderedChunk,
   ) -> rolldown_plugin::HookAugmentChunkHashReturn {
     match &self.augment_chunk_hash {
       Some(cb) => Ok(
-        cb.await_call((ctx.clone().into(), BindingRenderedChunk::new(Arc::clone(&chunk))).into())
+        cb.await_call((ctx.clone().into(), BindingOutputHookChunk::new(chunk.clone())).into())
           .instrument(debug_span!("augment_chunk_hash_hook", plugin_name = self.name))
           .await
           .with_context(|| {

@@ -95,6 +95,8 @@ export default function myPlugin() {
 }
 ```
 
+If the transform changes how the chunk will run, return `sourceType` with the transformed code. For example, a plugin that converts ES modules to SystemJS can return `{ code, map, sourceType: 'script' }`. The supported values are `'script'`, `'module'`, and `'commonjs'`. Each returned `sourceType` takes effect for later hooks on that chunk, and the minifier uses the final value. A hook that omits it keeps the current value. Read the effective source type from the hook's `chunk` argument.
+
 We discourage transforming in [`generateBundle`](/reference/Interface.Plugin#generatebundle). It runs after hashing, so the emitted filename keeps the hash of the untransformed code. It also runs after the `.map` asset is built, so editing `chunk.map` does not change that file. That said, if you have to transform there, compose the maps and write the asset yourself:
 
 ```js

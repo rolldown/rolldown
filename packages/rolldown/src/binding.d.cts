@@ -2174,6 +2174,20 @@ export declare class BindingOutputChunk {
   getName(): string
 }
 
+export declare class BindingOutputHookChunk {
+  get name(): string
+  get isEntry(): boolean
+  get isDynamicEntry(): boolean
+  get facadeModuleId(): string | null
+  get moduleIds(): Array<string>
+  get exports(): Array<string>
+  get fileName(): string
+  get modules(): BindingModules
+  get imports(): Array<string>
+  get dynamicImports(): Array<string>
+  get sourceType(): 'script' | 'module' | 'commonjs'
+}
+
 export declare class BindingPluginContext {
   /**
    * The module task of this hook call gets no saved result in the persistent cache. The
@@ -2226,7 +2240,7 @@ export declare class BindingPluginContext {
 }
 
 export declare class BindingRenderBundleChunk {
-  get chunk(): BindingRenderedChunk
+  get chunk(): BindingOutputHookChunk
   takeCode(): string
 }
 
@@ -2804,6 +2818,7 @@ export interface BindingHookRenderChunkOutput {
    * omitting the field, which mirrors Rollup's "possibly broken" semantics).
    */
   map?: BindingSourcemap | null
+  sourceType?: BindingOutputHookChunk['sourceType'] | undefined
 }
 
 /**
@@ -3281,12 +3296,12 @@ export interface BindingPluginOptions {
   moduleParsedMeta?: BindingPluginHookMeta
   buildEnd?: (ctx: BindingPluginContext, error?: BindingError[]) => MaybePromise<VoidNullable>
   buildEndMeta?: BindingPluginHookMeta
-  renderChunk?: (ctx: BindingPluginContext, code: string, chunk: BindingRenderedChunk, opts: BindingNormalizedOptions, meta: BindingRenderedChunkMeta) => MaybePromise<VoidNullable<BindingHookRenderChunkOutput>>
+  renderChunk?: (ctx: BindingPluginContext, code: string, chunk: BindingOutputHookChunk, opts: BindingNormalizedOptions, meta: BindingRenderedChunkMeta) => MaybePromise<VoidNullable<BindingHookRenderChunkOutput>>
   renderChunkMeta?: BindingPluginHookMeta
   renderChunkFilter?: BindingHookFilter
   renderBundle?: (ctx: BindingPluginContext, opts: BindingNormalizedOptions, chunks: BindingRenderBundleChunk[]) => MaybePromise<VoidNullable<BindingRenderBundleEdit[]>>
   renderBundleMeta?: BindingPluginHookMeta
-  augmentChunkHash?: (ctx: BindingPluginContext, chunk: BindingRenderedChunk) => MaybePromise<void | string>
+  augmentChunkHash?: (ctx: BindingPluginContext, chunk: BindingOutputHookChunk) => MaybePromise<void | string>
   augmentChunkHashMeta?: BindingPluginHookMeta
   resolveFileUrl?: (ctx: BindingPluginContext, args: BindingHookResolveFileUrlArgs) => MaybePromise<void | string | null>
   resolveFileUrlMeta?: BindingPluginHookMeta

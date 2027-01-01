@@ -933,6 +933,7 @@ module.exports.BindingModuleInfo = nativeBinding.BindingModuleInfo
 module.exports.BindingNormalizedOptions = nativeBinding.BindingNormalizedOptions
 module.exports.BindingOutputAsset = nativeBinding.BindingOutputAsset
 module.exports.BindingOutputChunk = nativeBinding.BindingOutputChunk
+module.exports.BindingOutputHookChunk = nativeBinding.BindingOutputHookChunk
 module.exports.BindingPluginContext = nativeBinding.BindingPluginContext
 module.exports.BindingRenderBundleChunk = nativeBinding.BindingRenderBundleChunk
 module.exports.BindingRenderedChunk = nativeBinding.BindingRenderedChunk

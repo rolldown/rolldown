@@ -1,0 +1,8 @@
+{
+  "_comment": "A default value in a destructuring pattern is an alias of the binding. A write through the binding must reach the object of the default value.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

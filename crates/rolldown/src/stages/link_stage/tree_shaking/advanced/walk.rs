@@ -341,8 +341,9 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
         }
       }
       BindingPattern::AssignmentPattern(assign) => {
-        let demand = self.pattern_demand(self.module, &assign.left);
-        self.walk_expr(&assign.right, &demand);
+        // A write through the bound name is not tracked back to the default value, so the
+        // default value escapes.
+        self.walk_expr(&assign.right, &PathTree::whole());
         self.walk_pattern_parts(&assign.left);
       }
     }
@@ -668,8 +669,8 @@ impl<'s, 'a> Walker<'_, 's, 'a> {
     for item in &params.items {
       self.walk_pattern_parts(&item.pattern);
       if let Some(init) = &item.initializer {
-        let demand = self.pattern_demand(self.module, &item.pattern);
-        self.walk_expr(init, &demand);
+        // A write through the parameter follows only the arguments, so a default value escapes.
+        self.walk_expr(init, &PathTree::whole());
       }
     }
     if let Some(rest) = &params.rest {

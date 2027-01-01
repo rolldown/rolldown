@@ -57,6 +57,7 @@ pub async fn finalize_assets(
       Some(prepare_sourcemap(options, map, file_dir, filename))
     })
     .collect::<Vec<_>>();
+  let has_sourcemaps = !maps.is_empty();
   try_join_all(maps).await?;
 
   let ins_chunk_idx_by_placeholder = index_instantiated_chunks
@@ -86,7 +87,10 @@ pub async fn finalize_assets(
       .collect::<Vec<_>>()
       .into();
 
-  let index_sourcemap_hash_placeholders: IndexVec<InsChunkIdx, Option<Vec<String>>> =
+  // Finalization also validates UTF-8 and converts byte content to strings.
+  let index_sourcemap_hash_placeholders = (has_sourcemaps
+    || index_instantiated_chunks.iter().any(|chunk| matches!(chunk.content, StrOrBytes::Bytes(_))))
+  .then(|| {
     index_instantiated_chunks
       .iter()
       .map(|chunk| {
@@ -96,8 +100,8 @@ pub async fn finalize_assets(
           .and_then(|filename| filename.hash_placeholder())
           .map(<[String]>::to_vec)
       })
-      .collect::<Vec<_>>()
-      .into();
+      .collect::<IndexVec<InsChunkIdx, _>>()
+  });
 
   let hash_base = hash_characters.base();
   let index_standalone_content_hashes: IndexVec<InsChunkIdx, String> = index_instantiated_chunks
@@ -257,7 +261,9 @@ pub async fn finalize_assets(
     }
   });
 
-  finalize_sourcemaps(&mut assets, &index_sourcemap_hash_placeholders, options, hash_base)?;
+  if let Some(placeholders) = index_sourcemap_hash_placeholders {
+    finalize_sourcemaps(&mut assets, &placeholders, options, hash_base)?;
+  }
 
   Ok(assets)
 }

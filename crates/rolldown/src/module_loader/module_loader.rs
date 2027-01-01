@@ -780,6 +780,8 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
     let mut runtime_brief = None;
     let mut work_queue: VecDeque<(ModuleIdx, ImportedExports)> = VecDeque::new();
     let mut dynamic_import_entry_ids = FxHashMap::default();
+    let mut importer_removals: FxHashMap<ModuleIdx, (usize, FxHashSet<ModuleIdx>)> =
+      FxHashMap::default();
 
     loop {
       let event = if self.remaining == 0 && pending_entries.is_empty() {
@@ -862,20 +864,16 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
 
           let module_idx = module.idx();
 
-          // remove importers from previous scan
           if !self.is_full_scan
             && let Some(previous_module) =
               self.cache.get_snapshot().module_table.modules.get(module_idx)
           {
-            let resolved_deps = previous_module
-              .import_records()
-              .into_iter()
-              .filter_map(|r| r.resolved_module)
-              .collect::<Vec<_>>();
-            for dep_idx in resolved_deps {
-              self.intermediate_normal_modules.importers[dep_idx]
-                .retain(|v| v.importer_idx != module_idx);
-              self.mark_module_importers_changed(dep_idx);
+            for dep_idx in previous_module.import_records().iter().filter_map(|r| r.resolved_module)
+            {
+              let (_, importers) = importer_removals.entry(dep_idx).or_insert_with(|| {
+                (self.intermediate_normal_modules.importers[dep_idx].len(), FxHashSet::default())
+              });
+              importers.insert(module_idx);
             }
           }
 
@@ -1119,6 +1117,15 @@ impl<'a, Fs: FileSystem + Clone + 'static> ModuleLoader<'a, Fs> {
           self.remaining -= 1;
         }
       }
+    }
+
+    // Only the prefix before the first removal can contain stale edges. Keep the
+    // replacement records appended by this scan, even for unchanged imports.
+    for (dep_idx, (old_len, importers)) in importer_removals {
+      self.intermediate_normal_modules.importers[dep_idx]
+        .extract_if(..old_len, |record| importers.contains(&record.importer_idx))
+        .for_each(drop);
+      self.mark_module_importers_changed(dep_idx);
     }
 
     // The entries are in input and emit order, whatever order their resolution finished in.

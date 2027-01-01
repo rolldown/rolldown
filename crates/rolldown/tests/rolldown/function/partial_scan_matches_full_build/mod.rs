@@ -179,6 +179,16 @@ async fn assert_partial_scans_match_full_builds(steps: &[(&'static str, &'static
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn partial_scan_replaces_shared_dependency_importers() {
+  assert_partial_scans_match_full_builds(&[
+    ("import 'virtual:orphan'; import 'virtual:dep';", "import 'virtual:dep';"),
+    ("import 'virtual:orphan'; import('virtual:dep');", "console.log('orphan');"),
+    ("import 'virtual:orphan'; import 'virtual:dep';", "import 'virtual:dep';"),
+  ])
+  .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn partial_scan_updates_dynamic_import_usage() {
   assert_partial_scan_matches_full_build(
     "import('virtual:dep').then((m) => console.log(m.foo));",

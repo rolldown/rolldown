@@ -530,7 +530,8 @@ impl<'a> Analyzer<'_, 'a> {
         .is_none_or(|facts| ident.may_have_side_effects(&OxcCtx { env: self.env, facts })),
       Resolved::Root(symbol_id) => {
         let canonical = self.env.canonical(cx.site.module, symbol_id);
-        self.tdz_effects(canonical, cx.site)
+        self.env.symbols.get(canonical).namespace_alias.is_some()
+          || self.tdz_effects(canonical, cx.site)
       }
       Resolved::Local(_) | Resolved::None => false,
     }

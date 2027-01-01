@@ -1,0 +1,8 @@
+{
+  "_comment": "A named import of a CommonJS module reads a property of its exports object, so the read can run a getter.",
+  "config": {
+    "experimental": {
+      "advancedTreeshaking": true
+    }
+  }
+}

@@ -209,11 +209,11 @@ const NORMALIZED_PLACEHOLDER_INNER: [u8; MAX_HASH_SIZE] = [b'0'; MAX_HASH_SIZE];
 pub fn visit_with_placeholders_defaulted<F, P>(
   source: &str,
   finder: &Finder<'static>,
-  is_known_placeholder: P,
+  mut is_known_placeholder: P,
   mut visit: F,
 ) where
   F: FnMut(&[u8]),
-  P: Fn(&str) -> bool,
+  P: FnMut(&str) -> bool,
 {
   let bytes = source.as_bytes();
   let mut last_end = 0;

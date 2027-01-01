@@ -3,7 +3,7 @@ use std::{borrow::Cow, hash::Hash, mem, path::Path};
 use arcstr::ArcStr;
 use futures::future::try_join_all;
 use itertools::{Either, Itertools};
-use oxc_index::IndexVec;
+use oxc_index::{IndexVec, index_vec};
 use rolldown_common::{
   Asset, HashCharacters, InsChunkIdx, InstantiatedChunk, InstantiationKind,
   NormalizedBundlerOptions, PathsOutputOption, SourceMapType, StaticImport, StrOrBytes,
@@ -15,8 +15,7 @@ use rolldown_utils::{
   base64::to_url_safe_base64,
   concat_string,
   hash_placeholder::{
-    HASH_PLACEHOLDER_LEFT_FINDER, find_hash_placeholders, replace_placeholder_with_hash,
-    visit_with_placeholders_defaulted,
+    HASH_PLACEHOLDER_LEFT_FINDER, replace_placeholder_with_hash, visit_with_placeholders_defaulted,
   },
   rayon::{
     IntoParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator,
@@ -70,23 +69,6 @@ pub async fn finalize_assets(
     .flatten()
     .collect::<FxHashMap<_, _>>();
 
-  let index_direct_dependencies: IndexVec<InsChunkIdx, Vec<InsChunkIdx>> =
-    index_instantiated_chunks
-      .par_iter()
-      .map(|asset| {
-        if let StrOrBytes::Str(content) = &asset.content {
-          find_hash_placeholders(content, &HASH_PLACEHOLDER_LEFT_FINDER)
-            .filter_map(|(_, _, placeholder)| {
-              ins_chunk_idx_by_placeholder.get(placeholder).copied()
-            })
-            .collect_vec()
-        } else {
-          vec![]
-        }
-      })
-      .collect::<Vec<_>>()
-      .into();
-
   // Finalization also validates UTF-8 and converts byte content to strings.
   let index_sourcemap_hash_placeholders = (has_sourcemaps
     || index_instantiated_chunks.iter().any(|chunk| matches!(chunk.content, StrOrBytes::Bytes(_))))
@@ -104,9 +86,11 @@ pub async fn finalize_assets(
   });
 
   let hash_base = hash_characters.base();
+  let mut index_direct_dependencies = index_vec![Vec::new(); index_instantiated_chunks.len()];
   let index_standalone_content_hashes: IndexVec<InsChunkIdx, String> = index_instantiated_chunks
     .par_iter()
-    .map(|chunk| {
+    .zip(index_direct_dependencies.par_iter_mut())
+    .map(|(chunk, dependencies)| {
       // Normalize rolldown-generated placeholders before hashing so the hash is stable across
       // their (transient) index drift. See `internal-docs/chunk-hash/implementation.md` for the full reasoning.
       let mut hash = match &chunk.content {
@@ -115,7 +99,13 @@ pub async fn finalize_assets(
           visit_with_placeholders_defaulted(
             content,
             &HASH_PLACEHOLDER_LEFT_FINDER,
-            |placeholder| ins_chunk_idx_by_placeholder.contains_key(placeholder),
+            |placeholder| {
+              let Some(&idx) = ins_chunk_idx_by_placeholder.get(placeholder) else {
+                return false;
+              };
+              dependencies.push(idx);
+              true
+            },
             |bytes| hasher.update(bytes),
           );
           hash_sourcemap_comment(&mut hasher, chunk, &ins_chunk_idx_by_placeholder, options)?;

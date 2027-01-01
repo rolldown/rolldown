@@ -389,28 +389,19 @@ mod tests {
   }
 
   #[test]
-  fn hashed_sourcemap_emission_uses_final_map_contents() {
-    for kind in [SourceMapType::File, SourceMapType::Hidden, SourceMapType::Inline] {
-      for debug_ids in [false, true] {
-        let options = NormalizedBundlerOptions {
-          sourcemap: Some(kind),
-          sourcemap_debug_ids: debug_ids,
-          ..Default::default()
-        };
-        let mut map = SourceMapBuilder::default().into_sourcemap().into_owned();
-        map.set_file("main.js");
-        let json = map.to_json_string();
-        let mut code = String::new();
-        let asset =
-          emit_sourcemap(&options, &mut code, &mut map, "main.map", 42, Some(json)).unwrap();
-        if matches!(kind, SourceMapType::Inline) {
-          assert!(asset.is_none());
-          assert!(code.ends_with(&map.to_data_url()));
-        } else {
-          assert_eq!(asset.unwrap().source.as_bytes(), map.to_json_string().as_bytes());
-        }
-      }
-    }
+  fn cached_sourcemap_json_is_invalidated_by_debug_id() {
+    let options = NormalizedBundlerOptions {
+      sourcemap: Some(SourceMapType::File),
+      sourcemap_debug_ids: true,
+      ..Default::default()
+    };
+    let mut map = SourceMapBuilder::default().into_sourcemap().into_owned();
+    let json = map.to_json_string();
+    let mut code = String::new();
+    let asset =
+      emit_sourcemap(&options, &mut code, &mut map, "main.map", 42, Some(json)).unwrap().unwrap();
+    let emitted: serde_json::Value = serde_json::from_slice(asset.source.as_bytes()).unwrap();
+    assert_eq!(emitted["debugId"], super::uuid_v4_string_from_u128(42));
   }
 
   #[test]

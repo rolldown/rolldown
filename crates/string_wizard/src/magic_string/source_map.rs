@@ -55,7 +55,17 @@ impl MagicString<'_> {
   /// Generates a source map.
   /// For [`Hires::False`], this method sorts the registered indices in place if necessary.
   pub fn source_map(&mut self, opts: SourceMapOptions) -> oxc_sourcemap::SourceMap<'static> {
-    self.build_source_map(opts).0
+    self.build_source_map(opts, true).0
+  }
+
+  /// Generates a source map without copying `self.source` into `sourcesContent`.
+  /// Useful for intermediate maps composed onto an earlier map (for example in `renderChunk`),
+  /// where only `tokens` and `names` are read.
+  pub fn source_map_without_content(
+    &mut self,
+    opts: SourceMapOptions,
+  ) -> oxc_sourcemap::SourceMap<'static> {
+    self.build_source_map(opts, false).0
   }
 
   /// Returns the source map and the number of output lines.
@@ -64,7 +74,7 @@ impl MagicString<'_> {
     &mut self,
     opts: SourceMapOptions,
   ) -> (oxc_sourcemap::SourceMap<'static>, usize) {
-    let (map, line_count) = self.build_source_map(opts);
+    let (map, line_count) = self.build_source_map(opts, true);
     // The global outro adds no mapping segments, so the builder skips it.
     // Count the newlines in the global outro separately.
     let outro_lines = self.outro.iter().map(|frag| frag.matches('\n').count()).sum::<usize>();
@@ -74,6 +84,7 @@ impl MagicString<'_> {
   fn build_source_map(
     &mut self,
     opts: SourceMapOptions,
+    copy_content: bool,
   ) -> (oxc_sourcemap::SourceMap<'static>, usize) {
     if matches!(opts.hires, Hires::False) {
       self.sort_sourcemap_locations();
@@ -124,13 +135,15 @@ impl MagicString<'_> {
 
     let generated_line_count = source_builder.generated_line_count();
     let mut source_map = source_builder.into_source_map();
-
+    if !copy_content {
+      source_map.set_source_contents(Vec::new());
+    }
     if self.ignore_list {
       // The source is always at index 0 for a single MagicString instance.
       source_map.set_ignore_list(vec![0]);
     }
 
-    (source_map, generated_line_count)
+    (source_map.into_owned(), generated_line_count)
   }
 }
 

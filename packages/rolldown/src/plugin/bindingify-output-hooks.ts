@@ -8,7 +8,6 @@ import type {
   BindingRenderBundleEdit,
 } from '../binding.cjs';
 import { createMagicString, RolldownMagicString } from '../binding-magic-string';
-import type { NormalizedOutputOptions } from '../options/normalized-output-options';
 import { bindingifySourcemap } from '../types/sourcemap';
 import type { NullValue } from '../types/utils';
 import { aggregateBindingErrorsIntoJsError, unwrapBindingResult } from '../utils/error';
@@ -41,27 +40,6 @@ export function bindingifyRenderStart(
   }));
 }
 
-// Rolldown composes this map with the chunk's map and with the maps of later steps such as
-// minification. A line-level map (`hires: false`, the default of `generateMap`) would make
-// every token on a line resolve to that line's first mapping, so the default keeps the word
-// boundaries. The `hires` option of the MagicString overrides it.
-function generateSourcemap(
-  magicString: RolldownMagicString,
-  outputOptions: NormalizedOutputOptions,
-) {
-  if (!outputOptions.sourcemap) {
-    return undefined;
-  }
-  const generatedMap = magicString.generateMap({ hires: magicString.hires ?? 'boundary' });
-  return bindingifySourcemap({
-    file: generatedMap.file,
-    mappings: generatedMap.mappings,
-    names: generatedMap.names,
-    sources: generatedMap.sources,
-    sourcesContent: generatedMap.sourcesContent.map((s) => s ?? null),
-  });
-}
-
 export function bindingifyRenderChunk(
   args: BindingifyPluginArgs,
 ): PluginHookWithBindingExt<BindingPluginOptions['renderChunk'], BindingHookFilter | undefined> {
@@ -84,15 +62,15 @@ export function bindingifyRenderChunk(
         chunks: args.pluginContextData.getRenderChunkMeta()!.chunks,
       };
 
-      // Add lazy-loaded magicString
-      let magicStringInstance: RolldownMagicString | undefined;
+      // Add lazy-loaded magicString. Overwrite the captured string on first access so
+      // retaining `meta` does not pin both the JS string and the native wrapper.
+      let magicString: string | RolldownMagicString | undefined = code;
       Object.defineProperty(renderChunkMeta, 'magicString', {
         get() {
-          if (magicStringInstance) {
-            return magicStringInstance;
+          if (typeof magicString === 'string') {
+            magicString = createMagicString(magicString);
           }
-          magicStringInstance = createMagicString(code);
-          return magicStringInstance;
+          return magicString;
         },
         configurable: true,
       });
@@ -106,10 +84,9 @@ export function bindingifyRenderChunk(
         renderChunkMeta,
       );
 
-      if (isPromiseLike(ret)) {
-        return Promise.resolve(ret).then((ret) => bindingifyRenderChunkResult(ret, outputOptions));
-      }
-      return bindingifyRenderChunkResult(ret, outputOptions);
+      return isPromiseLike(ret)
+        ? Promise.resolve(ret).then(bindingifyRenderChunkResult)
+        : bindingifyRenderChunkResult(ret);
     },
     filter: bindingifyRenderChunkFilter(options.filter),
   }));
@@ -117,50 +94,29 @@ export function bindingifyRenderChunk(
 
 function bindingifyRenderChunkResult(
   ret: Awaited<ReturnType<FunctionPluginHooks['renderChunk']>>,
-  outputOptions: NormalizedOutputOptions,
 ): BindingHookRenderChunkOutput | undefined {
-  return ret == null ? undefined : bindingifyRenderedCode(ret, outputOptions);
+  return ret == null ? undefined : bindingifyRenderedCode(ret);
 }
 
 function bindingifyRenderedCode(
   ret: Exclude<ReturnType<FunctionPluginHooks['renderChunk']>, NullValue>,
-  outputOptions: NormalizedOutputOptions,
 ): BindingHookRenderChunkOutput {
-  // Handle MagicString return value directly
-  if (ret instanceof RolldownMagicString) {
-    return { code: ret.toString(), map: generateSourcemap(ret, outputOptions) };
-  }
-
-  if (typeof ret === 'string') {
+  if (typeof ret === 'string' || ret instanceof RolldownMagicString) {
     return { code: ret };
   }
+  const { code, map } = ret;
+  return { code, map: map === null ? null : bindingifySourcemap(map) };
+}
 
-  // Handle object return with code as MagicString
-  if (ret.code instanceof RolldownMagicString) {
-    const magicString = ret.code as RolldownMagicString;
-    const normalizedCode = magicString.toString();
-    // If map is explicitly null, don't generate sourcemap (opt-out)
-    // If map is undefined, auto-generate from MagicString
-    if (ret.map === null) {
-      return { code: normalizedCode, map: null };
-    }
-    if (ret.map === undefined) {
-      return { code: normalizedCode, map: generateSourcemap(magicString, outputOptions) };
-    }
-    return {
-      code: normalizedCode,
-      map: bindingifySourcemap(ret.map),
-    };
-  }
-
-  if (ret.map === null) {
-    return { code: ret.code, map: null };
-  }
-
-  return {
-    code: ret.code,
-    map: bindingifySourcemap(ret.map),
-  };
+function bindingifyRenderBundleEdits(
+  edits: Awaited<ReturnType<FunctionPluginHooks['renderBundle']>>,
+): BindingRenderBundleEdit[] | undefined {
+  return edits == null
+    ? undefined
+    : Array.from(edits, ([fileName, output]) => ({
+        fileName,
+        output: bindingifyRenderedCode(output),
+      }));
 }
 
 export function bindingifyRenderBundle(
@@ -193,16 +149,9 @@ export function bindingifyRenderBundle(
         }),
       );
       const ret = handler.call(createPluginContext(args, ctx), outputOptions, bundle);
-      const bindingifyEdits = (
-        edits: Awaited<ReturnType<FunctionPluginHooks['renderBundle']>>,
-      ): BindingRenderBundleEdit[] | undefined =>
-        edits == null
-          ? undefined
-          : Array.from(edits, ([fileName, output]) => ({
-              fileName,
-              output: bindingifyRenderedCode(output, outputOptions),
-            }));
-      return isPromiseLike(ret) ? Promise.resolve(ret).then(bindingifyEdits) : bindingifyEdits(ret);
+      return isPromiseLike(ret)
+        ? Promise.resolve(ret).then(bindingifyRenderBundleEdits)
+        : bindingifyRenderBundleEdits(ret);
     },
   }));
 }

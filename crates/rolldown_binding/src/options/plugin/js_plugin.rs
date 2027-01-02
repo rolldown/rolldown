@@ -455,6 +455,7 @@ impl Plugin for JsPlugin {
       plugin_name = self.name,
       result_kind = tracing::field::Empty
     );
+    let sourcemap_enabled = args.options.is_sourcemap_enabled();
     let result = cb
       .await_call(
         (
@@ -468,7 +469,7 @@ impl Plugin for JsPlugin {
       )
       .instrument(span.clone())
       .await?
-      .map(TryInto::try_into)
+      .map(|output| output.into_hook_output(sourcemap_enabled))
       .transpose()
       .with_context(|| {
         format!("renderChunk hook threw an error for chunkName={}", args.chunk.name)
@@ -499,6 +500,7 @@ impl Plugin for JsPlugin {
       .filter(|(index, chunk)| chunk_indexes[chunk.chunk.filename.as_str()] == *index)
       .map(|(_, chunk)| BindingRenderBundleChunk::new(chunk))
       .collect();
+    let sourcemap_enabled = args.options.is_sourcemap_enabled();
     let edits = cb
       .await_call(
         (ctx.clone().into(), BindingNormalizedOptions::new(Arc::clone(args.options)), chunks)
@@ -515,7 +517,7 @@ impl Plugin for JsPlugin {
             let index = *chunk_indexes.get(edit.file_name.as_str()).with_context(|| {
               format!("renderBundle returned an edit for an unknown chunk: {}", edit.file_name)
             })?;
-            Ok((index, edit.output.try_into()?))
+            Ok((index, edit.output.into_hook_output(sourcemap_enabled)?))
           })
           .collect()
       })

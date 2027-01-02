@@ -75,3 +75,18 @@ fn hires_boundary_maps_word_at_start_of_next_line() {
     "the word starting the line after a word-ending line lost its source mapping"
   );
 }
+
+#[test]
+fn source_map_without_content_preserves_tokens_and_names() {
+  let mut s = MagicString::new("const foo = 1;\nconst bar = 2;\n");
+  s.prepend("/* banner */\n");
+  s.update_with(6, 9, "baz", UpdateOptions { keep_original: true, ..Default::default() }).unwrap();
+
+  let full = s.source_map(SourceMapOptions { hires: Hires::Boundary, ..Default::default() });
+  let stripped =
+    s.source_map_without_content(SourceMapOptions { hires: Hires::Boundary, ..Default::default() });
+
+  assert_eq!(stripped.get_source_contents().count(), 0);
+  assert_eq!(stripped.get_names().collect::<Vec<_>>(), full.get_names().collect::<Vec<_>>());
+  assert_eq!(stripped.get_tokens().collect::<Vec<_>>(), full.get_tokens().collect::<Vec<_>>());
+}

@@ -104,72 +104,58 @@ struct ImportGlobFileData {
 }
 
 #[derive(Debug)]
-pub struct PathWithGlob<'a> {
-  pub path: String,
-  pub glob: &'a str,
+pub struct PathWithGlob {
+  pub path: PathBuf,
+  pub glob: String,
 }
 
-impl<'a> PathWithGlob<'a> {
-  pub fn new(mut path: String, glob: &'a str) -> Self {
-    let j = Self::split_path_and_glob_inner(&path, glob);
-    let i = Self::find_glob_syntax(&glob[glob.len() - j..]);
-    path.truncate(path.len() - i);
-    Self { path, glob: &glob[glob.len() - i..] }
+impl PathWithGlob {
+  /// `path` is `glob` made absolute. An alias or an `imports` entry can add text on both sides of
+  /// the glob syntax, like `#src/*` to `/src/*.ts`, so everything but that syntax is literal.
+  pub fn new(path: &str, glob: &str) -> Self {
+    let glob = path_posix::normalize(glob);
+    let end = match glob.rfind(['\\', '*', '?', '[', ']', '{', '}']) {
+      // A `\` keeps the character it escapes.
+      Some(last) if glob[last..].starts_with('\\') => glob.ceil_char_boundary(last + 2),
+      Some(last) => last + 1,
+      None => 0,
+    };
+    // The name of an alias can hold glob characters too, so try from each one on.
+    let (before, syntax, after) = glob[..end]
+      .match_indices(['\\', '*', '?', '[', '{'])
+      .find_map(|(start, _)| {
+        let syntax = &glob[start..end];
+        let (before, after) = path.rsplit_once(syntax)?;
+        Some((before, syntax, after))
+      })
+      .unwrap_or((path, "", ""));
+    let (dir, name) = before.split_at(before.rfind('/').map_or(0, |slash| slash + 1));
+    Self {
+      // Without the last `/`, unless it is a root.
+      path: Path::new(dir).components().as_path().to_owned(),
+      glob: format!("{}{syntax}{}", escape(name), escape(after)),
+    }
   }
 
-  /// The glob below `base`. The literal path is escaped, and so is a `!` the glob starts with,
-  /// which would otherwise read as a negation.
+  /// The glob below `base`.
   pub fn to_glob_below(&self, base: &Path) -> Option<String> {
-    let rest = Path::new(&self.path).strip_prefix(base).ok()?.to_slash_lossy();
-    let glob = self.glob.trim_start_matches('/');
-    Some(if !rest.is_empty() {
-      format!("{}/{glob}", escape(&rest))
-    } else if glob.starts_with('!') {
-      format!("\\{glob}")
+    let rest = self.path.strip_prefix(base).ok()?.to_slash_lossy();
+    Some(if rest.is_empty() {
+      self.glob.clone()
     } else {
-      glob.to_owned()
+      format!("{}/{}", escape(&rest), self.glob)
     })
-  }
-
-  fn find_glob_syntax(path: &str) -> usize {
-    let mut last_slash = 0;
-    for (i, b) in path.as_bytes().iter().enumerate() {
-      if *b == b'/' {
-        last_slash = i;
-      } else if b"\\*?[]{}".contains(b) {
-        return path.len() - last_slash;
-      }
-    }
-    path.len() - last_slash
-  }
-
-  fn split_path_and_glob_inner(path: &str, glob: &str) -> usize {
-    let path = path.as_bytes();
-    let glob = glob.as_bytes();
-
-    let mut num_equal = 0;
-    let max_equal = path.len().min(glob.len());
-    while num_equal < max_equal {
-      let p = path[path.len() - 1 - num_equal];
-      let g = glob[glob.len() - 1 - num_equal];
-      if p != g {
-        break;
-      }
-      num_equal += 1;
-    }
-
-    num_equal
   }
 }
 
 /// The deepest directory all `globs` lie in, like vite's `getCommonBase`, so it can be a root:
 /// `/`, or `C:/` on Windows. `None` when there are no globs, or when they lie on different
 /// Windows drives, where no one walk reaches them all.
-fn get_common_base<'a>(globs: &'a [PathWithGlob]) -> Option<&'a Path> {
+fn get_common_base(globs: &[PathWithGlob]) -> Option<&Path> {
   let (head, tail) = globs.split_first()?;
-  let mut base = Path::new(&head.path);
+  let mut base = head.path.as_path();
   for glob in tail {
-    while !Path::new(&glob.path).starts_with(base) {
+    while !glob.path.starts_with(base) {
       base = base.parent()?;
     }
   }
@@ -431,13 +417,13 @@ impl GlobImportVisit<'_> {
       || glob.starts_with("../"))
   }
 
-  fn to_absolute_glob<'a>(
+  fn to_absolute_glob(
     &self,
-    glob: &'a str,
+    glob: &str,
     dir: &str,
     root: &str,
     base: Option<&str>,
-  ) -> Option<PathWithGlob<'a>> {
+  ) -> Option<PathWithGlob> {
     let dir = if let Some(base) = base {
       if let Some(base) = base.strip_prefix('/') {
         path_posix::join(&[root, base])
@@ -458,7 +444,7 @@ impl GlobImportVisit<'_> {
       if let Some(id) = resolved_id
         && Path::new(id.as_str()).is_absolute()
       {
-        return Some(PathWithGlob::new(id.clone(), glob));
+        return Some(PathWithGlob::new(id, glob));
       }
 
       // Deliberately a warning, not an error, although vite's `toAbsoluteGlob` throws
@@ -477,7 +463,7 @@ impl GlobImportVisit<'_> {
 
       return None;
     };
-    Some(PathWithGlob::new(absolute_glob.into_owned(), glob))
+    Some(PathWithGlob::new(&absolute_glob, glob))
   }
 
   fn relative_path(&self, path: &Path, to: Option<&Path>) -> String {
@@ -556,7 +542,7 @@ impl GlobImportVisit<'_> {
     // read it as every file below.
     let patterns: Vec<_> = positive_globs
       .iter()
-      .filter(|glob| !glob.glob.ends_with('/'))
+      .filter(|glob| !glob.glob.is_empty() && !glob.glob.ends_with('/'))
       .filter_map(|glob| glob.to_glob_below(base))
       .collect();
     if patterns.is_empty() {
@@ -578,7 +564,7 @@ impl GlobImportVisit<'_> {
     };
     if self.is_dev_mode {
       for glob in &positive_globs {
-        self.watch_glob_base(Path::new(&glob.path));
+        self.watch_glob_base(&glob.path);
       }
       let matcher = GlobMatcher::new(&patterns, &walk_options)
         .map_err(|err| self.errors.push(invalid_pattern(&err)))

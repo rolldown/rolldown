@@ -40,11 +40,17 @@ URL-encoded.
 `StaticValue` reads the literal values. Where these checks depart from vite, and why, is in
 [design.md](./design.md#argument-validation).
 
-`eval_glob_expr` turns every glob of a call into a `PathWithGlob`, a `(path, glob)` pair. `path` is
-the literal part, up to the last `/` before the first glob syntax. `glob` is the rest, so `path` and
-`glob` joined give the absolute glob again. The `/` between them goes with `glob` (`/p` and
-`/**/x.js`), except when the glob as written starts with the pattern (`/p/` and `**/x.js`). The walk
-matches a file with `strip_prefix(path)` and then `fast_glob::glob_match(glob, rest)`.
+`eval_glob_expr` turns every glob of a call into a `PathWithGlob`, a `(path, glob)` pair. `path` is the
+directory before the first glob syntax, and only a root like `/` keeps its last `/`. `glob` is the rest,
+the pattern to match below `path`. A glob without glob syntax is split at its last `/`, so it finds the
+file an `import` of it would.
+
+`PathWithGlob::new` gets the glob as written and the same glob made absolute. The two can differ on both
+sides of the glob syntax, because an alias or an `imports` entry can add text there, like `#src/*` to
+`/src/*.ts`. So it takes the part of the written glob from the first to the last glob character and looks
+that part up in the absolute one. The name of an alias can hold glob characters too, like `@[a]/*`, so it
+starts one glob character later until the part is found. All other text is literal and gets escaped.
+Vite's `globSafeResolvedPath` compares the two from the end instead, so `#src/*` finds nothing there.
 
 `get_common_base` reduces the `path`s of the positive globs to the directory the walk starts at.
 `walk_files` skips dot entries and `node_modules` below it unless `exhaustive` is set. A linked

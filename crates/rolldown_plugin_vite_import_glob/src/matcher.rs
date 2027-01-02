@@ -79,7 +79,7 @@ mod tests {
 
   /// The pattern a walk from `/p` gets for `glob`, which resolves to `path`.
   fn below_p(path: &str, glob: &str) -> String {
-    PathWithGlob::new(path.to_owned(), glob).to_glob_below(Path::new("/p")).unwrap()
+    PathWithGlob::new(path, glob).to_glob_below(Path::new("/p")).unwrap()
   }
 
   #[test]
@@ -132,6 +132,28 @@ mod tests {
     assert!(matcher(&[&glob], &walk()).is_match("/p/[lang]/{x}/a.js"));
     // What the user wrote stays a glob.
     assert_eq!(below_p("/p/src/[ab]/*.js", "./[ab]/*.js"), "src/[ab]/*.js");
+  }
+
+  #[test]
+  fn keeps_only_the_glob_syntax_as_written() {
+    // An alias or an `imports` entry added text around it.
+    assert_eq!(below_p("/p/[a]/b.js", "#a/b"), r"\[a\]/b.js");
+    assert_eq!(below_p("/p/[a]/[b]-*/index.js", "#a/*"), r"\[a\]/\[b\]-*/index.js");
+    assert_eq!(below_p("/p/a/{b,c}/d?.js", "#a/{b,c}/d?"), "a/{b,c}/d?.js");
+    assert_eq!(below_p(r"/p/a/*/\!b.js", r"#a/*/\!b"), r"a/*/\!b.js");
+    assert_eq!(below_p("/p/a/*.ts", "#a/*.js"), "a/*.ts");
+    // The name of the alias looks like a glob.
+    assert_eq!(below_p("/p/[a]/b/*.js", "@[a]_b/*.js"), r"\[a\]/b/*.js");
+    // Making the glob absolute normalized it.
+    assert_eq!(below_p("/p/**/*.js", "./**//*.js"), "**/*.js");
+    assert_eq!(below_p("/p/b/*.js", "./*/../b/*.js"), "b/*.js");
+  }
+
+  #[test]
+  fn keeps_the_slash_of_a_root() {
+    assert_eq!(PathWithGlob::new("/*.js", "./*.js").path, Path::new("/"));
+    #[cfg(windows)]
+    assert_eq!(PathWithGlob::new("C:/*.js", "./*.js").path, Path::new("C:/"));
   }
 
   #[test]

@@ -44,6 +44,10 @@ url = { workspace = true }
 # [package.metadata.cargo-shear] entry below.
 idna_adapter = { workspace = true }
 
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
 [package.metadata.cargo-shear]
 # `idna_adapter` is a build-only version pin (see the note in [dependencies]); it is never
 # imported, so exclude it from the unused-dependency check.

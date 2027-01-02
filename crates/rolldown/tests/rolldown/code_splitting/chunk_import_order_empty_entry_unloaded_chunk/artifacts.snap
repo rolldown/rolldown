@@ -1,0 +1,46 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## entry-group.js
+
+```js
+// shared.js
+const shared = true;
+// entry.js
+globalThis.entryRan = true;
+export { shared as t };
+
+```
+
+## entry.js
+
+```js
+export { t as entryRan } from "./pure.js";
+import "./entry-group.js";
+
+```
+
+## first.js
+
+```js
+export { t as entryRan } from "./pure.js";
+
+```
+
+## other.js
+
+```js
+export { t as shared } from "./entry-group.js";
+
+```
+
+## pure.js
+
+```js
+// node_modules/pure/index.js
+const entryRan = globalThis.entryRan ?? false;
+export { entryRan as t };
+
+```

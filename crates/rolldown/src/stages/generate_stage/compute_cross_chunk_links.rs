@@ -591,6 +591,20 @@ impl GenerateStage<'_> {
             }
           }
           importees.drain(..).rev().collect::<Vec<_>>()
+        } else if chunk.modules.is_empty()
+          && let Some(host) = chunk_graph.module_to_chunk[module]
+          && chunk_graph.chunk_table[host].modules.last() == Some(&module)
+          && imports[chunk_idx]
+            .iter()
+            .chain(chunk.imports_from_other_chunks.keys())
+            .all(|idx| *idx == host || imports[host].contains(idx))
+        {
+          // The host chunk imports every chunk that this empty entry chunk imports. The entry module
+          // leads the host, so the host has them in source order. Load the host first to keep it.
+          let host_ranks = self.chunk_import_ranks(chunk_graph, host, imports).chunks;
+          ranks.extend(host_ranks.into_iter().map(|(idx, rank)| (idx, rank + 1)));
+          ranks.insert(host, 0);
+          vec![]
         } else {
           chunk.modules.iter().rev().copied().chain(std::iter::once(module)).collect::<Vec<_>>()
         }

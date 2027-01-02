@@ -1,0 +1,15 @@
+{
+  "config": {
+    "input": [
+      { "name": "first", "import": "first.js" },
+      { "name": "entry", "import": "entry.js" },
+      { "name": "other", "import": "other.js" }
+    ],
+    "codeSplitting": {
+      "groups": [
+        { "name": "pure", "test": "/pure/index\\.js", "priority": 1 },
+        { "name": "entry-group", "test": "/(entry|shared)\\.js" }
+      ]
+    }
+  }
+}

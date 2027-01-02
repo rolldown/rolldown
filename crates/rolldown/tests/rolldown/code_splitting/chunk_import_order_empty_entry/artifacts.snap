@@ -1,0 +1,78 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## barrel-entry.js
+
+```js
+import "./barrel-group.js";
+export { t as value } from "./read.js";
+
+```
+
+## barrel-group.js
+
+```js
+import "./init.js";
+import "./read.js";
+// barrel.js
+const label = "barrel";
+export { label as t };
+
+```
+
+## entry-group.js
+
+```js
+import "./init.js";
+import "./read.js";
+// shared.js
+const shared = "shared";
+// entry.js
+const name = `entry ${shared}`;
+export { shared as n, name as t };
+
+```
+
+## entry.js
+
+```js
+import { t as name } from "./entry-group.js";
+import { t as value } from "./read.js";
+export { name, value };
+
+```
+
+## first.js
+
+```js
+export { t as value } from "./read.js";
+
+```
+
+## init.js
+
+```js
+// init.js
+globalThis.ready = "ready";
+
+```
+
+## other.js
+
+```js
+import { t as label } from "./barrel-group.js";
+import { n as shared } from "./entry-group.js";
+export { label, shared };
+
+```
+
+## read.js
+
+```js
+// read.js
+const value = globalThis.ready ?? "unset";
+export { value as t };
+
+```

@@ -261,6 +261,8 @@ This option is planned to be removed in the future. If you need to opt out, plea
 
 ## Requirements
 
+Lazy barrel optimization relies on tree shaking, so it has no effect with `treeshake: false`.
+
 For lazy barrel optimization to work, barrel modules need to be marked as side-effect-free explicitly:
 
 1. **Package declaration**: Adding `"sideEffects": false` to `package.json`

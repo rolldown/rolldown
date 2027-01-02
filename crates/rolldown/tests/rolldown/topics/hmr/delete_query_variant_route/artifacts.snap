@@ -37,7 +37,7 @@ __rolldown_runtime__.createModuleHotContext("settings.js");
 __rolldown_runtime__.registerModule("settings.js", { exports: settings_exports });
 const route = {
 	name: "settings",
-	component: () => import("./settings.js")
+	component: () => __rolldown_runtime__.importChunk("settings.js?split", () => import("./settings.js"))
 };
 // routes.js
 var routes_exports = /* @__PURE__ */ __exportAll({ routes: () => routes });
@@ -84,7 +84,7 @@ __rolldown_runtime__.createModuleHotContext("settings.js?split");
 __rolldown_runtime__.registerModule("settings.js?split", { exports: settings_exports });
 const route = {
 	name: "settings",
-	component: () => import("./settings.js")
+	component: () => __rolldown_runtime__.importChunk("settings.js?split", () => import("./settings.js"))
 };
 export { route };
 

@@ -61,7 +61,7 @@ var lazy_holder_exports = /* @__PURE__ */ __exportAll({ load: () => load });
 __rolldown_runtime__.createModuleHotContext("lazy-holder.js");
 __rolldown_runtime__.registerModule("lazy-holder.js", { exports: lazy_holder_exports });
 function load() {
-	return import("./heavy.js");
+	return __rolldown_runtime__.importChunk("heavy.js", () => import("./heavy.js"));
 }
 // main.js
 var main_exports = /* @__PURE__ */ __exportAll({});

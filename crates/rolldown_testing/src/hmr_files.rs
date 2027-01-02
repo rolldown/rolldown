@@ -6,7 +6,6 @@ use std::{
 
 use regex::Regex;
 use rolldown_common::WatcherChangeKind;
-use rustc_hash::FxHashMap;
 
 static HMR_EDIT_FILENAME_RE: LazyLock<Regex> =
   LazyLock::new(|| Regex::new(r"\.hmr-(\d+)(\..+)$").expect("invalid hmr edit filename regex"));
@@ -101,7 +100,7 @@ pub fn get_changed_files_from_hmr_edit_files(
   test_folder_path: &Path,
   hmr_temp_dir_path: &Path,
   patch: &[PathBuf],
-) -> FxHashMap<String, WatcherChangeKind> {
+) -> Vec<(String, WatcherChangeKind)> {
   patch
     .iter()
     .map(|src_path| {

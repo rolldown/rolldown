@@ -55,7 +55,7 @@ __rolldown_runtime__.registerGraph({
 var b_exports = /* @__PURE__ */ __exportAll({ load: () => load });
 __rolldown_runtime__.createModuleHotContext("b.js");
 __rolldown_runtime__.registerModule("b.js", { exports: b_exports });
-const load = () => import("./a.js");
+const load = () => __rolldown_runtime__.importChunk("a.js?split", () => import("./a.js"));
 // app.js
 var app_exports = /* @__PURE__ */ __exportAll({});
 const app_hot = __rolldown_runtime__.createModuleHotContext("app.js");

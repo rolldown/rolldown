@@ -32,7 +32,6 @@ rolldown_error = { workspace = true }
 rolldown_sourcemap = { workspace = true }
 rolldown_testing_config = { workspace = true }
 rolldown_workspace = { workspace = true }
-rustc-hash = { workspace = true }
 serde_json = { workspace = true }
 sugar_path = { workspace = true }
 tokio = { workspace = true, features = [
@@ -58,6 +57,7 @@ rolldown_plugin_vite_reporter = { workspace = true }
 rolldown_plugin_vite_resolve = { workspace = true }
 rolldown_plugin_vite_transform = { workspace = true }
 rolldown_utils = { workspace = true }
+rustc-hash = { workspace = true }
 
 [build-dependencies]
 rolldown_testing_config = { workspace = true }

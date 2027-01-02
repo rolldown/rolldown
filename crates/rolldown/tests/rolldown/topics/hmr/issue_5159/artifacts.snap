@@ -87,7 +87,7 @@ __rolldown_runtime__.registerGraph({
 });
 __rolldown_runtime__.createModuleHotContext("main.js");
 __rolldown_runtime__.registerModule("main.js");
-import("./foo.js"), import("./bar.js");
+__rolldown_runtime__.importChunk("foo.js", () => import("./foo.js")), __rolldown_runtime__.importChunk("bar.js", () => import("./bar.js"));
 export { __exportAll as t };
 
 ```

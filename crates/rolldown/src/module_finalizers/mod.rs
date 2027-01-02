@@ -4761,8 +4761,55 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
     }
   }
 
-  #[expect(clippy::too_many_lines)]
   fn try_rewrite_import_expression(&mut self, node: &mut ast::Expression<'ast>) -> bool {
+    let mut dev_chunk_import_id = None;
+    let rewritten = self.rewrite_import_expression(node, &mut dev_chunk_import_id);
+    if let Some(importee_id) = dev_chunk_import_id {
+      self.wrap_dev_chunk_import(node, &importee_id);
+    }
+    rewritten
+  }
+
+  /// `__rolldown_runtime__.importChunk("x", () => <import>, 1)`, where `<import>` is the rewritten
+  /// `import()` of a full-build chunk. The chunk holds the code of the output the page loaded. See
+  /// internal-docs/hmr/design.md ("Plain `import()` of a full-build chunk").
+  fn wrap_dev_chunk_import(&self, node: &mut ast::Expression<'ast>, importee_id: &str) {
+    let is_node_mode = self.ctx.module.should_consider_node_esm_spec_for_dynamic_import();
+    node.replace_with(|import_expr| {
+      let mut args = allocator::Vec::from_iter_in(
+        [
+          ast::Argument::new_string_literal(
+            SPAN,
+            oxc::ast::ast::Str::from_str_in(importee_id, self),
+            None,
+            self,
+          ),
+          ast::Argument::from(Expression::new_arrow_returning(import_expr, self)),
+        ],
+        self,
+      );
+      if is_node_mode {
+        args.push(ast::Argument::new_numeric_literal(SPAN, 1.0, None, self));
+      }
+      Expression::new_call_expression(
+        SPAN,
+        Expression::new_member_access_expr("__rolldown_runtime__", "importChunk", self),
+        None,
+        args,
+        false,
+        self,
+      )
+    });
+  }
+
+  /// Sets `dev_chunk_import_id` to the module that the rewritten `import()` of a full-build chunk
+  /// loads, in dev mode.
+  #[expect(clippy::too_many_lines)]
+  fn rewrite_import_expression(
+    &mut self,
+    node: &mut ast::Expression<'ast>,
+    dev_chunk_import_id: &mut Option<String>,
+  ) -> bool {
     let ast::Expression::ImportExpression(expr) = node else {
       return false;
     };
@@ -4881,6 +4928,12 @@ impl<'me, 'ast> ScopeHoistingFinalizer<'me, 'ast> {
         if let Some(loaded_chunk) = loaded_chunk {
           let import_path = self.ctx.chunk.import_path_for(loaded_chunk);
           self.rewrite_specifier(&mut expr.source, &import_path);
+        }
+
+        if self.ctx.options.is_dev_mode_enabled()
+          && matches!(self.ctx.options.format, OutputFormat::Esm)
+        {
+          *dev_chunk_import_id = Some(importee.stable_id.to_string());
         }
 
         if let Some(rewritten_expr) = self.rewrite_dynamic_import_for_merged_entry(

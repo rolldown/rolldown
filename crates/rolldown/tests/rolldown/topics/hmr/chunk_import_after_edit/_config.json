@@ -1,0 +1,10 @@
+{
+  "_comment": "With lazy: false, an import() loads a chunk of the full build. dep.js, dep-cjs.cjs and leaf.js (a static dep of page.js) are edited before any import() runs, so their chunks hold old code. Step 1 calls the import() calls of the entry chunk, which must give the new code.",
+  "config": {
+    "experimental": {
+      "devMode": {
+        "lazy": false
+      }
+    }
+  }
+}

@@ -49,7 +49,7 @@ var app_exports = /* @__PURE__ */ __exportAll({});
 const app_hot = __rolldown_runtime__.createModuleHotContext("app.js");
 __rolldown_runtime__.registerModule("app.js", { exports: app_exports });
 app_hot.accept();
-import("./foo.js").then((mod) => {
+__rolldown_runtime__.importChunk("foo.js", () => import("./foo.js")).then((mod) => {
 	console.log(".app", mod.value);
 });
 // main.js

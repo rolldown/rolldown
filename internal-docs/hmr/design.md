@@ -521,13 +521,54 @@ CommonJS target keeps its interop at the call site:
 `loadDynamic(id).then(() => __toESM(loadExports(id)[, 1]))`. The
 full build is scope-hoisted and keeps its own `import()` code.
 
-Limit: with `devMode.lazy: false`, the pulled target may sit in a
-full-build chunk the page has not loaded yet. When the full build later
-runs its own `import()` of that chunk, the chunk runs the module a
-second time: it registers a new instance, and the importer that called
-`loadDynamic` keeps the first one. `registerModule` warns when this
-happens. Lazy mode does not have this problem, because a page gets
-scope-hoisted code only at boot.
+**Plain `import()` of a full-build chunk.** With `devMode.lazy: false`,
+the full build keeps a native `import()` of a chunk, and the chunk holds
+the code of the output the page loaded. A module in it can be older than
+the code on the server. So in dev mode the full build calls the runtime:
+
+```js
+__rolldown_runtime__.importChunk('page.js', () => import('./page-B1x9.js'));
+```
+
+While the client knows of no update after its output (`outputGen`),
+`importChunk` loads the chunk. After that, it pulls the target with its
+static deps that did not run, as `loadDynamic` does. The thunk is the
+whole rewritten `import()`, also when the target is read from the
+exports of a merged or common chunk (`.then((n) => n.x)`). So the
+result has the same shape: the namespace of the target, and for a
+CommonJS module its `__toESM` view, with the importer's node mode as the
+third argument, as in `requestLazy`. A module that a pulled factory already ran through
+`loadDynamic` is not run a second time either: the full build's own
+`import()` of it also goes through `importChunk`, which returns the same
+module.
+
+Example: the page loaded output gen 3. The user edits `leaf.js`, which
+only `page.js` imports, and `page.js` sits in a chunk that the page
+never loaded. The push of gen 4 changes nothing on the page. When
+`import('./page.js')` runs, `importChunk` pulls `page.js` and `leaf.js`,
+and the page runs the new `leaf.js`.
+
+Rejected: rebuilding the output before the server answers a chunk
+request. The page still runs its old entry chunk and asks for the old
+chunk URLs. A chunk of a newer build imports export names of the old
+chunks that can differ (a link error, or a silent wrong binding), and
+it can import shared chunks under new names, so their modules run a
+second time.
+
+Limits:
+
+- An `import()` that started before a push, and whose chunk runs after
+  it, runs the old code of its chunk (see "Output that is only partly
+  run"). When such a chunk imports an ES wrapper whose body the push
+  dropped, the page reloads instead (`hasBindingReader`). An `import()`
+  after the push waits for such loads (`chunkLoads`), so the modules of
+  their chunks, shared deps included, run once.
+- After the first update, an `import()` gives the runtime's namespace
+  object of the module, not the native one of the chunk. It is not
+  `===` to the result of an `import()` from before the update, and its
+  keys are in source order, not sorted.
+- After the first update, every `import()` of a chunk is a pull, like
+  the load of a lazy route.
 
 If a payload brought a catch-up (principle 6), `ensureRunnable` returns
 `caught-up` with the extra changed ids. The Vite client walks again with

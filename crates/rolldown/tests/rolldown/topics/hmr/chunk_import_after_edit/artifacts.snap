@@ -1,0 +1,287 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## dep-cjs.js
+
+```js
+import "./main.js";
+__rolldown_runtime__.registerGraph({
+	ids: ["dep-cjs.cjs"],
+	localCount: 1,
+	edges: [[]],
+	nums: [0],
+	epoch: 1
+});
+// dep-cjs.cjs
+var require_dep_cjs = /* @__PURE__ */ __rolldown_runtime__.wrapCommonJs("dep-cjs.cjs", ((exports, module) => {
+	__rolldown_runtime__.createModuleHotContext("dep-cjs.cjs");
+	__rolldown_runtime__.registerModule("dep-cjs.cjs", module, 1);
+	module.exports = { value: "v1" };
+}));
+export default require_dep_cjs();
+
+```
+
+## dep.js
+
+```js
+import { n as __exportAll } from "./main.js";
+__rolldown_runtime__.registerGraph({
+	ids: ["dep.js"],
+	localCount: 1,
+	edges: [[]],
+	nums: [1],
+	epoch: 1
+});
+// dep.js
+var dep_exports = /* @__PURE__ */ __exportAll({ value: () => "v1" });
+__rolldown_runtime__.createModuleHotContext("dep.js");
+__rolldown_runtime__.registerModule("dep.js", { exports: dep_exports });
+const value = "v1";
+export { value };
+
+```
+
+## main.js
+
+```js
+import assert from "node:assert";
+// HIDDEN [\0rolldown/runtime.js]
+__rolldown_runtime__.registerGraph({
+	ids: [
+		"trigger.js",
+		"main.js",
+		"dep.js",
+		"dep-cjs.cjs",
+		"page.js"
+	],
+	localCount: 2,
+	edges: [[], [0]],
+	dynamicEdges: { 1: [
+		2,
+		3,
+		4
+	] },
+	nums: [
+		5,
+		3,
+		1,
+		0,
+		4
+	],
+	epoch: 1,
+	entries: [1]
+});
+// trigger.js
+var trigger_exports = /* @__PURE__ */ __exportAll({});
+const trigger_hot = __rolldown_runtime__.createModuleHotContext("trigger.js");
+__rolldown_runtime__.registerModule("trigger.js", { exports: trigger_exports });
+trigger_hot.accept();
+// main.js
+var main_exports = /* @__PURE__ */ __exportAll({});
+__rolldown_runtime__.createModuleHotContext("main.js");
+__rolldown_runtime__.registerModule("main.js", { exports: main_exports });
+globalThis.loadAll = () => Promise.all([
+	__rolldown_runtime__.importChunk("dep.js", () => import("./dep.js")),
+	__rolldown_runtime__.importChunk("dep-cjs.cjs", () => import("./dep-cjs.js").then((m) => /* @__PURE__ */ __toESM(m.default))),
+	__rolldown_runtime__.importChunk("page.js", () => import("./page.js"))
+]);
+process.on("beforeExit", () => assert.ok(globalThis.__chunk_import_after_edit));
+export { __exportAll as n, __commonJSMin as t };
+
+```
+
+## page.js
+
+```js
+import { n as __exportAll } from "./main.js";
+__rolldown_runtime__.registerGraph({
+	ids: ["leaf.js", "page.js"],
+	localCount: 2,
+	edges: [[], [0]],
+	nums: [2, 4],
+	epoch: 1
+});
+// leaf.js
+var leaf_exports = /* @__PURE__ */ __exportAll({ value: () => "v1" });
+__rolldown_runtime__.createModuleHotContext("leaf.js");
+__rolldown_runtime__.registerModule("leaf.js", { exports: leaf_exports });
+const value = "v1";
+// page.js
+var page_exports = /* @__PURE__ */ __exportAll({ value: () => "v1" });
+__rolldown_runtime__.createModuleHotContext("page.js");
+__rolldown_runtime__.registerModule("page.js", { exports: page_exports });
+export { value };
+
+```
+
+# HMR Step 0
+
+## Meta
+
+- update type: changed
+- gen: 1
+
+### Changed Ids
+
+- dep-cjs.cjs
+- dep.js
+- leaf.js
+
+### Stale Ids
+
+- dep-cjs.cjs
+- dep.js
+- leaf.js
+
+## Client
+
+- result: noop
+
+# HMR Step 1
+
+## Meta
+
+- update type: changed
+- gen: 2
+
+### Changed Ids
+
+- trigger.js
+
+### Stale Ids
+
+- trigger.js
+- main.js
+
+## Pull 0
+
+- g: 2
+- update: trigger.js
+- executed: main.js
+- factories: (none)
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2, 1);
+__rolldown_payload__.registerGraph({ids:["trigger.js"],localCount:1,edges:[[]],nums:[5]});
+//#region trigger.js
+import * as import$trigger$2ejs_0_node_assert_strict from "node:assert/strict";
+__rolldown_payload__.registerFactory("trigger.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({});
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_trigger = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		globalThis.loadAll().then(([dep, depCjs, page]) => {
+			import$trigger$2ejs_0_node_assert_strict.default.deepStrictEqual([
+				dep.value,
+				depCjs.value,
+				page.value
+			], [
+				"v2",
+				"v2",
+				"v2"
+			]);
+			globalThis.__chunk_import_after_edit = true;
+		});
+		hot_trigger.accept();
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Pull 1
+
+- g: 2
+- update: dep.js
+- executed: main.js, trigger.js
+- factories: (none)
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2, 2);
+__rolldown_payload__.registerGraph({ids:["dep.js"],localCount:1,edges:[[]],nums:[1]});
+//#region dep.js
+__rolldown_payload__.registerFactory("dep.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ value: () => value });
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_dep = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		const value = "v2";
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Pull 2
+
+- g: 2
+- update: dep-cjs.cjs
+- executed: main.js, trigger.js
+- factories: (none)
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2, 3);
+__rolldown_payload__.registerGraph({ids:["dep-cjs.cjs"],localCount:1,edges:[[]],nums:[0]});
+//#region dep-cjs.cjs
+__rolldown_payload__.registerFactory("dep-cjs.cjs", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_module__ = { exports: {} };
+		var __rolldown_exports__ = __rolldown_module__.exports;
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, __rolldown_module__, 1);
+		const hot_dep_cjs = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		__rolldown_module__.exports = { value: "v2" };
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Pull 3
+
+- g: 2
+- update: page.js
+- executed: main.js, trigger.js
+- factories: (none)
+
+### Code
+
+```js
+const __rolldown_payload__ = __rolldown_runtime__.beginPayload(2, 4);
+__rolldown_payload__.registerGraph({ids:["leaf.js","page.js"],localCount:2,edges:[[],[0]],nums:[2,4]});
+//#region leaf.js
+__rolldown_payload__.registerFactory("leaf.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ value: () => value });
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		const hot_leaf = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+		const value = "v2";
+	} finally {}
+}));
+
+//#endregion
+//#region page.js
+__rolldown_payload__.registerFactory("page.js", (function(__rolldown_module_id__) {
+	try {
+		var __rolldown_exports__ = __rolldown_runtime__.__exportAll({ value: () => import_leaf_0.value });
+		__rolldown_runtime__.registerModule(__rolldown_module_id__, { exports: __rolldown_exports__ });
+		__rolldown_runtime__.initModule("leaf.js");
+		var import_leaf_0 = __rolldown_runtime__.loadExports("leaf.js");
+		const hot_page = __rolldown_runtime__.createModuleHotContext(__rolldown_module_id__);
+	} finally {}
+}));
+
+//#endregion
+```
+
+## Client
+
+- result: applied

@@ -349,6 +349,12 @@ export class DevRuntime {
    */
   knownGen = 0;
   /**
+   * The generation of the output this page loaded (the first `setOutputGeneration`). The
+   * full-build chunks hold the code of this generation.
+   * @type {number | undefined}
+   */
+  outputGen = undefined;
+  /**
    * The newest generation a push announced. When it is above `knownGen`, the client missed an
    * update, and `ensureRunnable` asks the server for the catch-up.
    */
@@ -708,6 +714,41 @@ export class DevRuntime {
     if (isEsm) this.builtEsmIds.add(id);
   }
 
+  /**
+   * A plain `import()` of a full-build chunk. The chunk holds the code of the output this page
+   * loaded. Once the client heard of a newer update, a module in the chunk may be older than the
+   * code on the server, so the client pulls `id` with its static deps that did not run, as
+   * `loadDynamic` does. The result is what the `import()` gives: the namespace of `id`, and for a
+   * CommonJS module its `__toESM` view, as in `requestLazy`.
+   * @param {string} id the module that the `import()` loads
+   * @param {() => Promise<any>} load the `import()` of the chunk
+   * @param {boolean | 0 | 1} [isNodeMode]
+   * @returns {Promise<any>}
+   */
+  importChunk(id, load, isNodeMode) {
+    const outputGen = this.outputGen ?? 0;
+    if (this.knownGen <= outputGen && this.pushedGen <= outputGen) {
+      const loading = load();
+      const forget = () => this.chunkLoads.delete(loading);
+      this.chunkLoads.add(loading);
+      loading.then(forget, forget);
+      return loading;
+    }
+    // A chunk whose load started before the update runs its modules, also the deps it shares with
+    // `id`, so the pull waits and does not run them a second time.
+    return Promise.allSettled([...this.chunkLoads])
+      .then(() => this.loadDynamic(id))
+      .then((exports) =>
+        this.moduleCache.get(id)?.isCommonJs ? this.__toESM(exports, isNodeMode) : exports,
+      );
+  }
+
+  /**
+   * The native loads of `importChunk` that did not settle yet.
+   * @type {Set<Promise<any>>}
+   */
+  chunkLoads = new Set();
+
 
   /**
    * @param {string} id
@@ -1012,6 +1053,7 @@ export class DevRuntime {
    * @param {number} gen
    */
   setOutputGeneration(gen) {
+    this.outputGen ??= gen;
     if (gen > this.knownGen) this.knownGen = gen;
     if (gen > this.appliedGen) this.appliedGen = gen;
   }

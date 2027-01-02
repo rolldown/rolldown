@@ -1,5 +1,3 @@
-use itertools::Itertools;
-
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 /// represent the side-effects of module is derived from `side effect hook`, package.json or analyzed from source file
 pub enum DeterminedSideEffects {
@@ -32,29 +30,27 @@ impl SideEffects {
   pub fn from_resolver(value: &oxc_resolver::SideEffects) -> Self {
     match value {
       oxc_resolver::SideEffects::Bool(v) => SideEffects::Bool(*v),
-      oxc_resolver::SideEffects::String(v) => SideEffects::String((*v).to_string()),
+      oxc_resolver::SideEffects::String(v) => SideEffects::String(normalize_pattern(v)),
       oxc_resolver::SideEffects::Array(v) => {
-        SideEffects::Array(v.iter().map(ToString::to_string).collect_vec())
+        SideEffects::Array(v.iter().map(|pattern| normalize_pattern(pattern)).collect())
       }
     }
   }
 }
 
-pub(crate) fn glob_match_with_normalized_pattern(pattern: &str, path: &str) -> bool {
+fn normalize_pattern(pattern: &str) -> String {
   let trimmed_str = pattern.trim_start_matches("./");
-  let mut normalized_glob = if trimmed_str.len() != pattern.len() {
-    String::from("**/") + trimmed_str
-  } else if trimmed_str.contains('/') {
-    trimmed_str.to_string()
+  let mut normalized_glob = if trimmed_str.len() != pattern.len() || !trimmed_str.contains('/') {
+    format!("**/{trimmed_str}")
   } else {
-    String::from("**/") + trimmed_str
+    trimmed_str.to_owned()
   };
   // `fast_glob` reads a leading `!` as a negation, but `sideEffects` is a positive allowlist and
   // `!foo.js` is a legal path. Escape it so the pattern keeps matching literally.
   if normalized_glob.starts_with('!') {
     normalized_glob.insert(0, '\\');
   }
-  fast_glob::glob_match(&normalized_glob, path.trim_start_matches("./"))
+  normalized_glob
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

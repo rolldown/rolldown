@@ -1,4 +1,8 @@
-import { LAZY_FIELDS_KEY } from '../types/plain-object-like';
+import {
+  getOrCreateOwnLazyFields,
+  LAZY_CACHE_KEY,
+  type PlainObjectLike,
+} from '../types/plain-object-like';
 
 /**
  * Decorator that marks a getter as lazy-evaluated and cached.
@@ -26,20 +30,33 @@ import { LAZY_FIELDS_KEY } from '../types/plain-object-like';
  * }
  * ```
  */
-export function lazyProp(
-  target: any,
+export function lazyProp<T>(
+  target: PlainObjectLike,
   propertyKey: string,
-  descriptor: PropertyDescriptor,
-): PropertyDescriptor {
-  // Ensure the class constructor has a lazy fields registry
-  if (!target.constructor[LAZY_FIELDS_KEY]) {
-    target.constructor[LAZY_FIELDS_KEY] = new Map<string, () => any>();
+  descriptor: TypedPropertyDescriptor<T>,
+): TypedPropertyDescriptor<T> {
+  const originalGetter = descriptor.get;
+  if (!originalGetter) {
+    return descriptor;
   }
 
-  // Store the original getter function
-  // eslint-disable-next-line typescript-eslint/unbound-method
-  const originalGetter = descriptor.get!;
-  target.constructor[LAZY_FIELDS_KEY].set(propertyKey, originalGetter);
+  // Create one shared caching descriptor per `(Class, propertyKey)` at decoration time so every
+  // instance reuses the same `JSFunction` and V8 accessor transition.
+  getOrCreateOwnLazyFields(target.constructor).set(propertyKey, {
+    get(this: { [LAZY_CACHE_KEY]?: Record<string, unknown> }): unknown {
+      const cache = this[LAZY_CACHE_KEY];
+      if (cache !== undefined && Object.hasOwn(cache, propertyKey)) {
+        return cache[propertyKey];
+      }
+      const value: T = originalGetter.call(this);
+      if (cache !== undefined) {
+        cache[propertyKey] = value;
+      }
+      return value;
+    },
+    enumerable: true,
+    configurable: true,
+  });
 
   // Return a non-enumerable descriptor for the prototype
   // This ensures the property won't show up when enumerating the prototype,

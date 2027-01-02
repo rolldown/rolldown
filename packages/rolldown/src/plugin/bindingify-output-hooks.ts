@@ -62,6 +62,22 @@ function generateSourcemap(
   });
 }
 
+const kRenderChunkMetaState: unique symbol = Symbol('__render_chunk_meta_state__');
+
+interface RenderChunkMetaState {
+  code: string;
+  magicString: RolldownMagicString | undefined;
+}
+
+const RENDER_CHUNK_MAGIC_STRING_DESC: PropertyDescriptor = {
+  get(this: { [kRenderChunkMetaState]?: RenderChunkMetaState }): RolldownMagicString | undefined {
+    const state = this?.[kRenderChunkMetaState];
+    if (!state) return undefined;
+    return (state.magicString ??= createMagicString(state.code));
+  },
+  configurable: true,
+};
+
 export function bindingifyRenderChunk(
   args: BindingifyPluginArgs,
 ): PluginHookWithBindingExt<BindingPluginOptions['renderChunk'], BindingHookFilter | undefined> {
@@ -84,18 +100,12 @@ export function bindingifyRenderChunk(
         chunks: args.pluginContextData.getRenderChunkMeta()!.chunks,
       };
 
-      // Add lazy-loaded magicString
-      let magicStringInstance: RolldownMagicString | undefined;
-      Object.defineProperty(renderChunkMeta, 'magicString', {
-        get() {
-          if (magicStringInstance) {
-            return magicStringInstance;
-          }
-          magicStringInstance = createMagicString(code);
-          return magicStringInstance;
-        },
+      const state: RenderChunkMetaState = { code, magicString: undefined };
+      Object.defineProperty(renderChunkMeta, kRenderChunkMetaState, {
+        value: state,
         configurable: true,
       });
+      Object.defineProperty(renderChunkMeta, 'magicString', RENDER_CHUNK_MAGIC_STRING_DESC);
 
       const outputOptions = args.pluginContextData.getOutputOptions(opts);
       const ret = handler.call(

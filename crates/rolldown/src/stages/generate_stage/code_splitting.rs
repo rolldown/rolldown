@@ -1422,6 +1422,15 @@ impl GenerateStage<'_> {
     dynamic_entry_merge_targets: &mut FxHashSet<ChunkIdx>,
     tag_registry: &ModuleTagRegistry,
   ) -> BuildResult<Option<ManualGroupPlan>> {
+    let has_dynamic_entries = self
+      .link_output
+      .entries
+      .values()
+      .flatten()
+      .any(|entry_point| entry_point.kind.is_dynamic_import());
+    if !has_dynamic_entries {
+      return Ok(None);
+    }
     let entries_len: u32 = self
       .link_output
       .entries

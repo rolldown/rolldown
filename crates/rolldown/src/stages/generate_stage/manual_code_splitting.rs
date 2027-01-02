@@ -643,15 +643,6 @@ impl GenerateStage<'_> {
     used_symbol_refs_builder: &UsedSymbolRefsBuilder,
     tag_registry: &ModuleTagRegistry,
   ) -> BuildResult<Option<(ManualGroupPlan, FoldWithoutGroups)>> {
-    let has_dynamic_entries = self
-      .link_output
-      .entries
-      .values()
-      .flatten()
-      .any(|entry_point| entry_point.kind.is_dynamic_import());
-    if !has_dynamic_entries {
-      return Ok(None);
-    }
     let Some(chunking_options) = &self.options.manual_code_splitting else {
       return Ok(None);
     };

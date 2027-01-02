@@ -1354,9 +1354,7 @@ impl GenerateStage<'_> {
     used_symbol_refs_builder: &UsedSymbolRefsBuilder,
   ) -> Option<PreparedFold> {
     let mut analysis = self.analyze_dynamic_entries(index_splitting_info, entries_len);
-    if analysis.dynamic_entry_indices.is_empty() {
-      return None;
-    }
+    debug_assert!(!analysis.dynamic_entry_indices.is_empty());
     let atoms = self.group_modules_by_dependent_entries(index_splitting_info);
     if atoms.is_empty() {
       return None;

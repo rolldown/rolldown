@@ -1,0 +1,41 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+// w.js
+(globalThis.log ??= []).push("w");
+// slow.js
+await new Promise((resolve) => setTimeout(resolve, 100));
+(globalThis.log ??= []).push("slow");
+// z.js
+(globalThis.log ??= []).push("z");
+
+```
+
+## a2.js
+
+```js
+import "./a.js";
+
+```
+
+## main.js
+
+```js
+// main.js
+await Promise.all([import("./z.js"), import("./a2.js")]);
+const log = globalThis.log;
+export { log };
+
+```
+
+## z.js
+
+```js
+import "./a.js";
+
+```

@@ -1,0 +1,11 @@
+{
+  "_comment": "`main.js` calls `import('./z.js')` first only under a condition, so the order of the calls does not tell which entry loads first, and the walk keeps its order. Here the condition is false, and `a.js` loads first.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ]
+  }
+}

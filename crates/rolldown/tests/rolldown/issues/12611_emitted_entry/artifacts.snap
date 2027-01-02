@@ -1,0 +1,46 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+import "./b.js";
+
+```
+
+## b.js
+
+```js
+// a.js
+(globalThis.log ??= []).push("a");
+// c.js
+(globalThis.log ??= []).push("c");
+// b.js
+(globalThis.log ??= []).push("b");
+
+```
+
+## b2.js
+
+```js
+import "./b.js";
+
+```
+
+## c.js
+
+```js
+import "./b.js";
+
+```
+
+## main.js
+
+```js
+// main.js
+await import("./c.js");
+await import("./b2.js");
+
+```

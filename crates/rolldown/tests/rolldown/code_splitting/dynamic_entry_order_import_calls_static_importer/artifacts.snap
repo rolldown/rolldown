@@ -1,0 +1,51 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# warnings
+
+## INEFFECTIVE_DYNAMIC_IMPORT
+
+```text
+[INEFFECTIVE_DYNAMIC_IMPORT] a.js is dynamically imported by z.js but also statically imported by loader.js, z.js, dynamic import will not move module into another chunk.
+
+```
+
+# Assets
+
+## a.js
+
+```js
+// z.js
+const z = ["z"].join("");
+// a.js
+const a = `a(${z})`;
+export { z as n, a as t };
+
+```
+
+## loader.js
+
+```js
+import { t as a } from "./a.js";
+// loader.js
+await import("./z.js");
+const value = a;
+export { value };
+
+```
+
+## main.js
+
+```js
+// main.js
+const { value } = await import("./loader.js");
+export { value };
+
+```
+
+## z.js
+
+```js
+import "./a.js";
+
+```

@@ -1,0 +1,42 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+// z.js
+const z = ["z"].join("");
+// a.js
+const a = `a(${z})`;
+export { z as n, a as t };
+
+```
+
+## a2.js
+
+```js
+export { t as a } from "./a.js";
+
+```
+
+## main.js
+
+```js
+// first.js
+const a = import("./a2.js").then((ns) => ns.a);
+// second.js
+const z = import("./z.js").then((ns) => ns.z);
+// main.js
+const values = [await a, await z];
+export { values };
+
+```
+
+## z.js
+
+```js
+export { n as z } from "./a.js";
+
+```

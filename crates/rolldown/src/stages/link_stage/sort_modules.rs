@@ -149,9 +149,13 @@ impl LinkStage<'_> {
 
   /// The entries in the order `sort_modules` walks them: the order of `self.entries`, except that
   /// a dynamic-import or emitted entry `z` is walked just before a dynamic-import entry `x` when
-  /// `x` statically imports `z`, directly or transitively, and every import path from an input or
-  /// emitted entry to `x` goes through `z` (`z` dominates `x`). `z` then always runs before `x`,
-  /// so the walk must enter a cycle they share from `z`, as the runtime does (#10863).
+  /// `x` statically imports `z`, directly or transitively, and either
+  /// - every import path from an input or emitted entry to `x` goes through `z` (`z` dominates
+  ///   `x`). `z` then always runs before `x`, so the walk must enter a cycle they share from `z`,
+  ///   as the runtime does (#10863), or
+  /// - a single module loads what is first walked from `x`, only through `import()` calls that run
+  ///   each time it is evaluated, and the first of these calls targets `z`. A cycle that `x` and
+  ///   `z` share is then entered from `z` (#12611).
   ///
   /// `z` keeps its place when
   /// - an entry that `z` does not dominate statically imports, directly or transitively, a module
@@ -208,6 +212,54 @@ impl LinkStage<'_> {
       }
       (dominators, ranges)
     });
+    // Whether `z` and what it statically imports run one after another, without interleaving.
+    // Marks them in `loaded`: all of them when the answer is yes.
+    let runs_in_order = |z: ModuleIdx, loaded: &mut IndexBitSet<ModuleIdx>| {
+      self.static_reach(z, loaded).all(|idx| match &modules[idx] {
+        Module::Normal(module) => !module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait),
+        // Any `node:` or `bun:` id is a built-in, and no built-in uses top-level await.
+        Module::External(module) => is_node_like_builtin(&module.id),
+      })
+    };
+    // The entry that the runtime loads first, when a single module loads `pending`, only through
+    // `import()` calls that run each time it is evaluated: the target of the first of these calls.
+    let first_loaded_entry = |pending: &[ModuleIdx]| {
+      let mut in_pending = IndexBitSet::new(modules.len());
+      for &idx in pending {
+        in_pending.set_bit(idx);
+      }
+      let mut loader = None;
+      for module in pending.iter().filter_map(|&idx| modules[idx].as_normal()) {
+        // An emitted chunk can also be loaded by code outside the bundle.
+        if self
+          .entries
+          .get(&module.idx)
+          .is_some_and(|entries| entries.iter().any(|entry| entry.kind.is_user_defined()))
+        {
+          return None;
+        }
+        // A static import from outside runs the module first, whatever the `import()` calls say.
+        if module.importers_idx.iter().any(|&importer| !in_pending.has_bit(importer)) {
+          return None;
+        }
+        let importers = module.dynamic_importers_idx.iter();
+        for &importer in importers.filter(|&&importer| !in_pending.has_bit(importer)) {
+          if loader.replace(importer).is_some_and(|other| other != importer) {
+            return None;
+          }
+        }
+      }
+      let mut calls = modules[loader?].import_records().iter().filter(|rec| {
+        rec.kind.is_dynamic()
+          && rec
+            .resolved_module
+            .is_some_and(|idx| in_pending.has_bit(idx) && self.entries.contains_key(&idx))
+      });
+      let first = calls.clone().next()?.resolved_module;
+      let unconditional = calls
+        .all(|rec| rec.dynamic_import_expr_info.as_ref().is_some_and(|info| info.is_unconditional));
+      first.filter(|_| unconditional)
+    };
     let mut evaluated = IndexBitSet::new(modules.len());
     for &idx in &order {
       self.static_reach(idx, &mut evaluated).for_each(drop);
@@ -242,16 +294,20 @@ impl LinkStage<'_> {
             continue;
           }
           let mut loaded = IndexBitSet::new(modules.len());
-          let ordered = self.static_reach(z, &mut loaded).all(|idx| match &modules[idx] {
-            Module::Normal(module) => !module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait),
-            // Any `node:` or `bun:` id is a built-in, and no built-in uses top-level await.
-            Module::External(module) => is_node_like_builtin(&module.id),
-          });
-          if ordered {
+          if runs_in_order(z, &mut loaded) {
             order.push(z);
             pending.retain(|&idx| !loaded.has_bit(idx));
           }
         }
+      }
+      // With no entry that dominates another, as for two entries of a cycle, follow the order of
+      // the `import()` calls.
+      if pending.iter().any(|&idx| idx != x && self.entries.contains_key(&idx))
+        && let Some(z) = first_loaded_entry(&pending)
+        && z != x
+        && runs_in_order(z, &mut IndexBitSet::new(modules.len()))
+      {
+        order.push(z);
       }
       order.push(x);
     }

@@ -1,0 +1,11 @@
+{
+  "_comment": "`create.js` and `store.js` form a cycle and `main.js` loads both, `store.js` first. Neither entry dominates the other, so the order of the `import()` calls decides: `store.js` is walked first and the cycle runs `create.js` first, as at runtime.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ]
+  }
+}

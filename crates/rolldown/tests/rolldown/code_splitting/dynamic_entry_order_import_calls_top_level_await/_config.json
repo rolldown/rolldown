@@ -1,0 +1,11 @@
+{
+  "_comment": "`main.js` calls `import('./z.js')` before `import('./a.js')`, but `slow.js` in the `z.js`/`a.js` cycle waits for a top-level `await`, and `w.js` runs in the meantime. So the order of the calls does not give the order the modules run in, and the walk keeps its order.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ]
+  }
+}

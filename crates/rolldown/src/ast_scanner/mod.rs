@@ -627,7 +627,11 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       // The first index stmt is reserved for the facade statement that constructs Module Namespace
       // Object
       import_expression_node_id.map(|node_id| {
-        Box::new(DynamicImportExprInfo { stmt_info_idx: self.current_stmt_idx, node_id })
+        Box::new(DynamicImportExprInfo {
+          stmt_info_idx: self.current_stmt_idx,
+          node_id,
+          is_unconditional: self.runs_unconditionally(),
+        })
       }),
     )
     .with_meta(init_meta);

@@ -20,6 +20,9 @@ pub struct DynamicImportExprInfo {
   pub stmt_info_idx: StmtInfoIdx,
   /// Node ID of the `ImportExpression` node in the AST
   pub node_id: NodeId,
+  /// Whether the call runs each time the module is evaluated: no function, branch, loop or `try`
+  /// encloses it
+  pub is_unconditional: bool,
 }
 
 #[derive(Debug, Clone)]

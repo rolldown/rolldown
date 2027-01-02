@@ -1,0 +1,11 @@
+{
+  "_comment": "`a.js`, `b.js` and `c.js` form a cycle. `main.js` calls `import('./c.js')` before `import('./a.js')` without awaiting in between, so the cycle runs `b.js`, `a.js`, `c.js`, as at runtime.",
+  "config": {
+    "input": [
+      {
+        "name": "main",
+        "import": "./main.js"
+      }
+    ]
+  }
+}

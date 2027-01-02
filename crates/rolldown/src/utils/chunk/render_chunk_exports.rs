@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 
 use oxc_str::CompactStr;
 use rolldown_common::{
-  Chunk, ChunkKind, ExportsKind, GetLocalDb, ImportRecordMeta, IndexModules, ModuleIdx,
+  Chunk, ChunkIdx, ChunkKind, ExportsKind, GetLocalDb, ImportRecordMeta, IndexModules, ModuleIdx,
   NormalizedBundlerOptions, OutputExports, OutputFormat, Platform, SymbolRef, SymbolRefDb,
   SymbolRefFlags, WrapKind,
 };
@@ -15,7 +15,7 @@ use rolldown_utils::{
   },
   indexmap::FxIndexSet,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ast_scanner::const_eval::eval_can_assign;
 use crate::esm_init_obligations::{WrappedEsmInitTarget, collect_entry_reexported_wrapper_inits};
@@ -328,6 +328,7 @@ pub fn render_chunk_exports(
             ctx.chunk_graph.lazy_dynamic_defer_host(module.idx, &link_output.metas[module.idx])
               == Some(ctx.chunk_idx);
           if !wrapper_exports_default && !export_items.is_empty() {
+            let mut cyclic_reexport_owners: FxHashMap<ChunkIdx, bool> = FxHashMap::default();
             let rendered_items = export_items
               .into_iter()
               .map(|(exported_name, export_ref)| {
@@ -369,7 +370,26 @@ pub fn render_chunk_exports(
                        export branch (`exports.{exported_name} = {exported_value}`): it would \
                        freeze the pre-rebind function and re-run the module body",
                     );
-                    if is_order_wrapper_ref || keep_live_binding || is_lazy_defer_host {
+                    // A CJS re-export from a chunk that statically reaches this chunk can execute
+                    // while the owner's `exports` is still empty (`{}`). Copying `require_x.a`
+                    // would freeze `undefined` even for a `const`, so keep a live getter.
+                    let is_cyclic_cjs_reexport = matches!(options.format, OutputFormat::Cjs)
+                      && !is_order_wrapper_ref
+                      && !keep_live_binding
+                      && !is_lazy_defer_host
+                      && link_output.symbol_db.get(canonical_ref).chunk_idx.is_some_and(
+                        |owner_chunk| {
+                          owner_chunk != ctx.chunk_idx
+                            && *cyclic_reexport_owners.entry(owner_chunk).or_insert_with(|| {
+                              chunk_reaches_chunk(ctx.chunk_graph, owner_chunk, ctx.chunk_idx)
+                            })
+                        },
+                      );
+                    if is_order_wrapper_ref
+                      || keep_live_binding
+                      || is_lazy_defer_host
+                      || is_cyclic_cjs_reexport
+                    {
                       render_object_define_property(
                         &exported_name,
                         &exported_value,
@@ -647,4 +667,25 @@ fn must_keep_live_binding(
   }
 
   true
+}
+
+fn chunk_reaches_chunk(
+  chunk_graph: &crate::chunk_graph::ChunkGraph,
+  from: ChunkIdx,
+  target: ChunkIdx,
+) -> bool {
+  let mut visited = FxHashSet::default();
+  let mut stack = vec![from];
+  while let Some(curr) = stack.pop() {
+    if !visited.insert(curr) {
+      continue;
+    }
+    for &dep in &chunk_graph.chunk_table[curr].cross_chunk_imports {
+      if dep == target {
+        return true;
+      }
+      stack.push(dep);
+    }
+  }
+  false
 }

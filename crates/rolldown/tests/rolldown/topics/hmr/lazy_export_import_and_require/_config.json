@@ -1,0 +1,8 @@
+{
+  "_comment": "A data module that one module both imports and requires is CommonJS. The factories of the update must read it that way for the import and for the require.",
+  "config": {
+    "experimental": {
+      "devMode": {}
+    }
+  }
+}

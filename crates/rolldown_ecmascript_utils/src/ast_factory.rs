@@ -701,8 +701,9 @@ pub trait StatementFactoryExt<'ast> {
     )
   }
 
-  /// `module.exports = <expr>`
+  /// `<module_name>.exports = <expr>`
   fn new_module_exports_stmt<B: GetAstBuilder<'ast> + GetAllocator<'ast>>(
+    module_name: &str,
     expr: Expression<'ast>,
     builder: &B,
   ) -> Statement<'ast> {
@@ -713,7 +714,7 @@ pub trait StatementFactoryExt<'ast> {
         AssignmentOperator::Assign,
         AssignmentTarget::new_static_member_expression(
           SPAN,
-          Expression::new_identifier(SPAN, "module", builder),
+          Expression::new_id_ref_expr(SPAN, module_name, builder),
           IdentifierName::new(SPAN, "exports", builder),
           false,
           builder,

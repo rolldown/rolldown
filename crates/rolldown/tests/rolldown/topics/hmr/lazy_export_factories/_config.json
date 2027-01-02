@@ -1,0 +1,8 @@
+{
+  "_comment": "A hot update carries a factory for each data module that changed. Each factory must export the data module's value in the shape its importers read.",
+  "config": {
+    "experimental": {
+      "devMode": {}
+    }
+  }
+}

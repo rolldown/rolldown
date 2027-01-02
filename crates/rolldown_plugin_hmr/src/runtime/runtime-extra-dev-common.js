@@ -654,6 +654,30 @@ export class DevRuntime {
     }
   }
 
+  /**
+   * What an `import` of the data module `id` (JSON, text, base64 or data URL) gets. The page
+   * registered it as CommonJS or ESM depending on its importers at the time, so this checks the
+   * registration, as `requestLazy` does.
+   *
+   * @param {string} id
+   * @param {boolean | 0 | 1} [isNodeMode]
+   */
+  loadDataExportsForImport(id, isNodeMode) {
+    const exports = this.loadExports(id);
+    return this.moduleCache.get(id)?.isCommonJs ? this.__toESM(exports, isNodeMode) : exports;
+  }
+
+  /**
+   * What a `require` of the data module `id` gets: its value. As ESM, a data module exports its
+   * value as `default`. See `loadDataExportsForImport`.
+   *
+   * @param {string} id
+   */
+  loadDataExportsForRequire(id) {
+    const exports = this.loadExports(id);
+    return this.moduleCache.get(id)?.isCommonJs ? exports : exports.default;
+  }
+
   /** @type {Map<string, Promise<any>>} */
   lazyRequests = new Map();
 

@@ -11,9 +11,9 @@ use oxc::ast::builder::AstBuilder;
 use oxc_traverse::traverse_mut;
 use rolldown_common::{
   ClientHave, ExportsKind, HmrCatchUp, HmrPatch, HmrPullResponse, HmrRingEntry, HmrSession,
-  HmrUpdate, Module, ModuleId, ModuleIdx, ModuleTable, NormalModule, ResolvedId, ScanMode,
-  SharedHmrSession, SourceMapType, WatcherChangeKind, is_lazy_proxy, lazy_proxy_target,
-  write_lazy_proxy_id,
+  HmrUpdate, ImportKind, IndexModules, Module, ModuleId, ModuleIdx, ModuleTable, NormalModule,
+  ResolvedId, ScanMode, SharedHmrSession, SourceMapType, WatcherChangeKind, is_lazy_proxy,
+  lazy_proxy_target, write_lazy_proxy_id,
 };
 use rolldown_ecmascript::{EcmaAst, EcmaCompiler, PrintCommentsOptions, PrintOptions};
 use rolldown_error::BuildResult;
@@ -586,9 +586,12 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
     });
     drop(session);
 
+    let code_splitting_disabled = self.options.code_splitting.is_disabled();
     for (module_idx, factory) in rerendered_factories.into_iter().flatten() {
-      let Module::Normal(module) = &self.module_table().modules[module_idx] else { continue };
-      let inputs = render_inputs(&self.module_table().modules, module);
+      let modules = &self.module_table().modules;
+      let Module::Normal(module) = &modules[module_idx] else { continue };
+      let inputs =
+        render_inputs(modules, module, hmr_exports_kind(modules, module, code_splitting_disabled));
       let stable_id = module.stable_id.as_arc_str().clone();
       self.input.render_cache.insert(stable_id, generation, inputs, Arc::new(factory));
     }
@@ -905,6 +908,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         RowsSession::Payload(&session),
       );
       let modules = &self.module_table().modules;
+      let code_splitting_disabled = self.options.code_splitting.is_disabled();
       let plans = carried_modules
         .iter()
         .map(|module_idx| {
@@ -912,7 +916,11 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
           FactoryPlan {
             idx: *module_idx,
             stamp: session.render_time_stamp(module.stable_id.as_str()),
-            inputs: render_inputs(modules, module),
+            inputs: render_inputs(
+              modules,
+              module,
+              hmr_exports_kind(modules, module, code_splitting_disabled),
+            ),
           }
         })
         .collect::<Vec<_>>();
@@ -1086,6 +1094,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
       with_sourcemap && self.options.sourcemap.is_some() && !module.is_virtual();
     let use_pife_for_module_wrappers =
       self.options.optimization.is_pife_for_module_wrappers_enabled();
+    let code_splitting_disabled = self.options.code_splitting.is_disabled();
     let modules = &self.module_table().modules;
 
     // SAFETY: The finalizer builds replacement nodes with the program allocator.
@@ -1100,6 +1109,7 @@ impl<'a, Fs: FileSystem + Clone + 'static> HmrStage<'a, Fs> {
         ast_builder: AstBuilder::from_program(fields.allocator, fields.program),
         import_bindings: FxHashMap::default(),
         module,
+        exports_kind: hmr_exports_kind(modules, module, code_splitting_disabled),
         exports: oxc::allocator::Vec::new_in(&fields.allocator),
         use_pife_for_module_wrappers,
         dependencies: FxIndexSet::default(),
@@ -1295,6 +1305,32 @@ pub type ImporteeInterop = (ExportsKind, bool);
 /// `def_format`, which comes from the path and `package.json`, not from the module's source.
 pub fn importee_interop(module: &NormalModule) -> ImporteeInterop {
   (module.exports_kind, module.meta.has_lazy_export())
+}
+
+/// Returns `module.exports_kind`. A JSON, text, base64 or data URL module has none after the
+/// scan, so it gets the kind the full build gives it in `determine_module_exports_kind`.
+fn hmr_exports_kind(
+  modules: &IndexModules,
+  module: &NormalModule,
+  code_splitting_disabled: bool,
+) -> ExportsKind {
+  if !module.meta.has_lazy_export() {
+    return module.exports_kind;
+  }
+  let is_required = module
+    .importers_idx
+    .iter()
+    .chain(&module.dynamic_importers_idx)
+    .filter_map(|&importer_idx| modules[importer_idx].as_normal())
+    .flat_map(|importer| &importer.import_records)
+    .filter(|rec| rec.resolved_module == Some(module.idx))
+    .any(|rec| {
+      rec.kind == ImportKind::Require
+        || (rec.kind == ImportKind::DynamicImport
+          && code_splitting_disabled
+          && !module.is_default_only_json_module())
+    });
+  if is_required { ExportsKind::CommonJs } else { ExportsKind::Esm }
 }
 
 impl<Fs: FileSystem + Clone + 'static> HmrStage<'_, Fs> {

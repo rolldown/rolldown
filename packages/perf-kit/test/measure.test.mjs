@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 
 import { findChrome, launchBrowser } from '../lib/cdp.mjs';
 import {
   DEFAULT_THROTTLE,
+  OBSERVER_JS,
   networkThrottle,
   parseNetworkFlags,
   scaleThrottle,
@@ -112,4 +114,113 @@ test('throttleId gives one identity to a throttle, its pinned profile and a save
   assert.equal(throttleId({ runs: 5, metrics: {} }), 'net x1');
   assert.equal(throttleId(null), 'unthrottled');
   assert.deepEqual(throttleFromProfile({ netScale: 8 }), scaleThrottle(DEFAULT_THROTTLE, 8));
+});
+
+/** Run the injected observer on synthetic layout shifts and return its CLS. */
+function clsOf(shifts) {
+  const window = {};
+  class PerformanceObserver {
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe({ type }) {
+      if (type !== 'layout-shift') return;
+      // One callback per entry: a session window must continue across callbacks.
+      for (const [startTime, value, hadRecentInput = false] of shifts) {
+        this.callback({ getEntries: () => [{ startTime, value, hadRecentInput }] });
+      }
+    }
+  }
+  const performance = { setResourceTimingBufferSize() {}, addEventListener() {} };
+  vm.runInNewContext(OBSERVER_JS, { window, performance, PerformanceObserver });
+  return window.__perfMetrics.cls;
+}
+
+test('CLS is the largest session window, not the sum of all layout shifts', () => {
+  assert.equal(clsOf([]), 0);
+  // Less than 1s apart: one window.
+  assert.equal(
+    clsOf([
+      [0, 0.25],
+      [999, 0.25],
+    ]),
+    0.5,
+  );
+  // A gap of 1s starts a new window. The largest one counts, first or last.
+  assert.equal(
+    clsOf([
+      [0, 0.25],
+      [1000, 0.25],
+    ]),
+    0.25,
+  );
+  assert.equal(
+    clsOf([
+      [0, 0.5],
+      [2000, 0.125],
+      [2100, 0.125],
+    ]),
+    0.5,
+  );
+  assert.equal(
+    clsOf([
+      [0, 0.125],
+      [2000, 0.25],
+      [2100, 0.25],
+    ]),
+    0.5,
+  );
+  // Continuous shifts: a window lasts less than 5s, then a new one starts.
+  const continuous = Array.from({ length: 20 }, (_, i) => [i * 500, 0.125]);
+  assert.equal(clsOf(continuous), 1.25);
+  // A shift after user input does not count and does not extend a window.
+  assert.equal(
+    clsOf([
+      [0, 0.25],
+      [900, 0.5, true],
+      [1800, 0.25],
+    ]),
+    0.25,
+  );
+});
+
+test('browser timing reports the largest layout shift window of a page', async (t) => {
+  try {
+    findChrome();
+  } catch {
+    t.skip('Chrome/Edge is not installed');
+    return;
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'metrics-cls-'));
+  // The same block shifts once in one page, and twice, more than 1s apart, in the other.
+  const write = (file, extra) =>
+    fs.writeFileSync(
+      path.join(dir, file),
+      `<!doctype html><style>body { margin: 0 } #block { height: 300px }</style>
+<div id="spacer"></div><h1 id="block">Shifting block</h1>
+<script>
+  const grow = (px) => { document.getElementById('spacer').style.height = px + 'px'; };
+  setTimeout(() => grow(100), 500);
+  ${extra}
+</script>`,
+    );
+  write('once.html', '');
+  write('twice.html', 'setTimeout(() => grow(200), 2000);');
+  const server = await startServer(dir);
+  const browser = await launchBrowser({ profileDir: path.join(dir, 'chrome-profile') });
+  t.after(async () => {
+    await browser.close();
+    await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const measure = (file) =>
+    timedRun(browser.cdp, { url: `${server.origin}/${file}`, settleMs: 3000 });
+  const once = await measure('once.html');
+  const twice = await measure('twice.html');
+  assert.ok(once.cls > 0, 'the page must shift');
+  // Both shifts have the same size, so the sum would be 2x the largest window.
+  assert.ok(
+    Math.abs(twice.cls - once.cls) < once.cls * 0.1,
+    `CLS with 2 shifts is ${twice.cls}, with 1 shift ${once.cls}`,
+  );
 });

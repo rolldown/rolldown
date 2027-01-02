@@ -603,7 +603,9 @@ the `pinned-build/` copy and `pinned-module-graph.json`).
   `runtime.cls`, `runtime.transfer_bytes`, `runtime.js_request_count`,
   `runtime.render_gap_ms`, `runtime.prepaint_longtask_ms`), `guard`,
   per-run `samples`, `delta`, `baselineDelta` — same delta/baseline conventions as
-  the build-side `metrics.json`.
+  the build-side `metrics.json`. `runtime.cls` is the Core Web Vitals CLS (the largest
+  session window of layout shifts) of the worst run; the other timings are medians,
+  except the p75.
 - `state/coverage.json` — per-module `totalBytes` / `paintBytes` / `settleBytes`
   (+ ratios), the sorted `candidates` list, and `coldAtPaint` (top modules by
   `totalBytes − paintBytes`, framework runtimes flagged).

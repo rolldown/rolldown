@@ -443,6 +443,11 @@ impl LinkStage<'_> {
     self.module_table.modules.iter().for_each(|module| {
       binding_ctx.match_imports_with_exports(module.idx());
     });
+    if self.options.is_strict_execution_order_enabled() {
+      self.module_table.modules.iter().for_each(|module| {
+        binding_ctx.record_star_reexport_paths(module.idx());
+      });
+    }
 
     self.diagnostics.extend(binding_ctx.diagnostics);
     self.lazy_barrel_uncertain_bindings = binding_ctx.lazy_barrel_uncertain_bindings;
@@ -2269,6 +2274,26 @@ struct BindImportsAndExportsContext<'a> {
 }
 
 impl BindImportsAndExportsContext<'_> {
+  fn record_star_reexport_paths(&mut self, module_idx: ModuleIdx) {
+    let Module::Normal(module) = &self.index_modules[module_idx] else {
+      return;
+    };
+    for (imported_as_ref, named_import) in &module.named_imports {
+      if let Specifier::Literal(name) = &named_import.imported
+        && let Some(importee_idx) = module.import_records[named_import.record_idx].resolved_module
+      {
+        record_star_reexport_path(
+          importee_idx,
+          name,
+          *imported_as_ref,
+          self.index_modules,
+          self.metas,
+          self.star_reexport_records_by_imported_symbol,
+        );
+      }
+    }
+  }
+
   fn match_imports_with_exports(&mut self, module_idx: ModuleIdx) {
     let Module::Normal(module) = &self.index_modules[module_idx] else {
       return;
@@ -2293,18 +2318,6 @@ impl BindImportsAndExportsContext<'_> {
         self.lazy_barrel_uncertain_bindings.push(*imported_as_ref);
         continue;
       };
-      if self.options.is_strict_execution_order_enabled()
-        && let Specifier::Literal(name) = &named_import.imported
-      {
-        record_star_reexport_path(
-          resolved_module_idx,
-          name,
-          *imported_as_ref,
-          self.index_modules,
-          self.metas,
-          self.star_reexport_records_by_imported_symbol,
-        );
-      }
       let is_external = matches!(self.index_modules[resolved_module_idx], Module::External(_));
 
       if is_esm && is_external {
@@ -2945,6 +2958,12 @@ impl BindImportsAndExportsContext<'_> {
       && let Some(resolved_export) = self.metas[star_module].resolved_exports.get_mut(imported)
     {
       resolved_export.symbol_ref = export;
+      if self.options.is_strict_execution_order_enabled()
+        && let Some(record_idx) =
+          find_star_export_record(self.index_modules, star_module, imported, export)
+      {
+        self.metas[star_module].star_export_record_by_name.insert(imported.clone(), record_idx);
+      }
     }
 
     // The resolved `export *` candidates agree, but a skipped one may point to a different binding.
@@ -2984,6 +3003,30 @@ impl BindImportsAndExportsContext<'_> {
 
     ret
   }
+}
+
+fn find_star_export_record(
+  modules: &IndexModules,
+  module_idx: ModuleIdx,
+  name: &CompactStr,
+  symbol_ref: SymbolRef,
+) -> Option<ImportRecordIdx> {
+  let mut visited = FxHashSet::from_iter([module_idx]);
+  modules[module_idx].as_normal()?.star_export_records().find_map(|(record_idx, importee_idx)| {
+    let mut stack = vec![importee_idx];
+    while let Some(idx) = stack.pop() {
+      if !visited.insert(idx) {
+        continue;
+      }
+      let Some(module) = modules[idx].as_normal() else { continue };
+      match module.named_exports.get(name) {
+        Some(export) if export.referenced == symbol_ref => return Some(record_idx),
+        Some(_) => {}
+        None => stack.extend(module.star_export_module_ids()),
+      }
+    }
+    None
+  })
 }
 
 /// Whether `module_idx`, or any loaded module reached through its `export *` records, has an

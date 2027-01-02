@@ -6,7 +6,8 @@ use itertools::{Either, Itertools};
 use oxc_index::{IndexVec, index_vec};
 use rolldown_common::{
   Asset, HashCharacters, InsChunkIdx, InstantiatedChunk, InstantiationKind,
-  NormalizedBundlerOptions, PathsOutputOption, SourceMapType, StaticImport, StrOrBytes,
+  NormalizedBundlerOptions, PathsOutputOption, PreliminaryFilename, SourceMapType, StaticImport,
+  StrOrBytes,
 };
 use rolldown_error::BuildResult;
 #[cfg(not(target_family = "wasm"))]
@@ -152,7 +153,7 @@ pub async fn finalize_assets(
         chunk
           .preliminary_sourcemap_filename
           .as_mut()
-          .and_then(|filename| filename.take_hash_placeholder())
+          .and_then(PreliminaryFilename::take_hash_placeholder)
       })
       .collect::<IndexVec<InsChunkIdx, _>>()
   });

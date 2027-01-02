@@ -19,7 +19,9 @@ use rolldown_common::{
   SymbolRefDb,
 };
 use rolldown_devtools::{action, trace_action, trace_action_enabled};
-use rolldown_error::{BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, Severity};
+use rolldown_error::{
+  BatchedBuildDiagnostic, BuildDiagnostic, BuildResult, EventKindSwitcher, Severity,
+};
 use rolldown_fs::{FileSystem, OsFileSystem};
 use rolldown_plugin::{
   HookBuildEndArgs, HookCloseBundleArgs, HookRenderErrorArgs, SharedPluginDriver,
@@ -272,6 +274,11 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     &mut self,
     scan_stage_output: &mut NormalizedScanStageOutput,
   ) -> BuildResult<()> {
+    // ModuleLoader already checked module warnings before committing the scan.
+    let errors = self.options.take_check_errors(&mut self.setup_warnings);
+    if !errors.is_empty() {
+      return Err(self.handle_build_error(errors.into()).await);
+    }
     Self::trace_action_module_graph_ready(scan_stage_output);
     // Drain before `buildEnd` so the hook receives an error thrown by `onLog` during the scan.
     if let Err(errors) = self.merge_log_hook_errors(Ok(())).await {
@@ -294,6 +301,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     &mut self,
     mut errors: BatchedBuildDiagnostic,
   ) -> BatchedBuildDiagnostic {
+    errors.extend(self.options.take_check_errors(&mut self.setup_warnings));
     self.emit_warnings_of_failed_build().await;
     debug_assert!(errors.iter().all(|e| e.severity() == Severity::Error));
     if let Err(error) = self
@@ -380,13 +388,15 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
 
     if self.options.clean_dir && self.options.file.is_none() {
       if let Err(err) = clean_dir(&self.fs, &dist_dir) {
-        self.setup_warnings.push(
-          BuildDiagnostic::could_not_clean_directory(
-            dist_dir.display().to_string(),
-            err.to_string(),
-          )
-          .with_severity_warning(),
+        let diag = BuildDiagnostic::could_not_clean_directory(
+          dist_dir.display().to_string(),
+          err.to_string(),
         );
+        if self.options.error_checks.contains(EventKindSwitcher::CouldNotCleanDirectory) {
+          self.warnings.extend(scan_stage_output.warnings);
+          return Err(self.handle_render_error(diag.into()).await);
+        }
+        self.setup_warnings.push(diag.with_severity_warning());
       }
     }
 
@@ -470,6 +480,7 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
     }
 
     self.plugin_driver.write_bundle(&mut output.assets, &self.options, &mut self.warnings).await?;
+    self.check_emitted_files().await?;
 
     Ok(output)
   }
@@ -494,6 +505,17 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
       output.warnings.append(&mut self.setup_warnings);
     }
     result
+  }
+
+  /// Flushing files emitted by `generateBundle` or `writeBundle` can add filename conflicts.
+  async fn check_emitted_files(&mut self) -> BuildResult<()> {
+    if self.options.error_checks.contains(EventKindSwitcher::FilenameConflict) {
+      let errors = self.options.take_check_errors(&mut self.warnings);
+      if !errors.is_empty() {
+        return Err(self.handle_render_error(errors.into()).await);
+      }
+    }
+    Ok(())
   }
 
   /// A plugin may read `chunk.code` in `generateBundle` or `writeBundle` before a later hook fails, so the
@@ -594,17 +616,27 @@ impl<Fs: FileSystem + Clone + 'static> Bundle<Fs> {
 
     let mut output = match bundle_output {
       Ok(output) => output,
-      Err(errors) => return Err(self.handle_render_error(errors).await),
+      Err(mut errors) => {
+        errors.extend(self.options.take_check_errors(&mut self.warnings));
+        return Err(self.handle_render_error(errors).await);
+      }
     };
     output.hmr_generation = dev_rows.as_ref().map(DevRowsView::generation);
 
     // Add additional files from build plugins.
     self.file_emitter.add_additional_files(&mut output.assets, &mut self.warnings);
 
+    // A failed render must not reach generateBundle, which can have its own side effects.
+    let errors = self.options.take_check_errors(&mut self.warnings);
+    if !errors.is_empty() {
+      return Err(self.handle_render_error(errors.into()).await);
+    }
+
     self
       .plugin_driver
       .generate_bundle(&mut output.assets, is_write, &self.options, &mut self.warnings)
       .await?;
+    self.check_emitted_files().await?;
 
     if let Err(errors) =
       GenerateStage::validate_mangle_properties_output(&self.options, &output.assets)

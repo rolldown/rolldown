@@ -8,7 +8,7 @@ use rolldown_common::{
   NormalizedBundlerOptions, RUNTIME_MODULE_KEY, RawImportRecord, ResolvedId,
 };
 use rolldown_error::{
-  BuildDiagnostic, BuildResult, DiagnosableArcstr, DiagnosticOptions, EventKind,
+  BuildDiagnostic, BuildResult, DiagnosableArcstr, DiagnosticOptions, EventKind, EventKindSwitcher,
 };
 use rolldown_fs::FileSystem;
 use rolldown_plugin::{
@@ -339,6 +339,8 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
                   None,
                 ));
               } else {
+                let escalate_to_error =
+                  options.error_checks.contains(EventKindSwitcher::UnresolvedImport);
                 let help = if specifier.starts_with("virtual:") {
                   Some(r#"The id starts with "virtual:", which by convention denotes a virtual module that is expected to be resolved by a plugin. Make sure the plugin that should provide it is registered and resolves the id in its `resolveId` hook."#.to_string())
                 } else {
@@ -346,17 +348,24 @@ pub async fn resolve_dependencies<Fs: FileSystem>(
                     r#"The "main" field here was ignored. Main fields must be configured explicitly when using the "neutral" platform."#.to_string()
                   })
                 };
-                warnings.push(
-                  BuildDiagnostic::resolve_error(
-                    source.clone(),
-                    self_resolved_id.id.as_arc_str().clone(),
-                    diagnosable_importee(dep),
-                    "Module not found, treating it as an external dependency".into(),
-                    EventKind::UnresolvedImport,
-                    help,
-                  )
-                  .with_severity_warning(),
+                let message = if escalate_to_error {
+                  "Module not found.".into()
+                } else {
+                  "Module not found, treating it as an external dependency".into()
+                };
+                let diag = BuildDiagnostic::resolve_error(
+                  source.clone(),
+                  self_resolved_id.id.as_arc_str().clone(),
+                  diagnosable_importee(dep),
+                  message,
+                  EventKind::UnresolvedImport,
+                  help,
                 );
+                if escalate_to_error {
+                  build_errors.push(diag);
+                } else {
+                  warnings.push(diag.with_severity_warning());
+                }
               }
             }
             ret.push(

@@ -17,7 +17,7 @@ use crate::{
 use napi::{Env, bindgen_prelude::PromiseRaw};
 use napi_derive::napi;
 use rolldown::{BundleHandle, BundlerConfig};
-use rolldown_error::{BuildDiagnostic, PluginTimings};
+use rolldown_error::{BuildDiagnostic, DiagnosticOptions, EventKindSwitcher, PluginTimings};
 use rolldown_plugin::BuildTimings;
 use std::sync::Arc;
 
@@ -285,8 +285,14 @@ async fn report_plugin_timings(
   let Some(timings) = PluginTimings::new(build_ms, measurement) else {
     return Ok(());
   };
-  handle_warnings(vec![BuildDiagnostic::plugin_timings(timings).with_severity_warning()], options)
-    .await
+  let diagnostic = BuildDiagnostic::plugin_timings(timings);
+  if options.error_checks.contains(EventKindSwitcher::PluginTimings) {
+    let rendered = diagnostic
+      .to_diagnostic_with(&DiagnosticOptions { cwd: options.cwd.clone() })
+      .to_stderr_string();
+    return Err(napi::Error::from_reason(rendered).into());
+  }
+  handle_warnings(vec![diagnostic.with_severity_warning()], options).await
 }
 
 impl BindingBundler {

@@ -22,6 +22,7 @@ pub mod bundler_options {
       RuntimeHelper,
     },
   };
+  pub use crate::types::check_setting::CheckSetting;
 
   pub use crate::inner_bundler_options::cache_hash::options_cache_hash;
   #[cfg(feature = "deserialize_bundler_options")]
@@ -163,6 +164,7 @@ pub use crate::{
   types::asset_meta::{InstantiationKind, SourcemapAssetMeta},
   types::ast_scopes::AstScopes,
   types::bundle_mode::BundleMode,
+  types::check_setting::CheckSetting,
   types::chunk_idx::ChunkIdx,
   types::chunk_kind::ChunkKind,
   types::concatenate_wrapped_module::{

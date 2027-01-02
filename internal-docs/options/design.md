@@ -122,6 +122,12 @@ A second frontend that produces `BundlerOptions` (the JSON test config) is the
 concrete proof that the convergence point is `BundlerOptions`, not the NAPI
 binding.
 
+## Check severity
+
+The generated `ChecksOptions` conversion keeps the existing `checks` mask for enabled checks and records the subset configured as errors in `error_checks`. Both masks affect the scan cache key. The JS binding and fixture deserializer share the same string parser. Booleans retain their original meaning, including the info level of `largeBarrelModules`.
+
+A check configured as an error bypasses log filtering and `onLog`. `ModuleLoader::fetch_modules` separates errors before it commits a partial scan or emits any warnings. The output stage checks link and render diagnostics before `generateBundle`, then checks filename conflicts from files emitted by output hooks. Only diagnostics available before writing can prevent a write. In particular, plugin timings are evaluated on close.
+
 ## Unresolved Questions
 
 - The intent doc comment on `NormalizedBundlerOptions` references

@@ -385,6 +385,7 @@ impl CacheHash for NormalizedBundlerOptions {
       manual_code_splitting,
       inline_common_chunks,
       checks,
+      error_checks,
       profiler_names,
       watch,
       legal_comments,
@@ -467,6 +468,7 @@ impl CacheHash for NormalizedBundlerOptions {
     manual_code_splitting.cache_hash(h);
     inline_common_chunks.cache_hash(h);
     checks.cache_hash(h);
+    error_checks.cache_hash(h);
     profiler_names.cache_hash(h);
     watch.cache_hash(h);
     legal_comments.cache_hash(h);

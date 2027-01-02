@@ -355,7 +355,8 @@ impl DevEngine {
     }
 
     let options = Arc::clone(bundler.options());
-    let additional_output = if merged && self.dev_context.options.on_additional_assets.is_some() {
+    let mut additional_output = if merged && self.dev_context.options.on_additional_assets.is_some()
+    {
       let mut output = BundleOutput::default();
       bundler.file_emitter.add_additional_files(&mut output.assets, &mut output.warnings);
       Some(output)
@@ -368,11 +369,11 @@ impl DevEngine {
 
     // The assets reach the consumer also when `on_log` throws on a warning from
     // `add_additional_files`, which has already marked those assets as emitted.
-    if let Some(output) = &additional_output
-      && let Err(err) = rolldown::emit_warnings(&output.warnings, &options).await
+    if let Some(output) = &mut additional_output
+      && let Err(err) = DevContext::emit_asset_warnings(output, &options).await
       && result.is_ok()
     {
-      result = Err(err.into());
+      result = Err(err);
     }
     if let Some(output) = additional_output
       && !output.assets.is_empty()
@@ -3537,7 +3538,7 @@ mod tests {
           input: Some(vec!["./entry.js".to_string().into()]),
           cwd: Some(dir.clone()),
           code_splitting: Some(CodeSplittingMode::Bool(false)),
-          checks: Some(ChecksOptions { eval: Some(false), ..Default::default() }),
+          checks: Some(ChecksOptions { eval: Some(false.into()), ..Default::default() }),
           on_log: Some(OnLog::new(Arc::new(move |_level: LogLevel, log: Log| {
             let filtered_logs_clone = Arc::clone(&filtered_logs_clone);
             Box::pin(async move {
@@ -3576,6 +3577,97 @@ mod tests {
       recorded.iter().any(|code| code.as_deref() == Some("UNRESOLVED_IMPORT")),
       "UNRESOLVED_IMPORT must still be reported: {recorded:?}"
     );
+  }
+
+  /// Checks configured as `CheckSetting::Error` must fail both initial dev builds and HMR
+  /// edits instead of emitting warnings.
+  #[cfg(feature = "testing")]
+  #[tokio::test]
+  async fn dev_engine_promotes_error_checks_in_build_and_hmr() {
+    use rolldown::{CheckSetting, ChecksOptions, DevModeOptions, ExperimentalOptions};
+    use rolldown_common::WatcherChangeKind;
+
+    let dir =
+      std::env::temp_dir().join(format!("rolldown-dev-error-checks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dunce::canonicalize(&dir).unwrap();
+    std::fs::write(dir.join("main.js"), "import './dep.js';\n").unwrap();
+    std::fs::write(dir.join("dep.js"), "export const v = 1;\n").unwrap();
+
+    let hmr_errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let hmr_errors_clone = Arc::clone(&hmr_errors);
+    let output_errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let output_errors_clone = Arc::clone(&output_errors);
+
+    let engine = super::DevEngine::new(
+      BundlerConfig::new(
+        BundlerOptions {
+          input: Some(vec!["./main.js".to_string().into()]),
+          cwd: Some(dir.clone()),
+          checks: Some(ChecksOptions {
+            unresolved_import: Some(CheckSetting::Error),
+            eval: Some(CheckSetting::Error),
+            ..Default::default()
+          }),
+          experimental: Some(ExperimentalOptions {
+            dev_mode: Some(DevModeOptions { lazy: Some(false), ..Default::default() }),
+            ..Default::default()
+          }),
+          ..Default::default()
+        },
+        vec![],
+      ),
+      crate::DevOptions {
+        rebuild_strategy: Some(crate::RebuildStrategy::Never),
+        watch: Some(crate::DevWatchOptions {
+          enabled: Some(false),
+          skip_write: true,
+          ..Default::default()
+        }),
+        on_hmr_updates: Some(Arc::new(move |res| {
+          if let Err(err) = res {
+            hmr_errors_clone.lock().unwrap().extend(err.iter().map(|diag| diag.kind().to_string()));
+          }
+          Box::pin(async {})
+        })),
+        on_output: Some(Arc::new(move |res| {
+          if let Err(err) = res {
+            output_errors_clone
+              .lock()
+              .unwrap()
+              .extend(err.iter().map(|diag| diag.kind().to_string()));
+          }
+        })),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+
+    engine.run().await.unwrap();
+    assert!(output_errors.lock().unwrap().is_empty(), "clean initial build must succeed");
+
+    // Edit introduces an `eval` call — promoted to an HMR error at scan stage.
+    std::fs::write(dir.join("dep.js"), "export const v = eval('1');\n").unwrap();
+    engine.ensure_task_with_changed_files(changed(&dir, "dep.js", WatcherChangeKind::Update)).await;
+    assert!(
+      hmr_errors.lock().unwrap().iter().any(|msg| msg.contains("EVAL")),
+      "HMR edit with eval must fail when checks.eval is Error: {:?}",
+      hmr_errors.lock().unwrap()
+    );
+
+    // Edit introduces an unresolved bare import — promoted to an HMR error.
+    hmr_errors.lock().unwrap().clear();
+    std::fs::write(dir.join("dep.js"), "import 'missing-hmr-pkg';\nexport const v = 2;\n").unwrap();
+    engine.ensure_task_with_changed_files(changed(&dir, "dep.js", WatcherChangeKind::Update)).await;
+    assert!(
+      hmr_errors.lock().unwrap().iter().any(|msg| msg.contains("UNRESOLVED_IMPORT")),
+      "HMR edit with unresolved bare import must fail when checks.unresolvedImport is Error: {:?}",
+      hmr_errors.lock().unwrap()
+    );
+
+    engine.close().await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
   }
 
   /// Native warnings introduced by an edit must reach `on_log` once during both HMR-only
@@ -3675,7 +3767,7 @@ mod tests {
           input: Some(vec!["./main.js".to_string().into()]),
           cwd: Some(dir.clone()),
           checks: Some(rolldown::ChecksOptions {
-            circular_dependency: Some(true),
+            circular_dependency: Some(true.into()),
             ..Default::default()
           }),
           on_log: Some(OnLog::new(Arc::new(move |_level: LogLevel, log: Log| {
@@ -4983,8 +5075,10 @@ mod tests {
 
     let (dir, engine, events) =
       watch_dep_fixture("no-snapshot-on-log", Arc::new(WatchDepControl::default()), |options| {
-        options.checks =
-          Some(rolldown::ChecksOptions { circular_dependency: Some(true), ..Default::default() });
+        options.checks = Some(rolldown::ChecksOptions {
+          circular_dependency: Some(true.into()),
+          ..Default::default()
+        });
         options.on_log = Some(OnLog::new(Arc::new(move |_level: LogLevel, log: Log| {
           Box::pin(async move {
             if log.code.as_deref() == Some("CIRCULAR_DEPENDENCY") {

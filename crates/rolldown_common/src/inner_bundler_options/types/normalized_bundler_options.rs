@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use arcstr::ArcStr;
 use oxc::transformer_plugins::InjectGlobalVariablesConfig;
-use rolldown_error::EventKindSwitcher;
+use rolldown_error::{BuildDiagnostic, EventKindSwitcher, Severity};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::code_splitting_mode::CodeSplittingMode;
@@ -98,7 +98,10 @@ pub struct NormalizedBundlerOptions {
   pub manual_code_splitting: Option<ManualCodeSplittingOptions>,
   /// See internal-docs/inline-common-chunks/implementation.md.
   pub inline_common_chunks: Option<NormalizedInlineCommonChunksOptions>,
+  /// Enabled checks, including those configured as errors.
   pub checks: EventKindSwitcher,
+  /// Subset of `checks` that fails the build before warning handlers run.
+  pub error_checks: EventKindSwitcher,
   pub profiler_names: bool,
   pub watch: WatchOption,
   pub legal_comments: LegalComments,
@@ -183,6 +186,7 @@ impl Default for NormalizedBundlerOptions {
       manual_code_splitting: Default::default(),
       inline_common_chunks: Default::default(),
       checks: Default::default(),
+      error_checks: EventKindSwitcher::empty(),
       profiler_names: Default::default(),
       watch: Default::default(),
       legal_comments: LegalComments::None,
@@ -218,6 +222,20 @@ pub type SharedNormalizedBundlerOptions = Arc<NormalizedBundlerOptions>;
 impl NormalizedBundlerOptions {
   pub fn is_sourcemap_enabled(&self) -> bool {
     self.sourcemap.is_some()
+  }
+
+  /// Leave ordinary warnings in order and in their original allocation.
+  /// See internal-docs/options/design.md.
+  pub fn take_check_errors(&self, warnings: &mut Vec<BuildDiagnostic>) -> Vec<BuildDiagnostic> {
+    if self.error_checks.is_empty() {
+      return Vec::new();
+    }
+    warnings
+      .extract_if(.., |diag| {
+        self.error_checks.contains(EventKindSwitcher::from_bits_truncate(1 << diag.kind() as u32))
+      })
+      .map(|diag| diag.with_severity(Severity::Error))
+      .collect()
   }
 
   pub fn is_esm_format_with_node_platform(&self) -> bool {

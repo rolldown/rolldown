@@ -12,154 +12,145 @@ use serde::Deserialize;
   serde(rename_all = "camelCase", deny_unknown_fields)
 )]
 pub struct ChecksOptions {
-  pub circular_dependency: Option<bool>,
-  pub eval: Option<bool>,
-  pub missing_global_name: Option<bool>,
-  pub missing_name_option_for_iife_export: Option<bool>,
-  pub invalid_annotation: Option<bool>,
-  pub mixed_exports: Option<bool>,
-  pub unresolved_entry: Option<bool>,
-  pub unresolved_import: Option<bool>,
-  pub filename_conflict: Option<bool>,
-  pub module_level_directive: Option<bool>,
-  pub common_js_variable_in_esm: Option<bool>,
-  pub import_is_undefined: Option<bool>,
-  pub empty_import_meta: Option<bool>,
-  pub tolerated_transform: Option<bool>,
-  pub cannot_call_namespace: Option<bool>,
-  pub configuration_field_conflict: Option<bool>,
-  pub prefer_builtin_feature: Option<bool>,
-  pub could_not_clean_directory: Option<bool>,
-  pub bundler_timings: Option<bool>,
+  pub circular_dependency: Option<crate::CheckSetting>,
+  pub eval: Option<crate::CheckSetting>,
+  pub missing_global_name: Option<crate::CheckSetting>,
+  pub missing_name_option_for_iife_export: Option<crate::CheckSetting>,
+  pub invalid_annotation: Option<crate::CheckSetting>,
+  pub mixed_exports: Option<crate::CheckSetting>,
+  pub unresolved_entry: Option<crate::CheckSetting>,
+  pub unresolved_import: Option<crate::CheckSetting>,
+  pub filename_conflict: Option<crate::CheckSetting>,
+  pub module_level_directive: Option<crate::CheckSetting>,
+  pub common_js_variable_in_esm: Option<crate::CheckSetting>,
+  pub import_is_undefined: Option<crate::CheckSetting>,
+  pub empty_import_meta: Option<crate::CheckSetting>,
+  pub tolerated_transform: Option<crate::CheckSetting>,
+  pub cannot_call_namespace: Option<crate::CheckSetting>,
+  pub configuration_field_conflict: Option<crate::CheckSetting>,
+  pub prefer_builtin_feature: Option<crate::CheckSetting>,
+  pub could_not_clean_directory: Option<crate::CheckSetting>,
+  pub bundler_timings: Option<crate::CheckSetting>,
   /// Deprecated alias for `bundlerTimings`. Rolldown uses `bundlerTimings` if both options have values.
-  pub plugin_timings: Option<bool>,
-  pub duplicate_shebang: Option<bool>,
-  pub unsupported_tsconfig_option: Option<bool>,
-  pub ineffective_dynamic_import: Option<bool>,
-  pub large_barrel_modules: Option<bool>,
-  pub sourcemap_broken: Option<bool>,
-  pub namespace_conflict: Option<bool>,
-  pub shimmed_export: Option<bool>,
-  pub deprecated_import_assertion: Option<bool>,
-  pub invalid_import_attribute: Option<bool>,
-  pub dropped_import_attribute: Option<bool>,
-  pub ineffective_chunk_optimization: Option<bool>,
+  pub plugin_timings: Option<crate::CheckSetting>,
+  pub duplicate_shebang: Option<crate::CheckSetting>,
+  pub unsupported_tsconfig_option: Option<crate::CheckSetting>,
+  pub ineffective_dynamic_import: Option<crate::CheckSetting>,
+  pub large_barrel_modules: Option<crate::CheckSetting>,
+  pub sourcemap_broken: Option<crate::CheckSetting>,
+  pub namespace_conflict: Option<crate::CheckSetting>,
+  pub shimmed_export: Option<crate::CheckSetting>,
+  pub deprecated_import_assertion: Option<crate::CheckSetting>,
+  pub invalid_import_attribute: Option<crate::CheckSetting>,
+  pub dropped_import_attribute: Option<crate::CheckSetting>,
+  pub ineffective_chunk_optimization: Option<crate::CheckSetting>,
 }
-impl From<ChecksOptions> for rolldown_error::EventKindSwitcher {
+/// The enabled checks and the subset that should fail the build.
+impl From<ChecksOptions>
+  for (rolldown_error::EventKindSwitcher, rolldown_error::EventKindSwitcher)
+{
   fn from(value: ChecksOptions) -> Self {
-    let mut flag = rolldown_error::EventKindSwitcher::all();
-    flag.set(
-      rolldown_error::EventKindSwitcher::CircularDependency,
-      value.circular_dependency.unwrap_or(false),
+    use crate::CheckSetting;
+    use rolldown_error::EventKindSwitcher;
+    let mut checks = EventKindSwitcher::all();
+    let mut error_checks = EventKindSwitcher::empty();
+    let mut set = |kind, setting| {
+      checks.set(kind, setting != CheckSetting::Off);
+      error_checks.set(kind, setting == CheckSetting::Error);
+    };
+    set(
+      EventKindSwitcher::CircularDependency,
+      value.circular_dependency.unwrap_or(CheckSetting::Off),
     );
-    flag.set(rolldown_error::EventKindSwitcher::Eval, value.eval.unwrap_or(true));
-    flag.set(
-      rolldown_error::EventKindSwitcher::MissingGlobalName,
-      value.missing_global_name.unwrap_or(true),
+    set(EventKindSwitcher::Eval, value.eval.unwrap_or(CheckSetting::Warn));
+    set(
+      EventKindSwitcher::MissingGlobalName,
+      value.missing_global_name.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::MissingNameOptionForIifeExport,
-      value.missing_name_option_for_iife_export.unwrap_or(true),
+    set(
+      EventKindSwitcher::MissingNameOptionForIifeExport,
+      value.missing_name_option_for_iife_export.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::InvalidAnnotation,
-      value.invalid_annotation.unwrap_or(true),
+    set(
+      EventKindSwitcher::InvalidAnnotation,
+      value.invalid_annotation.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(rolldown_error::EventKindSwitcher::MixedExports, value.mixed_exports.unwrap_or(true));
-    flag.set(
-      rolldown_error::EventKindSwitcher::UnresolvedEntry,
-      value.unresolved_entry.unwrap_or(true),
+    set(EventKindSwitcher::MixedExports, value.mixed_exports.unwrap_or(CheckSetting::Warn));
+    set(EventKindSwitcher::UnresolvedEntry, value.unresolved_entry.unwrap_or(CheckSetting::Warn));
+    set(EventKindSwitcher::UnresolvedImport, value.unresolved_import.unwrap_or(CheckSetting::Warn));
+    set(EventKindSwitcher::FilenameConflict, value.filename_conflict.unwrap_or(CheckSetting::Warn));
+    set(
+      EventKindSwitcher::ModuleLevelDirective,
+      value.module_level_directive.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::UnresolvedImport,
-      value.unresolved_import.unwrap_or(true),
+    set(
+      EventKindSwitcher::CommonJsVariableInEsm,
+      value.common_js_variable_in_esm.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::FilenameConflict,
-      value.filename_conflict.unwrap_or(true),
+    set(
+      EventKindSwitcher::ImportIsUndefined,
+      value.import_is_undefined.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::ModuleLevelDirective,
-      value.module_level_directive.unwrap_or(true),
+    set(EventKindSwitcher::EmptyImportMeta, value.empty_import_meta.unwrap_or(CheckSetting::Warn));
+    set(
+      EventKindSwitcher::ToleratedTransform,
+      value.tolerated_transform.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::CommonJsVariableInEsm,
-      value.common_js_variable_in_esm.unwrap_or(true),
+    set(
+      EventKindSwitcher::CannotCallNamespace,
+      value.cannot_call_namespace.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::ImportIsUndefined,
-      value.import_is_undefined.unwrap_or(true),
+    set(
+      EventKindSwitcher::ConfigurationFieldConflict,
+      value.configuration_field_conflict.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::EmptyImportMeta,
-      value.empty_import_meta.unwrap_or(true),
+    set(
+      EventKindSwitcher::PreferBuiltinFeature,
+      value.prefer_builtin_feature.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::ToleratedTransform,
-      value.tolerated_transform.unwrap_or(true),
+    set(
+      EventKindSwitcher::CouldNotCleanDirectory,
+      value.could_not_clean_directory.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::CannotCallNamespace,
-      value.cannot_call_namespace.unwrap_or(true),
+    set(
+      EventKindSwitcher::PluginTimings,
+      value.bundler_timings.or(value.plugin_timings).unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::ConfigurationFieldConflict,
-      value.configuration_field_conflict.unwrap_or(true),
+    set(EventKindSwitcher::DuplicateShebang, value.duplicate_shebang.unwrap_or(CheckSetting::Warn));
+    set(
+      EventKindSwitcher::UnsupportedTsconfigOption,
+      value.unsupported_tsconfig_option.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::PreferBuiltinFeature,
-      value.prefer_builtin_feature.unwrap_or(true),
+    set(
+      EventKindSwitcher::IneffectiveDynamicImport,
+      value.ineffective_dynamic_import.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::CouldNotCleanDirectory,
-      value.could_not_clean_directory.unwrap_or(true),
+    set(
+      EventKindSwitcher::LargeBarrelModules,
+      value.large_barrel_modules.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::PluginTimings,
-      value.bundler_timings.or(value.plugin_timings).unwrap_or(true),
+    set(EventKindSwitcher::SourcemapBroken, value.sourcemap_broken.unwrap_or(CheckSetting::Warn));
+    set(
+      EventKindSwitcher::NamespaceConflict,
+      value.namespace_conflict.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::DuplicateShebang,
-      value.duplicate_shebang.unwrap_or(true),
+    set(EventKindSwitcher::ShimmedExport, value.shimmed_export.unwrap_or(CheckSetting::Warn));
+    set(
+      EventKindSwitcher::DeprecatedImportAssertion,
+      value.deprecated_import_assertion.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::UnsupportedTsconfigOption,
-      value.unsupported_tsconfig_option.unwrap_or(true),
+    set(
+      EventKindSwitcher::InvalidImportAttribute,
+      value.invalid_import_attribute.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::IneffectiveDynamicImport,
-      value.ineffective_dynamic_import.unwrap_or(true),
+    set(
+      EventKindSwitcher::DroppedImportAttribute,
+      value.dropped_import_attribute.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::LargeBarrelModules,
-      value.large_barrel_modules.unwrap_or(true),
+    set(
+      EventKindSwitcher::IneffectiveChunkOptimization,
+      value.ineffective_chunk_optimization.unwrap_or(CheckSetting::Warn),
     );
-    flag.set(
-      rolldown_error::EventKindSwitcher::SourcemapBroken,
-      value.sourcemap_broken.unwrap_or(true),
-    );
-    flag.set(
-      rolldown_error::EventKindSwitcher::NamespaceConflict,
-      value.namespace_conflict.unwrap_or(true),
-    );
-    flag
-      .set(rolldown_error::EventKindSwitcher::ShimmedExport, value.shimmed_export.unwrap_or(true));
-    flag.set(
-      rolldown_error::EventKindSwitcher::DeprecatedImportAssertion,
-      value.deprecated_import_assertion.unwrap_or(true),
-    );
-    flag.set(
-      rolldown_error::EventKindSwitcher::InvalidImportAttribute,
-      value.invalid_import_attribute.unwrap_or(true),
-    );
-    flag.set(
-      rolldown_error::EventKindSwitcher::DroppedImportAttribute,
-      value.dropped_import_attribute.unwrap_or(true),
-    );
-    flag.set(
-      rolldown_error::EventKindSwitcher::IneffectiveChunkOptimization,
-      value.ineffective_chunk_optimization.unwrap_or(true),
-    );
-    flag
+    (checks, error_checks)
   }
 }

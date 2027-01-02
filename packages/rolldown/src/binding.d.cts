@@ -2390,38 +2390,38 @@ export interface BindingBundleState {
 }
 
 export interface BindingChecksOptions {
-  circularDependency?: boolean
-  eval?: boolean
-  missingGlobalName?: boolean
-  missingNameOptionForIifeExport?: boolean
-  invalidAnnotation?: boolean
-  mixedExports?: boolean
-  unresolvedEntry?: boolean
-  unresolvedImport?: boolean
-  filenameConflict?: boolean
-  moduleLevelDirective?: boolean
-  commonJsVariableInEsm?: boolean
-  importIsUndefined?: boolean
-  emptyImportMeta?: boolean
-  toleratedTransform?: boolean
-  cannotCallNamespace?: boolean
-  configurationFieldConflict?: boolean
-  preferBuiltinFeature?: boolean
-  couldNotCleanDirectory?: boolean
-  bundlerTimings?: boolean
+  circularDependency?: boolean | 'warn' | 'error'
+  eval?: boolean | 'warn' | 'error'
+  missingGlobalName?: boolean | 'warn' | 'error'
+  missingNameOptionForIifeExport?: boolean | 'warn' | 'error'
+  invalidAnnotation?: boolean | 'warn' | 'error'
+  mixedExports?: boolean | 'warn' | 'error'
+  unresolvedEntry?: boolean | 'warn' | 'error'
+  unresolvedImport?: boolean | 'warn' | 'error'
+  filenameConflict?: boolean | 'warn' | 'error'
+  moduleLevelDirective?: boolean | 'warn' | 'error'
+  commonJsVariableInEsm?: boolean | 'warn' | 'error'
+  importIsUndefined?: boolean | 'warn' | 'error'
+  emptyImportMeta?: boolean | 'warn' | 'error'
+  toleratedTransform?: boolean | 'warn' | 'error'
+  cannotCallNamespace?: boolean | 'warn' | 'error'
+  configurationFieldConflict?: boolean | 'warn' | 'error'
+  preferBuiltinFeature?: boolean | 'warn' | 'error'
+  couldNotCleanDirectory?: boolean | 'warn' | 'error'
+  bundlerTimings?: boolean | 'warn' | 'error'
   /** Deprecated alias for `bundlerTimings`. Rolldown uses `bundlerTimings` if both options have values. */
-  pluginTimings?: boolean
-  duplicateShebang?: boolean
-  unsupportedTsconfigOption?: boolean
-  ineffectiveDynamicImport?: boolean
-  largeBarrelModules?: boolean
-  sourcemapBroken?: boolean
-  namespaceConflict?: boolean
-  shimmedExport?: boolean
-  deprecatedImportAssertion?: boolean
-  invalidImportAttribute?: boolean
-  droppedImportAttribute?: boolean
-  ineffectiveChunkOptimization?: boolean
+  pluginTimings?: boolean | 'warn' | 'error'
+  duplicateShebang?: boolean | 'warn' | 'error'
+  unsupportedTsconfigOption?: boolean | 'warn' | 'error'
+  ineffectiveDynamicImport?: boolean | 'warn' | 'error'
+  largeBarrelModules?: boolean | 'warn' | 'error'
+  sourcemapBroken?: boolean | 'warn' | 'error'
+  namespaceConflict?: boolean | 'warn' | 'error'
+  shimmedExport?: boolean | 'warn' | 'error'
+  deprecatedImportAssertion?: boolean | 'warn' | 'error'
+  invalidImportAttribute?: boolean | 'warn' | 'error'
+  droppedImportAttribute?: boolean | 'warn' | 'error'
+  ineffectiveChunkOptimization?: boolean | 'warn' | 'error'
 }
 
 export interface BindingChunkImportMap {

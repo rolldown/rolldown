@@ -213,6 +213,10 @@ Not covered:
 
 ## Edge Cases
 
+### `--checks.*` flags
+
+`normalizeCheckFlags` keeps a bare flag before a positional entry working when cac would consume the entry as an optional value. Only `true`, `false`, `warn` and `error` are consumed as separate values. Use `--checks.eval=value` to supply an explicit value for validation. Repeated flags use the last value.
+
 ### `--sourcemap` Dual Behavior
 
 `-s` alone → `true`. `-s inline` → `"inline"`. `--sourcemap hidden` → `"hidden"`.

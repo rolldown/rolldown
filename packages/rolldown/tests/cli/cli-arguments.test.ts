@@ -4,6 +4,7 @@ import { logger } from '../../src/cli/logger';
 
 test.each([
   { args: ['--', 'entry.js'], input: ['entry.js'] },
+  { args: ['--', '--checks.eval', 'entry.js'], input: ['--checks.eval', 'entry.js'] },
   { args: ['--', 'first.js', 'second.js'], input: ['first.js', 'second.js'] },
   { args: ['first.js', '--', 'second.js'], input: ['first.js', 'second.js'] },
   { args: ['--', '-entry.js', '--help'], input: ['-entry.js', '--help'] },
@@ -86,5 +87,54 @@ test('option names cannot pollute prototypes', () => {
     process.argv = originalArgv;
     delete (Object.prototype as Record<string, unknown>).polluted;
     delete (Array.prototype as unknown as Record<string, unknown>).polluted;
+  }
+});
+
+test.each([
+  {
+    args: ['entry.js', '--checks.unresolved-import', 'error'],
+    expected: { unresolvedImport: 'error' },
+  },
+  {
+    args: ['entry.js', '--checks.unresolved-import=warn'],
+    expected: { unresolvedImport: 'warn' },
+  },
+  {
+    args: ['entry.js', '--checks.unresolved-import', 'false'],
+    expected: { unresolvedImport: false },
+  },
+  {
+    args: ['entry.js', '--checks.unresolved-import', 'true'],
+    expected: { unresolvedImport: true },
+  },
+  {
+    args: ['--checks.eval', 'entry.js'],
+    expected: { eval: true },
+  },
+  {
+    args: ['--checks.unresolved-import', 'error', 'entry.js'],
+    expected: { unresolvedImport: 'error' },
+  },
+  {
+    args: ['entry.js', '--checks.circular-dependency'],
+    expected: { circularDependency: true },
+  },
+  {
+    args: ['entry.js', '--no-checks.eval'],
+    expected: { eval: false },
+  },
+  {
+    args: ['entry.js', '--checks.eval', 'warn', '--checks.eval', 'error'],
+    expected: { eval: 'error' },
+  },
+])('parses checks severity CLI flags: $args', ({ args, expected }) => {
+  const originalArgv = process.argv;
+  try {
+    process.argv = ['node', 'rolldown', ...args];
+    const { input } = parseCliArguments();
+    expect(input.checks).toEqual(expected);
+    expect(input.input).toEqual(['entry.js']);
+  } finally {
+    process.argv = originalArgv;
   }
 });

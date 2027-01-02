@@ -72,7 +72,9 @@ export function generateHelpText(): string {
         if (short) {
           optionStr += `-${short}, `;
         }
-        if (type === 'string') {
+        if (option.startsWith('checks.')) {
+          optionStr += '[boolean|warn|error] ';
+        } else if (type === 'string') {
           optionStr += `<${hint ?? option}>`;
         }
         if (description && description.length > 0) {

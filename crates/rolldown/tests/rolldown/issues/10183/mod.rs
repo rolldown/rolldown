@@ -34,7 +34,7 @@ async fn suppresses_invalid_annotation_warning_outside_cwd() {
 async fn explicit_true_keeps_local_project_scope() {
   assert_eq!(
     invalid_annotation_warning_count(Some(ChecksOptions {
-      invalid_annotation: Some(true),
+      invalid_annotation: Some(true.into()),
       ..Default::default()
     }))
     .await,

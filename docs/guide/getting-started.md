@@ -30,6 +30,10 @@ $ yarn add -D rolldown
 $ bun add -D rolldown
 ```
 
+```sh [vlt]
+$ vlt install -D rolldown
+```
+
 :::
 
 ::: details Using a minor platform (CPU architecture, OS) ?
@@ -169,6 +173,10 @@ $ yarn build
 
 ```sh [bun]
 $ bun run build
+```
+
+```sh [vlt]
+$ vlt run build
 ```
 
 :::

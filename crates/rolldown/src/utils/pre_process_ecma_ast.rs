@@ -20,7 +20,8 @@ use oxc::transformer_plugins::{
 use oxc_str::CompactStr;
 
 use rolldown_common::{
-  ConstExportMeta, ConstantValue, ModuleId, NormalizedBundlerOptions, TransformOptions,
+  ConstExportMeta, ConstantValue, ModuleDefFormat, ModuleId, NormalizedBundlerOptions,
+  OutputFormat, TransformOptions,
 };
 use rolldown_ecmascript::{EcmaAst, WithMutFields, semantic_builder_for_transform};
 use rolldown_ecmascript_utils::contains_script_closing_tag;
@@ -31,7 +32,9 @@ use crate::ast_scanner::{facade_symbol_reserve, local_tdz_readers};
 use crate::types::oxc_parse_type::OxcParseType;
 
 use super::parse_to_ecma_ast::ParseToEcmaAstResult;
-use super::tweak_ast_for_scanning::{DeferPhaseRemoval, PreProcessor};
+use super::tweak_ast_for_scanning::{
+  DeferPhaseRemoval, PreProcessor, lower_cjs_wrapper_param_var_declarations,
+};
 
 /// The span and the message of the warning for a deferred import that `PreProcessor` lowers.
 fn import_defer_removal_warning(
@@ -269,6 +272,7 @@ impl PreProcessEcmaAst {
     mut ast: EcmaAst,
     stable_id: &str,
     module_id: &ModuleId,
+    module_def_format: ModuleDefFormat,
     should_warn_on_invalid_annotation: bool,
     parsed_type: &OxcParseType,
     replace_global_define_config: Option<&GlobalDefineConfig>,
@@ -407,6 +411,32 @@ impl PreProcessEcmaAst {
         let ret = InjectGlobalVariables::new(allocator, inject_config).build(new_scoping, program);
         if !ret.changed {
           scoping = Some(ret.scoping);
+        }
+      });
+    }
+
+    // Step 4.5: Lower root `var exports` / `var module` / `var require` redeclarations before
+    // module DCE so Oxc does not fold uninitialized `.js` CJS wrapper parameters to `undefined`.
+    if !has_lazy_export
+      && !matches!(
+        module_def_format,
+        ModuleDefFormat::EsmMjs | ModuleDefFormat::EsmMts | ModuleDefFormat::EsmPackageJson
+      )
+    {
+      let has_runtime_require = matches!(bundle_options.format, OutputFormat::Cjs)
+        || (bundle_options.format.should_call_runtime_require()
+          && bundle_options.polyfill_require_for_esm_format_with_node_platform());
+      // SAFETY: `lower_cjs_wrapper_param_var_declarations` builds nodes in the program's arena.
+      unsafe { ast.program_cell_mut() }.with_mut(|WithMutFields { program, allocator, .. }| {
+        let cur_scoping = self.recreate_scoping(&mut scoping, program);
+        if !lower_cjs_wrapper_param_var_declarations(
+          allocator,
+          program,
+          &cur_scoping,
+          module_def_format,
+          has_runtime_require,
+        ) {
+          scoping = Some(cur_scoping);
         }
       });
     }

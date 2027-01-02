@@ -251,8 +251,9 @@ pub async fn normalize_side_effects(
   let side_effects = match hook_side_effects {
     Some(HookSideEffects::False) => DeterminedSideEffects::UserDefined(false),
     Some(HookSideEffects::NoTreeshake) => DeterminedSideEffects::NoTreeshake,
-    // The hook asserted side effects, so it takes priority over `package.json#sideEffects`.
-    Some(HookSideEffects::True) if is_external => external_side_effects(resolved_id),
+    // The hook asserted side effects, so it takes priority over `package.json#sideEffects`
+    // and the default external builtin purity.
+    Some(HookSideEffects::True) if is_external => DeterminedSideEffects::NoTreeshake,
     Some(HookSideEffects::True) => lazy_check_side_effects(stmt_infos),
     None => match read_option_side_effects(options, overrides, &resolved_id.id, is_external).await?
     {

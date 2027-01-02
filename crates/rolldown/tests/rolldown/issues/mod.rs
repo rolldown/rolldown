@@ -18,6 +18,8 @@ mod _11447_input_facade;
 mod _11447_removed_facade;
 #[path = "./12448/mod.rs"]
 mod _12448;
+#[path = "./12568/mod.rs"]
+mod _12568;
 #[path = "./1733/mod.rs"]
 mod _1733;
 #[path = "./4895/mod.rs"]

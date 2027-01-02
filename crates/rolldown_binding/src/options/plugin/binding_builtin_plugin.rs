@@ -1,5 +1,6 @@
 use napi::{Unknown, bindgen_prelude::FromNapiValue};
 use rolldown_plugin::{__inner::SharedPluginable, Plugin};
+#[expect(deprecated)]
 use rolldown_plugin_bundle_analyzer::BundleAnalyzerPlugin;
 use rolldown_plugin_esm_external_require::EsmExternalRequirePlugin;
 use rolldown_plugin_inject::{InjectPlugin, InjectPluginOptions};
@@ -59,6 +60,7 @@ impl TryFrom<BindingBuiltinPlugin<'_>> for SharedPluginable {
   fn try_from(plugin: BindingBuiltinPlugin) -> Result<Self, Self::Error> {
     Ok(match plugin.__name {
       BindingBuiltinPluginName::BundleAnalyzer => {
+        #[expect(deprecated)]
         let plugin = if let Some(options) = plugin.options {
           BindingBundleAnalyzerPluginConfig::from_unknown(options)?.into()
         } else {

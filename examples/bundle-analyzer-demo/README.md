@@ -2,6 +2,8 @@
 
 This example demonstrates how to use Rolldown's bundle analyzer plugin to analyze your bundle composition.
 
+`bundleAnalyzerPlugin` is deprecated. Use `devtools: { mode: 'report' }` to generate a [build report](https://rolldown.rs/in-depth/build-report).
+
 ## What is Bundle Analyzer?
 
 The bundle analyzer plugin generates a JSON file containing detailed information about:

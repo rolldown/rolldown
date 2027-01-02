@@ -2,8 +2,10 @@
 
 The `bundleAnalyzerPlugin` is a built-in Rolldown plugin that emits a detailed report describing your bundle's chunks, modules, dependencies, and reachability information. The report can be consumed by visualization tools, custom scripts, or LLM-based coding agents.
 
-:::tip EXPERIMENTAL
-This plugin is currently experimental and is exported from `rolldown/experimental`. Its API may change in future releases.
+:::warning DEPRECATED
+`bundleAnalyzerPlugin` and its `fileName` and `format` options are deprecated. Remove the plugin and set `devtools: { mode: 'report' }` in your Rolldown config to generate a [build report](/in-depth/build-report).
+
+The build report writes Markdown and JSON under `node_modules/.rolldown/report/`. Tools that read `analyze-data.json` need to use the new report files and schemas. See the [build report limitations](/in-depth/build-report#limitations) for watch mode and multiple outputs.
 :::
 
 ## Usage

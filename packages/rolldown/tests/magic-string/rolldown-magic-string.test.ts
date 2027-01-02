@@ -595,6 +595,127 @@ describe('unicode handling', () => {
     assert.strictEqual(s.toString(), 'abIJefgh🤷kl');
     assert.strictEqual(s.slice(-3, 3), 'Jefgh\uD83E');
   });
+
+  it('should slice a leading surrogate pair at (0, 1) without returning the whole string', () => {
+    const s = new MagicString('🤷abc');
+    assert.strictEqual(s.slice(0, 1), '\uD83E');
+    assert.strictEqual(s.slice(undefined, 1), '\uD83E');
+    assert.strictEqual(s.slice(1, 2), '\uDD37');
+    assert.strictEqual(s.slice(0, 2), '🤷');
+    assert.strictEqual(s.slice(1, 1), '');
+    // Preserves upstream magic-string slice(0, 0) and slice(1, 0) behavior.
+    assert.strictEqual(s.slice(0, 0), '🤷abc');
+    assert.strictEqual(s.slice(1, 0), '\uDD37abc');
+    // Negative indices that normalize to (0, 1) and (1, 2).
+    assert.strictEqual(s.slice(-5, -4), '\uD83E');
+    assert.strictEqual(s.slice(-4, -3), '\uDD37');
+    // Offset cases that normalize to (0, 1).
+    assert.strictEqual(new MagicString('🤷abc', { offset: -1 }).slice(1, 2), '\uD83E');
+    assert.strictEqual(new MagicString('🤷abc', { offset: 1 }).slice(-1, 0), '\uD83E');
+    // Consistency with an interior surrogate pair.
+    const mid = new MagicString('a🤷b');
+    assert.strictEqual(mid.slice(1, 2), '\uD83E');
+    assert.strictEqual(mid.slice(2, 3), '\uDD37');
+  });
+
+  it('should respect chunk intro/outro when slicing surrogate boundaries', () => {
+    assert.strictEqual(new MagicString('🤷abc').prepend('PRE').slice(0, 1), '\uD83E');
+    assert.strictEqual(new MagicString('🤷abc').prependLeft(0, 'L').slice(0, 1), '\uD83E');
+    assert.strictEqual(new MagicString('🤷abc').appendLeft(0, 'A').slice(0, 1), '\uD83E');
+    assert.strictEqual(new MagicString('🤷abc').prependRight(0, 'R').slice(0, 1), 'R\uD83E');
+    assert.strictEqual(new MagicString('🤷abc').appendRight(0, 'AR').slice(0, 1), 'AR\uD83E');
+
+    const s = new MagicString('🤷abc').prependRight(0, 'R').appendLeft(2, 'E');
+    assert.strictEqual(s.slice(0, 1), 'R\uD83E');
+    assert.strictEqual(s.slice(1, 2), '\uDD37E');
+    assert.strictEqual(s.slice(0, 0), 'R🤷Eabc');
+
+    assert.strictEqual(new MagicString('a🤷b').prependRight(1, 'R').slice(0, 2), 'aR\uD83E');
+    assert.strictEqual(new MagicString('a🤷b').prependRight(1, 'R').slice(1, 2), 'R\uD83E');
+    assert.strictEqual(new MagicString('a🤷b').appendLeft(1, 'L').slice(0, 2), 'aL\uD83E');
+
+    const adjacent = new MagicString('🤷😀')
+      .prependRight(0, 'R0')
+      .appendLeft(2, 'L2')
+      .prependRight(2, 'R2')
+      .appendLeft(4, 'L4');
+    assert.strictEqual(adjacent.slice(1, 3), '\uDD37L2R2\uD83D');
+  });
+
+  it('should throw when slicing into an overwritten or removed surrogate pair', () => {
+    const overwritten = new MagicString('🤷abc').overwrite(0, 2, 'X');
+    assert.throws(
+      () => overwritten.slice(0, 1),
+      /Cannot use replaced character 1 as slice end anchor\./,
+    );
+    assert.throws(
+      () => overwritten.slice(1, 2),
+      /Cannot use replaced character 1 as slice start anchor\./,
+    );
+    assert.throws(
+      () => overwritten.slice(1, 1),
+      /Cannot use replaced character 1 as slice start anchor\./,
+    );
+    assert.strictEqual(overwritten.slice(0, 2), 'X');
+
+    const removed = new MagicString('🤷abc').remove(0, 2);
+    assert.throws(
+      () => removed.slice(0, 1),
+      /Cannot use replaced character 1 as slice end anchor\./,
+    );
+    assert.throws(
+      () => removed.slice(1, 2),
+      /Cannot use replaced character 1 as slice start anchor\./,
+    );
+    assert.strictEqual(removed.slice(0, 2), '');
+
+    const midOverwritten = new MagicString('a🤷b').overwrite(1, 3, 'X');
+    assert.throws(
+      () => midOverwritten.slice(0, 2),
+      /Cannot use replaced character 2 as slice end anchor\./,
+    );
+    assert.throws(
+      () => midOverwritten.slice(2, 4),
+      /Cannot use replaced character 2 as slice start anchor\./,
+    );
+
+    // Anchor error indices after multi-byte prefixes report UTF-16 positions, not UTF-8 bytes.
+    assert.throws(
+      () => new MagicString('你🤷x').overwrite(1, 3, 'X').slice(0, 2),
+      /Cannot use replaced character 2 as slice end anchor\./,
+    );
+    assert.throws(
+      () => new MagicString('你好abcdef').overwrite(2, 5, 'X').slice(3, 6),
+      /Cannot use replaced character 3 as slice start anchor\./,
+    );
+  });
+
+  it('should slice moved chunks with surrogate boundaries consistently with magic-string', () => {
+    const moved = new MagicString('🤷abc').prependRight(0, 'R').appendLeft(2, 'E').move(0, 2, 4);
+    assert.strictEqual(moved.toString(), 'abR🤷Ec');
+    assert.strictEqual(moved.slice(0, 1), 'R\uD83E');
+    assert.strictEqual(moved.slice(1, 2), '\uDD37E');
+    assert.strictEqual(moved.slice(2, 1), 'abR\uD83E');
+    assert.strictEqual(moved.slice(2, 2), 'abR🤷E');
+    assert.strictEqual(moved.slice(0, 0), 'R🤷Ec');
+    assert.strictEqual(moved.slice(1, 0), '\uDD37Ec');
+    assert.strictEqual(moved.slice(0, 3), '');
+
+    // Distinguish exact EOF from past-end when the trailing surrogate chunk was moved to front.
+    const movedToFront = new MagicString('ab🤷').move(2, 4, 0);
+    assert.strictEqual(movedToFront.slice(3), '\uDD37');
+    assert.strictEqual(movedToFront.slice(3, 5), '\uDD37ab');
+
+    const opposing = new MagicString('ab🤷efgh😀kl')
+      .prependRight(2, '<2')
+      .appendLeft(4, '4>')
+      .prependRight(8, '<8')
+      .appendLeft(10, '10>')
+      .move(2, 4, 8)
+      .move(8, 10, 4);
+    assert.strictEqual(opposing.slice(9, 3), '\uDE0010>efgh<2\uD83E');
+    assert.strictEqual(opposing.slice(3, 9), '');
+  });
 });
 
 describe('regex replace', () => {

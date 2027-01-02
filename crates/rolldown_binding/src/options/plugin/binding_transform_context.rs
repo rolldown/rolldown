@@ -35,12 +35,13 @@ impl BindingTransformPluginContext {
   #[napi]
   pub fn send_magic_string(
     &self,
+    env: napi::Env,
     magic_string: &mut BindingMagicString<'static>,
   ) -> napi::Result<Option<String>> {
     // This moves the contents out, leaving `magic_string` unusable from JS onwards —
     // including for a repeated send, which errors here instead of registering the
     // empty leftover as the hook's sourcemap.
-    let internal_magic_string = magic_string.take_inner()?;
+    let internal_magic_string = magic_string.take_inner(&env)?;
 
     Ok(self.inner.send_magic_string(internal_magic_string)?)
   }

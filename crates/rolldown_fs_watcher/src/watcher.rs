@@ -273,6 +273,41 @@ mod tests {
     let _ = fs::remove_dir_all(&root);
   }
 
+  #[test]
+  fn missing_path_is_reported_when_created() {
+    let root =
+      std::env::temp_dir().join(format!("rolldown_fs_watcher_missing_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let missing = root.join("missing.json");
+    let (tx, rx) = mpsc::channel();
+    let config = FsWatcherConfig {
+      use_polling: true,
+      poll_interval: 10,
+      cwd: root.clone(),
+      ..FsWatcherConfig::default()
+    };
+    let mut watcher = FsWatcher::new(ChannelHandler(tx), &config).unwrap();
+    let added = watcher.watch_paths([&missing], |_| true).unwrap();
+    assert_eq!(added.as_slice(), std::slice::from_ref(&missing));
+
+    // The poll backend takes its baseline on the scan after `watch_paths` returns.
+    std::thread::sleep(Duration::from_millis(100));
+    fs::write(&missing, "{}").unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+      let events = rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .expect("the created missing path must be reported");
+      if events.iter().any(|event| event.path == missing) {
+        break;
+      }
+    }
+    drop(watcher);
+    let _ = fs::remove_dir_all(&root);
+  }
+
   #[cfg(target_os = "macos")]
   mod native {
     use super::*;

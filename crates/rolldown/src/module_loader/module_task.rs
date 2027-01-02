@@ -476,10 +476,11 @@ impl<Fs: FileSystem + Clone + 'static> ModuleTask<Fs> {
     Ok(())
   }
 
-  /// Watches the module file, the tsconfig that governs the module, and the files that tsconfig
-  /// extends. The module file is watched when Rolldown read it from disk, or when a `load` hook
-  /// gave the code and the module id is the path of a file: the hook result goes stale when the
-  /// file changes.
+  /// Watches the module file and the tsconfig files that can change how it is resolved or
+  /// transformed: the governing tsconfig, its extends/references targets (including missing
+  /// ones), and the ancestor tsconfig files read while finding its owner. The module file is
+  /// watched when Rolldown read it from disk, or when a `load` hook gave the code and the module
+  /// id is the path of a file: the hook result goes stale when the file changes.
   /// The tsconfig files are also transform dependencies: they affect `resolveId` and the
   /// `transform` hooks, which a restart with the persistent cache skips. This is done also
   /// without the cache, so that a build with the cache watches the same files as one without it.

@@ -541,6 +541,137 @@ async fn a_changed_extended_tsconfig_makes_its_modules_run_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_missing_extended_tsconfig_that_appears_makes_its_modules_run_again() {
+  let project = basic_project();
+  project.write("tsconfig.json", r#"{ "extends": "./tsconfig.base.json" }"#);
+  let (plugin, calls) = Recorder::new("p", Some(true));
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  calls.take();
+
+  project.write(
+    "tsconfig.base.json",
+    r#"{ "compilerOptions": { "allowJs": true, "target": "es2022" } }"#,
+  );
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  assert_eq!(calls.take().len(), 8, "every module run again when the base config appears");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_tsconfig_between_a_module_and_its_tsconfig_makes_its_modules_run_again() {
+  let project = basic_project();
+  project.write(
+    "tsconfig.json",
+    r#"{ "include": ["src"], "compilerOptions": { "allowJs": true, "target": "es2020" } }"#,
+  );
+  let (plugin, calls) = Recorder::new("p", Some(true));
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  calls.take();
+
+  project.write(
+    "src/tsconfig.json",
+    r#"{ "include": ["."], "compilerOptions": { "allowJs": true, "target": "es2022" } }"#,
+  );
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  let calls = calls.take();
+  assert!(
+    calls.iter().any(|call| call.contains("c.js")),
+    "the module under the new tsconfig runs again: {calls:?}"
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_referenced_tsconfig_that_owns_no_module_makes_its_modules_run_again() {
+  let project = basic_project();
+  project.write(
+    "tsconfig.json",
+    r#"{ "files": [], "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }] }"#,
+  );
+  project.write(
+    "tsconfig.app.json",
+    r#"{ "include": ["src"], "compilerOptions": { "allowJs": true, "target": "es2020" } }"#,
+  );
+  project.write(
+    "tsconfig.node.json",
+    r#"{ "include": ["tools"], "compilerOptions": { "allowJs": true, "target": "es2020" } }"#,
+  );
+  let (plugin, calls) = Recorder::new("p", Some(true));
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  calls.take();
+
+  project.write(
+    "tsconfig.node.json",
+    r#"{ "include": ["tools"], "compilerOptions": { "allowJs": true, "target": "es2022" } }"#,
+  );
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  let changed_calls = calls.take();
+  assert!(
+    changed_calls.iter().any(|call| call.contains("c.js")),
+    "a module of the referenced project runs again: {changed_calls:?}"
+  );
+
+  project.write(
+    "tsconfig.json",
+    r#"{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }"#,
+  );
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  let calls = calls.take();
+  assert!(
+    calls.iter().any(|call| call.contains("c.js")),
+    "a changed reference in the root tsconfig makes the module run again: {calls:?}"
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_nearer_tsconfig_that_was_skipped_makes_its_modules_run_again() {
+  let project = basic_project();
+  project.write(
+    "tsconfig.json",
+    r#"{ "include": ["src"], "compilerOptions": { "allowJs": true, "target": "es2020" } }"#,
+  );
+  project.write(
+    "src/tsconfig.json",
+    r#"{ "include": ["other"], "compilerOptions": { "allowJs": true, "target": "es2020" } }"#,
+  );
+  let (plugin, calls) = Recorder::new("p", Some(true));
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  calls.take();
+
+  project.write(
+    "src/tsconfig.json",
+    r#"{ "include": ["."], "compilerOptions": { "allowJs": true, "target": "es2022" } }"#,
+  );
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  let calls = calls.take();
+  assert!(
+    calls.iter().any(|call| call.contains("c.js")),
+    "the module runs again when the nearer tsconfig starts to own it: {calls:?}"
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tsconfig_change_that_now_owns_a_module_makes_it_run_again() {
+  let project = basic_project();
+  project.write(
+    "tsconfig.json",
+    r#"{ "include": ["other"], "compilerOptions": { "allowJs": true, "target": "es2020" } }"#,
+  );
+  let (plugin, calls) = Recorder::new("p", Some(true));
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  calls.take();
+
+  project.write(
+    "tsconfig.json",
+    r#"{ "include": ["src", "."], "compilerOptions": { "allowJs": true, "target": "es2022" } }"#,
+  );
+  build(project.options(Some(project.cache())), plugins(&[&plugin])).await;
+  let calls = calls.take();
+  assert!(
+    calls.iter().any(|call| call.contains("b.js")),
+    "a module that had no owner runs again: {calls:?}"
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn options_cache_key_and_build_dependencies_change_every_key() {
   let project = basic_project();
   project.write("rolldown.config.js", "export default {}");

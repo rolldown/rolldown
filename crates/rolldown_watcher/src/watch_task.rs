@@ -224,14 +224,15 @@ impl WatchTask {
     fs_watcher.lock().expect("fs_watcher lock poisoned").watch_paths(
       files.iter().map(ArcStr::as_str),
       |path| {
-        path.exists()
-          && pattern_filter::filter(
-            options.watch.exclude.as_deref(),
-            options.watch.include.as_deref(),
-            &path.to_string_lossy(),
-            &cwd,
-          )
-          .inner()
+        // A missing path is still watched: notify tracks it through its parent directory, so
+        // creating it (for example a missing tsconfig target) reports a change.
+        pattern_filter::filter(
+          options.watch.exclude.as_deref(),
+          options.watch.include.as_deref(),
+          &path.to_string_lossy(),
+          &cwd,
+        )
+        .inner()
       },
     )?;
     Ok(())

@@ -92,6 +92,8 @@ pub async fn render_iife<'code>(
     .filter(|e| e.is_used())
     .map(super::utils::ExternalImportKind::module)
     .collect();
+  let mut externals = externals;
+  super::utils::append_indirect_external_imports(ctx, &mut externals);
 
   // Generate the identifier for the IIFE wrapper function.
   // You can refer to the function for more details.

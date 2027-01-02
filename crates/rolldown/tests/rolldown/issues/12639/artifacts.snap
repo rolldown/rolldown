@@ -1,0 +1,15 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+(function(node_path) {
+	// HIDDEN [\0rolldown/runtime.js]
+	// main.js
+	console.log(node_path.basename("docs/a.txt"));
+})(path);
+
+```

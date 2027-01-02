@@ -1,7 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { resolveTsconfig } from 'rolldown/experimental';
-import { TsconfigCache } from 'rolldown/utils';
+import { resolveTsconfig as resolveTsconfigAsync, TsconfigCache } from 'rolldown/utils';
 import { expect, describe, it } from 'vitest';
 
 describe('resolveTsconfig', () => {
@@ -22,20 +22,12 @@ describe('resolveTsconfig', () => {
     expect(result).toBeNull();
   });
 
-  it('should accept a TsconfigCache', () => {
-    const cache = new TsconfigCache();
-    const result1 = resolveTsconfig(path.join(fixtures, 'test1.ts'), cache);
-    expect(result1).not.toBeNull();
-    expect(cache.size()).toBe(1);
+  it('should resolve tsconfig when the optional cache is null', async () => {
+    const filename = path.join(fixtures, 'test1.ts');
+    const result = resolveTsconfig(filename, null);
 
-    // Second call should use the cache
-    const result2 = resolveTsconfig(path.join(fixtures, 'test1.ts'), cache);
-    expect(result2).not.toBeNull();
-    expect(cache.size()).toBe(1);
-
-    expect(result1!.tsconfig.compilerOptions.useDefineForClassFields).toBe(
-      result2!.tsconfig.compilerOptions.useDefineForClassFields,
-    );
+    expect(result?.tsconfigFilePaths).toStrictEqual([path.join(fixtures, 'tsconfig.json')]);
+    await expect(resolveTsconfigAsync(filename, null)).resolves.toEqual(result);
   });
 
   it('should use an explicit tsconfig with TsconfigCache', () => {

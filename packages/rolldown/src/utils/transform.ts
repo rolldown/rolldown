@@ -86,7 +86,7 @@ export async function transform(
     filename,
     sourceText,
     withDefaultCwd(options),
-    cache,
+    cache?.resolver,
     yarnPnp,
   );
   return {
@@ -124,7 +124,7 @@ export function transformSync(
     filename,
     sourceText,
     withDefaultCwd(options),
-    cache,
+    cache?.resolver,
     yarnPnp,
   );
   return {

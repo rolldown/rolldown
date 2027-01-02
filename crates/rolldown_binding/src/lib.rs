@@ -45,7 +45,6 @@ pub mod options;
 #[cfg(not(target_family = "wasm"))]
 mod runtime;
 pub mod transform;
-pub mod transform_cache;
 pub mod types;
 pub mod utils;
 pub mod watcher;

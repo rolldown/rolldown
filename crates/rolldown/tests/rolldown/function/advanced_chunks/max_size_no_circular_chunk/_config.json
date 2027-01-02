@@ -1,0 +1,14 @@
+{
+  "_comment": "Splitting an oversized manual codeSplitting group by maxSize must not introduce circular chunks when the source modules are acyclic (issue #12596).",
+  "config": {
+    "codeSplitting": {
+      "groups": [
+        {
+          "name": "lib",
+          "test": "[\\\\/][abc]\\.js$",
+          "maxSize": 100
+        }
+      ]
+    }
+  }
+}

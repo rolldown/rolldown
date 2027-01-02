@@ -1,0 +1,87 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## b.js
+
+```js
+// a.js
+globalThis.order.push("a");
+// c.js
+const c = "c";
+export { c as t };
+
+```
+
+## e1.js
+
+```js
+export { t as c } from "./b.js";
+export * from "ext";
+
+```
+
+## e2.js
+
+```js
+export { t as c } from "./b.js";
+export * from "ext";
+
+```
+
+# Variant: [format: Cjs]
+
+## Assets
+
+### b.js
+
+```js
+// a.js
+globalThis.order.push("a");
+// c.js
+const c = "c";
+Object.defineProperty(exports, "c", {
+	enumerable: true,
+	get: function() {
+		return c;
+	}
+});
+
+```
+
+### e1.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_b = require("./b.js");
+exports.c = require_b.c;
+var ext = require("ext");
+Object.keys(ext).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext[k];
+		}
+	});
+});
+
+```
+
+### e2.js
+
+```js
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_b = require("./b.js");
+exports.c = require_b.c;
+var ext = require("ext");
+Object.keys(ext).forEach(function(k) {
+	if (k !== "default" && !Object.prototype.hasOwnProperty.call(exports, k)) Object.defineProperty(exports, k, {
+		enumerable: true,
+		get: function() {
+			return ext[k];
+		}
+	});
+});
+
+```

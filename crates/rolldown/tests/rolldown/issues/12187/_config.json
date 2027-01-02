@@ -1,0 +1,11 @@
+{
+  "_comment": "Regression test for https://github.com/rolldown/rolldown/issues/12187 - Shared chunk `o2` must import `ext0` before its own body runs even when every entry re-exports `ext0` at entry level.",
+  "config": {
+    "input": [
+      { "name": "e", "import": "./e.js" },
+      { "name": "f", "import": "./f.js" }
+    ],
+    "external": ["ext0"]
+  },
+  "configVariants": [{ "format": "cjs" }, { "strictExecutionOrder": true }]
+}

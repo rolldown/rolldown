@@ -2199,22 +2199,29 @@ describe('cross-record wrapper reachability through re-export chains', () => {
       ],
     });
     expectInlined(pair, 'og-size.js');
-    expectInlined(pair, 'barrel.js');
+    expectInlined(pair, 'og-version.js');
+    // `barrel.js` is a pure re-export barrel whose sole side-effectful target (`og-version.js`) is
+    // already loaded by every importer (`r1`, `r2`), so it is omitted in both builds.
+    expect(chunkContaining(pair.off, 'barrel.js')).toBeUndefined();
+    expect(chunkContaining(pair.on, 'barrel.js')).toBeUndefined();
 
     const ids = recordIds(pair.on);
     const ogSizeId = ids.find((id) => id.startsWith('og-size-'))!;
-    const barrelId = ids.find((id) => id.startsWith('barrel-'))!;
+    const ogVersionId = ids.find((id) => id.startsWith('og-version-'))!;
     expect(ogSizeId).toBeDefined();
-    expect(barrelId).toBeDefined();
+    expect(ogVersionId).toBeDefined();
+    expect(ids.find((id) => id.startsWith('barrel-'))).toBeUndefined();
 
     const r1 = chunkContaining(pair.on, 'r1.js')!;
     const r2 = chunkContaining(pair.on, 'r2.js')!;
-    expect(r1.moduleIds).toEqual(expect.arrayContaining(['./og-size.js', './barrel.js']));
+    expect(r1.moduleIds).toEqual(expect.arrayContaining(['./og-size.js', './og-version.js']));
+    expect(r1.moduleIds).not.toContain('./barrel.js');
     expect(r2.moduleIds).not.toContain('./og-size.js');
+    expect(r2.moduleIds).not.toContain('./barrel.js');
     expect(r2.code).not.toContain(ogSizeId);
-    const r1BarrelFactory = factoryBody(r1.code, barrelId);
-    expect(r1BarrelFactory).not.toContain(ogSizeId);
-    expect(r1BarrelFactory).not.toContain('init_og_size');
+    const r1OgVersionFactory = factoryBody(r1.code, ogVersionId);
+    expect(r1OgVersionFactory).not.toContain(ogSizeId);
+    expect(r1OgVersionFactory).not.toContain('init_og_size');
   });
 
   test('live re-export across inline records still initializes through a bridge', async () => {

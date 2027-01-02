@@ -612,7 +612,7 @@ fn collect_esm_init_targets_for_record(
     targets.retain(|target| !discharged.contains(target));
   }
 
-  if route_through_transparent_wrapper || routes_reexport_records {
+  if route_through_transparent_wrapper || routes_reexport_records || !importee_meta.is_included {
     sort_consumer_local_targets(ctx, importee_idx, &mut targets);
   }
   if owns_non_routed_init {
@@ -723,6 +723,7 @@ fn collect_consumer_local_target_order(
       if ctx.order_wrap_state.is_consumer_local_reexport_route(importee_idx)
         || ctx.order_wrap_state.reexport_init_is_transparent(importee_idx)
         || ctx.order_wrap_state.has_consumer_local_reexport_records(importee_idx)
+        || !ctx.metas[importee_idx].is_included
       {
         collect_consumer_local_target_order(
           ctx,

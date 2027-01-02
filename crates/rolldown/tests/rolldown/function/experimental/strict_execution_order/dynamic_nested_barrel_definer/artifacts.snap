@@ -33,24 +33,12 @@ function init_definer() {
 		value = makeValue();
 	})))();
 }
-// barrel-inner.js
-function init_barrel_inner() {
-	return (init_barrel_inner = __esmMin((() => {
-		init_definer();
-	})))();
-}
-// barrel-outer.js
-function init_barrel_outer() {
-	return (init_barrel_outer = __esmMin((() => {
-		init_barrel_inner();
-	})))();
-}
 // reader.js
 var readerValue;
 function init_reader() {
 	return (init_reader = __esmMin((() => {
 		init_leaf();
-		init_barrel_outer();
+		init_definer();
 		(globalThis.__events ??= []).push("reader:" + value);
 		readerValue = value + 100;
 	})))();

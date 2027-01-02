@@ -363,6 +363,7 @@ impl<'a> LinkStage<'a> {
     if self.options.experimental.is_import_defer_enabled() {
       self.contract_tracked_dependencies();
     }
+    self.omit_redundant_reexport_barrels();
     self.assert_promoted_writers_excluded();
     self.check_lazy_barrel_uncertain_bindings();
     self.mark_lazy_namespace_externals();

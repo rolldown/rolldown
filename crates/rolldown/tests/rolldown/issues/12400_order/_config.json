@@ -1,0 +1,13 @@
+{
+  "config": {
+    "input": [
+      { "name": "b", "import": "./b.js" },
+      { "name": "a", "import": "./a.js" },
+      { "name": "c", "import": "./c.js" }
+    ]
+  },
+  "configVariants": [
+    { "strictExecutionOrder": true },
+    { "strictExecutionOrder": true, "onDemandWrapping": true }
+  ]
+}

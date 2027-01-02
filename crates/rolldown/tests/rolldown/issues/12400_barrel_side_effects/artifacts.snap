@@ -1,0 +1,329 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## a.js
+
+```js
+import { t as x } from "./se1.js";
+// own_barrel.js
+globalThis.__log ??= [];
+globalThis.__log.push("own-barrel");
+// a.js
+globalThis.__log.push(`a:${x.name}`);
+export { x };
+
+```
+
+## b.js
+
+```js
+import { t as x } from "./se1.js";
+// b.js
+globalThis.__log.push(`b:${x.name}`);
+export { x };
+
+```
+
+## c.js
+
+```js
+import { t as x } from "./se1.js";
+// se2.js
+globalThis.__log ??= [];
+globalThis.__log.push("se2");
+// c.js
+globalThis.__log.push(`c:${x.name}`);
+export { x };
+
+```
+
+## d.js
+
+```js
+// side_effect_only.js
+globalThis.__log ??= [];
+globalThis.__log.push("side-effect-only");
+// pure.js
+const pureVal = { pure: true };
+// d.js
+globalThis.__log.push(`d:${pureVal.pure}`);
+export { pureVal };
+
+```
+
+## e.js
+
+```js
+import { t as x } from "./se1.js";
+// empty_destructuring_barrel.js
+const {} = (() => {
+	globalThis.__log ??= [];
+	globalThis.__log.push("empty-destructuring-barrel");
+	return {};
+})();
+// e.js
+globalThis.__log.push(`e:${x.name}`);
+export { x };
+
+```
+
+## se1.js
+
+```js
+// se1.js
+globalThis.__log ??= [];
+globalThis.__log.push("se1");
+const x = { name: "x" };
+export { x as t };
+
+```
+
+# Variant: [strict_execution_order: true]
+
+## Assets
+
+### a.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as x, t as init_se1 } from "./se1.js";
+// own_barrel.js
+function init_own_barrel() {
+	return (init_own_barrel = __esmMin((() => {
+		init_se1();
+		globalThis.__log ??= [];
+		globalThis.__log.push("own-barrel");
+	})))();
+}
+// a.js
+function init_a() {
+	return (init_a = __esmMin((() => {
+		init_own_barrel();
+		globalThis.__log.push(`a:${x.name}`);
+	})))();
+}
+init_a();
+export { x };
+
+```
+
+### b.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as x, t as init_se1 } from "./se1.js";
+// b.js
+function init_b() {
+	return (init_b = __esmMin((() => {
+		init_se1();
+		globalThis.__log.push(`b:${x.name}`);
+	})))();
+}
+init_b();
+export { x };
+
+```
+
+### c.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as x, t as init_se1 } from "./se1.js";
+// se2.js
+function init_se2() {
+	return (init_se2 = __esmMin((() => {
+		globalThis.__log ??= [];
+		globalThis.__log.push("se2");
+	})))();
+}
+// multi_barrel.js
+function init_multi_barrel() {
+	return (init_multi_barrel = __esmMin((() => {
+		init_se1();
+		init_se2();
+	})))();
+}
+// c.js
+function init_c() {
+	return (init_c = __esmMin((() => {
+		init_multi_barrel();
+		globalThis.__log.push(`c:${x.name}`);
+	})))();
+}
+init_c();
+export { x };
+
+```
+
+### d.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// side_effect_only.js
+function init_side_effect_only() {
+	return (init_side_effect_only = __esmMin((() => {
+		globalThis.__log ??= [];
+		globalThis.__log.push("side-effect-only");
+	})))();
+}
+// pure.js
+var pureVal;
+function init_pure() {
+	return (init_pure = __esmMin((() => {
+		pureVal = { pure: true };
+	})))();
+}
+// se_plus_pure_barrel.js
+function init_se_plus_pure_barrel() {
+	return (init_se_plus_pure_barrel = __esmMin((() => {
+		init_side_effect_only();
+		init_pure();
+	})))();
+}
+// d.js
+function init_d() {
+	return (init_d = __esmMin((() => {
+		init_se_plus_pure_barrel();
+		globalThis.__log.push(`d:${pureVal.pure}`);
+	})))();
+}
+init_d();
+export { pureVal };
+
+```
+
+### e.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+import { n as x, t as init_se1 } from "./se1.js";
+// empty_destructuring_barrel.js
+function init_empty_destructuring_barrel() {
+	return (init_empty_destructuring_barrel = __esmMin((() => {
+		init_se1();
+		({} = (() => {
+			globalThis.__log ??= [];
+			globalThis.__log.push("empty-destructuring-barrel");
+			return {};
+		})());
+	})))();
+}
+// e.js
+function init_e() {
+	return (init_e = __esmMin((() => {
+		init_empty_destructuring_barrel();
+		globalThis.__log.push(`e:${x.name}`);
+	})))();
+}
+init_e();
+export { x };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin as t };
+
+```
+
+### se1.js
+
+```js
+import { t as __esmMin } from "./rolldown-runtime.js";
+// se1.js
+var x;
+function init_se1() {
+	return (init_se1 = __esmMin((() => {
+		globalThis.__log ??= [];
+		globalThis.__log.push("se1");
+		x = { name: "x" };
+	})))();
+}
+export { x as n, init_se1 as t };
+
+```
+
+# Variant: [on_demand_wrapping: true] [strict_execution_order: true]
+
+## Assets
+
+### a.js
+
+```js
+import { t as x } from "./se1.js";
+// own_barrel.js
+globalThis.__log ??= [];
+globalThis.__log.push("own-barrel");
+// a.js
+globalThis.__log.push(`a:${x.name}`);
+export { x };
+
+```
+
+### b.js
+
+```js
+import { t as x } from "./se1.js";
+// b.js
+globalThis.__log.push(`b:${x.name}`);
+export { x };
+
+```
+
+### c.js
+
+```js
+import { t as x } from "./se1.js";
+// se2.js
+globalThis.__log ??= [];
+globalThis.__log.push("se2");
+// c.js
+globalThis.__log.push(`c:${x.name}`);
+export { x };
+
+```
+
+### d.js
+
+```js
+// side_effect_only.js
+globalThis.__log ??= [];
+globalThis.__log.push("side-effect-only");
+// pure.js
+const pureVal = { pure: true };
+// d.js
+globalThis.__log.push(`d:${pureVal.pure}`);
+export { pureVal };
+
+```
+
+### e.js
+
+```js
+import { t as x } from "./se1.js";
+// empty_destructuring_barrel.js
+const {} = (() => {
+	globalThis.__log ??= [];
+	globalThis.__log.push("empty-destructuring-barrel");
+	return {};
+})();
+// e.js
+globalThis.__log.push(`e:${x.name}`);
+export { x };
+
+```
+
+### se1.js
+
+```js
+// se1.js
+globalThis.__log ??= [];
+globalThis.__log.push("se1");
+const x = { name: "x" };
+export { x as t };
+
+```

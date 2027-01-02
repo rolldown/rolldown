@@ -27,8 +27,8 @@ export { B as t };
 ## index-1.js
 
 ```js
-import { n as C, t as A } from "./bundle-a.js";
 import { t as B } from "./bundle-b.js";
+import { n as C, t as A } from "./bundle-a.js";
 // index-1.ts
 console.log(B);
 console.log(A);

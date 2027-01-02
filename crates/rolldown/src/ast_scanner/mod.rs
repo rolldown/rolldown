@@ -502,6 +502,30 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
       }
     }
 
+    if exports_kind.is_commonjs() && !self.result.commonjs_exports.is_empty() {
+      let cjs_init_exports_uncertain = self.cjs.has_unknown_writes
+        || self.cjs.has_escaped_exports
+        || self.result.symbol_ref_db.scoping().root_scope_flags().contains_direct_eval()
+        || self.result.commonjs_exports.contains_key("__proto__");
+      for (name, resolved_list) in &self.result.commonjs_exports {
+        let may_delete = cjs_init_exports_uncertain
+          || self
+            .cjs
+            .named_exports_usage
+            .get(name)
+            .is_none_or(|usage| usage.bailout || usage.may_delete);
+        if may_delete {
+          for resolved in resolved_list {
+            if let Some(flags) =
+              self.result.symbol_ref_db.flags.get_mut(&resolved.referenced.symbol)
+            {
+              flags.remove(SymbolRefFlags::CjsDefinedOnInit);
+            }
+          }
+        }
+      }
+    }
+
     // For cjs module with hmr enabled, bundler will generates code that references `module`.
     // https://github.com/rolldown/rolldown/issues/4129
     //

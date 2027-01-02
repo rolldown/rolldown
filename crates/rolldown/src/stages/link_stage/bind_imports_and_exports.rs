@@ -62,6 +62,25 @@ pub(super) fn has_separate_cjs_default(
       .is_some_and(|m| !m.should_consider_node_esm_spec_for_static_import())
 }
 
+enum NonStaticCjsExposure {
+  /// No CommonJS module exists in the module graph.
+  None,
+  /// Every CommonJS module may be observed externally (`preserve_modules` or dev mode).
+  All,
+  /// CommonJS modules reachable from non-static consumers (`require()`, `import()`) or entries.
+  Modules(IndexBitSet<ModuleIdx>),
+}
+
+impl NonStaticCjsExposure {
+  fn is_exposed(&self, idx: ModuleIdx) -> bool {
+    match self {
+      Self::None => false,
+      Self::All => true,
+      Self::Modules(exposed) => exposed.has_bit(idx),
+    }
+  }
+}
+
 #[derive(Clone, Debug)]
 struct ImportTracker {
   pub importer: ModuleIdx,
@@ -1206,6 +1225,246 @@ impl LinkStage<'_> {
     }
   }
 
+  /// Follow a `DirectCjsReexport` chain to the CommonJS module that owns the exports object.
+  /// Returns `None` if `idx` is not a CommonJS module or the chain cycles.
+  fn resolve_direct_cjs_reexport_owner(&self, mut idx: ModuleIdx) -> Option<ModuleIdx> {
+    let mut visited = smallvec::SmallVec::<[ModuleIdx; 4]>::new();
+    loop {
+      if visited.contains(&idx) {
+        return None;
+      }
+      visited.push(idx);
+      let module = self.module_table[idx].as_normal()?;
+      if !module.exports_kind.is_commonjs() {
+        return None;
+      }
+      if !module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+        return Some(idx);
+      }
+      let [record] = module.cjs_reexport_import_record_ids.as_slice() else {
+        return None;
+      };
+      idx = module.import_records[*record].resolved_module?;
+    }
+  }
+
+  /// Collect CommonJS exports owners that can receive more than one `__toESM` snapshot.
+  ///
+  /// Two static interop imports of the same CommonJS target are guaranteed to collapse into one
+  /// `__toESM` call in `merge_cjs_namespace` only when:
+  /// - the build cannot split chunks (`!strictExecutionOrder`, single entry, no dynamic imports,
+  ///   no TLA, no manual code splitting / inline common chunks, no `preserveModules` / dev mode),
+  /// - every importing module is unwrapped (`wrap_kind().is_none()`),
+  /// - every static interop import for `owner` targets the exact same `target` module with the
+  ///   same Node-ESM interop mode (`should_consider_node_esm_spec_for_static_import()`), and
+  /// - none uses `export *` or `import defer`.
+  fn collect_multi_wrapper_cjs_owners(&self) -> IndexBitSet<ModuleIdx> {
+    let len = self.module_table.modules.len();
+    let has_dynamic_import =
+      self.module_table.modules.iter().filter_map(Module::as_normal).any(|module| {
+        module.import_records.iter().any(|rec| matches!(rec.kind, ImportKind::DynamicImport))
+      });
+    let can_guarantee_single_chunk = !self.options.is_strict_execution_order_enabled()
+      && !self.options.preserve_modules
+      && !self.options.is_dev_mode_enabled()
+      && self.entries.len() <= 1
+      && self.tla_module_count == 0
+      && self.options.manual_code_splitting.is_none()
+      && self.options.inline_common_chunks.is_none()
+      && !has_dynamic_import;
+
+    let mut first_wrapper: FxHashMap<ModuleIdx, (ModuleIdx, ModuleIdx, bool, bool)> =
+      FxHashMap::default();
+    let mut multi = IndexBitSet::new(len);
+    for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
+      if module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+        continue;
+      }
+      let importer_unwrapped = self.metas[module.idx].wrap_kind().is_none();
+      let node_mode = module.should_consider_node_esm_spec_for_static_import();
+      // Deduplicate repeated eager interop imports of the exact same target within one module
+      // (e.g. `import db from './db.cjs'; import * as ns from './db.cjs';`) since all eager
+      // imports of one module initialize before its body runs.
+      let mut seen_in_module = smallvec::SmallVec::<[(ModuleIdx, bool); 4]>::new();
+      let mut record_wrapper = |record: &ResolvedImportRecord| {
+        if record.kind != ImportKind::Import {
+          return;
+        }
+        let Some(target) = record.resolved_module else {
+          return;
+        };
+        let Some(owner) = self.resolve_direct_cjs_reexport_owner(target) else {
+          return;
+        };
+        if record.is_defer_phase() {
+          multi.set_bit(owner);
+          return;
+        }
+        let is_export_star = record.meta.contains(ImportRecordMeta::IsExportStar);
+        let mergeable = can_guarantee_single_chunk
+          && importer_unwrapped
+          && !is_export_star
+          && self.safely_merge_cjs_ns_map.contains_key(&target);
+        if seen_in_module.contains(&(target, is_export_star)) {
+          return;
+        }
+        seen_in_module.push((target, is_export_star));
+        if let Some(&mut (first_importer, first_target, first_node_mode, ref mut first_mergeable)) =
+          first_wrapper.get_mut(&owner)
+        {
+          if first_importer == module.idx && first_target == target {
+            *first_mergeable &= mergeable;
+          } else if !(*first_mergeable
+            && mergeable
+            && first_target == target
+            && first_node_mode == node_mode)
+          {
+            multi.set_bit(owner);
+          }
+        } else {
+          first_wrapper.insert(owner, (module.idx, target, node_mode, mergeable));
+        }
+      };
+      for import in module.named_imports.values() {
+        if specifier_needs_interop(&import.imported) {
+          record_wrapper(&module.import_records[import.record_idx]);
+        }
+      }
+      for record in &module.import_records {
+        if record.meta.contains(ImportRecordMeta::IsExportStar) || record.is_defer_phase() {
+          record_wrapper(record);
+        }
+      }
+    }
+    multi
+  }
+
+  /// Mark any CommonJS module whose exports object (default or namespace) is reachable through
+  /// `esm_idx`'s exports (e.g. `export { default as db } from './via.cjs'` or
+  /// `export * as via from './via.cjs'`), following `DirectCjsReexport` chains.
+  fn expose_cjs_in_esm_namespace(&self, exposed: &mut IndexBitSet<ModuleIdx>, esm_idx: ModuleIdx) {
+    let mut visited_esm = smallvec::SmallVec::<[ModuleIdx; 4]>::new();
+    let mut pending = smallvec::SmallVec::<[ModuleIdx; 4]>::from_slice(&[esm_idx]);
+    while let Some(idx) = pending.pop() {
+      if visited_esm.contains(&idx) {
+        continue;
+      }
+      visited_esm.push(idx);
+      let Some(module) = self.module_table[idx].as_normal() else {
+        continue;
+      };
+      if module.exports_kind.is_commonjs() {
+        self.expose_cjs_reexport_chain(exposed, idx);
+        continue;
+      }
+      for export in self.metas[idx].resolved_exports.values() {
+        let sym = self.symbols.canonical_ref_for(export.symbol_ref);
+        if let Some(alias) = &self.symbols.get(sym).namespace_alias
+          && alias.property_name == "default"
+          && let Some(&target) = self.metas[alias.namespace_ref.owner]
+            .import_record_ns_to_cjs_module
+            .get(&alias.namespace_ref)
+        {
+          self.expose_cjs_reexport_chain(exposed, target);
+        } else if let Some(&target) = self.metas[sym.owner].import_record_ns_to_cjs_module.get(&sym)
+        {
+          self.expose_cjs_reexport_chain(exposed, target);
+        } else if self.metas[sym.owner].preserved_cjs_default_ref == Some(sym) {
+          self.expose_cjs_reexport_chain(exposed, sym.owner);
+        } else if self.module_table[sym.owner]
+          .as_normal()
+          .is_some_and(|m| m.namespace_object_ref == sym)
+        {
+          pending.push(sym.owner);
+        }
+      }
+    }
+  }
+
+  /// Collect CommonJS modules whose exports object can be obtained by a non-static-ESM consumer
+  /// (`require()`, `import()`, etc.) or external entry point, following `DirectCjsReexport`
+  /// forwarding chains (which pass the same exports object through unchanged).
+  fn collect_non_static_exposed_cjs_modules(&self) -> NonStaticCjsExposure {
+    let has_cjs_module = self
+      .module_table
+      .modules
+      .iter()
+      .any(|module| module.as_normal().is_some_and(|module| module.exports_kind.is_commonjs()));
+    if !has_cjs_module {
+      return NonStaticCjsExposure::None;
+    }
+    if self.options.preserve_modules || self.options.is_dev_mode_enabled() {
+      return NonStaticCjsExposure::All;
+    }
+    let mut exposed = IndexBitSet::new(self.module_table.modules.len());
+    for &idx in self.entries.keys() {
+      self.expose_cjs_reexport_chain(&mut exposed, idx);
+    }
+    for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
+      if module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+        continue;
+      }
+      for record in &module.import_records {
+        if record.kind != ImportKind::Import
+          && !(record.kind == ImportKind::Require
+            && record.meta.contains(ImportRecordMeta::IsRequireUnused))
+          && let Some(target) = record.resolved_module
+        {
+          self.expose_cjs_reexport_chain(&mut exposed, target);
+        }
+      }
+    }
+    NonStaticCjsExposure::Modules(exposed)
+  }
+
+  /// Whether `export` (looked up on `cjs_idx`'s `resolved_exports`) is guaranteed to exist as an
+  /// own property on `cjs_idx`'s `module.exports` when `__toESM` snapshots own properties after
+  /// initialization.
+  fn is_cjs_export_defined_on_init(
+    &self,
+    cjs_idx: ModuleIdx,
+    export: &ResolvedExport,
+    non_static_exposed_cjs: &NonStaticCjsExposure,
+  ) -> bool {
+    if export.cjs_conflicting_symbol_refs.is_some()
+      || !export
+        .symbol_ref
+        .flags(&self.symbols)
+        .is_some_and(|flags| flags.contains(SymbolRefFlags::CjsDefinedOnInit))
+    {
+      return false;
+    }
+    let owner = export.symbol_ref.owner;
+    if non_static_exposed_cjs.is_exposed(owner) || non_static_exposed_cjs.is_exposed(cjs_idx) {
+      return false;
+    }
+    if cjs_idx == owner {
+      return true;
+    }
+    let mut cur = cjs_idx;
+    let mut visited = smallvec::SmallVec::<[ModuleIdx; 4]>::new();
+    while cur != owner {
+      if visited.contains(&cur) {
+        return false;
+      }
+      visited.push(cur);
+      let Some(module) = self.module_table[cur].as_normal() else {
+        return false;
+      };
+      if !module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
+        return false;
+      }
+      let [record] = module.cjs_reexport_import_record_ids.as_slice() else {
+        return false;
+      };
+      let Some(target) = module.import_records[*record].resolved_module else {
+        return false;
+      };
+      cur = target;
+    }
+    true
+  }
+
   /// Match a call or write on the exports object. A known object can still
   /// have an unknown property, for example when an importer added the method.
   fn cjs_receiver_target(
@@ -1275,6 +1534,9 @@ impl LinkStage<'_> {
     let replacements = append_only_vec::AppendOnlyVec::new();
     let unresolved_replacements = append_only_vec::AppendOnlyVec::new();
     let reexported_receivers = append_only_vec::AppendOnlyVec::new();
+    let cjs_dropped_default_reads = append_only_vec::AppendOnlyVec::new();
+    let deleted_cjs_exports = append_only_vec::AppendOnlyVec::new();
+    let barrel_escaped_cjs_modules = append_only_vec::AppendOnlyVec::new();
     // A JSON default object whose `data.key` accesses get rewritten to the statically split
     // per-key exports must stay un-split once it is mutated or escapes (see
     // `collect_non_splittable_json_defaults`). Such a mutation/escape in one module invalidates
@@ -1302,6 +1564,7 @@ impl LinkStage<'_> {
       FxHashSet::default()
     };
     let strict_execution_order = self.options.is_strict_execution_order_enabled();
+    let non_static_exposed_cjs = self.collect_non_static_exposed_cjs_modules();
     // Same modes as the React rule for named imports in `update_cjs_module_meta`.
     let allows_react_member_calls =
       !self.options.preserve_modules && !self.options.is_dev_mode_enabled();
@@ -1627,14 +1890,29 @@ impl LinkStage<'_> {
                 if cursor > 0 {
                   // `barrel.get()` can become `import_lib.get()`. Follow the namespace
                   // alias to the original CommonJS import, even across several barrels.
-                  if member_expr_ref.is_callee
-                    && cursor == member_expr_ref.prop_and_span_list.len()
-                    && let Some(alias) = &self.symbols.get(canonical_ref).namespace_alias
-                    && let Some(&target) = self.metas[alias.namespace_ref.owner]
+                  if cursor == member_expr_ref.prop_and_span_list.len() {
+                    if let Some(alias) = &self.symbols.get(canonical_ref).namespace_alias
+                      && let Some(&target) = self.metas[alias.namespace_ref.owner]
+                        .import_record_ns_to_cjs_module
+                        .get(&alias.namespace_ref)
+                    {
+                      if member_expr_ref.is_callee {
+                        reexported_receivers.push(target);
+                      }
+                      if alias.property_name == "default" {
+                        barrel_escaped_cjs_modules.push(target);
+                      }
+                    } else if let Some(&target) = self.metas[canonical_ref.owner]
                       .import_record_ns_to_cjs_module
-                      .get(&alias.namespace_ref)
-                  {
-                    reexported_receivers.push(target);
+                      .get(&canonical_ref)
+                    {
+                      barrel_escaped_cjs_modules.push(target);
+                    } else if self.metas[canonical_ref.owner].preserved_cjs_default_ref
+                      == Some(canonical_ref)
+                      || is_namespace_ref
+                    {
+                      barrel_escaped_cjs_modules.push(canonical_ref.owner);
+                    }
                   }
                   record_deferred_write(member_expr_ref, cursor, Some(canonical_ref));
                 }
@@ -1691,6 +1969,13 @@ impl LinkStage<'_> {
                     .or_else(|| is_cjs_default.then_some(maybe_namespace.owner));
                   let prop = &member_expr_ref.prop_and_span_list[cursor].name;
                   let is_default = prop == "default";
+                  if cursor + 1 == member_expr_ref.prop_and_span_list.len()
+                    && is_default
+                    && !is_default_import
+                    && let Some(cjs_idx) = cjs_module_idx
+                  {
+                    barrel_escaped_cjs_modules.push(cjs_idx);
+                  }
                   // A re-export keeps the __toESM mode of the file that imported
                   // the CommonJS module, even if its reader uses the other mode.
                   let uses_default = is_default_import || is_default;
@@ -1774,9 +2059,23 @@ impl LinkStage<'_> {
                         } else {
                           // If the access keeps `.default`, `default` stays in the remaining
                           // properties and the export follows it.
-                          let keeps_default = is_written || call_needs_receiver(cursor + 1);
+                          let keeps_default = is_written
+                            || call_needs_receiver(cursor + 1)
+                            || !self.is_cjs_export_defined_on_init(
+                              cjs_idx,
+                              property,
+                              &non_static_exposed_cjs,
+                            );
                           if !keeps_default {
+                            let dropped_default =
+                              member_expr_ref.prop_and_span_list[cursor].clone();
                             cursor += 1;
+                            cjs_dropped_default_reads.push((
+                              module.idx,
+                              member_expr_ref.node_id,
+                              property.symbol_ref,
+                              Some(dropped_default),
+                            ));
                           }
                           target_commonjs_exported_symbol =
                             Some((property.symbol_ref, keeps_default, usize::from(keeps_default)));
@@ -1784,6 +2083,13 @@ impl LinkStage<'_> {
 
                           if member_expr_ref.is_write {
                             written_cjs_exports.push(property.symbol_ref);
+                          }
+                          if matches!(
+                            member_expr_ref.write_target,
+                            Some(MemberExprWriteKind::Delete)
+                          ) && cursor + 2 == member_expr_ref.prop_and_span_list.len()
+                          {
+                            deleted_cjs_exports.push(property.symbol_ref);
                           }
                         }
                       }
@@ -1801,11 +2107,19 @@ impl LinkStage<'_> {
                         written_cjs_exports.push(property.symbol_ref);
                       }
                     } else {
-                      target_commonjs_exported_symbol = Some((
-                        m.symbol_ref,
-                        is_default || is_written || call_needs_receiver(cursor),
-                        0,
-                      ));
+                      let keeps_default = is_default
+                        || is_written
+                        || call_needs_receiver(cursor)
+                        || !self.is_cjs_export_defined_on_init(cjs_idx, m, &non_static_exposed_cjs);
+                      if !keeps_default {
+                        cjs_dropped_default_reads.push((
+                          module.idx,
+                          member_expr_ref.node_id,
+                          m.symbol_ref,
+                          None,
+                        ));
+                      }
+                      target_commonjs_exported_symbol = Some((m.symbol_ref, keeps_default, 0));
                     }
                     depended_refs.push(m.symbol_ref);
                     // If this member expression is a write (e.g. `cjs.c = 'abcd'`), the
@@ -1813,6 +2127,11 @@ impl LinkStage<'_> {
                     // value may change at runtime.
                     if member_expr_ref.is_write {
                       written_cjs_exports.push(m.symbol_ref);
+                    }
+                    if matches!(member_expr_ref.write_target, Some(MemberExprWriteKind::Delete))
+                      && cursor + 1 == member_expr_ref.prop_and_span_list.len()
+                    {
+                      deleted_cjs_exports.push(m.symbol_ref);
                     }
                   }
                   // Calls and writes can come from different importers. Pair them
@@ -1837,6 +2156,10 @@ impl LinkStage<'_> {
                         && let Some(target) = target
                       {
                         written_cjs_exports.push(target);
+                        if matches!(member_expr_ref.write_target, Some(MemberExprWriteKind::Delete))
+                        {
+                          deleted_cjs_exports.push(target);
+                        }
                       }
                       // A Node importer can change what a later __toESM call returns.
                       // A CommonJS forwarder passes on the same object, so invalidate
@@ -2038,9 +2361,92 @@ impl LinkStage<'_> {
         self.global_constant_symbol_map.remove(symbol);
       }
     }
-    for idx in receivers {
-      for export in self.metas[idx].resolved_exports.values().filter(|e| e.came_from_commonjs) {
+    for idx in &receivers {
+      for export in self.metas[*idx].resolved_exports.values().filter(|e| e.came_from_commonjs) {
         self.global_constant_symbol_map.remove(&export.symbol_ref);
+      }
+    }
+    // When multiple static `__toESM` wrappers (or a deferred wrapper) can snapshot the same
+    // CommonJS exports owner, an earlier static ESM consumer can delete a property or let the
+    // shared exports object escape before a later `__toESM` runs. Revert `.default` stripping
+    // for reads affected by such mutations.
+    if cjs_dropped_default_reads.len() != 0 {
+      let multi_wrapper_cjs_owners = self.collect_multi_wrapper_cjs_owners();
+      if !multi_wrapper_cjs_owners.is_empty() {
+        let deleted_set = deleted_cjs_exports.into_iter().collect::<FxHashSet<_>>();
+        let mut mutated_owners = IndexBitSet::new(self.module_table.modules.len());
+        for idx in escaped.index_of_one() {
+          self.expose_cjs_reexport_chain(&mut mutated_owners, idx);
+        }
+        for idx in computed_calls.index_of_one() {
+          self.expose_cjs_reexport_chain(&mut mutated_owners, idx);
+        }
+        for idx in &receivers {
+          self.expose_cjs_reexport_chain(&mut mutated_owners, *idx);
+        }
+        for idx in barrel_escaped_cjs_modules {
+          self.expose_cjs_in_esm_namespace(&mut mutated_owners, idx);
+        }
+        for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
+          for (&symbol, import) in &module.named_imports {
+            let Some(flags) = symbol.flags(&self.symbols) else {
+              continue;
+            };
+            let has_escape_or_call = flags.intersects(
+              SymbolRefFlags::CjsObjectEscapes
+                | SymbolRefFlags::HasComputedMemberWrite
+                | SymbolRefFlags::HasComputedMemberCall,
+            );
+            let has_computed_read = flags.contains(SymbolRefFlags::HasComputedMemberRead);
+            if !has_escape_or_call && !has_computed_read {
+              continue;
+            }
+            if matches!(import.imported, Specifier::Star)
+              && let Some(target) = module.import_records[import.record_idx].resolved_module
+            {
+              self.expose_cjs_in_esm_namespace(&mut mutated_owners, target);
+              continue;
+            }
+            let canonical = self.symbols.canonical_ref_for(symbol);
+            if let Some(&target) =
+              self.metas[canonical.owner].import_record_ns_to_cjs_module.get(&canonical)
+            {
+              self.expose_cjs_reexport_chain(&mut mutated_owners, target);
+            } else if self.module_table[canonical.owner]
+              .as_normal()
+              .is_some_and(|m| m.namespace_object_ref == canonical)
+            {
+              self.expose_cjs_in_esm_namespace(&mut mutated_owners, canonical.owner);
+            } else if has_escape_or_call {
+              if let Some(alias) = &self.symbols.get(canonical).namespace_alias
+                && alias.property_name == "default"
+                && let Some(&target) = self.metas[alias.namespace_ref.owner]
+                  .import_record_ns_to_cjs_module
+                  .get(&alias.namespace_ref)
+              {
+                self.expose_cjs_reexport_chain(&mut mutated_owners, target);
+              } else if self.metas[canonical.owner].preserved_cjs_default_ref == Some(canonical) {
+                self.expose_cjs_reexport_chain(&mut mutated_owners, canonical.owner);
+              }
+            }
+          }
+        }
+        for &entry_idx in self.entries.keys() {
+          self.expose_cjs_in_esm_namespace(&mut mutated_owners, entry_idx);
+        }
+        for (importer, node_id, sym, dropped_default) in cjs_dropped_default_reads {
+          if multi_wrapper_cjs_owners.has_bit(sym.owner)
+            && (mutated_owners.has_bit(sym.owner) || deleted_set.contains(&sym))
+            && let Some(resolution) = resolved_meta_data[importer.index()].0.get_mut(&node_id)
+          {
+            if let Some(default_prop) = dropped_default {
+              resolution.prop_and_related_span_list.insert(0, default_prop);
+              resolution.target_commonjs_exported_symbol = Some((sym, true, 1));
+            } else {
+              resolution.target_commonjs_exported_symbol = Some((sym, true, 0));
+            }
+          }
+        }
       }
     }
     // Any non-static-ESM consumer (`require()`, `import()`, etc.) or external entry point can
@@ -2049,32 +2455,16 @@ impl LinkStage<'_> {
     // forwarding chains, which pass the same exports object through unchanged).
     // See internal-docs/inline-const/design.md.
     if self.global_constant_symbol_map.values().any(|meta| meta.commonjs_export) {
-      if self.options.preserve_modules || self.options.is_dev_mode_enabled() {
-        self.global_constant_symbol_map.retain(|_, meta| !meta.commonjs_export);
-      } else {
-        let mut exposed = IndexBitSet::new(self.module_table.modules.len());
-        for &idx in self.entries.keys() {
-          self.expose_cjs_reexport_chain(&mut exposed, idx);
+      match &non_static_exposed_cjs {
+        NonStaticCjsExposure::All => {
+          self.global_constant_symbol_map.retain(|_, meta| !meta.commonjs_export);
         }
-        for module in self.module_table.modules.iter().filter_map(Module::as_normal) {
-          if module.ast_usage.contains(EcmaModuleAstUsage::DirectCjsReexport) {
-            continue;
-          }
-          for record in &module.import_records {
-            if record.kind != ImportKind::Import
-              && !(record.kind == ImportKind::Require
-                && record.meta.contains(ImportRecordMeta::IsRequireUnused))
-              && let Some(target) = record.resolved_module
-            {
-              self.expose_cjs_reexport_chain(&mut exposed, target);
-            }
-          }
-        }
-        if !exposed.is_empty() {
+        NonStaticCjsExposure::Modules(exposed) if !exposed.is_empty() => {
           self.global_constant_symbol_map.retain(|symbol_ref, meta| {
             !(meta.commonjs_export && exposed.has_bit(symbol_ref.owner))
           });
         }
+        NonStaticCjsExposure::None | NonStaticCjsExposure::Modules(_) => {}
       }
     }
     // A statically resolved namespace member read consumes re-export hops exactly like a named

@@ -47,7 +47,7 @@ function init_x() {
 	return (init_x = __esmMin((() => {
 		import_counter = /* @__PURE__ */ __toESM(share_counter.t());
 		import_counter.default.inc();
-		globalThis.events.push("X " + import_counter.count);
+		globalThis.events.push("X " + import_counter.default.count);
 	})))();
 }
 init_x();

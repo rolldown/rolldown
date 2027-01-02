@@ -1,0 +1,44 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+let node_assert_strict = require("node:assert/strict");
+node_assert_strict = __toESM(node_assert_strict);
+// with_object.cjs
+var require_with_object = /* @__PURE__ */ __commonJSMin(((exports) => {
+	exports.default = "own";
+	exports.url = {};
+	exports.connect = function(v) {
+		this.url = v;
+	};
+	with({ Object: { defineProperty(o) {
+		delete o.url;
+	} } }) Object.defineProperty(exports, "tag", { value: 1 });
+}));
+// with_object_module.cjs
+var require_with_object_module = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	exports.default = "own";
+	exports.url = {};
+	exports.connect = function(v) {
+		this.url = v;
+	};
+	with({ Object: { defineProperty(o) {
+		delete o.url;
+	} } }) Object.defineProperty(module.exports, "tag", { value: 1 });
+}));
+// main.js
+var import_with_object = /* @__PURE__ */ __toESM(require_with_object());
+var import_with_object_module = /* @__PURE__ */ __toESM(require_with_object_module());
+import_with_object.default.connect(42);
+node_assert_strict.default.equal(import_with_object.default.url, 42);
+node_assert_strict.default.equal(import_with_object.default.url, 42);
+import_with_object_module.default.connect(43);
+node_assert_strict.default.equal(import_with_object_module.default.url, 43);
+node_assert_strict.default.equal(import_with_object_module.default.url, 43);
+
+```

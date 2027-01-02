@@ -24,7 +24,7 @@ pub struct SymbolRefDataClassic {
 
 bitflags::bitflags! {
   #[derive(Debug, Default, Clone, Copy)]
-  pub struct SymbolRefFlags: u16 {
+  pub struct SymbolRefFlags: u32 {
     const IsNotReassigned = 1;
     /// The function is side-effect-free solely because of a `@__NO_SIDE_EFFECTS__` annotation,
     /// NOT because its body is empty. Such functions may still use their arguments, so
@@ -81,6 +81,14 @@ bitflags::bitflags! {
     const HasComputedMemberCall = 1 << 14;
     /// A use such as `install(lib)` can either replace a method or invoke one.
     const CjsObjectEscapes = 1 << 15;
+    /// On a CommonJS export, the scanner proved this property is unconditionally
+    /// defined as an own property on `module.exports` during module initialization
+    /// and is not deleted or invalidated by dynamic/unknown writes during init.
+    const CjsDefinedOnInit = 1 << 16;
+    /// A computed property read such as `ns[key]`. On a namespace binding (including named
+    /// imports of `export * as ns`), this can evaluate to `ns.default` (a CommonJS exports object)
+    /// or a re-exported namespace.
+    const HasComputedMemberRead = 1 << 17;
   }
 }
 

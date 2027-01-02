@@ -320,6 +320,12 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
 
               self.declare_link_only_symbol_ref(exported_symbol.symbol);
 
+              if unconditional {
+                exported_symbol
+                  .flags_mut(&mut self.result.symbol_ref_db)
+                  .insert(SymbolRefFlags::CjsDefinedOnInit);
+              }
+
               if export_name == "__esModule" {
                 self.cjs.interop.has_unconditional_marker = unconditional
                   && matches!(&node.right, Expression::BooleanLiteral(value) if value.value);
@@ -763,8 +769,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             );
             self.update_ast_usage_for_commonjs_export(v.as_ref());
             // `module.exports.test = ...` writes the same property as `exports.test = ...`.
-            if let Some(CommonJsAstType::ExportsPropWrite(prop)) = v {
-              self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
+            if let Some(CommonJsAstType::ExportsPropWrite(prop, is_delete)) = v {
+              let usage = self.cjs.named_exports_usage.entry(prop).or_default();
+              usage.write += 1;
+              usage.may_delete |= is_delete;
+            } else if v.is_none() && self.module_ident_escapes_exports(ident_ref) {
+              self.cjs.has_escaped_exports = true;
             }
           }
           "exports" => {
@@ -785,8 +795,10 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
             self.update_ast_usage_for_commonjs_export(v.as_ref());
             match v {
               // Do nothing since we need to tree shake `exports.<prop>` access
-              Some(CommonJsAstType::ExportsPropWrite(prop)) => {
-                self.cjs.named_exports_usage.entry(prop).or_default().write += 1;
+              Some(CommonJsAstType::ExportsPropWrite(prop, is_delete)) => {
+                let usage = self.cjs.named_exports_usage.entry(prop).or_default();
+                usage.write += 1;
+                usage.may_delete |= is_delete;
               }
               Some(CommonJsAstType::EsModuleFlag | CommonJsAstType::ToStringTag) => {}
               Some(CommonJsAstType::Reexport(_)) => {
@@ -794,7 +806,16 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
                 // should only reached when `ident_ref` is `module`
                 unreachable!()
               }
-              Some(CommonJsAstType::DynamicWrite | CommonJsAstType::ExportsRead) | None => {
+              Some(CommonJsAstType::DynamicWrite | CommonJsAstType::ExportsRead) => {
+                self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
+              }
+              None => {
+                if !matches!(
+                  self.visit_path.last(),
+                  Some(AstKind::UnaryExpression(u)) if u.operator == ast::UnaryOperator::Typeof
+                ) {
+                  self.cjs.has_escaped_exports = true;
+                }
                 self.result.ast_usage.insert(EcmaModuleAstUsage::UnknownExportsRead);
               }
             }
@@ -1024,10 +1045,14 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
     None
   }
 
-  /// The call itself is the last node on the path. Follow its value until an
+  /// Follow `child`'s value up through its ancestors on `visit_path` until an
   /// ancestor either consumes it or discards it.
   pub(super) fn call_result_is_unused(&self, mut child: NodeId) -> bool {
-    for parent in self.visit_path.iter().rev().skip(1) {
+    let mut ancestors = self.visit_path.iter().rev();
+    if !ancestors.any(|parent| parent.node_id() == child) {
+      return false;
+    }
+    for parent in ancestors {
       match parent {
         AstKind::ParenthesizedExpression(_) => {}
         AstKind::UnaryExpression(unary) if unary.operator == ast::UnaryOperator::Void => {

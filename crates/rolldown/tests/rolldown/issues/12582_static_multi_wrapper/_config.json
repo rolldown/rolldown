@@ -1,0 +1,9 @@
+{
+  "configVariants": [
+    {
+      "_configName": "inline-const-disabled",
+      "inlineConst": false,
+      "_snapshot": false
+    }
+  ]
+}

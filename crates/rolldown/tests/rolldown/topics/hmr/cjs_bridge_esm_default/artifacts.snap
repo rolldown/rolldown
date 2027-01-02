@@ -39,13 +39,13 @@ __rolldown_runtime__.registerGraph({
 });
 // esm.js
 var esm_exports = /* @__PURE__ */ __exportAll({ default: () => esm_default }), esm_default;
-var init_esm = __esmMin((() => {
+var init_esm = __rolldown_runtime__.wrapEsm("esm.js", (ns) => ns ? esm_exports = ns : esm_exports, (() => {
 	__rolldown_runtime__.createModuleHotContext("esm.js");
 	__rolldown_runtime__.registerModule("esm.js", { exports: esm_exports });
 	esm_default = "esm-default";
 }));
 // bridge.js
-var require_bridge = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+var require_bridge = /* @__PURE__ */ __rolldown_runtime__.wrapCommonJs("bridge.js", ((exports, module) => {
 	__rolldown_runtime__.createModuleHotContext("bridge.js");
 	__rolldown_runtime__.registerModule("bridge.js", module, 1);
 	module.exports = (init_esm(), __requireESM(esm_exports));

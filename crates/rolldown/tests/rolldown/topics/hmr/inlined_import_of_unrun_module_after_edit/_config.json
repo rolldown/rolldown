@@ -1,0 +1,11 @@
+{
+  "_comment": "With one chunk, the import() of x.js runs its wrapper in the same chunk. x.js reads the bindings of dep.js, so when dep.js is edited, x.js must run a pulled factory too. The client must pull it, although main.js reaches x.js only through the import().",
+  "config": {
+    "codeSplitting": false,
+    "experimental": {
+      "devMode": {
+        "lazy": false
+      }
+    }
+  }
+}

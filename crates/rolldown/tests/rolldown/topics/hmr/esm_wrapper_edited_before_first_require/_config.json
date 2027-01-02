@@ -1,0 +1,8 @@
+{
+  "_comment": "dep.js is an ES module that the entry chunk wraps because it is required inside a function. It is edited before the first require(), which must run the refetched factory and read its exports.",
+  "config": {
+    "experimental": {
+      "devMode": {}
+    }
+  }
+}

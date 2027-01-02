@@ -40,7 +40,7 @@ var required_exports = /* @__PURE__ */ __exportAll({ double: () => double$1 });
 function double$1(n) {
 	return n * 2;
 }
-var init_required = __esmMin((() => {
+var init_required = __rolldown_runtime__.wrapEsm("required.js", (ns) => ns ? required_exports = ns : required_exports, (() => {
 	__rolldown_runtime__.createModuleHotContext("required.js");
 	__rolldown_runtime__.registerModule("required.js", { exports: required_exports });
 }));
@@ -99,7 +99,7 @@ var required_exports = /* @__PURE__ */ __exportAll({ double: () => double$1 });
 function double$1(n) {
 	return n * 2;
 }
-var init_required = __esmMin((() => {
+var init_required = __rolldown_runtime__.wrapEsm("required.js", (ns) => ns ? required_exports = ns : required_exports, (() => {
 	__rolldown_runtime__.createModuleHotContext("required.js");
 	__rolldown_runtime__.registerModule("required.js", { exports: required_exports });
 }));

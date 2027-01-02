@@ -1,0 +1,8 @@
+{
+  "_comment": "a.js (an ES module wrapped in the entry chunk) and b.cjs require each other, and neither ran. b.cjs is edited, so its pulled factory runs while the body of a.js is still running. It must get the namespace of a.js, not an empty object.",
+  "config": {
+    "experimental": {
+      "devMode": {}
+    }
+  }
+}

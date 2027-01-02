@@ -32,7 +32,7 @@ __rolldown_runtime__.registerGraph({
 	entries: [3]
 });
 // jsx-dev-runtime.development.js
-var require_jsx_dev_runtime_development = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+var require_jsx_dev_runtime_development = /* @__PURE__ */ __rolldown_runtime__.wrapCommonJs("jsx-dev-runtime.development.js", ((exports, module) => {
 	__rolldown_runtime__.createModuleHotContext("jsx-dev-runtime.development.js");
 	__rolldown_runtime__.registerModule("jsx-dev-runtime.development.js", module, 1);
 	exports.jsxDEV = function jsxDEV(type, props) {
@@ -43,7 +43,7 @@ var require_jsx_dev_runtime_development = /* @__PURE__ */ __commonJSMin(((export
 	};
 }));
 // jsx-dev-runtime.js
-var require_jsx_dev_runtime = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+var require_jsx_dev_runtime = /* @__PURE__ */ __rolldown_runtime__.wrapCommonJs("jsx-dev-runtime.js", ((exports, module) => {
 	__rolldown_runtime__.createModuleHotContext("jsx-dev-runtime.js");
 	__rolldown_runtime__.registerModule("jsx-dev-runtime.js", module, 1);
 	module.exports = require_jsx_dev_runtime_development();

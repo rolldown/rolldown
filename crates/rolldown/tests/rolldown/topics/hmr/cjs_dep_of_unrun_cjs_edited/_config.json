@@ -1,0 +1,8 @@
+{
+  "_comment": "dep.cjs is edited before mid.cjs, its importer, ever ran. mid.cjs keeps the code of the entry chunk, which requires dep.cjs. The client must still refetch dep.cjs, so the first require() of mid.cjs gets the new dep.cjs.",
+  "config": {
+    "experimental": {
+      "devMode": {}
+    }
+  }
+}

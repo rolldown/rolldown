@@ -1,0 +1,11 @@
+{
+  "_comment": "dep.js is edited before mid.js, which imports it, ever ran. Both are ES modules wrapped in the entry chunk. The code of mid.js in the chunk reads the bindings of dep.js in the chunk, which stay empty when a pulled factory runs dep.js, so mid.js must run a pulled factory too.",
+  "config": {
+    "experimental": {
+      "devMode": {}
+    },
+    "optimization": {
+      "inlineConst": false
+    }
+  }
+}

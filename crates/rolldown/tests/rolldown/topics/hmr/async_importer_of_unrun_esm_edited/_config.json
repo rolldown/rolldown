@@ -1,0 +1,11 @@
+{
+  "_comment": "x.js has a top-level await, so its wrapper keeps its helper and reads the bindings of dep.js in the chunk. dep.js is edited before either ran. A pulled factory of dep.js cannot fill those bindings, so the first run of dep.js through x.js asks for a reload instead of giving x.js an empty value.",
+  "config": {
+    "codeSplitting": false,
+    "experimental": {
+      "devMode": {
+        "lazy": false
+      }
+    }
+  }
+}

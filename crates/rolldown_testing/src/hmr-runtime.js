@@ -148,10 +148,21 @@ class TestDevRuntime extends BaseDevRuntime {
    * @param {{ changedIds: string[], staleIds: string[], gen: number }} push
    * @returns {Promise<{ status: 'applied' | 'noop' | 'stale-only' | 'reload', pulls: number }>}
    */
-  async __testHandlePush({ changedIds, staleIds, gen }) {
-    this.markStale(staleIds, gen);
-    if (gen <= this.appliedGen) return { status: 'stale-only', pulls: 0 };
+  async __testHandlePush(push) {
     const pullsBefore = this.pullCount;
+    const status = await this.__testApplyPush(push);
+    // As the Vite client does after each push.
+    if (status !== 'reload') await this.refetchDropped();
+    return { status, pulls: this.pullCount - pullsBefore };
+  }
+
+  /**
+   * @param {{ changedIds: string[], staleIds: string[], gen: number }} push
+   * @returns {Promise<'applied' | 'noop' | 'stale-only' | 'reload'>}
+   */
+  async __testApplyPush({ changedIds, staleIds, gen }) {
+    this.markStale(staleIds, gen);
+    if (gen <= this.appliedGen) return 'stale-only';
     let walkFrom = changedIds;
     let catchUps = 0;
     for (;;) {
@@ -160,9 +171,7 @@ class TestDevRuntime extends BaseDevRuntime {
       // catch-up.
       const ready = await this.ensureRunnable(updateSet);
       if (ready.type === 'reload') {
-        if (this.reloadReason !== undefined) {
-          return { status: 'reload', pulls: this.pullCount - pullsBefore };
-        }
+        if (this.reloadReason !== undefined) return 'reload';
         throw new Error(`[test-hmr] full reload: ${ready.reason}`);
       }
       if (ready.type === 'caught-up') {
@@ -176,11 +185,11 @@ class TestDevRuntime extends BaseDevRuntime {
       }
       if (updateSet.size === 0) {
         this.appliedGen = Math.max(this.appliedGen, this.knownGen);
-        return { status: 'noop', pulls: this.pullCount - pullsBefore };
+        return 'noop';
       }
       this.__testApply(updateSet, boundaries);
       this.appliedGen = Math.max(this.appliedGen, this.knownGen);
-      return { status: 'applied', pulls: this.pullCount - pullsBefore };
+      return 'applied';
     }
   }
 

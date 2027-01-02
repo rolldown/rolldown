@@ -217,8 +217,11 @@ impl<'me, 'ast: 'me> VisitJs<'ast> for AstScanner<'me, 'ast> {
     walk_js::walk_await_expression(self, it);
   }
 
-  fn visit_identifier_reference(&mut self, ident: &IdentifierReference) {
+  fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'ast>) {
     self.process_identifier_ref_by_scope(ident);
+    if self.cjs.has_pending_alias_refs() {
+      self.record_cjs_alias_reference(ident);
+    }
     self.try_diagnostic_forbid_const_assign(ident);
     self.update_dynamic_import_binding_usage_info(ident);
     self.record_root_binding_ref(ident);
@@ -873,14 +876,23 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
               // The chain holds the nearest ancestors, so its last prop is at this index.
               let chain_idx = self.visit_path.len() - props.len();
-              if matches!(ty, MemberExprObjectReferencedType::Namespace)
-                && props[0].name == "default"
-                && (is_member_write || props.len() == 1)
-              {
-                self.record_cjs_object_use(root_symbol_id, chain_idx, node_id, is_member_write);
+              let is_ns_default = matches!(ty, MemberExprObjectReferencedType::Namespace)
+                && props[0].name == "default";
+              if is_ns_default && is_member_write {
+                root_symbol_id
+                  .flags_mut(&mut self.result.symbol_ref_db)
+                  .insert(SymbolRefFlags::HasComputedMemberWrite);
               }
               let (write_target, ignores_receiver) =
                 self.record_member_chain_write(chain_idx, node_id);
+              if write_target.is_none() {
+                self.record_member_cjs_object_use(
+                  chain_idx,
+                  node_id,
+                  is_member_write,
+                  is_ns_default && props.len() == 1,
+                );
+              }
               self.add_member_expr_reference(MemberExprRef {
                 object_ref: root_symbol_id,
                 prop_and_span_list: props,
@@ -1026,8 +1038,12 @@ impl<'me, 'ast: 'me> AstScanner<'me, 'ast> {
 
   /// The call itself is the last node on the path. Follow its value until an
   /// ancestor either consumes it or discards it.
-  pub(super) fn call_result_is_unused(&self, mut child: NodeId) -> bool {
-    for parent in self.visit_path.iter().rev().skip(1) {
+  pub(super) fn call_result_is_unused(&self, child: NodeId) -> bool {
+    self.expr_result_is_unused(self.visit_path.len().saturating_sub(1), child)
+  }
+
+  pub(super) fn expr_result_is_unused(&self, expr_idx: usize, mut child: NodeId) -> bool {
+    for parent in self.visit_path[..expr_idx].iter().rev() {
       match parent {
         AstKind::ParenthesizedExpression(_) => {}
         AstKind::UnaryExpression(unary) if unary.operator == ast::UnaryOperator::Void => {

@@ -58,8 +58,6 @@ enum UnsupportedReason {
   NonRecursiveGroups,
   SerialAsyncImports(ModuleIdx),
   PreservedImporterCycle(ModuleIdx),
-  /// An `import.defer()` call targets this CommonJS module.
-  DynamicImportOfCommonJs(ModuleIdx),
   /// A deferred import evaluates this external module, and the output format evaluates it before
   /// the first access (`deferred_closures`).
   ExternalModule(ModuleIdx, OutputFormat),
@@ -82,10 +80,6 @@ impl UnsupportedReason {
       ),
       Self::PreservedImporterCycle(idx) => format!(
         "`preserveModules` is on and a static import cycle can access the deferred namespace in `{}` before its runtime helpers load",
-        modules[*idx].stable_id()
-      ),
-      Self::DynamicImportOfCommonJs(idx) => format!(
-        "an `import.defer()` call targets the CommonJS module `{}`",
         modules[*idx].stable_id()
       ),
       Self::ExternalModule(idx, OutputFormat::Esm) => format!(
@@ -125,10 +119,6 @@ fn unsupported_reason(
   // in the cycle, before the runtime helpers exist (`__esmMin is not a function`).
   if options.manual_code_splitting.as_ref().is_some_and(has_non_recursive_dependency_capture) {
     return Some(UnsupportedReason::NonRecursiveGroups);
-  }
-  let commonjs = commonjs_modules(output, options);
-  if let Some(module) = dynamic_import_of_commonjs(output, &commonjs) {
-    return Some(UnsupportedReason::DynamicImportOfCommonJs(module));
   }
   let closures = match deferred_closures(output, options) {
     Ok(closures) => closures,
@@ -176,59 +166,6 @@ fn preserved_importer_cycle(output: &NormalizedScanStageOutput) -> Option<Module
     })
     .min_by_key(|module| &module.stable_id)
     .map(|module| module.idx)
-}
-
-/// The modules that the link stage makes CommonJS (`determine_module_exports_kind`): the scan gives
-/// `ExportsKind::CommonJs`, or `ExportsKind::None` and a `require()` loads the module. With code
-/// splitting off, an `import()` also counts as a `require()`.
-fn commonjs_modules(
-  output: &NormalizedScanStageOutput,
-  options: &NormalizedBundlerOptions,
-) -> IndexBitSet<ModuleIdx> {
-  let modules = &output.module_table.modules;
-  let code_splitting_disabled = options.code_splitting.is_disabled();
-  let mut required = IndexBitSet::new(modules.len());
-  for rec in modules.iter().filter_map(Module::as_normal).flat_map(|module| &module.import_records)
-  {
-    if rec.kind == ImportKind::Require
-      || (rec.kind == ImportKind::DynamicImport && code_splitting_disabled)
-    {
-      if let Some(target) = rec.resolved_module {
-        required.set_bit(target);
-      }
-    }
-  }
-  let mut commonjs = IndexBitSet::new(modules.len());
-  for module in modules.iter().filter_map(Module::as_normal) {
-    let is_commonjs = match module.exports_kind {
-      ExportsKind::CommonJs => true,
-      ExportsKind::None => required.has_bit(module.idx),
-      ExportsKind::Esm => false,
-    };
-    if is_commonjs {
-      commonjs.set_bit(module.idx);
-    }
-  }
-  commonjs
-}
-
-/// The first CommonJS module that an `import.defer()` call targets. Native ESM defers the
-/// evaluation of a CommonJS module, as for the static form, and `import()` evaluates it when it
-/// loads. The deferred namespace of a CommonJS module (`create_deferred_cjs_namespaces`) exists
-/// only for the static form.
-fn dynamic_import_of_commonjs(
-  output: &NormalizedScanStageOutput,
-  commonjs: &IndexBitSet<ModuleIdx>,
-) -> Option<ModuleIdx> {
-  output
-    .module_table
-    .modules
-    .iter()
-    .filter_map(Module::as_normal)
-    .flat_map(|module| &module.import_records)
-    .filter(|rec| rec.kind == ImportKind::DynamicImport && rec.is_defer_phase())
-    .filter_map(|rec| rec.resolved_module)
-    .find(|&target| commonjs.has_bit(target))
 }
 
 /// The modules of the deferred closures, or `Err` with the first external module that a record

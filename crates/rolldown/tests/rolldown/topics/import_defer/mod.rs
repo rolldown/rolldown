@@ -774,6 +774,64 @@ async fn cjs_entry_lazy_host_preserves_eager_order() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn dynamic_defer_same_chunk_cjs_keeps_require_order() {
+  for format in [OutputFormat::Esm, OutputFormat::Cjs] {
+    let with_cjs_m2 = TempBundle::build(
+      "dynamic-defer-same-chunk-cjs",
+      &[
+        ("m3.js", "globalThis.__initLog.push('m3'); export const v = 3;"),
+        (
+          "m1.cjs",
+          "globalThis.__initLog.push('m1-start'); require('./m3.js'); globalThis.__initLog.push('m1-end'); exports.v = 1;",
+        ),
+        ("m2.cjs", "globalThis.__initLog.push('m2'); exports.v = 2;"),
+        (
+          "main.js",
+          "import './m1.cjs'; import './m3.js'; import './m2.cjs'; globalThis.__initLog.push('main'); export const get = () => import.defer('./m1.cjs'); export const result = true;",
+        ),
+      ],
+      &["main", "m2.cjs", "m3"],
+      BundlerOptions { format: Some(format), ..Default::default() },
+    )
+    .await;
+    let expected_cjs_m2 = if matches!(format, OutputFormat::Esm) {
+      json!(["m1-start", "m3", "m1-end", "m2", "main"])
+    } else {
+      json!(["m2", "m1-start", "m3", "m1-end", "main"])
+    };
+    assert_eq!(
+      with_cjs_m2.run_eager("main.js"),
+      json!({ "result": true, "log": expected_cjs_m2 }),
+      "m2.cjs format={format:?}",
+    );
+
+    let with_esm_m2 = TempBundle::build(
+      "dynamic-defer-same-chunk-cjs-esm-m2",
+      &[
+        ("m3.js", "globalThis.__initLog.push('m3'); export const v = 3;"),
+        (
+          "m1.cjs",
+          "globalThis.__initLog.push('m1-start'); require('./m3.js'); globalThis.__initLog.push('m1-end'); exports.v = 1;",
+        ),
+        ("m2.js", "globalThis.__initLog.push('m2'); export const v = 2;"),
+        (
+          "main.js",
+          "import './m1.cjs'; import './m3.js'; import './m2.js'; globalThis.__initLog.push('main'); export const get = () => import.defer('./m1.cjs'); export const result = true;",
+        ),
+      ],
+      &["main", "m2", "m3"],
+      BundlerOptions { format: Some(format), ..Default::default() },
+    )
+    .await;
+    assert_eq!(
+      with_esm_m2.run_eager("main.js"),
+      json!({ "result": true, "log": ["m2", "m1-start", "m3", "m1-end", "main"] }),
+      "m2.js format={format:?}",
+    );
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn lazy_host_init_tla_promise_gate() {
   let files = [
     ("a.js", "globalThis.__initLog.push('a'); globalThis.__finishB?.(); export const a = 2;"),

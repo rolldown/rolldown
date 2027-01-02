@@ -310,7 +310,10 @@ pub fn render_chunk_exports(
         ChunkKind::EntryPoint { module, .. } => {
           let module =
             &link_output.module_table[module].as_normal().expect("should be normal module");
-          if !matches!(module.exports_kind, ExportsKind::Esm) {
+          let is_lazy_defer_host =
+            ctx.chunk_graph.lazy_dynamic_defer_host(module.idx, &link_output.metas[module.idx])
+              == Some(ctx.chunk_idx);
+          if !is_lazy_defer_host && !matches!(module.exports_kind, ExportsKind::Esm) {
             export_items.retain(|(_, export_ref)| {
               let canonical_ref = link_output.symbol_db.canonical_ref_for(*export_ref);
               canonical_ref.owner != module.idx
@@ -324,9 +327,6 @@ pub fn render_chunk_exports(
           // a getter, as in a common chunk. The mode stays `Named`, because other chunks import
           // `init_x`, which is not a declared export (`export_mode_module`).
           // See internal-docs/import-defer/implementation.md.
-          let is_lazy_defer_host =
-            ctx.chunk_graph.lazy_dynamic_defer_host(module.idx, &link_output.metas[module.idx])
-              == Some(ctx.chunk_idx);
           if !wrapper_exports_default && !export_items.is_empty() {
             let rendered_items = export_items
               .into_iter()

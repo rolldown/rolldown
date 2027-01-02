@@ -381,19 +381,23 @@ impl LinkStage<'_> {
           esm_targets.push(target);
         }
       }
-      // `import.defer('./x')`. `apply_import_defer_support` lowers the deferred imports of a build
-      // with an `import.defer()` of a CommonJS module, so a CommonJS target keeps `import()`.
+      // Dynamic CommonJS requests share the reader with static requests. The
+      // caller picks the interop mode after loading the factory's chunk.
       for rec in &module.import_records {
         if rec.kind != ImportKind::DynamicImport || !rec.is_defer_phase() {
           continue;
         }
         let Some(target) = rec.resolved_module else { continue };
         let Module::Normal(target_module) = &self.module_table.modules[target] else { continue };
-        if target == runtime_idx || matches!(target_module.exports_kind, ExportsKind::CommonJs) {
+        if target == runtime_idx {
           continue;
         }
         stack.push(target);
-        esm_targets.push(target);
+        if target_module.exports_kind.is_commonjs() {
+          self.metas[target].deferred_cjs_target.get_or_insert_default();
+        } else {
+          esm_targets.push(target);
+        }
         dynamic_targets.push(target);
       }
     }

@@ -230,7 +230,31 @@ test.each([
   },
 );
 
+test.each(['esm', 'cjs'] as const)(
+  'a public CommonJS entry can also be loaded with import.defer(), %s',
+  async (format) => {
+    const run = await buildEntries(
+      "export const get = () => import.defer('./target.cjs');",
+      "console.log('factory'); module.exports = { value: 42 };",
+      { format },
+      false,
+      'target.cjs',
+    );
+    const direct = format === 'esm' ? '(await direct()).default' : 'direct()';
+    expect(
+      run(`
+    const ns = await (await main()).get();
+    console.log('deferred');
+    const entry = ${direct};
+    console.log('direct', entry.value, entry === ns.default);
+  `),
+    ).toEqual(['deferred', 'factory', 'direct 42 true']);
+  },
+);
+
 test.each([
+  { format: 'esm', preserveModules: false },
+  { format: 'cjs', preserveModules: false },
   { format: 'esm', preserveModules: true },
   { format: 'cjs', preserveModules: true },
 ] as const)(
@@ -248,7 +272,9 @@ test.each([
       );
       await writeFile(
         path.join(cwd, `${name}.mjs`),
-        `import defer * as ns from '${target}'; export const load = () => ns;`,
+        preserveModules
+          ? `import defer * as ns from '${target}'; export const load = () => ns;`
+          : `export const load = () => import.defer('${target}');`,
       );
       const build = await rolldown({
         cwd,

@@ -1531,8 +1531,9 @@ impl GenerateStage<'_> {
     if !self.is_live_dynamic_import(importer_idx, import_record, importee_module_idx) {
       return;
     }
+    // A deferred import reads the physical chunk or its then-safe facade,
+    // even when an ordinary import reads a separate public entry.
     if let Some(host) = chunk_graph.module_to_chunk[importee_module_idx]
-      && let Some(&facade) = chunk_graph.deferred_import_facades.get(&host)
       && chunk_graph.dynamic_import_reads_defer_bindings(
         importee_module_idx,
         &self.link_output.metas[importee_module_idx],
@@ -1540,7 +1541,7 @@ impl GenerateStage<'_> {
       )
     {
       if chunk_graph.module_to_chunk[importer_idx] != Some(host) {
-        cross_chunk_dynamic_imports.insert(facade);
+        cross_chunk_dynamic_imports.insert(chunk_graph.deferred_import_chunk(host));
       }
       return;
     }
@@ -2850,6 +2851,11 @@ impl GenerateStage<'_> {
         if let Some(targets) = dynamic_defer_target_exports.get(&chunk_id) {
           for &target in targets {
             let meta = &self.link_output.metas[target];
+            if matches!(meta.wrap_kind(), WrapKind::Cjs) {
+              // The importer creates the namespace in its own interop mode.
+              index_chunk_exported_symbols[chunk_id].entry(meta.wrapper_ref.unwrap()).or_default();
+              continue;
+            }
             // Only an `import.defer()` target keeps its deferred namespace object as an entry
             // export (`init_entry_point_stmt_info`).
             let deferred_ref = meta.deferred_namespace_ref.filter(|_| meta.dynamic_defer_target);

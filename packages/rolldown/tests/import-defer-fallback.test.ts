@@ -25,7 +25,6 @@ const AFTER_ASYNC_DEFER = {
 const AFTER_ASYNC_DEFER_LOGS = { on: ['y', 'x'], off: ['x', 'y'] };
 const AFTER_ASYNC_DEFER_REASON =
   'an import in `main.js` comes after a deferred import of a module that has a top-level `await` or imports one';
-const CJS_X = 'exports.value = 1;\n';
 const EXTERNAL_MAIN_JS = "import defer * as ns from 'ext';\nexport const read = () => ns.value;\n";
 const EXTERNAL_REASON = (format: 'iife' | 'umd') =>
   `a deferred import evaluates the external module \`ext\`, and \`${format}\` output gets that module as a global or as a wrapper argument`;
@@ -116,25 +115,6 @@ const cases: Case[] = [
     reason: EXTERNAL_REASON('iife'),
   },
   {
-    name: 'import.defer() of a CommonJS module',
-    files: {
-      'main.js': MAIN_JS + "export const load = () => import.defer('./c.cjs');\n",
-      'c.cjs': CJS_X,
-    },
-    reason: 'an `import.defer()` call targets the CommonJS module `c.cjs`',
-  },
-  {
-    // With code splitting off, the `import()` makes `c.js` a CommonJS module, though `c.js` has no
-    // module syntax.
-    name: 'import.defer() of a module with no module syntax, with code splitting off',
-    files: {
-      'main.js': MAIN_JS + "export const load = () => import.defer('./c.js');\n",
-      'c.js': 'globalThis.c = 1;\n',
-    },
-    output: { codeSplitting: false },
-    reason: 'an `import.defer()` call targets the CommonJS module `c.js`',
-  },
-  {
     name: 'external module in the closure',
     files: { 'main.js': MAIN_JS, 'x.js': "import 'ext';\n" + X_JS },
     inputOptions: { external: ['ext'] },
@@ -206,6 +186,41 @@ const keptCases: KeptCase[] = [
       'x.cjs': "require('./log.js').log.push('x');\nexports.value = 1;\n",
     },
     steps: [['read', 1, ['x']]],
+  },
+  {
+    name: 'import.defer() of a CommonJS module',
+    files: {
+      'main.js': LOGGED_MAIN(
+        './x.js',
+        `let dynamic;
+        export const load = async () => { dynamic = await import.defer('./c.cjs'); return dynamic.then === undefined; };
+        export const value = () => dynamic.value;`,
+      ),
+      'c.cjs': "require('./log.js').log.push('c'); exports.value = 2;",
+    },
+    steps: [
+      ['load', true, []],
+      ['value', 2, ['c']],
+      ['read', 1, ['c', 'x']],
+    ],
+  },
+  {
+    name: 'import.defer() of a script promoted to CommonJS without code splitting',
+    files: {
+      'main.js': LOGGED_MAIN(
+        './x.js',
+        `let dynamic;
+        export const load = async () => { dynamic = await import.defer('./c.js'); return !!globalThis.c; };
+        export const value = () => { dynamic.default; return globalThis.c; };`,
+      ),
+      'c.js': 'globalThis.c = 1;',
+    },
+    output: { codeSplitting: false },
+    steps: [
+      ['load', false, []],
+      ['value', 1, []],
+      ['read', 1, ['x']],
+    ],
   },
   {
     name: 'a preserved CommonJS target',

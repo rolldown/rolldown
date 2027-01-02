@@ -52,7 +52,7 @@ impl GenerateStage<'_> {
         for symbol in [
           self.link_output.module_table[target].namespace_object_ref(),
           meta.deferred_namespace_ref,
-          order.esm_init_target(target, meta).map(|t| t.wrapper_ref),
+          order.esm_init_target(target, meta).map(|t| t.wrapper_ref).or(meta.wrapper_ref),
         ]
         .into_iter()
         .flatten()

@@ -72,15 +72,7 @@ impl GenerateStage<'_> {
       .try_into()
       .expect("Too many entries, u32 overflowed.");
     let mut chunk_graph = ChunkGraph::new(self.link_output.module_table.modules.len());
-    let pre_chunk_order_state = self.pre_chunk_order_state(used_symbol_refs_builder);
     chunk_graph.chunk_table.chunks.reserve(entries_len as usize);
-
-    let mut index_splitting_info: IndexSplittingInfo = oxc_index::index_vec![SplittingInfo {
-        bits: BitSet::new(entries_len),
-        share_count: 0,
-        tags_bit_set: ModuleTagBitSet::default(),
-      }; self.link_output.module_table.modules.len()];
-    let mut bits_to_chunk = FxHashMap::with_capacity(entries_len as usize);
 
     let input_base = ArcStr::from(
       self
@@ -169,10 +161,17 @@ impl GenerateStage<'_> {
           chunk_idx,
           self.link_output.metas[module.idx].depended_runtime_helper,
         );
-        // bits_to_chunk.insert(bits, chunk); // This line is intentionally commented out because `bits_to_chunk` is not used in this loop. It is updated elsewhere in the `init_entry_point` and `split_chunks` methods.
         chunk_graph.entry_module_to_entry_chunk.entry(module.idx).or_insert(chunk_idx);
       }
     } else {
+      let pre_chunk_order_state = self.pre_chunk_order_state(used_symbol_refs_builder);
+      let mut index_splitting_info: IndexSplittingInfo = oxc_index::index_vec![SplittingInfo {
+          bits: BitSet::new(entries_len),
+          share_count: 0,
+          tags_bit_set: ModuleTagBitSet::default(),
+        }; self.link_output.module_table.modules.len()];
+      let mut bits_to_chunk = FxHashMap::with_capacity(entries_len as usize);
+
       self.init_entry_point(&mut chunk_graph, &mut bits_to_chunk, entries_len, &input_base);
 
       self

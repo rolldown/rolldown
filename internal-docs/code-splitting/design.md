@@ -63,6 +63,16 @@ These are the main places where strict output deliberately accepts extra wrapper
   the entry chunk. A dynamic import of the entry module itself must run its program, and a
   dead dynamic import lowers to an inert stub, so neither forces the split; any other surviving
   record counts as a possible load even if never executed.
+  A static import does not force the split either when the importing chunk can only load after the
+  entry has started, because only the entry's own `import()` calls lead to it (a lazy route chunk
+  that imports shared code from the client entry). `init_E()` runs once, so the importer finds the
+  program started. `entry_chunk_imported_before_entry` answers this from the lowered chunk graph
+  and keeps the split for a chunk that another entry or emitted chunk reaches, a cycle through the
+  entry chunk's own static imports, an entry with top-level `await` or that is also dynamically
+  imported, and any `import()` reached before the entry whose target is not static or is external.
+  CommonJS output and `preserveModules` always split: the entry's own file would otherwise export
+  `init_E` and the bindings the importers read, and CommonJS copies those bindings before an
+  importer's `init_*()` call sets them.
   A pure dynamic entry is the exception when every live `import()` call site can carry the trigger:
   the implementation chunk becomes a common chunk and each call site rewrites to either
   `Promise.resolve().then(() => (init_*()..., namespace))` or
@@ -98,7 +108,7 @@ Every site that can run a wrapped module, in one place:
 | interop `require_*()` of an eager importer                                        | importer body (its carrier)                                                              | flag-off interop machinery, order-analysis carrier rule                                            |
 
 A trigger must never sit inline in a chunk body that other chunks can evaluate as a
-dependency; that is the facade rule's content.
+dependency before the entry itself has started; that is the facade rule's content.
 
 Moving a dynamic entry trigger to the promise continuation deliberately puts it one microtask
 after the host chunk settles. The importing promise still resolves only after `init_*()` runs, but

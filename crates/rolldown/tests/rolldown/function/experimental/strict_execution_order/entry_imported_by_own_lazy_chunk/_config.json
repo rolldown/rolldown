@@ -1,0 +1,9 @@
+{
+  "_comment": "lazy.js, loaded only through main.js's own import(), imports a binding from the entry. The chunk importing the entry chunk can only load after the entry ran, so order wrapping keeps the entry's inline `init_main()` trigger. With `preserveEntrySignatures: 'allow-extension'` the entry chunk may also export `init_main`, so no facade chunk is emitted; the default strict signature still needs one (https://github.com/rolldown/rolldown/issues/12575).",
+  "config": {
+    "strictExecutionOrder": true
+  },
+  "configVariants": [
+    { "_configName": "allow-extension", "preserveEntrySignatures": "allow-extension" }
+  ]
+}

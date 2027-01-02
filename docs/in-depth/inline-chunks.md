@@ -52,6 +52,7 @@ Inlining turns on `strictExecutionOrder` when you leave it unset.
 ::: info Extra files from strict execution order
 `strictExecutionOrder` can add files, whether or not inlining is on.
 When another chunk imports an entry's chunk, the entry becomes a small facade file and its code moves to a separate chunk.
+With ES output, this does not happen when only the entry's own `import()` calls can load that other chunk, and [`preserveEntrySignatures`](/reference/InputOptions.preserveEntrySignatures) is `false` or `'allow-extension'`.
 For configured and plugin-emitted entries, inlining never removes that chunk.
 The Rolldown runtime can also get its own file.
 A build can therefore have more files and more initial requests than with `strictExecutionOrder` off.

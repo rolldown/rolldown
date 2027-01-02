@@ -1,0 +1,11 @@
+{
+  "_comment": "lazy.js, loaded only through main.js's own import(), imports the entry's default export. With `preserveModules`, the entry's own file must not export `init_main` as well: in CommonJS output `require()` would return `{ default, init_main }` instead of the default export (https://github.com/rolldown/rolldown/pull/12584).",
+  "config": {
+    "format": "cjs",
+    "preserveModules": true,
+    "strictExecutionOrder": true
+  },
+  "configVariants": [
+    { "_configName": "allow-extension", "preserveEntrySignatures": "allow-extension" }
+  ]
+}

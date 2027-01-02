@@ -1,0 +1,10 @@
+{
+  "_comment": "A manual group puts util.js next to main.js, and lazy.js, loaded only through main.js's own import(), imports it. CommonJS output assigns `exports.greet` before the entry's inline `init_util()` runs, so the entry keeps its facade there (https://github.com/rolldown/rolldown/pull/12584).",
+  "config": {
+    "format": "cjs",
+    "strictExecutionOrder": true,
+    "codeSplitting": {
+      "groups": [{ "name": "main", "test": "main\\.js|util\\.js" }]
+    }
+  }
+}

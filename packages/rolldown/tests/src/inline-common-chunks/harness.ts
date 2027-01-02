@@ -34,6 +34,8 @@ export interface Built {
   dir: string;
   output: RolldownOutput;
   chunks: OutputChunk[];
+  /** `preserveEntrySignatures: false`: an entry may export more than its own exports. */
+  entrySignaturesFree: boolean;
 }
 
 export interface RootResult {
@@ -68,10 +70,13 @@ export function virtualPlugin(modules: Modules): Plugin {
 export async function buildCase(name: string, mode: Mode, options: CaseOptions): Promise<Built> {
   const dir = path.join(DIST_ROOT, name, mode);
   fs.rmSync(dir, { recursive: true, force: true });
-  const bundle = await rolldown({
-    input: options.input,
+  const inputOptions: InputOptions = {
     preserveEntrySignatures: false,
     ...options.inputOptions,
+  };
+  const bundle = await rolldown({
+    input: options.input,
+    ...inputOptions,
     plugins: [virtualPlugin(options.modules), ...(options.plugins ?? [])],
   });
   const output = await bundle.write({
@@ -103,6 +108,7 @@ export async function buildCase(name: string, mode: Mode, options: CaseOptions):
     dir,
     output,
     chunks: getOutputChunk(output),
+    entrySignaturesFree: inputOptions.preserveEntrySignatures === false,
   };
 }
 
@@ -138,11 +144,25 @@ export function rootFiles(built: Built): string[] {
     .sort();
 }
 
-/** Runs every root of the `off` build in both builds and requires identical logs, exports and errors. */
+/**
+ * Runs every root of the `off` build in both builds and requires identical logs, exports and errors.
+ * With `preserveEntrySignatures: false` the exports are not compared: an `off` entry chunk that a
+ * lazy chunk imports exports those bindings too, where the `on` build shares them through a record.
+ */
 export function compareRoots(pair: { off: Built; on: Built }, roots = rootFiles(pair.off)): void {
   expect(roots.length).toBeGreaterThan(0);
+  const comparable = (result: RootResult): RootResult =>
+    pair.off.entrySignaturesFree
+      ? {
+          ...result,
+          exports: null,
+          roots: result.roots.map((root) => ({ ...root, exports: null })),
+        }
+      : result;
   for (const root of roots) {
-    expect(runRoot(pair.on, root), `root ${root}`).toEqual(runRoot(pair.off, root));
+    expect(comparable(runRoot(pair.on, root)), `root ${root}`).toEqual(
+      comparable(runRoot(pair.off, root)),
+    );
   }
 }
 

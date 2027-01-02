@@ -6,15 +6,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main.js
 
 ```js
-import { n as loadRoute, t as init_main } from "./main2.js";
-init_main();
-export { loadRoute };
-
-```
-
-## main2.js
-
-```js
 import { a as __toESM, n as __esmMin, r as __exportAll, t as __commonJSMin } from "./rolldown-runtime.js";
 // node_modules/required-barrel/cn.js
 var cn;
@@ -46,7 +37,8 @@ function init_main() {
 		loadRoute = () => import("./route.js").then((m) => /* @__PURE__ */ __toESM(m.default));
 	})))();
 }
-export { required_barrel_exports as i, loadRoute as n, init_required_barrel as r, init_main as t };
+init_main();
+export { loadRoute, required_barrel_exports as n, init_required_barrel as t };
 
 ```
 
@@ -62,7 +54,7 @@ export { __toESM as a, __requireESM as i, __esmMin as n, __exportAll as r, __com
 
 ```js
 import { i as __requireESM, t as __commonJSMin } from "./rolldown-runtime.js";
-import { i as required_barrel_exports, r as init_required_barrel } from "./main2.js";
+import { n as required_barrel_exports, t as init_required_barrel } from "./main.js";
 // route.cjs
 var require_route = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const ns = (init_required_barrel(), __requireESM(required_barrel_exports));
@@ -80,15 +72,6 @@ export default require_route();
 ### main.js
 
 ```js
-import { n as loadRoute, t as init_main } from "./main2.js";
-init_main();
-export { loadRoute };
-
-```
-
-### main2.js
-
-```js
 import { a as __toESM, n as __esmMin, r as __exportAll, t as __commonJSMin } from "./rolldown-runtime.js";
 // node_modules/required-barrel/cn.js
 var cn;
@@ -120,7 +103,8 @@ function init_main() {
 		loadRoute = () => import("./route.js").then((m) => /* @__PURE__ */ __toESM(m.default));
 	})))();
 }
-export { required_barrel_exports as i, loadRoute as n, init_required_barrel as r, init_main as t };
+init_main();
+export { loadRoute, required_barrel_exports as n, init_required_barrel as t };
 
 ```
 
@@ -136,7 +120,7 @@ export { __toESM as a, __requireESM as i, __esmMin as n, __exportAll as r, __com
 
 ```js
 import { i as __requireESM, t as __commonJSMin } from "./rolldown-runtime.js";
-import { i as required_barrel_exports, r as init_required_barrel } from "./main2.js";
+import { n as required_barrel_exports, t as init_required_barrel } from "./main.js";
 // route.cjs
 var require_route = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const ns = (init_required_barrel(), __requireESM(required_barrel_exports));

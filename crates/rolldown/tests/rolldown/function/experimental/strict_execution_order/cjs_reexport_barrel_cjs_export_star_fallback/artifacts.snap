@@ -6,15 +6,6 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## main.js
 
 ```js
-import { n as loadRoute, t as init_main } from "./main2.js";
-init_main();
-export { loadRoute };
-
-```
-
-## main2.js
-
-```js
 import { a as __toESM, i as __reExport, n as __esmMin, r as __exportAll, t as __commonJSMin } from "./rolldown-runtime.js";
 // node_modules/pure-barrel/extra.cjs
 var require_extra = /* @__PURE__ */ __commonJSMin(((exports) => {
@@ -60,7 +51,8 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
-export { pure_barrel_exports as a, init_pure_barrel as i, loadRoute as n, import_clone_deep as r, init_main as t };
+init_main();
+export { loadRoute, init_pure_barrel as n, pure_barrel_exports as r, import_clone_deep as t };
 
 ```
 
@@ -76,7 +68,7 @@ export { __toESM as a, __reExport as i, __esmMin as n, __exportAll as r, __commo
 
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
-import { a as pure_barrel_exports, i as init_pure_barrel, r as import_clone_deep } from "./main2.js";
+import { n as init_pure_barrel, r as pure_barrel_exports, t as import_clone_deep } from "./main.js";
 // route.js
 var value;
 function init_route() {
@@ -98,15 +90,6 @@ export { value };
 ### main.js
 
 ```js
-import { n as loadRoute, t as init_main } from "./main2.js";
-init_main();
-export { loadRoute };
-
-```
-
-### main2.js
-
-```js
 import { a as __toESM, i as __reExport, n as __esmMin, r as __exportAll, t as __commonJSMin } from "./rolldown-runtime.js";
 // node_modules/pure-barrel/extra.cjs
 var require_extra = /* @__PURE__ */ __commonJSMin(((exports) => {
@@ -152,7 +135,8 @@ function init_main() {
 		globalThis.__events.push(`main:${cn("a", "b")}`);
 	})))();
 }
-export { pure_barrel_exports as a, init_pure_barrel as i, loadRoute as n, import_clone_deep as r, init_main as t };
+init_main();
+export { loadRoute, init_pure_barrel as n, pure_barrel_exports as r, import_clone_deep as t };
 
 ```
 
@@ -168,7 +152,7 @@ export { __toESM as a, __reExport as i, __esmMin as n, __exportAll as r, __commo
 
 ```js
 import { n as __esmMin } from "./rolldown-runtime.js";
-import { a as pure_barrel_exports, i as init_pure_barrel, r as import_clone_deep } from "./main2.js";
+import { n as init_pure_barrel, r as pure_barrel_exports, t as import_clone_deep } from "./main.js";
 // route.js
 var value;
 function init_route() {

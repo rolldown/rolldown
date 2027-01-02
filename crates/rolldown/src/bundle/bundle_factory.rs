@@ -192,6 +192,12 @@ impl BundleFactory {
     Arc::clone(&self.module_side_effects_overrides_for_incremental_build)
   }
 
+  /// Transform dependencies registered across incremental builds, shared with each incremental
+  /// `PluginDriver`.
+  pub(crate) fn transform_dependencies(&self) -> &DashMap<ModuleIdx, FxHashSet<WatchPath>> {
+    &self.transform_dependencies_for_incremental_build
+  }
+
   fn build_bundle<Fs: FileSystem + Clone + 'static>(
     &mut self,
     fs: Fs,

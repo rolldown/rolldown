@@ -5,9 +5,11 @@ use crate::{Bundle, types::bundle_output::BundleOutput};
 #[cfg(feature = "experimental")]
 use arcstr::ArcStr;
 #[cfg(feature = "experimental")]
-use rolldown_common::{BundleMode, ModuleIdx, ScanMode};
+use rolldown_common::{BundleMode, Module, ModuleId, ModuleIdx, ScanMode};
 #[cfg(feature = "experimental")]
 use rolldown_error::BuildResult;
+#[cfg(feature = "experimental")]
+use rustc_hash::FxHashSet;
 #[cfg(feature = "experimental")]
 use std::{mem, sync::atomic::Ordering};
 #[cfg(feature = "experimental")]
@@ -119,22 +121,49 @@ impl Bundler {
   }
 
   /// A full scan can change any module without a stamp, so every rendered HMR factory goes. A
-  /// partial scan reads again its paths and both queues of earlier failures, so their factories
-  /// go before it. It also fetches again the marked modules that it reaches; only the scan tells
-  /// which, so `after_marked_modules_refetch` drops those after it.
+  /// partial scan reads again its paths, modules owning matching transform dependencies, and both
+  /// queues of earlier failures, so their factories go before it. It also fetches again the marked
+  /// modules that it reaches; only the scan tells which, so `after_marked_modules_refetch` drops
+  /// those after it.
   fn forget_rendered_factories(&mut self, scan_mode: &ScanMode<ArcStr>) {
     let ScanMode::Partial(paths) = scan_mode else {
       self.hmr_render_cache.clear();
       return;
     };
     let cache = &self.cache;
+    let Some(snapshot) = cache.snapshot() else {
+      self.hmr_render_cache.clear();
+      return;
+    };
     let changed = paths.iter().filter_map(|path| {
-      cache.module_idx_by_abs_path.get(&ArcStr::from(path.as_str().to_slash())).copied()
+      cache
+        .module_id_to_idx
+        .get(&ModuleId::new(path.as_str()))
+        .map(|state| state.idx())
+        .or_else(|| cache.module_idx_by_abs_path.get(&*path.as_str().to_slash()).copied())
     });
+    let transform_dep_owners = crate::stages::scan_stage::transform_dependency_owners(
+      paths,
+      self.bundle_factory.transform_dependencies(),
+      snapshot,
+    );
+    let mut deleted_modules = FxHashSet::default();
+    let mut importers_of_deleted = Vec::new();
+    let changed_and_owners: Vec<ModuleIdx> = changed.chain(transform_dep_owners).collect();
+    for &idx in &changed_and_owners {
+      if let Some(Module::Normal(module)) = snapshot.module_table.modules.get(idx)
+        && cache.is_deleted_module(&module.id)
+      {
+        cache.add_live_importers_of_deleted(idx, &mut deleted_modules, &mut importers_of_deleted);
+      }
+    }
     let failed_builds = cache.pending_build_rescans.iter().filter_map(|resolved_id| {
       cache.module_id_to_idx.get(&resolved_id.id).map(|state| state.idx())
     });
-    self.hmr_render_cache.forget_rescanned(cache, changed.chain(failed_builds));
+    self.hmr_render_cache.forget_rescanned(
+      cache,
+      changed_and_owners.into_iter().chain(importers_of_deleted).chain(failed_builds),
+    );
   }
 
   /// Records the graph's source of each module of `ScanStageCache::fetch_when_reached`, for

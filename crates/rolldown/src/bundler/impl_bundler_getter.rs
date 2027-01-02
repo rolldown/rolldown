@@ -53,11 +53,18 @@ impl Bundler {
       let Some(snapshot) = self.cache.snapshot() else {
         return;
       };
-      changed_file_paths
-        .iter()
-        .filter_map(|path| {
-          let normalized = path.to_slash();
-          let &module_idx = self.cache.module_idx_by_abs_path.get(&*normalized)?;
+      let direct = changed_file_paths.iter().filter_map(|path| {
+        let normalized = path.to_slash();
+        self.cache.module_idx_by_abs_path.get(&*normalized).copied()
+      });
+      let owners = crate::stages::scan_stage::transform_dependency_owners(
+        changed_file_paths,
+        self.bundle_factory.transform_dependencies(),
+        snapshot,
+      );
+      direct
+        .chain(owners)
+        .filter_map(|module_idx| {
           let normal_module =
             snapshot.module_table.modules.get(module_idx).and_then(Module::as_normal)?;
           Some(normal_module.originative_resolved_id.clone())

@@ -295,4 +295,79 @@ mod tests {
     });
     assert_eq!(closes.load(Ordering::SeqCst), 1, "close event must be emitted once");
   }
+
+  #[test]
+  fn directory_sourcemap_directive_does_not_trigger_spurious_watch_rebuild() {
+    let tmp = TestDir::new("rolldown-watcher-dir-sourcemap-5561");
+    let dir = dunce::canonicalize(tmp.path()).expect("canonicalize test dir");
+    std::fs::create_dir_all(dir.join("maps")).expect("create maps dir");
+    let unrelated = dir.join("maps/unrelated.txt");
+    std::fs::write(&unrelated, "v1").expect("write unrelated");
+    let input = dir.join("stage.mjs");
+    std::fs::write(&input, "export const value = 1;\n//# sourceMappingURL=maps\n")
+      .expect("write input");
+
+    let config = BundlerConfig::new(
+      BundlerOptions {
+        cwd: Some(dir),
+        input: Some(vec![input.to_string_lossy().into_owned().into()]),
+        sourcemap: Some(rolldown::SourceMapType::File),
+        ..Default::default()
+      },
+      vec![],
+    );
+    let bundle_ends = Arc::new(AtomicUsize::new(0));
+    let bundle_end_notify = Arc::new(event_listener::Event::new());
+    let closes = Arc::new(AtomicUsize::new(0));
+    let watcher = Watcher::new(
+      vec![config],
+      ProbeHandler {
+        bundle_ends: Arc::clone(&bundle_ends),
+        bundle_end_notify: Arc::clone(&bundle_end_notify),
+        closes: Arc::clone(&closes),
+      },
+      &WatcherConfig { debounce: Some(Duration::from_millis(50)) },
+    )
+    .unwrap_or_else(|errors| panic!("create watcher: {errors:?}"));
+
+    let rt = tokio::runtime::Runtime::new().expect("create tokio runtime");
+    rt.block_on(async {
+      let listener = bundle_end_notify.listen();
+      watcher.run().expect("start watcher");
+      if bundle_ends.load(Ordering::SeqCst) == 0 {
+        listener.await;
+      }
+      assert_eq!(bundle_ends.load(Ordering::SeqCst), 1, "initial build must complete");
+
+      // Editing an unrelated file inside `maps/` must not trigger any rebuild.
+      std::fs::write(&unrelated, "v2").expect("edit unrelated");
+      tokio::time::sleep(Duration::from_millis(300)).await;
+      assert_eq!(
+        bundle_ends.load(Ordering::SeqCst),
+        1,
+        "editing maps/unrelated.txt must not trigger a spurious watch rebuild"
+      );
+
+      // Editing the real input module proves the watcher is active and triggers exactly one build.
+      let rebuild_listener = bundle_end_notify.listen();
+      std::fs::write(&input, "export const value = 2;\n//# sourceMappingURL=maps\n")
+        .expect("edit input");
+      tokio::time::timeout(Duration::from_secs(5), async {
+        if bundle_ends.load(Ordering::SeqCst) < 2 {
+          rebuild_listener.await;
+        }
+        while bundle_ends.load(Ordering::SeqCst) < 2 {
+          let next = bundle_end_notify.listen();
+          if bundle_ends.load(Ordering::SeqCst) >= 2 {
+            break;
+          }
+          next.await;
+        }
+      })
+      .await
+      .expect("editing stage.mjs must trigger a rebuild");
+      watcher.close().await.expect("close watcher");
+    });
+    assert_eq!(closes.load(Ordering::SeqCst), 1, "close event must be emitted once");
+  }
 }

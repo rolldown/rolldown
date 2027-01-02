@@ -171,6 +171,19 @@ impl GenerateStage<'_> {
         );
         // bits_to_chunk.insert(bits, chunk); // This line is intentionally commented out because `bits_to_chunk` is not used in this loop. It is updated elsewhere in the `init_entry_point` and `split_chunks` methods.
         chunk_graph.entry_module_to_entry_chunk.entry(module.idx).or_insert(chunk_idx);
+        // A public entry must run on direct import. Keep its file name and initialization
+        // on a facade so even a bare deferred edge loads only the implementation.
+        // See internal-docs/import-defer/implementation.md#lazy-hosts.
+        let meta = &self.link_output.metas[module.idx];
+        // A module with its own top-level await always starts during preparation.
+        // Keep it in place so the loader can start its eager siblings concurrently.
+        if meta.wrapped_by_import_defer
+          && !meta.has_own_tla
+          && matches!(meta.wrap_kind(), WrapKind::Esm)
+          && matched_entry.is_some_and(|entry| entry.kind.is_user_defined())
+        {
+          self.create_entry_facade(&mut chunk_graph, chunk_idx);
+        }
       }
     } else {
       self.init_entry_point(&mut chunk_graph, &mut bits_to_chunk, entries_len, &input_base);

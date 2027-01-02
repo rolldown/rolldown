@@ -2528,6 +2528,9 @@ impl BindImportsAndExportsContext<'_> {
       // The preserved ESM chunk already exports module.exports as its default. Bind to it
       // directly so a reader in a cycle can use it before the importer's own body runs.
       if let Some(symbol) = self.metas[importee.idx].preserved_cjs_default_ref
+        // A deferred closure must use the factory, since the default lives on
+        // the eager facade. See internal-docs/import-defer/implementation.md.
+        && !self.metas[importer.idx].wrapped_by_import_defer
         && importer.should_consider_node_esm_spec_for_static_import()
         && matches!(&named_import.imported, Specifier::Literal(name) if name == "default")
         && !self.import_cycles.imports_finish_before_evaluation(self.index_modules, importer.idx)

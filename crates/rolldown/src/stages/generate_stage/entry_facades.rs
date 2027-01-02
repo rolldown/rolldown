@@ -77,10 +77,14 @@ impl GenerateStage<'_> {
       if public_symbols.contains(&canonical) {
         return false;
       }
-      // A CJS entry's own symbols are served by its public module.exports value.
+      // A CJS entry's public module.exports cannot serve its lazy factory. A
+      // deferred importer must get that binding from a separate implementation.
+      let needs_factory =
+        entry_meta.wrapped_by_import_defer && entry_meta.wrapper_ref == Some(canonical);
       if !matches!(self.options.format, OutputFormat::Esm)
         && !matches!(entry.exports_kind, ExportsKind::Esm)
         && canonical.owner == module
+        && !needs_factory
       {
         return false;
       }

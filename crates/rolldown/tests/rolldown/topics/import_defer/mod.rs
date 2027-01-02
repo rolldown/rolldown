@@ -62,9 +62,12 @@ impl TempBundle {
     options.input = Some(
       entries
         .iter()
-        .map(|entry| InputItem {
-          name: Some((*entry).to_string()),
-          import: format!("./{entry}.js"),
+        .map(|entry| {
+          let (name, import) = match entry.rsplit_once('.') {
+            Some((stem, _)) => (stem.to_string(), format!("./{entry}")),
+            None => ((*entry).to_string(), format!("./{entry}.js")),
+          };
+          InputItem { name: Some(name), import }
         })
         .collect(),
     );
@@ -606,6 +609,168 @@ async fn preserved_entry_strict_order_after_entry_import() {
     with_trailing_non_entry.run_eager("main.js"),
     json!({ "result": true, "log": ["c", "a", "b", "main"] }),
   );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn preserved_lazy_esm_reexport_cjs_no_load_crash() {
+  for dynamic in [false, true] {
+    for preserve_modules in [true, false] {
+      if !dynamic && !preserve_modules {
+        continue;
+      }
+      let main_src = if dynamic {
+        "export const read = async () => { const ns = await import.defer('./x.js'); globalThis.__initLog.push('loaded'); return ns.v; };"
+      } else {
+        "import defer * as ns from './x.js'; globalThis.__initLog.push('loaded'); export const read = () => ns.v;"
+      };
+      let bundle = TempBundle::build(
+        "lazy-esm-reexport-cjs",
+        &[
+          ("y.cjs", "globalThis.__initLog.push('y'); exports.v = 42;"),
+          ("m.js", "export { v } from './y.cjs';"),
+          ("x.js", "export { v } from './m.js'; export { default as y } from './y.cjs';"),
+          ("main.js", main_src),
+        ],
+        &["main"],
+        BundlerOptions { preserve_modules: Some(preserve_modules), ..Default::default() },
+      )
+      .await;
+      let run_script = if dynamic {
+        "const value = await mod.read(); console.log(JSON.stringify({ value, log: globalThis.__initLog }));"
+      } else {
+        "const atLoad = [...globalThis.__initLog]; const value = mod.read(); console.log(JSON.stringify({ atLoad, value, log: globalThis.__initLog }));"
+      };
+      let expected = if dynamic {
+        json!({ "value": 42, "log": ["loaded", "y"] })
+      } else {
+        json!({ "atLoad": ["loaded"], "value": 42, "log": ["loaded", "y"] })
+      };
+      assert_eq!(
+        bundle.run_node("main.js", "", run_script),
+        expected,
+        "dynamic={dynamic} preserve_modules={preserve_modules}",
+      );
+    }
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn preserved_cjs_tla_deferred_wait_starts_concurrently() {
+  for depends_on_rel in [true, false] {
+    let wait_src = if depends_on_rel {
+      "globalThis.__initLog.push('wait-start'); await new Promise((r) => { globalThis.__releaseWait = r; }); globalThis.__initLog.push('wait-end'); export const v = 1;"
+    } else {
+      "globalThis.__initLog.push('wait-start'); await 0; globalThis.__initLog.push('wait-end'); export const v = 1;"
+    };
+    let bundle = TempBundle::build(
+      "preserved-cjs-tla",
+      &[
+        ("wait.js", wait_src),
+        (
+          "rel.cjs",
+          "globalThis.__initLog.push('rel'); globalThis.__releaseWait?.(); exports.v = 1;",
+        ),
+        (
+          "main.js",
+          "import './wait.js'; import './rel.cjs'; import defer * as ns from './rel.cjs'; globalThis.__initLog.push('main'); export const result = ns.v;",
+        ),
+        ("other.js", "import defer * as w from './wait.js'; export const read = () => typeof w;"),
+      ],
+      &["main", "other"],
+      BundlerOptions { preserve_modules: Some(true), ..Default::default() },
+    )
+    .await;
+    assert_eq!(
+      bundle.run_eager("main.js"),
+      json!({ "result": 1, "log": ["wait-start", "rel", "wait-end", "main"] }),
+      "depends_on_rel={depends_on_rel}",
+    );
+
+    let with_leading_cjs = TempBundle::build(
+      "preserved-cjs-tla-leading-cjs",
+      &[
+        ("a.cjs", "globalThis.__initLog.push('a'); exports.v = 1;"),
+        ("wait.js", wait_src),
+        (
+          "rel.cjs",
+          "globalThis.__initLog.push('rel'); globalThis.__releaseWait?.(); exports.v = 1;",
+        ),
+        (
+          "main.js",
+          "import './a.cjs'; import './wait.js'; import './rel.cjs'; import defer * as a from './a.cjs'; import defer * as w from './wait.js'; import defer * as r from './rel.cjs'; globalThis.__initLog.push('main'); export const result = [a.v, w.v, r.v];",
+        ),
+      ],
+      &["main"],
+      BundlerOptions { preserve_modules: Some(true), ..Default::default() },
+    )
+    .await;
+    assert_eq!(
+      with_leading_cjs.run_eager("main.js"),
+      json!({ "result": [1, 1, 1], "log": ["a", "wait-start", "rel", "wait-end", "main"] }),
+      "leading_cjs depends_on_rel={depends_on_rel}",
+    );
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cjs_entry_lazy_host_preserves_eager_order() {
+  for format in [OutputFormat::Cjs, OutputFormat::Esm] {
+    for preserve_modules in [false, true] {
+      let bundle = TempBundle::build(
+        "cjs-entry-eager-order",
+        &[
+          ("b.cjs", "globalThis.__initLog.push('b'); exports.b = 1;"),
+          ("c.js", "globalThis.__initLog.push('c'); export const c = 2;"),
+          (
+            "main.js",
+            "import './b.cjs'; import './c.js'; globalThis.__initLog.push('main'); export const result = true;",
+          ),
+          (
+            "other.js",
+            "import defer * as ns from './b.cjs'; export const read = () => ns.default.b;",
+          ),
+        ],
+        &["main", "b.cjs", "c", "other"],
+        BundlerOptions {
+          format: Some(format),
+          preserve_modules: Some(preserve_modules),
+          ..Default::default()
+        },
+      )
+      .await;
+      assert_eq!(
+        bundle.run_eager("main.js"),
+        json!({ "result": true, "log": ["b", "c", "main"] }),
+        "format={format:?} preserve_modules={preserve_modules}",
+      );
+      assert_eq!(
+        bundle.run_defer("other.js"),
+        json!({ "atLoad": [], "value": 1, "log": ["b"] }),
+        "format={format:?} preserve_modules={preserve_modules}",
+      );
+    }
+  }
+
+  let strict_cjs = TempBundle::build(
+    "preserved-cjs-strict-after-entry",
+    &[
+      ("a.js", "globalThis.__initLog.push('a');"),
+      ("b.cjs", "globalThis.__initLog.push('b'); exports.x = 1;"),
+      (
+        "main.js",
+        "import './a.js'; import './b.cjs'; globalThis.__initLog.push('main'); export const result = true;",
+      ),
+      ("other.js", "import defer * as ns from './b.cjs'; export const read = () => ns.default.x;"),
+    ],
+    &["main", "a", "b.cjs", "other"],
+    BundlerOptions {
+      preserve_modules: Some(true),
+      strict_execution_order: Some(true),
+      ..Default::default()
+    },
+  )
+  .await;
+  assert_eq!(strict_cjs.run_eager("main.js"), json!({ "result": true, "log": ["a", "b", "main"] }),);
 }
 
 #[tokio::test(flavor = "multi_thread")]

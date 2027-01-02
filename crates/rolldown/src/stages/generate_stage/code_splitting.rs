@@ -177,10 +177,15 @@ impl GenerateStage<'_> {
         let meta = &self.link_output.metas[module.idx];
         // A module with its own top-level await always starts during preparation.
         // Keep it in place so the loader can start its eager siblings concurrently.
+        // Every preserved CommonJS file in ESM output exports the result of
+        // require_x(). Keep this eager default on the facade, too.
+        let public = matched_entry.is_some_and(|entry| entry.kind.is_user_defined());
         if meta.wrapped_by_import_defer
-          && !meta.has_own_tla
-          && matches!(meta.wrap_kind(), WrapKind::Esm)
-          && matched_entry.is_some_and(|entry| entry.kind.is_user_defined())
+          && match meta.wrap_kind() {
+            WrapKind::Esm => public && !meta.has_own_tla,
+            WrapKind::Cjs => self.options.format.is_esm() || public,
+            WrapKind::None => false,
+          }
         {
           self.create_entry_facade(&mut chunk_graph, chunk_idx);
         }

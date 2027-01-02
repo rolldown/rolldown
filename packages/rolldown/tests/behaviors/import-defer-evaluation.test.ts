@@ -69,6 +69,44 @@ async function bundle(
 const waitsForRelease =
   "console.log('a start'); await new Promise(r => globalThis.release = r); console.log('a end');";
 
+test.each([false, true])(
+  'an eager import of a preserved deferred CommonJS target runs at its own position, strict %s',
+  async (strictExecutionOrder) => {
+    const run = await bundle(
+      {
+        'main.mjs': `import defer * as ns from './target.cjs';
+        import './before.mjs';
+        import value from './target.cjs';
+        import './after.mjs';
+        console.log(ns.default === value);`,
+        'before.mjs': "console.log('before');",
+        'target.cjs': "console.log('target'); module.exports = {};",
+        'after.mjs': "console.log('after');",
+      },
+      { preserveModules: true, strictExecutionOrder },
+    );
+    expect(run()).toEqual(['before', 'target', 'after', 'true']);
+  },
+);
+
+test('an eager reader in a cycle binds to a preserved CommonJS facade', async () => {
+  const run = await bundle(
+    {
+      'main.mjs': `import target from './target.cjs';
+      import './reader.mjs';
+      export function read() { return target.value; }`,
+      'reader.mjs': "import { read } from './main.mjs'; console.log(read());",
+      'target.cjs': "console.log('target'); module.exports = { value: 42 };",
+      'other.mjs':
+        "import defer * as ns from './target.cjs'; export const read = () => ns.default.value;",
+    },
+    { preserveModules: true },
+    ['main', 'other'],
+  );
+  expect(run()).toEqual(['target', '42']);
+  expect(run('other')).toEqual(['']);
+});
+
 test.each([
   { format: 'esm', strictExecutionOrder: true },
   { format: 'cjs', preserveModules: true, generatedCode: { profilerNames: true } },

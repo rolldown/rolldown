@@ -134,10 +134,9 @@ impl GenerateStage<'_> {
       if meta != ChunkMeta::DynamicImported || !chunk_graph.chunk_is_live(chunk_idx) {
         continue;
       }
-      for export in self.link_output.metas[module].resolved_exports.values() {
+      for (_, export) in self.entry_exports_requiring_bindings(module) {
         let owner = symbol_db.canonical_ref_resolving_namespace(export.symbol_ref).owner;
-        if !export.came_from_commonjs
-          && let Some(owner_chunk) = chunk_graph.module_to_chunk[owner]
+        if let Some(owner_chunk) = chunk_graph.module_to_chunk[owner]
           && owner_chunk != chunk_idx
         {
           candidates.insert(owner_chunk);

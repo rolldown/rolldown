@@ -5,6 +5,7 @@ use crate::esm_init_obligations::{
   canonical_ref_resolving_namespace_before_external_merge, collect_entry_reexported_wrapper_inits,
   collect_wrapped_esm_init_targets_for_import_record, for_each_init_obligation_record,
 };
+use crate::types::linking_metadata::unused_dynamic_entry_export_needs_eval;
 use crate::utils::chunk::conflict_resolver::{ConflictResolver, deconflict_order_key};
 use crate::utils::chunk::determine_export_mode::classify_export_mode;
 use crate::utils::chunk::normalize_preserve_entry_signature;
@@ -19,6 +20,7 @@ use rolldown_common::{
   PreserveEntrySignatures, RUNTIME_HELPER_NAMES, ResolvedExport, ResolvedImportRecord,
   RuntimeHelper, StaticImport, StmtInfos, SymbolOrMemberExprRef, SymbolRef, SymbolRefDb,
   UsedSymbolRefs, UsedSymbolRefsBuilder, UsedSymbolRefsView, WrapKind,
+  dynamic_import_usage::DynamicImportExportsUsage,
 };
 use rolldown_utils::index_vec_ext::IndexVecRefExt as _;
 use rolldown_utils::indexmap::{FxIndexMap, FxIndexSet};
@@ -2105,30 +2107,51 @@ impl GenerateStage<'_> {
         }))
   }
 
+  pub(super) fn entry_dynamic_import_usage(
+    &self,
+    entry: ModuleIdx,
+  ) -> Option<&DynamicImportExportsUsage> {
+    let full_signature =
+      self.options.preserve_modules || self.link_output.user_defined_entry_modules.contains(&entry);
+    (!full_signature)
+      .then(|| self.link_output.dynamic_import_exports_usage_map.get(&entry))
+      .flatten()
+  }
+
   pub(super) fn entry_exports_requiring_bindings(
     &self,
     entry: ModuleIdx,
   ) -> impl Iterator<Item = (&CompactStr, &ResolvedExport)> {
     let meta = &self.link_output.metas[entry];
-    if !matches!(meta.wrap_kind(), WrapKind::Cjs) {
-      return itertools::Either::Left(
-        meta.resolved_exports.iter().filter(|(_, export)| !export.came_from_commonjs),
-      );
-    }
-    let full_signature =
-      self.options.preserve_modules || self.link_output.user_defined_entry_modules.contains(&entry);
-    let kind =
-      if full_signature { EntryPointKind::UserDefined } else { EntryPointKind::DynamicImport };
-    let usage = &self.link_output.dynamic_import_exports_usage_map;
-    let exports = meta.referenced_canonical_exports_symbols(entry, kind, usage, false);
-    // Outside ESM, importing an external's binding here would `require` the external without the
-    // interop the chunk's own imports decide, so those names stay unregistered.
+    let is_cjs = matches!(meta.wrap_kind(), WrapKind::Cjs);
+    let partial_used_exports =
+      self.entry_dynamic_import_usage(entry).and_then(|usage| match usage {
+        DynamicImportExportsUsage::Complete => None,
+        DynamicImportExportsUsage::Partial(set) => Some(set),
+        DynamicImportExportsUsage::Single(_) => unreachable!(),
+      });
+    let keep_order_sensitive_unused = !is_cjs && !self.options.is_strict_execution_order_enabled();
+    let entry_module = &self.link_output.module_table[entry];
     let symbols = &self.link_output.symbol_db;
-    itertools::Either::Right(exports.filter(move |(name, export)| {
+    meta.canonical_exports(false).filter(move |(name, export)| {
       let owner = symbols.canonical_ref_resolving_namespace(export.symbol_ref).owner;
-      name.as_str() != "default"
-        && (self.options.format.is_esm() || !self.link_output.module_table[owner].is_external())
-    }))
+      if let Some(used) = partial_used_exports
+        && !used.contains(name.as_str())
+        && !(keep_order_sensitive_unused
+          && unused_dynamic_entry_export_needs_eval(
+            entry_module,
+            &self.link_output.module_table[owner],
+            self.link_output.metas[owner].is_included,
+          ))
+      {
+        return false;
+      }
+      // Outside ESM, importing an external's binding here would `require` the external without the
+      // interop the chunk's own imports decide, so those names stay unregistered.
+      !is_cjs
+        || (name.as_str() != "default"
+          && (self.options.format.is_esm() || !self.link_output.module_table[owner].is_external()))
+    })
   }
 
   /// Register what the entry's export signature makes the chunk depend on: the canonical
@@ -2192,6 +2215,7 @@ impl GenerateStage<'_> {
         &self.link_output.module_table.modules,
         symbols,
         None,
+        self.entry_dynamic_import_usage(entry_idx),
       ) {
         if self.entry_export_needs_service(entry_idx, init.owner, &mut verdicts) {
           depended_symbols.insert(init.wrapper_ref);

@@ -174,6 +174,11 @@ fn render_entry_reexported_wrapper_init_calls(
   if ctx.chunk_graph.module_to_chunk[entry_id] == Some(ctx.chunk_idx) {
     return None;
   }
+  let full_signature =
+    ctx.options.preserve_modules || ctx.link_output.user_defined_entry_modules.contains(&entry_id);
+  let dynamic_import_usage = (!full_signature)
+    .then(|| ctx.link_output.dynamic_import_exports_usage_map.get(&entry_id))
+    .flatten();
   let inits = collect_entry_reexported_wrapper_inits(
     entry_id,
     entry_meta,
@@ -181,6 +186,7 @@ fn render_entry_reexported_wrapper_init_calls(
     &ctx.link_output.module_table.modules,
     &ctx.link_output.symbol_db,
     Some(&ctx.chunk.canonical_names),
+    dynamic_import_usage,
   );
   let mut rendered = String::new();
   for init in inits {

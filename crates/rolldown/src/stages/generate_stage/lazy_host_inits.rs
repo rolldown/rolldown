@@ -2354,6 +2354,10 @@ impl LazyHostInitPlanner<'_> {
             &link_output.module_table.modules,
             &link_output.symbol_db,
             None,
+            (!(self.options.preserve_modules
+              || link_output.user_defined_entry_modules.contains(&entry_id)))
+            .then(|| link_output.dynamic_import_exports_usage_map.get(&entry_id))
+            .flatten(),
           )
           .is_empty()))
     {
@@ -2410,6 +2414,10 @@ impl LazyHostInitPlanner<'_> {
           &link_output.module_table.modules,
           &link_output.symbol_db,
           None,
+          (!(self.options.preserve_modules
+            || link_output.user_defined_entry_modules.contains(&entry_id)))
+          .then(|| link_output.dynamic_import_exports_usage_map.get(&entry_id))
+          .flatten(),
         )
         .iter()
         .any(|init| init.tla_tainted)

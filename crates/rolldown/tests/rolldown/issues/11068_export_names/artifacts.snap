@@ -6,17 +6,9 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## barrel.js
 
 ```js
-// HIDDEN [\0rolldown/runtime.js]
 // name.js
 const NAME = "layers";
-// barrel.js
-var barrel_exports = /* @__PURE__ */ __exportAll({
-	NAME: () => NAME,
-	["__proto__"]: () => NAME,
-	again: () => NAME,
-	default: () => NAME
-});
-export { NAME as n, barrel_exports as t };
+export { NAME, NAME as __proto__, NAME as again, NAME as default };
 
 ```
 
@@ -24,7 +16,7 @@ export { NAME as n, barrel_exports as t };
 
 ```js
 // main.js
-globalThis.load = [() => import("./barrel.js").then((n) => n.t).then((m) => [
+globalThis.load = [() => import("./barrel.js").then((m) => [
 	m.default,
 	m.__proto__,
 	m.NAME,
@@ -36,7 +28,7 @@ globalThis.load = [() => import("./barrel.js").then((n) => n.t).then((m) => [
 ## page.js
 
 ```js
-import { n as NAME } from "./barrel.js";
+import { NAME } from "./barrel.js";
 // helpers.js
 const shout = (s) => s.toUpperCase();
 // page.js

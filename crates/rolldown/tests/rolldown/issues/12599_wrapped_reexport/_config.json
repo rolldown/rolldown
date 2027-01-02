@@ -1,0 +1,13 @@
+{
+  "config": {},
+  "configVariants": [
+    {
+      "format": "cjs",
+      "_snapshot": false
+    },
+    {
+      "strictExecutionOrder": true,
+      "_snapshot": false
+    }
+  ]
+}

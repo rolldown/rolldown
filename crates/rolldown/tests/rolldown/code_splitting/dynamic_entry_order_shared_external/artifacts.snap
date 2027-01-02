@@ -18,7 +18,7 @@ export { lazy, routes };
 
 ```js
 import { suffix } from "ext-pkg";
-import { r as getRouter } from "./server.js";
+import { n as getRouter } from "./server.js";
 // routes.js
 const route = () => `route(${getRouter()})${suffix}`;
 export { route };
@@ -46,14 +46,14 @@ async function loadRoutes() {
 	return [(await import("./routes.js")).route(), getRouter()];
 }
 const serverExports = toNamespace({ loadRoutes });
-export { serverExports as n, getRouter as r, getContext as t };
+export { getRouter as n, serverExports as t };
 
 ```
 
 ## server2.js
 
 ```js
-export { n as serverExports } from "./server.js";
+export { t as serverExports } from "./server.js";
 
 ```
 

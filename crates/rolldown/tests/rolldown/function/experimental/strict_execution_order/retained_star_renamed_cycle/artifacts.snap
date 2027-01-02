@@ -7,7 +7,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // main.js
-await import("./page-b.js").then((n) => (n.t(), n.n));
+await import("./page-b.js");
 const pageA = await import("./page-a.js");
 console.log(pageA.common, pageA._);
 
@@ -17,7 +17,6 @@ console.log(pageA.common, pageA._);
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-import "./page-b.js";
 // common.js
 function init() {
 	globalThis.value = typeof globalThis.value === "number" ? globalThis.value + 1 : 0;
@@ -44,19 +43,14 @@ export { _, common };
 ## page-b.js
 
 ```js
-import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
-// bridge.js
-function x() {
-	return 1;
-}
+import { t as __esmMin } from "./rolldown-runtime.js";
 // page-b.js
-var page_b_exports = /* @__PURE__ */ __exportAll({});
 function init_page_b() {
 	return (init_page_b = __esmMin((() => {
 		if (globalThis.value !== void 0) throw new Error(`page-b observed ${globalThis.value}`);
 	})))();
 }
-export { page_b_exports as n, x as r, init_page_b as t };
+init_page_b();
 
 ```
 
@@ -64,7 +58,7 @@ export { page_b_exports as n, x as r, init_page_b as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t };
 
 ```
 
@@ -80,7 +74,7 @@ import { t as __esmMin } from "./rolldown-runtime.js";
 var pageA;
 function init_main() {
 	return (init_main = __esmMin((async () => {
-		await import("./page-b.js").then((n) => (n.t(), n.n));
+		await import("./page-b.js");
 		pageA = await import("./page-a.js");
 		console.log(pageA.common, pageA._);
 	})))();
@@ -93,7 +87,6 @@ await init_main();
 
 ```js
 import { t as __esmMin } from "./rolldown-runtime.js";
-import "./page-b.js";
 // common.js
 function init() {
 	globalThis.value = typeof globalThis.value === "number" ? globalThis.value + 1 : 0;
@@ -120,22 +113,14 @@ export { _, common };
 ### page-b.js
 
 ```js
-import { n as __exportAll, t as __esmMin } from "./rolldown-runtime.js";
-// bridge.js
-function x() {
-	return 1;
-}
-function init_bridge() {
-	return (init_bridge = __esmMin((() => {})))();
-}
+import { t as __esmMin } from "./rolldown-runtime.js";
 // page-b.js
-var page_b_exports = /* @__PURE__ */ __exportAll({});
 function init_page_b() {
 	return (init_page_b = __esmMin((() => {
 		if (globalThis.value !== void 0) throw new Error(`page-b observed ${globalThis.value}`);
 	})))();
 }
-export { x as i, page_b_exports as n, init_bridge as r, init_page_b as t };
+init_page_b();
 
 ```
 
@@ -143,6 +128,6 @@ export { x as i, page_b_exports as n, init_bridge as r, init_page_b as t };
 
 ```js
 // HIDDEN [\0rolldown/runtime.js]
-export { __exportAll as n, __esmMin as t };
+export { __esmMin as t };
 
 ```

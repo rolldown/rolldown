@@ -6,7 +6,7 @@ source: crates/rolldown_testing/src/integration_test.rs
 ## a.js
 
 ```js
-import "./z.js";
+import "./s.js";
 export {};
 
 ```
@@ -21,6 +21,16 @@ setMarker(2);
 const { value } = await import("./z.js");
 console.log(value);
 export {};
+
+```
+
+## s.js
+
+```js
+import { t as marker } from "./state.js";
+// s.mjs
+const value = marker;
+export { value as t };
 
 ```
 
@@ -39,9 +49,6 @@ export { setMarker as n, marker as t };
 ## z.js
 
 ```js
-import { t as marker } from "./state.js";
-// s.mjs
-const value = marker;
-export { value };
+export { t as value } from "./s.js";
 
 ```

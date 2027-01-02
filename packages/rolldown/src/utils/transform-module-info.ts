@@ -24,6 +24,15 @@ export function transformModuleInfo(
   warnWriteAfterBuildEnd: (moduleId: string) => void,
 ): ModuleInfo {
   const id = info.id;
+  // Read from Rust on first access and kept, so repeated reads give the same array. Rollup's
+  // `ModuleInfo` uses getters for these too; the setters keep them writable.
+  let importers: string[] | undefined;
+  let dynamicImporters: string[] | undefined;
+  let importedIds: string[] | undefined;
+  let dynamicallyImportedIds: string[] | undefined;
+  let exports: string[] | undefined;
+  let isEntry: boolean | undefined;
+  let inputFormat: ModuleInfo['inputFormat'] | undefined;
   return {
     get ast() {
       return unsupported('ModuleInfo#ast');
@@ -32,13 +41,48 @@ export function transformModuleInfo(
       return info.code;
     },
     id,
-    importers: info.importers,
-    dynamicImporters: info.dynamicImporters,
-    importedIds: info.importedIds,
-    dynamicallyImportedIds: info.dynamicallyImportedIds,
-    exports: info.exports,
-    isEntry: info.isEntry,
-    inputFormat: info.inputFormat,
+    get importers() {
+      return (importers ??= info.importers);
+    },
+    set importers(value) {
+      importers = value;
+    },
+    get dynamicImporters() {
+      return (dynamicImporters ??= info.dynamicImporters);
+    },
+    set dynamicImporters(value) {
+      dynamicImporters = value;
+    },
+    get importedIds() {
+      return (importedIds ??= info.importedIds);
+    },
+    set importedIds(value) {
+      importedIds = value;
+    },
+    get dynamicallyImportedIds() {
+      return (dynamicallyImportedIds ??= info.dynamicallyImportedIds);
+    },
+    set dynamicallyImportedIds(value) {
+      dynamicallyImportedIds = value;
+    },
+    get exports() {
+      return (exports ??= info.exports);
+    },
+    set exports(value) {
+      exports = value;
+    },
+    get isEntry() {
+      return (isEntry ??= info.isEntry);
+    },
+    set isEntry(value) {
+      isEntry = value;
+    },
+    get inputFormat() {
+      return (inputFormat ??= info.inputFormat);
+    },
+    set inputFormat(value) {
+      inputFormat = value;
+    },
     meta: option.meta,
     // Each read asks Rust, so an info object that a plugin keeps stays current.
     get moduleSideEffects() {

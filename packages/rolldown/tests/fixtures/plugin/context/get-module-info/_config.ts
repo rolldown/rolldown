@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { GetModuleInfo } from 'rolldown';
+import type { GetModuleInfo, ModuleInfo } from 'rolldown';
 import { defineTest } from 'rolldown-tests';
 import { expect } from 'vitest';
 
@@ -48,6 +48,7 @@ export default defineTest({
                 expect(moduleInfo.meta).toStrictEqual(meta);
                 expect(moduleInfo.meta).not.toBe(meta);
                 expect(moduleInfo.exports).toStrictEqual(['result', '*']);
+                expectCopyable(moduleInfo);
                 break;
               case path.join(import.meta.dirname, 'static.js'):
                 expect(moduleInfo.importedIds).toStrictEqual([]);
@@ -81,4 +82,34 @@ export default defineTest({
 function testGetModuleInfoThis(getModuleInfo: GetModuleInfo) {
   const moduleInfo = getModuleInfo(path.join(import.meta.dirname, 'main.js'))!;
   expect(moduleInfo.isEntry).toBe(true);
+}
+
+// Vite copies infos with `Object.defineProperties({}, Object.getOwnPropertyDescriptors(info))`, so
+// each field must be an own property that still works on the copy.
+function expectCopyable(info: ModuleInfo) {
+  expect(Object.keys(info)).toStrictEqual([
+    'ast',
+    'code',
+    'id',
+    'importers',
+    'dynamicImporters',
+    'importedIds',
+    'dynamicallyImportedIds',
+    'exports',
+    'isEntry',
+    'inputFormat',
+    'meta',
+    'moduleSideEffects',
+  ]);
+  const copy: Partial<ModuleInfo> = Object.defineProperties(
+    {},
+    Object.getOwnPropertyDescriptors(info),
+  );
+  for (const key of ['importers', 'importedIds', 'exports', 'isEntry', 'inputFormat'] as const) {
+    expect(copy[key], key).toStrictEqual(info[key]);
+  }
+  // A field keeps its array between reads, and a plugin can still assign it.
+  expect(info.importedIds).toBe(info.importedIds);
+  info.importers = ['x'];
+  expect(info.importers).toStrictEqual(['x']);
 }

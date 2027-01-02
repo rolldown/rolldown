@@ -41,6 +41,46 @@ test.each([
   expect(runRoot(built, 'main.js')).toMatchObject({ error: null, logs: [...logs, 'entry:string'] });
 });
 
+test.each([
+  {
+    name: 'unused',
+    entry: "__log('entry');",
+    logs: ['entry:string', 'db:string', 'lazy:string 1:number'],
+  },
+  {
+    name: 'used',
+    entry: "__log('entry', other);",
+    logs: ['db:string', 'entry:string 1:number', 'lazy:string 1:number'],
+  },
+  // A separate import of db can put it in a shared chunk. The inlined value
+  // alone won't load that chunk, so check that db still runs before lazy.
+  {
+    name: 'db as a dynamic entry',
+    entry: "import 'other'; if (globalThis.loadDb) import('db');",
+    logs: ['db:string', 'lazy:string 1:number'],
+  },
+  {
+    name: 'db imported by a second entry',
+    entry: "import 'other'; if (globalThis.loadDb) import('second');",
+    logs: ['db:string', 'lazy:string 1:number'],
+  },
+])('loads the re-export before its first reader ($name)', async ({ name, entry, logs }) => {
+  const built = await buildCase(`reexport-lazy-${name}`, 'off', {
+    input: { main: 'main' },
+    inputOptions: { treeshake: { moduleSideEffects: (id) => id !== 'edge' } },
+    output: { strictExecutionOrder: false },
+    modules: {
+      main: `import { other } from 'edge'; ${entry} globalThis.__chain = import('lazy');`,
+      lazy: "import { other } from 'edge'; __log('lazy', other);",
+      second: "import 'db'; __log('second');",
+      edge: "export { other } from 'db';",
+      db: "__log('db'); export { other } from 'other';",
+      other: 'export const other = 1;',
+    },
+  });
+  expect(runRoot(built, 'main.js')).toMatchObject({ error: null, logs });
+});
+
 // A star exposes bridge's binding without creating a new import binding in the reader.
 test.each([
   ['entry', "export * from 'bridge';"],

@@ -216,8 +216,16 @@ index because a repeated property can return the same namespace before reaching 
 An intermediate needs both a live read through it and a dependency from an included
 module. The two can come from different files. For example, a named import can supply
 the dependency while a namespace read in another file needs the initializer. Two bit
-sets track these facts in either order, leaving chunk placement unchanged.
+sets track these facts in either order.
 Deferred wrappers keep their [eager initialization dependencies](../../import-defer/implementation.md).
+
+When a dynamic entry is the only reader and has its own dependency on the
+intermediate, an unused import in the eager entry must not pull that initializer
+into the eager chunk. Before chunk placement, `prune_unused_reexport_dependencies`
+removes those unused edges only when no entry, direct import or live forwarder
+also requires the intermediate. A shared initializer could otherwise end up in
+a separate chunk the reader never imports, since the emitted binding refers to
+the final declaration.
 
 Binding demand retains initialization as well as the declaration. In
 `tree_shaking/include_statements.rs`, `demand_esm_initialization` retains a wrapped ESM owner's

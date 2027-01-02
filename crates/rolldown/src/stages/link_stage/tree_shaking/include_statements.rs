@@ -132,6 +132,10 @@ struct ReexportEffects {
   /// A live read and an included importer can reach the same module in either order.
   read: ModuleInclusionVec,
   reachable: ModuleInclusionVec,
+  /// Importers that only need an intermediate when a binding is read.
+  conditional_importers: ModuleInclusionVec,
+  /// The first reader of each intermediate, removed on a read from another module.
+  sole_reader: FxHashMap<ModuleIdx, ModuleIdx>,
   /// Direct sources of flattened star bindings, indexed only for stars we read.
   stars: FxHashMap<ModuleIdx, StarExportSources>,
   /// Worklist and cycle guard for one read. A namespace access advances the property index.
@@ -257,6 +261,7 @@ impl<'a> IncludeContext<'a> {
       reexport_effects: ReexportEffects {
         read: IndexBitSet::new(modules.len()),
         reachable: IndexBitSet::new(modules.len()),
+        conditional_importers: IndexBitSet::new(modules.len()),
         ..Default::default()
       },
       pending: Vec::new(),
@@ -505,12 +510,19 @@ impl LinkStage<'_> {
     self.kept_inlined_constant_reads = std::mem::take(&mut context.kept_inlined_constant_reads);
     self.inlined_constant_folded_owners =
       std::mem::take(&mut context.inlined_constant_folded_owners);
+    let reexport_effects = std::mem::take(&mut context.reexport_effects);
 
     // Setting the json module none self reference included symbol map
     for (mi, set) in std::mem::take(&mut context.json_module_none_self_reference_included_symbol) {
       let module = self.module_table[mi].as_normal_mut().expect("should be a normal module");
       _ = module.ecma_view.json_module_none_self_reference_included_symbol.insert(Box::new(set));
     }
+
+    self.prune_unused_reexport_dependencies(
+      reexport_effects,
+      &included_dynamic_entry,
+      &is_module_included_vec,
+    );
 
     let dropped_source_phase_calls = if self.options.treeshake.is_some() {
       dropped_source_phase_calls(&self.module_table)
@@ -642,6 +654,45 @@ impl LinkStage<'_> {
         self.metas.iter().map(|meta| meta.stmt_info_included.bit_count()).sum::<u32>(),
       "tree shaking inclusion ready"
     );
+  }
+
+  /// An unused import must not move a lazy reader's initializer into the eager chunk.
+  /// See internal-docs/linking/reference-needed-symbols/implementation.md.
+  fn prune_unused_reexport_dependencies(
+    &mut self,
+    effects: ReexportEffects,
+    dynamic_entries: &FxHashSet<ModuleIdx>,
+    included: &ModuleInclusionVec,
+  ) {
+    let ReexportEffects { read, conditional_importers, mut sole_reader, .. } = effects;
+    // A namespace read can rely on a dependency supplied by a different file.
+    sole_reader.retain(|&target, reader| {
+      dynamic_entries.contains(reader)
+        && self.metas[*reader].dependencies.contains(&target)
+        && !self.entries.contains_key(&target)
+    });
+    if sole_reader.is_empty() {
+      return;
+    }
+
+    // Direct imports and live forwarders can require the same initializer. Keep
+    // its placement if it could end up in a shared chunk the reader never imports.
+    for importer in included.index_of_one() {
+      let meta = &self.metas[importer];
+      let required = if conditional_importers.has_bit(importer) && !read.has_bit(importer) {
+        meta.direct_dependency_count
+      } else {
+        meta.dependencies.len()
+      };
+      for target in &meta.dependencies.as_slice()[..required] {
+        sole_reader.remove(target);
+      }
+    }
+    for importer in conditional_importers.index_of_one() {
+      self.metas[importer]
+        .dependencies
+        .retain(|target| sole_reader.get(target).is_none_or(|&reader| reader == importer));
+    }
   }
 }
 
@@ -876,6 +927,9 @@ fn include_side_effectful_dependencies(ctx: &mut IncludeContext, module: &Normal
     }
     // The importer supplying the dependency need not be the one reading it.
     let effects = &mut ctx.reexport_effects;
+    if dependencies.len() > module_meta.direct_dependency_count {
+      effects.conditional_importers.set_bit(module.idx);
+    }
     for &target in &dependencies[module_meta.direct_dependency_count..] {
       if effects.reachable.set_bit(target) && effects.read.has_bit(target) {
         ctx.pending.push(WorkItem::Module(target));
@@ -951,18 +1005,27 @@ fn include_reexport_effects(
     SymbolOrMemberExprRef::Symbol(_) => &[][..],
     SymbolOrMemberExprRef::MemberExpr(expr) => expr.prop_and_span_list.as_slice(),
   };
-  let ReexportEffects { reachable, read, stars, visited } = &mut ctx.reexport_effects;
+  let ReexportEffects { reachable, read, sole_reader, stars, visited, .. } =
+    &mut ctx.reexport_effects;
   visited.clear();
   visited.insert((reader, Some(binding), 0));
   let mut cursor = 0;
   while let Some(&(idx, binding, mut offset)) = visited.get_index(cursor) {
     cursor += 1;
-    if !ctx.is_module_included_vec.has_bit(idx)
-      && modules[idx].side_effects().has_side_effects()
-      && read.set_bit(idx)
-      && reachable.has_bit(idx)
-    {
-      ctx.pending.push(WorkItem::Module(idx));
+    // The root is the reader itself. Beyond it, record reads even if another
+    // import already included the module, so traversal order cannot hide sharing.
+    let included = ctx.is_module_included_vec.has_bit(idx);
+    if (!included || idx != reader) && modules[idx].side_effects().has_side_effects() {
+      if read.set_bit(idx) {
+        if !included && reachable.has_bit(idx) {
+          ctx.pending.push(WorkItem::Module(idx));
+        }
+        if metas[reader].dependencies.len() > metas[reader].direct_dependency_count {
+          sole_reader.insert(idx, reader);
+        }
+      } else if sole_reader.get(&idx).is_some_and(|&other| other != reader) {
+        sole_reader.remove(&idx);
+      }
     }
     let Some(binding) = binding else { continue };
     let Some(module) = modules[idx].as_normal() else { continue };

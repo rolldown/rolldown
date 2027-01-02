@@ -1,0 +1,136 @@
+---
+source: crates/rolldown_testing/src/integration_test.rs
+---
+# Assets
+
+## main.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+// setup.js
+function init_setup() {
+	return (init_setup = __esmMin((() => {
+		(globalThis.order ??= []).push("setup");
+	})))();
+}
+// main.js
+var result;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_setup();
+		(globalThis.order ??= []).push("main");
+		result = ["app", globalThis.order];
+	})))();
+}
+init_main();
+export { result };
+
+```
+
+# Variant: on-demand: [on_demand_wrapping: true]
+
+## Assets
+
+### main.js
+
+```js
+// setup.js
+(globalThis.order ??= []).push("setup");
+// main.js
+(globalThis.order ??= []).push("main");
+const result = ["app", globalThis.order];
+export { result };
+
+```
+
+# Variant: preserve-modules-wrap-all: [preserve_modules: true]
+
+## Assets
+
+### main.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+import { init_setup } from "./setup.js";
+// main.js
+var result;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_setup();
+		(globalThis.order ??= []).push("main");
+		result = ["app", globalThis.order];
+	})))();
+}
+init_main();
+export { result };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin };
+
+```
+
+### setup.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+// setup.js
+function init_setup() {
+	return (init_setup = __esmMin((() => {
+		(globalThis.order ??= []).push("setup");
+	})))();
+}
+init_setup();
+export { init_setup };
+
+```
+
+# Variant: preserve-modules-on-demand: [on_demand_wrapping: true] [preserve_modules: true]
+
+## Assets
+
+### main.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+import { init_setup } from "./setup.js";
+// main.js
+var result;
+function init_main() {
+	return (init_main = __esmMin((() => {
+		init_setup();
+		(globalThis.order ??= []).push("main");
+		result = ["app", globalThis.order];
+	})))();
+}
+init_main();
+export { result };
+
+```
+
+### rolldown-runtime.js
+
+```js
+// HIDDEN [\0rolldown/runtime.js]
+export { __esmMin };
+
+```
+
+### setup.js
+
+```js
+import { __esmMin } from "./rolldown-runtime.js";
+// setup.js
+function init_setup() {
+	return (init_setup = __esmMin((() => {
+		(globalThis.order ??= []).push("setup");
+	})))();
+}
+init_setup();
+export { init_setup };
+
+```

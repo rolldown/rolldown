@@ -30,8 +30,8 @@ var outer_exports = /* @__PURE__ */ __exportAll({
 var OUTER;
 function init_outer() {
 	return (init_outer = __esmMin((() => {
-		init_mixed();
 		init_leaf();
+		init_mixed();
 		OUTER = "outer";
 	})))();
 }

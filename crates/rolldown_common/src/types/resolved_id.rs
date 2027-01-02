@@ -142,9 +142,15 @@ impl ResolvedId {
   /// stays in effect for those modules.
   pub fn package_json_side_effects(&self) -> Option<bool> {
     let package_json = self.package_json.as_ref()?;
-    let package_root = package_json.realpath().parent()?;
-    let module_path_relative_to_package = self.id.relative_path(package_root);
-    package_json.check_side_effects_for(&module_path_relative_to_package.to_string_lossy())
+    package_json.check_side_effects_for(|| {
+      let package_root = package_json.realpath().parent()?;
+      let relative_path = self.id.relative_path(package_root);
+      let path = relative_path
+        .into_os_string()
+        .into_string()
+        .unwrap_or_else(|path| path.to_string_lossy().into_owned());
+      Some(path.into())
+    })
   }
 }
 

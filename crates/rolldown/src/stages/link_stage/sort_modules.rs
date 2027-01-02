@@ -8,7 +8,7 @@ use rolldown_common::{
   EcmaModuleAstUsage, EntryPointKind, Module, ModuleIdx, ResolvedImportRecord,
 };
 use rolldown_error::{BuildDiagnostic, EventKindSwitcher};
-use rolldown_utils::{IndexBitSet, node_builtin::is_node_like_builtin, rustc_hash::FxHashSetExt};
+use rolldown_utils::{IndexBitSet, node_builtin::is_node_like_builtin};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::LinkStage;
@@ -48,7 +48,8 @@ impl LinkStage<'_> {
 
     let mut next_exec_order = 0;
 
-    let mut executed_ids = FxHashSet::with_capacity(self.module_table.modules.len());
+    // See internal-docs/linking/module-execution-order/implementation.md.
+    let mut executed_ids = IndexBitSet::new(self.module_table.modules.len());
     let mut stack_indexes_of_executing_id = FxHashMap::default();
 
     let mut sorted_modules = Vec::with_capacity(self.module_table.modules.len());
@@ -61,28 +62,7 @@ impl LinkStage<'_> {
     while let Some(status) = execution_stack.pop() {
       match status {
         Status::ToBeExecuted(id) => {
-          if executed_ids.contains(&id) {
-            // Try to check if there is a circular dependency
-            if let Some(index) = stack_indexes_of_executing_id.get(&id).copied() {
-              let (root, start) = open_cycle.unwrap_or((index, next_exec_order));
-              open_cycle = Some((index.min(root), start));
-              if self.options.checks.contains(EventKindSwitcher::CircularDependency) {
-                // Executing
-                let cycles = execution_stack[index..]
-                  .iter()
-                  .filter_map(|action| match action {
-                    // Only modules with `Status::WaitForExit` are on the execution chain
-                    Status::ToBeExecuted(_) => None,
-                    Status::WaitForExit(id) => Some(*id),
-                  })
-                  .chain(iter::once(id))
-                  .collect::<Box<[_]>>();
-                circular_dependencies.insert(cycles);
-              }
-            }
-            // It's already executed in other import chain, no need to execute again
-          } else {
-            executed_ids.insert(id);
+          if executed_ids.set_bit(id) {
             execution_stack.push(Status::WaitForExit(id));
             debug_assert!(
               !stack_indexes_of_executing_id.contains_key(&id),
@@ -106,6 +86,22 @@ impl LinkStage<'_> {
                 .rev()
                 .map(Status::ToBeExecuted),
             );
+          } else if let Some(index) = stack_indexes_of_executing_id.get(&id).copied() {
+            let (root, start) = open_cycle.unwrap_or((index, next_exec_order));
+            open_cycle = Some((index.min(root), start));
+            if self.options.checks.contains(EventKindSwitcher::CircularDependency) {
+              // Executing
+              let cycles = execution_stack[index..]
+                .iter()
+                .filter_map(|action| match action {
+                  // Only modules with `Status::WaitForExit` are on the execution chain
+                  Status::ToBeExecuted(_) => None,
+                  Status::WaitForExit(id) => Some(*id),
+                })
+                .chain(iter::once(id))
+                .collect::<Box<[_]>>();
+              circular_dependencies.insert(cycles);
+            }
           }
         }
         Status::WaitForExit(id) => {
@@ -171,22 +167,6 @@ impl LinkStage<'_> {
       order.extend(rest);
       return order;
     }
-    // Marks `idx` and what it statically imports, directly or transitively, in `reached`, and
-    // returns the modules it marked.
-    let static_reach = |idx: ModuleIdx, reached: &mut IndexBitSet<ModuleIdx>| {
-      let mut marked = vec![];
-      let mut stack = vec![idx];
-      while let Some(idx) = stack.pop() {
-        if reached.set_bit(idx) {
-          marked.push(idx);
-          let records = modules[idx].import_records().iter();
-          stack.extend(
-            records.filter(|rec| rec.kind.is_static()).filter_map(|rec| rec.resolved_module),
-          );
-        }
-      }
-      marked
-    };
     let node = |idx: ModuleIdx| NodeIndex::new(idx.index());
     // Dominators in the import graph, rooted at the input and emitted entries, and the positions
     // a depth-first walk of the dominator tree gives each module and the modules it dominates:
@@ -230,11 +210,11 @@ impl LinkStage<'_> {
     });
     let mut evaluated = IndexBitSet::new(modules.len());
     for &idx in &order {
-      static_reach(idx, &mut evaluated);
+      self.static_reach(idx, &mut evaluated).for_each(drop);
     }
     for &x in &rest {
       // The modules first walked from `x`.
-      let mut pending = static_reach(x, &mut evaluated);
+      let mut pending: Vec<_> = self.static_reach(x, &mut evaluated).collect();
       // Only an entry among them can be walked before `x`: build the dominator tree only then.
       if pending.iter().any(|&idx| idx != x && self.entries.contains_key(&idx)) {
         let (dominators, ranges) = &*dominators;
@@ -258,13 +238,16 @@ impl LinkStage<'_> {
           let exclusive = rest.iter().all(|&entry| {
             !importers.has_bit(entry) || ranges[z.index()].contains(&ranges[entry.index()].start)
           });
+          if !exclusive {
+            continue;
+          }
           let mut loaded = IndexBitSet::new(modules.len());
-          let ordered = static_reach(z, &mut loaded).into_iter().all(|idx| match &modules[idx] {
+          let ordered = self.static_reach(z, &mut loaded).all(|idx| match &modules[idx] {
             Module::Normal(module) => !module.ast_usage.contains(EcmaModuleAstUsage::TopLevelAwait),
             // Any `node:` or `bun:` id is a built-in, and no built-in uses top-level await.
             Module::External(module) => is_node_like_builtin(&module.id),
           });
-          if exclusive && ordered {
+          if ordered {
             order.push(z);
             pending.retain(|&idx| !loaded.has_bit(idx));
           }
@@ -273,5 +256,27 @@ impl LinkStage<'_> {
       order.push(x);
     }
     order
+  }
+
+  /// Marks and yields newly reached modules as the caller walks static imports.
+  fn static_reach(
+    &self,
+    idx: ModuleIdx,
+    reached: &mut IndexBitSet<ModuleIdx>,
+  ) -> impl Iterator<Item = ModuleIdx> {
+    let modules = &self.module_table.modules;
+    let mut stack = vec![idx];
+    iter::from_fn(move || {
+      while let Some(idx) = stack.pop() {
+        if reached.set_bit(idx) {
+          let records = modules[idx].import_records().iter();
+          stack.extend(
+            records.filter(|rec| rec.kind.is_static()).filter_map(|rec| rec.resolved_module),
+          );
+          return Some(idx);
+        }
+      }
+      None
+    })
   }
 }

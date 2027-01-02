@@ -3,7 +3,7 @@ use std::{borrow::Cow, hash::Hash, mem, path::Path};
 use arcstr::ArcStr;
 use futures::future::try_join_all;
 use itertools::{Either, Itertools};
-use oxc_index::IndexVec;
+use oxc_index::{IndexVec, index_vec};
 use rolldown_common::{
   Asset, HashCharacters, InsChunkIdx, InstantiatedChunk, InstantiationKind,
   NormalizedBundlerOptions, PathsOutputOption, SourceMapType, StaticImport, StrOrBytes,
@@ -15,14 +15,13 @@ use rolldown_utils::{
   base64::to_url_safe_base64,
   concat_string,
   hash_placeholder::{
-    HASH_PLACEHOLDER_LEFT_FINDER, find_hash_placeholders, replace_placeholder_with_hash,
-    visit_with_placeholders_defaulted,
+    HASH_PLACEHOLDER_LEFT_FINDER, replace_placeholder_with_hash, visit_with_placeholders_defaulted,
   },
   rayon::{
     IntoParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator,
   },
   rustc_hash::FxHashSetExt,
-  xxhash::{encode_hash_with_base, xxhash_base64_url},
+  xxhash::{encode_hash_with_base, xxhash_base64_url, xxhash_with_base},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use xxhash_rust::xxh3::{Xxh3, Xxh3Default};
@@ -51,14 +50,13 @@ pub async fn finalize_assets(
     .par_iter_mut()
     .filter_map(|chunk| {
       let map = chunk.map.as_mut()?;
-      let ecma_meta = &mut chunk.ecma_meta;
       let filename = chunk.preliminary_filename.as_str();
-      let file_path = options.cwd.join(&options.out_dir).join(filename);
-      ecma_meta.file_dir =
-        file_path.parent().expect("chunk file name should have a parent").to_path_buf();
-      Some(prepare_sourcemap(options, map, &ecma_meta.file_dir, filename))
+      let mut file_dir = options.cwd.join(&options.out_dir).join(filename);
+      assert!(file_dir.pop(), "chunk file name should have a parent");
+      Some(prepare_sourcemap(options, map, file_dir, filename))
     })
     .collect::<Vec<_>>();
+  let has_sourcemaps = !maps.is_empty();
   try_join_all(maps).await?;
 
   let ins_chunk_idx_by_placeholder = index_instantiated_chunks
@@ -71,24 +69,10 @@ pub async fn finalize_assets(
     .flatten()
     .collect::<FxHashMap<_, _>>();
 
-  let index_direct_dependencies: IndexVec<InsChunkIdx, Vec<InsChunkIdx>> =
-    index_instantiated_chunks
-      .par_iter()
-      .map(|asset| {
-        if let StrOrBytes::Str(content) = &asset.content {
-          find_hash_placeholders(content, &HASH_PLACEHOLDER_LEFT_FINDER)
-            .filter_map(|(_, _, placeholder)| {
-              ins_chunk_idx_by_placeholder.get(placeholder).copied()
-            })
-            .collect_vec()
-        } else {
-          vec![]
-        }
-      })
-      .collect::<Vec<_>>()
-      .into();
-
-  let index_sourcemap_hash_placeholders: IndexVec<InsChunkIdx, Option<Vec<String>>> =
+  // Finalization also validates UTF-8 and converts byte content to strings.
+  let index_sourcemap_hash_placeholders = (has_sourcemaps
+    || index_instantiated_chunks.iter().any(|chunk| matches!(chunk.content, StrOrBytes::Bytes(_))))
+  .then(|| {
     index_instantiated_chunks
       .iter()
       .map(|chunk| {
@@ -98,13 +82,15 @@ pub async fn finalize_assets(
           .and_then(|filename| filename.hash_placeholder())
           .map(<[String]>::to_vec)
       })
-      .collect::<Vec<_>>()
-      .into();
+      .collect::<IndexVec<InsChunkIdx, _>>()
+  });
 
   let hash_base = hash_characters.base();
+  let mut index_direct_dependencies = index_vec![Vec::new(); index_instantiated_chunks.len()];
   let index_standalone_content_hashes: IndexVec<InsChunkIdx, String> = index_instantiated_chunks
     .par_iter()
-    .map(|chunk| {
+    .zip(index_direct_dependencies.par_iter_mut())
+    .map(|(chunk, dependencies)| {
       // Normalize rolldown-generated placeholders before hashing so the hash is stable across
       // their (transient) index drift. See `internal-docs/chunk-hash/implementation.md` for the full reasoning.
       let mut hash = match &chunk.content {
@@ -113,7 +99,13 @@ pub async fn finalize_assets(
           visit_with_placeholders_defaulted(
             content,
             &HASH_PLACEHOLDER_LEFT_FINDER,
-            |placeholder| ins_chunk_idx_by_placeholder.contains_key(placeholder),
+            |placeholder| {
+              let Some(&idx) = ins_chunk_idx_by_placeholder.get(placeholder) else {
+                return false;
+              };
+              dependencies.push(idx);
+              true
+            },
             |bytes| hasher.update(bytes),
           );
           hash_sourcemap_comment(&mut hasher, chunk, &ins_chunk_idx_by_placeholder, options)?;
@@ -199,9 +191,6 @@ pub async fn finalize_assets(
         .into()
       });
       if let Some(map) = &mut instantiated_chunk.map {
-        let file_path = options.cwd.join(&options.out_dir).join(filename.as_str());
-        ecma_meta.file_dir =
-          file_path.parent().expect("chunk file name should have a parent").to_path_buf();
         // An empty filename has no basename; output validation rejects it later.
         let filename_path = Path::new(filename.as_str());
         map.set_file(filename_path.file_name().map_or(filename.as_str(), |n| n.to_str().unwrap()));
@@ -262,7 +251,9 @@ pub async fn finalize_assets(
     }
   });
 
-  finalize_sourcemaps(&mut assets, &index_sourcemap_hash_placeholders, options, hash_base)?;
+  if let Some(placeholders) = index_sourcemap_hash_placeholders {
+    finalize_sourcemaps(&mut assets, &placeholders, options, hash_base)?;
+  }
 
   Ok(assets)
 }
@@ -313,14 +304,7 @@ fn hash_sourcemap_comment(
           &map_hasher.digest128().to_le_bytes(),
           options.hash_characters.base(),
         );
-        let map_hashes = placeholders
-          .iter()
-          .map(|placeholder| (placeholder.clone(), &map_hash[..placeholder.len()]))
-          .collect();
-        map_filename = Cow::Owned(
-          replace_placeholder_with_hash(&map_filename, &map_hashes, &HASH_PLACEHOLDER_LEFT_FINDER)
-            .into_owned(),
-        );
+        map_filename = Cow::Owned(resolve_sourcemap_hash(&map_filename, placeholders, &map_hash));
       }
       // Normalize the raw filename before URL encoding escapes the placeholder delimiters.
       let mut normalized_filename = Vec::with_capacity(map_filename.len());
@@ -345,37 +329,29 @@ fn finalize_sourcemaps(
   options: &NormalizedBundlerOptions,
   hash_base: u8,
 ) -> BuildResult<()> {
-  // Inline sourcemaps also resolve `[hash]`: the name is still reported on the output chunk
-  // even though no `.map` asset is written.
-  let sourcemap_final_hashes =
-    generate_sourcemap_hashes_by_idx(assets, index_sourcemap_hash_placeholders, hash_base);
-  let sourcemap_hashes_by_placeholder =
-    get_sourcemap_hashes_by_placeholder(&sourcemap_final_hashes, index_sourcemap_hash_placeholders)
-      .collect::<FxHashMap<_, _>>();
-
   let derived = assets
     .par_iter_mut()
-    .map(|asset| -> BuildResult<_> {
+    .zip(index_sourcemap_hash_placeholders.par_iter())
+    .map(|(asset, placeholders)| -> BuildResult<_> {
       let InstantiationKind::Ecma(meta) = &mut asset.meta else {
         return Ok(None);
       };
-      if let Some(filename) = &mut meta.sourcemap_filename
-        && let Cow::Owned(replaced) = replace_placeholder_with_hash(
-          filename,
-          &sourcemap_hashes_by_placeholder,
-          &HASH_PLACEHOLDER_LEFT_FINDER,
-        )
-      {
-        *filename = replaced;
-      }
-
       let mut code = mem::take(&mut asset.content).try_into_string()?;
       let emitted = if let Some(map) = &mut asset.map {
+        // Inline maps also report a filename. Hash before adding debug IDs.
+        // See internal-docs/chunk-hash/implementation.md.
+        let mut serialized = None;
+        if let (Some(filename), Some(placeholders)) = (&mut meta.sourcemap_filename, placeholders) {
+          let json = map.to_json_string();
+          let hash = xxhash_with_base(json.as_bytes(), hash_base);
+          *filename = resolve_sourcemap_hash(filename, placeholders, &hash);
+          serialized = Some(json);
+        }
         let filename = meta
           .sourcemap_filename
           .as_deref()
           .map_or_else(|| Cow::Owned(concat_string!(asset.filename, ".map")), Cow::Borrowed);
-        emit_sourcemap(options, &mut code, map, &filename, meta.debug_id)?
+        emit_sourcemap(options, &mut code, map, &filename, meta.debug_id, serialized)?
       } else {
         None
       };
@@ -428,40 +404,12 @@ fn replace_sourcemap_source_placeholders(
   }
 }
 
-fn generate_sourcemap_hashes_by_idx(
-  assets: &AssetVec,
-  index_sourcemap_hash_placeholders: &IndexVec<InsChunkIdx, Option<Vec<String>>>,
-  hash_base: u8,
-) -> Vec<(InsChunkIdx, String)> {
-  assets
-    .par_iter()
-    .enumerate()
-    .filter_map(|(idx, asset)| {
-      let idx = InsChunkIdx::from(idx);
-      let (Some(map), InstantiationKind::Ecma(_)) = (&asset.map, &asset.meta) else {
-        return None;
-      };
-      index_sourcemap_hash_placeholders[idx].as_ref()?;
-      let mut hasher = Xxh3::default();
-      hasher.update(map.to_json_string().as_bytes());
-      let hash = encode_hash_with_base(&hasher.digest128().to_le_bytes(), hash_base);
-      Some((idx, hash))
-    })
-    .collect()
-}
-
-fn get_sourcemap_hashes_by_placeholder<'a>(
-  sourcemap_final_hashes: &'a [(InsChunkIdx, String)],
-  index_sourcemap_hash_placeholders: &IndexVec<InsChunkIdx, Option<Vec<String>>>,
-) -> impl Iterator<Item = (String, &'a str)> {
-  sourcemap_final_hashes
+fn resolve_sourcemap_hash(filename: &str, placeholders: &[String], hash: &str) -> String {
+  let hashes = placeholders
     .iter()
-    .filter_map(|(idx, hash)| {
-      index_sourcemap_hash_placeholders[*idx].as_ref().map(|placeholders| {
-        placeholders.iter().map(|placeholder| (placeholder.clone(), &hash[..placeholder.len()]))
-      })
-    })
-    .flatten()
+    .map(|placeholder| (placeholder.as_str(), &hash[..placeholder.len()]))
+    .collect();
+  replace_placeholder_with_hash(filename, &hashes, &HASH_PLACEHOLDER_LEFT_FINDER).into_owned()
 }
 
 // Bound the memory retained by each thread even when the walk records many repeated references.
@@ -496,6 +444,10 @@ fn visit_transitive_dependencies(
   index_direct_dependencies: &IndexVec<InsChunkIdx, Vec<InsChunkIdx>>,
   mut visit: impl FnMut(InsChunkIdx),
 ) -> Option<u128> {
+  if index_direct_dependencies[index].is_empty() {
+    return None;
+  }
+
   TRANSITIVE_DEPS_SCRATCH.with_borrow_mut(|scratch| {
     let TransitiveDepsScratch { ordinals, touched, stack, repeated_refs } = scratch;
     if ordinals.len() < index_direct_dependencies.len() {

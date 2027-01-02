@@ -24,22 +24,25 @@ pub fn generate_pre_rendered_chunk(
   let is_entry = matches!(&chunk.kind, ChunkKind::EntryPoint { meta, .. } if meta.intersects(ChunkMeta::UserDefinedEntry | ChunkMeta::EmittedChunk));
   let is_dynamic_entry = matches!(&chunk.kind, ChunkKind::EntryPoint { meta, .. } if !meta.intersects(ChunkMeta::UserDefinedEntry | ChunkMeta::EmittedChunk));
 
+  let mut exports = get_chunk_export_names(chunk, graph);
+  exports.sort_unstable();
+
   RollupPreRenderedChunk {
     name: chunk_name.clone(),
     is_entry,
     is_dynamic_entry,
     facade_module_id: match &chunk.kind {
       ChunkKind::EntryPoint { module, .. } => {
-        Some(graph.module_table[*module].id().as_str().into())
+        Some(graph.module_table[*module].id().as_arc_str().clone().into())
       }
       ChunkKind::Common => None,
     },
     module_ids: chunk
       .modules
       .iter()
-      .map(|id| graph.module_table[*id].id().as_str().into())
+      .map(|id| graph.module_table[*id].id().as_arc_str().clone().into())
       .collect(),
-    exports: get_chunk_export_names(chunk, graph),
+    exports,
   }
 }
 

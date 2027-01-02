@@ -35,9 +35,9 @@
     "@rolldown/test-side-effects-field": "link:./package-fixtures/test-side-effects-field",
     "@rolldown/test-side-effects-field-glob": "file:./package-fixtures/test-side-effects-field-glob",
     "@types/node": "catalog:",
-    "source-map-js": "^1.3.0",
+    "source-map-js": "catalog:",
     "terser": "catalog:rollup-tests",
     "tsx": "catalog:",
-    "workerd": "1.20261210.1"
+    "workerd": "catalog:"
   }
 }

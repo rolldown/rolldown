@@ -684,25 +684,36 @@ fn create_import_declaration(
       Some(first)
     }
   };
-  if !specifiers.is_empty() {
+  let path = to_ecma_string_literal(path, ascii_only);
+  if let Some((first, rest)) = specifiers.split_first() {
+    ret.reserve(
+      "import {  } from ;\n".len()
+        + first_default_alias.map_or(0, |alias| alias.len() + ", ".len())
+        + specifiers.iter().map(String::len).sum::<usize>()
+        + rest.len() * ", ".len()
+        + path.len()
+        + with_clause.as_ref().map_or(0, |clause| 1 + clause.len()),
+    );
     ret.push_str("import ");
     if let Some(first_default_alias) = first_default_alias {
       ret.push_str(first_default_alias);
       ret.push_str(", ");
     }
     ret.push_str("{ ");
-    ret.push_str(&specifiers.join(", "));
+    ret.push_str(first);
+    for specifier in rest {
+      ret.push_str(", ");
+      ret.push_str(specifier);
+    }
     ret.push_str(" } from ");
-    ret.push_str(&to_ecma_string_literal(path, ascii_only));
   } else if let Some(first_default_alias) = first_default_alias {
     ret.push_str("import ");
     ret.push_str(first_default_alias);
     ret.push_str(" from ");
-    ret.push_str(&to_ecma_string_literal(path, ascii_only));
   } else {
     ret.push_str("import ");
-    ret.push_str(&to_ecma_string_literal(path, ascii_only));
   }
+  ret.push_str(&path);
 
   if let Some(with_clause) = with_clause {
     ret.push(' ');

@@ -75,6 +75,12 @@ pub struct EmittedPrebuiltChunk {
 }
 
 #[derive(Debug)]
+struct StoredAsset {
+  asset: OutputAsset,
+  source_hash: ArcStr,
+}
+
+#[derive(Debug)]
 pub struct FileEmitter {
   tx: Arc<Mutex<Option<futures::channel::mpsc::UnboundedSender<ModuleLoaderMsg>>>>,
   /// Maps the dedup key of an asset without an explicit file name to its reference id. The key is
@@ -82,7 +88,7 @@ pub struct FileEmitter {
   /// (see `emit_dev_asset`).
   dedup_key_to_reference_id: FxDashMap<ArcStr, ArcStr>,
   names: FxDashMap<ArcStr, u32>,
-  files: FxDashMap<ArcStr, OutputAsset>,
+  files: FxDashMap<ArcStr, StoredAsset>,
   chunks: FxDashMap<ArcStr, Arc<EmittedChunk>>,
   prebuilt_chunks: FxDashMap<ArcStr, Arc<EmittedPrebuiltChunk>>,
   /// True during the build phase (buildStart through buildEnd), false during the output
@@ -201,12 +207,13 @@ impl FileEmitter {
     // Deduplicate assets if an explicit fileName is not provided
     if file.file_name.is_none() {
       if self.options.is_dev_mode_enabled() {
-        return self.emit_dev_asset(file, &hash, asset_filename_template, sanitized_file_name);
+        return self.emit_dev_asset(file, hash, asset_filename_template, sanitized_file_name);
       }
       match self.dedup_key_to_reference_id.entry(hash.clone()) {
         Entry::Occupied(entry) => {
           let reference_id = entry.get().clone();
-          if let Some(mut output) = self.files.get_mut(&reference_id) {
+          if let Some(mut stored) = self.files.get_mut(&reference_id) {
+            let output = &mut stored.asset;
             // Re-pick the shortest name (ties broken lexicographically) only while building and
             // before the asset is flushed to a bundle. Afterwards its name may already have been
             // read via `get_file_name` and cached by a consumer (Vite does this in renderChunk),
@@ -250,7 +257,7 @@ impl FileEmitter {
           // so any concurrent Occupied branch always finds the files entry.
           self.insert_new_file(
             &mut file,
-            &hash,
+            hash,
             reference_id.clone(),
             asset_filename_template,
             sanitized_file_name,
@@ -273,7 +280,7 @@ impl FileEmitter {
     }
     self.insert_new_file(
       &mut file,
-      &hash,
+      hash,
       reference_id.clone(),
       asset_filename_template,
       sanitized_file_name,
@@ -283,7 +290,7 @@ impl FileEmitter {
 
   pub fn get_file_name(&self, reference_id: &str) -> anyhow::Result<ArcStr> {
     if let Some(file) = self.files.get(reference_id) {
-      return Ok(file.filename.clone());
+      return Ok(file.asset.filename.clone());
     }
     if let Some(chunk) = self.chunks.get(reference_id) {
       if let Some(filename) = chunk.file_name.as_ref() {
@@ -320,17 +327,18 @@ impl FileEmitter {
   fn emit_dev_asset(
     &self,
     mut file: EmittedAsset,
-    hash: &ArcStr,
+    hash: ArcStr,
     filename_template: Option<FilenameTemplate>,
     sanitized_file_name: Option<ArcStr>,
   ) -> anyhow::Result<ArcStr> {
     let (filename, immutable) =
-      self.render_file_name(hash, filename_template, sanitized_file_name)?;
+      self.render_file_name(&hash, filename_template, sanitized_file_name)?;
     let key: ArcStr = format!("{hash}\0{filename}").into();
     match self.dedup_key_to_reference_id.entry(key.clone()) {
       Entry::Occupied(entry) => {
         let reference_id = entry.get().clone();
-        if let Some(mut output) = self.files.get_mut(&reference_id) {
+        if let Some(mut stored) = self.files.get_mut(&reference_id) {
+          let output = &mut stored.asset;
           if let Some(name) = file.name {
             output.names.push(name);
           }
@@ -426,38 +434,41 @@ impl FileEmitter {
   fn insert_new_file(
     &self,
     file: &mut EmittedAsset,
-    hash: &ArcStr,
+    hash: ArcStr,
     reference_id: ArcStr,
     asset_filename_template: Option<FilenameTemplate>,
     sanitized_file_name: Option<ArcStr>,
   ) -> anyhow::Result<()> {
-    self.generate_file_name(file, hash, asset_filename_template, sanitized_file_name, None)?;
+    self.generate_file_name(file, &hash, asset_filename_template, sanitized_file_name, None)?;
     // The emitter is reused across dev-mode rebuilds. If this asset was already flushed
     // to a bundle but is now re-emitted with different content, mark it dirty so that
     // `add_additional_files` flushes it again instead of dropping the update.
     if self
       .emitted_file_source_hashes
       .get(&reference_id)
-      .is_some_and(|flushed_hash| &*flushed_hash != hash)
+      .is_some_and(|flushed_hash| *flushed_hash != hash)
     {
       self.emitted_files.remove(&reference_id);
     }
     self.files.insert(
       reference_id,
-      OutputAsset {
-        filename: file.file_name.clone().unwrap(),
-        immutable: file.immutable,
-        source: std::mem::take(&mut file.source),
-        names: std::mem::take(&mut file.name).map_or(vec![], |name| vec![name]),
-        original_file_names: std::mem::take(&mut file.original_file_name)
-          .map_or(vec![], |original_file_name| vec![original_file_name]),
+      StoredAsset {
+        source_hash: hash,
+        asset: OutputAsset {
+          filename: file.file_name.clone().unwrap(),
+          immutable: file.immutable,
+          source: std::mem::take(&mut file.source),
+          names: std::mem::take(&mut file.name).map_or(vec![], |name| vec![name]),
+          original_file_names: std::mem::take(&mut file.original_file_name)
+            .map_or(vec![], |original_file_name| vec![original_file_name]),
+        },
       },
     );
     Ok(())
   }
 
   pub fn asset_and_prebuilt_chunk_filenames(&self) -> impl Iterator<Item = ArcStr> + '_ {
-    let assets = self.files.iter().map(|file| file.filename.clone());
+    let assets = self.files.iter().map(|file| file.asset.filename.clone());
     assets.chain(self.prebuilt_chunks.iter().map(|chunk| chunk.file_name.clone()))
   }
 
@@ -479,16 +490,18 @@ impl FileEmitter {
 
     let mut additional_assets = Vec::new();
     self.files.iter_mut().for_each(|mut file| {
-      let (key, value) = file.pair_mut();
+      let (key, StoredAsset { asset: value, source_hash }) = file.pair_mut();
       if self.emitted_files.contains(key) {
         return;
       }
       self.emitted_files.insert(key.clone());
 
+      let previous_hash =
+        self.emitted_file_source_hashes.insert(key.clone(), std::mem::take(source_hash));
       // Follow rollup using lowercase filename to check conflicts. Only checked on the
       // first flush: a re-flush after the content changed (dev-mode rebuild, see
       // `insert_new_file`) reuses the same filename, which is not a conflict.
-      if !self.emitted_file_source_hashes.contains_key(key) {
+      if previous_hash.is_none() {
         let lowercase_filename = value.filename.as_str().to_lowercase().into();
         if !self.emitted_filenames.insert(lowercase_filename) {
           warnings.push(
@@ -496,12 +509,6 @@ impl FileEmitter {
           );
         }
       }
-
-      // Record the hash of the flushed source, so that a re-emission with unchanged
-      // content stays deduplicated and a changed one is flushed again.
-      let source_hash: ArcStr =
-        xxhash_with_base(value.source.as_bytes(), self.options.hash_characters.base()).into();
-      self.emitted_file_source_hashes.insert(key.clone(), source_hash);
 
       let mut names = std::mem::take(&mut value.names);
       names.sort_unstable_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));

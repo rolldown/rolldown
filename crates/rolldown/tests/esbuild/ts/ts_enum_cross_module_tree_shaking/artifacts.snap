@@ -7,14 +7,16 @@ source: crates/rolldown_testing/src/integration_test.rs
 
 ```js
 // enums.ts
-let a_keep = /* @__PURE__ */ function(a_keep) {
+let a_keep = {};
+(function(a_keep) {
 	a_keep[a_keep["x"] = false] = "x";
 	return a_keep;
-}({});
-let b_keep = /* @__PURE__ */ function(b_keep) {
+})(a_keep);
+let b_keep = {};
+(function(b_keep) {
 	b_keep[b_keep["x"] = foo] = "x";
 	return b_keep;
-}({});
+})(b_keep);
 let c_keep = /* @__PURE__ */ function(c_keep) {
 	c_keep[c_keep["x"] = 3] = "x";
 	return c_keep;

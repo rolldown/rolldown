@@ -11,6 +11,10 @@ pub async fn augment_chunk_hash(
   plugin_driver: &SharedPluginDriver,
   assets: &mut IndexInstantiatedChunks,
 ) -> Result<()> {
+  if plugin_driver.order_by_augment_chunk_hash_meta.is_empty() {
+    return Ok(());
+  }
+
   try_join_all(assets.iter_mut().map(|asset| async move {
     let augment_chunk_hash =
       plugin_driver.augment_chunk_hash(Arc::clone(&asset.ecma_meta.rendered_chunk)).await?;

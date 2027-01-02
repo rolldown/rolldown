@@ -18,9 +18,9 @@ pub enum PathsOutputOption {
 impl PathsOutputOption {
   /// Sync call — only works for the `FxHashMap` variant.
   /// The `Fn` variant should be pre-resolved via `resolve_all()` before sync access.
-  pub fn call(&self, id: &str) -> Option<String> {
+  pub fn call(&self, id: &str) -> Option<&str> {
     match self {
-      Self::FxHashMap(value) => value.get(id).cloned(),
+      Self::FxHashMap(value) => value.get(id).map(String::as_str),
       Self::Fn(_) => {
         // Hitting this branch means a caller attempted to use the sync API on an async
         // function-based configuration (e.g. `options.paths` instead of `resolved_paths`).

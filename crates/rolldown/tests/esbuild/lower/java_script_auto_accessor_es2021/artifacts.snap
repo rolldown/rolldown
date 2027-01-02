@@ -25,7 +25,7 @@ export { _classPrivateMethodInitSpec as a, _classPrivateFieldInitSpec as i, _cla
 import { a as _classPrivateMethodInitSpec, i as _classPrivateFieldInitSpec, n as _classPrivateFieldGet2, o as toPropertyKey, r as _assertClassBrand, t as _classPrivateFieldSet2 } from "./classPrivateFieldSet2.js";
 // js-define.js
 var _toPropertyKey2, _toPropertyKey3;
-let _Foo, _toPropertyKey4, _toPropertyKey5, _toPropertyKey6, _toPropertyKey7;
+let _Foo, _toPropertyKey4, _toPropertyKey5, _four_accessor_storage, _1_accessor_storage, _toPropertyKey6, _toPropertyKey7;
 let _one_accessor_storage = /* @__PURE__ */ new WeakMap();
 let _two_accessor_storage = /* @__PURE__ */ new WeakMap();
 let _Foo_brand = /* @__PURE__ */ new WeakSet();
@@ -66,8 +66,8 @@ _Foo = class Foo {
 		_1_accessor_storage._ = _assertClassBrand(Foo, _Foo, value);
 	}
 };
-var _four_accessor_storage = { _: 4 };
-var _1_accessor_storage = { _: 6 };
+_four_accessor_storage = { _: 4 };
+_1_accessor_storage = { _: 6 };
 
 ```
 
@@ -77,7 +77,7 @@ var _1_accessor_storage = { _: 6 };
 import { a as _classPrivateMethodInitSpec, i as _classPrivateFieldInitSpec, n as _classPrivateFieldGet2, o as toPropertyKey, r as _assertClassBrand, t as _classPrivateFieldSet2 } from "./classPrivateFieldSet2.js";
 // ts-assign/ts-assign.ts
 var _toPropertyKey2, _toPropertyKey3;
-let _Foo, _toPropertyKey4, _toPropertyKey5, _toPropertyKey6, _toPropertyKey7, _StaticNormal;
+let _Foo, _toPropertyKey4, _toPropertyKey5, _four_accessor_storage, _1_accessor_storage, _toPropertyKey6, _toPropertyKey7, _StaticNormal, _a_accessor_storage3;
 let _one_accessor_storage = /* @__PURE__ */ new WeakMap();
 let _two_accessor_storage = /* @__PURE__ */ new WeakMap();
 let _Foo_brand = /* @__PURE__ */ new WeakSet();
@@ -118,8 +118,8 @@ _Foo = class Foo {
 		_1_accessor_storage._ = _assertClassBrand(Foo, _Foo, value);
 	}
 };
-var _four_accessor_storage = { _: 4 };
-var _1_accessor_storage = { _: 6 };
+_four_accessor_storage = { _: 4 };
+_1_accessor_storage = { _: 6 };
 var StaticNormal = class StaticNormal {
 	static get a() {
 		return _assertClassBrand(StaticNormal, _StaticNormal, _a_accessor_storage3)._;
@@ -129,7 +129,7 @@ var StaticNormal = class StaticNormal {
 	}
 };
 _StaticNormal = StaticNormal;
-var _a_accessor_storage3 = { _: b };
+_a_accessor_storage3 = { _: b };
 StaticNormal.c = d;
 var StaticPrivate = class {};
 b;
@@ -144,7 +144,7 @@ import { a as _classPrivateMethodInitSpec, i as _classPrivateFieldInitSpec, n as
 // HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
 // ts-define/ts-define.ts
 var _toPropertyKey2, _toPropertyKey3;
-let _Foo, _toPropertyKey4, _toPropertyKey5, _toPropertyKey6, _toPropertyKey7, _StaticNormal;
+let _Foo, _toPropertyKey4, _toPropertyKey5, _four_accessor_storage, _1_accessor_storage, _toPropertyKey6, _toPropertyKey7, _StaticNormal, _a_accessor_storage3;
 let _one_accessor_storage = /* @__PURE__ */ new WeakMap();
 let _two_accessor_storage = /* @__PURE__ */ new WeakMap();
 let _Foo_brand = /* @__PURE__ */ new WeakSet();
@@ -185,8 +185,8 @@ _Foo = class Foo {
 		_1_accessor_storage._ = _assertClassBrand(Foo, _Foo, value);
 	}
 };
-var _four_accessor_storage = { _: 4 };
-var _1_accessor_storage = { _: 6 };
+_four_accessor_storage = { _: 4 };
+_1_accessor_storage = { _: 6 };
 var StaticNormal = class StaticNormal {
 	static get a() {
 		return _assertClassBrand(StaticNormal, _StaticNormal, _a_accessor_storage3)._;
@@ -196,7 +196,7 @@ var StaticNormal = class StaticNormal {
 	}
 };
 _StaticNormal = StaticNormal;
-var _a_accessor_storage3 = { _: b };
+_a_accessor_storage3 = { _: b };
 _defineProperty(StaticNormal, "c", d);
 var StaticPrivate = class {};
 b;

@@ -103,7 +103,7 @@ This covers a cycle in one chunk. If the chunks import each other, the wrapper c
 
 Each module has exactly one real visit — one `WaitForExit` push and one `exec_order` assignment. `ToBeExecuted` pushes, by contrast, are per-edge: the module is pushed once per incoming edge (static import, retained dynamic import when code splitting is disabled, or initial seed from the entry list / runtime), and any push past the first is popped and skipped cheaply via the `executed_ids` membership check. In a diamond `A → C, B → C`, C gets two `ToBeExecuted` pushes and one `WaitForExit` push.
 
-Overall work is O(N) real visits plus O(E) dependency pushes-and-skips, so total O(N + E), with constant-time hash set membership. `FxHashSet::with_capacity(module_count)` avoids rehashing on `executed_ids`.
+Overall work is O(N) real visits plus O(E) dependency pushes-and-skips, so total O(N + E). `executed_ids` uses one bit per module. `set_bit(id)` returns true only on the first visit.
 
 `entry_walk_order` adds one walk over the static imports of the entries, O(N + E) with a bit set. Only when the walk from a dynamic-import or emitted entry reaches another entry does it build the import graph and its dominator tree (petgraph's `simple_fast`, quadratic in the worst case), and then walk the static importers of the modules involved, O(N + E), once for each module that the walk reaches and that dominates the walked entry.
 

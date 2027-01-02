@@ -75,6 +75,17 @@ impl LinkStage<'_> {
       .map(|module| module.idx)
       .collect();
 
+    let import_defer = self.options.experimental.is_import_defer_enabled();
+    if queue.is_empty() {
+      // Clear provisional flags set by `mark_tla_before_tree_shaking` for import defer.
+      if import_defer {
+        for meta in &mut self.metas {
+          meta.is_tla_or_contains_tla_dependency = false;
+        }
+      }
+      return;
+    }
+
     let mut tla_sources = index_vec![None; self.module_table.modules.len()];
     let mut tla_imports = index_vec![None; self.module_table.modules.len()];
     let mut importers = index_vec![Vec::new(); self.module_table.modules.len()];
@@ -126,7 +137,6 @@ impl LinkStage<'_> {
       chain
     }
 
-    let import_defer = self.options.experimental.is_import_defer_enabled();
     self.module_table.modules.iter().filter_map(|m| m.as_normal()).for_each(|module| {
       let is_tla = tla_sources[module.idx].is_some();
       debug_assert!(

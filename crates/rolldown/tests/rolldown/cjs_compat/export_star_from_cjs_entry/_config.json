@@ -1,0 +1,12 @@
+{
+  "_comment": "`lib.cjs` is an entry and `lazy.cjs` is loaded with `import()`, so their chunks export `module.exports`, and another chunk must not call it. With `preserveModules`, this holds for every CommonJS module.",
+  "config": {
+    "input": [
+      { "name": "main", "import": "./main.js" },
+      { "name": "lib", "import": "./lib.cjs" }
+    ],
+    "format": "cjs"
+  },
+  "configVariants": [{ "preserveModules": true }],
+  "snapshot": false
+}

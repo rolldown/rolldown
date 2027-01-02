@@ -14,5 +14,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*", ".vitepress/**/*"]
+  "include": ["src/**/*", ".vitepress/**/*", "changelog/*.ts"]
 }

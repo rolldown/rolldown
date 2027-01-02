@@ -431,10 +431,11 @@ export async function coverageRun(ctx, { tools = null } = {}) {
     workerd: used.versions.workerd,
     borrowed: Boolean(tools),
   };
-  if (!versionAtLeast(used.versions.wrangler, COVERAGE_MIN_WRANGLER)) {
+  const { wrangler } = used.versions;
+  if (wrangler && !versionAtLeast(wrangler, COVERAGE_MIN_WRANGLER)) {
     return {
       ...base,
-      unsupported: `wrangler ${used.versions.wrangler ?? '?'} (workerd ${used.versions.workerd ?? '?'}) predates the in-process inspector session; needs wrangler ${COVERAGE_MIN_WRANGLER} or later. Update wrangler, or pass --tools <dir> with a newer one for this run.`,
+      unsupported: `wrangler ${wrangler} (workerd ${used.versions.workerd ?? '?'}) predates the in-process inspector session; needs wrangler ${COVERAGE_MIN_WRANGLER} or later. Update wrangler, or pass --tools <dir> with a newer one for this run.`,
     };
   }
   const mf = await createInstance(ctx, { coverage: true, extraFlags: COVERAGE_FLAGS, tools: used });

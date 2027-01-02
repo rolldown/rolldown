@@ -107,7 +107,8 @@ on the worker). The loop below is unchanged, with these differences:
   and its static closure, timed from the host minus an empty-import floor. Isolate boot
   sits outside it. `worker-scan` against the pinned baseline is the keep-or-revert signal.
   Cloudflare's startup limit counts the same scope; the number to quote in a PR comes
-  from `wrangler check startup` on the same build, before and after.
+  from `wrangler check startup` on the same build, before and after, or from
+  `cf workers check --prebuilt` when the app uses version 2 of `@cloudflare/vite-plugin`.
 - **A handler runs per event.** The main module's top level runs once, at startup; `fetch`,
   `scheduled` and `queue` run per event. An import that only code inside a function reads can
   load in that function, with `await import()`. When that function is not `async` (the scan
@@ -217,9 +218,10 @@ on the worker). The loop below is unchanged, with these differences:
   the test pool fails for environment reasons (port exhaustion, `EADDRNOTAVAIL`), run it serially
   or in batches. Never reinstall dependencies inside the loop: that undoes `rolldown-install`,
   and the config shim then refuses to build. Never move or symlink packages inside `node_modules`.
-- **Coverage comes from inside the isolate** and needs Wrangler 4.108.0 or later. When the
-  scan reports it unavailable, pass `--tools <dir>` with a newer wrangler for that run, or
-  work from the profile and the static graph; do not add the compatibility flags to the app.
+- **Coverage comes from inside the isolate** and needs Wrangler 4.108.0 or later, or version 2
+  of `@cloudflare/vite-plugin`. When the scan reports it unavailable, pass `--tools <dir>` with
+  a newer wrangler for that run, or work from the profile and the static graph; do not add the
+  compatibility flags to the app.
 - **Never upload, never deploy, never edit the app's config, variables or bindings to satisfy
   the tool.** A 5xx on the first requests usually means the app needs its `.dev.vars`; startup
   is unaffected, the first-request numbers are not valid until it has them.

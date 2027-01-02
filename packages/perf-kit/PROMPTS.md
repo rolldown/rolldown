@@ -93,8 +93,9 @@ Rules:
 - The app must still build with `<build command>` (run in DIR). Its tests must
   still pass (`<test command>` in DIR). Do not add TypeScript errors
   (`<typecheck command>` in DIR).
-- Do not change the wrangler config, compatibility dates, compatibility flags,
-  bindings or variables. Do not deploy or upload.
+- Do not change the Worker config (`cloudflare.config.ts` or the wrangler
+  config), compatibility dates, compatibility flags, bindings or variables. Do
+  not deploy or upload.
 - Do not install, remove or upgrade packages.
 - Budget: at most 10 rounds. A round is one code change followed by one build.
   Stop after round 10, or earlier when you have no more ideas. This budget

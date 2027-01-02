@@ -33,7 +33,7 @@ impl Locator {
   }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Location {
   pub line: u32,
   // columns are calculated based on utf-16

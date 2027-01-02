@@ -9,7 +9,7 @@ The published `.node` is stripped, exactly as before. The debug info it was buil
 Everything lives in `.github/workflows/reusable-release-build.yml`, gated on a `debuginfo: true` matrix flag.
 
 1. `Enable Debug Info` writes `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` and `CARGO_PROFILE_RELEASE_STRIP=none` to `$GITHUB_ENV`. On `*-apple-darwin` it also sets `CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed`, which makes cargo run `dsymutil`. The env overrides keep `[profile.release]` in `Cargo.toml` unchanged, so `metric.yml`, which reports the size of a plain `cargo build --release`, does not move.
-2. `Build Binding` runs as before.
+2. On macOS ARM64, Windows x64 and GNU/Linux x64, `Build Profile-Guided Binding` runs `scripts/misc/build-profiled-binding.mjs`. It sets the same debug options itself, checks the optimized binding against its dSYM by UUID on macOS and runs the split step before removing its temporary Cargo target directory. The workflow skips the separate setup and split steps for these targets.
 3. `Split Debug Info` runs `scripts/misc/split-debuginfo.mjs`. Per format:
 
    | target                  | debug file                                    | strip of the `.node`                                                |

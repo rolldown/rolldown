@@ -383,6 +383,10 @@ impl GenerateStage<'_> {
     }
   }
 
+  pub(super) fn sort_modules_by_exec_order(&self, modules: &mut [ModuleIdx]) {
+    modules.sort_unstable_by_key(|idx| self.link_output.module_table[*idx].exec_order());
+  }
+
   #[expect(clippy::too_many_lines)]
   pub fn ensure_lazy_module_initialization_order(&self, chunk_graph: &mut ChunkGraph) {
     if self.options.is_strict_execution_order_enabled() {
@@ -415,7 +419,7 @@ impl GenerateStage<'_> {
             }
           }
           let mut roots = roots.into_iter().collect_vec();
-          roots.sort_unstable_by_key(|idx| self.link_output.module_table[*idx].exec_order());
+          self.sort_modules_by_exec_order(&mut roots);
           roots
         }
       };
@@ -1008,7 +1012,8 @@ impl GenerateStage<'_> {
       let mut externals = externals.into_iter().collect_vec();
       // Each statically imported external has a different exec order, so the order of the hash
       // set does not change the result.
-      externals.sort_unstable_by_key(|idx| module_table[*idx].exec_order());
+      self.sort_modules_by_exec_order(&mut externals);
+
       for &ext_idx in &externals {
         reexporting_chunks_by_external.entry(ext_idx).or_default().push(chunk_idx);
       }

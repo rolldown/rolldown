@@ -1,5 +1,6 @@
 use std::collections::{VecDeque, hash_map::Entry};
 
+use arcstr::ArcStr;
 use oxc_index::IndexVec;
 use petgraph::prelude::DiGraphMap;
 use rolldown_common::ChunkIdx;
@@ -8,6 +9,8 @@ use rolldown_utils::{
   indexmap::{FxIndexMap, FxIndexSet},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::chunk_graph::ChunkGraph;
 
 /// Who reads and who carries each record, derived from a chunk -> importee edge table.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -31,12 +34,34 @@ impl InlinePlacement {
   }
 }
 
+pub(super) fn compute_chunk_placement(
+  chunk_graph: &ChunkGraph,
+  emitted_files: &FxHashMap<ChunkIdx, Vec<ArcStr>>,
+  static_importees: &IndexVec<ChunkIdx, FxHashSet<ChunkIdx>>,
+  dynamic_importees: &IndexVec<ChunkIdx, FxIndexSet<ChunkIdx>>,
+  records: &FxIndexSet<ChunkIdx>,
+  loaders: &FxIndexMap<ChunkIdx, ChunkIdx>,
+) -> InlinePlacement {
+  compute_placement(
+    static_importees,
+    dynamic_importees,
+    |chunk_idx| !chunk_graph.post_chunk_optimization_operations.contains_key(&chunk_idx),
+    |chunk_idx| {
+      chunk_graph.chunk_table[chunk_idx].is_user_defined_entry()
+        || emitted_files.contains_key(&chunk_idx)
+    },
+    |chunk_idx| chunk_graph.chunk_table[chunk_idx].exec_order,
+    records,
+    loaders,
+  )
+}
+
 /// `static_importees[c]` are the chunks `c` statically imports; `is_live` excludes removed
 /// chunks; `exec_order` orders records the way the chunk graph sorts chunks. `loaders` maps a
 /// record to the file an `import()` loads for it: that file carries the record like a file that
 /// imports only the record, without reading it, and a dynamic import of the record loads it. A
 /// loader may not have a row in the edge tables yet; it is never an entry.
-pub(super) fn compute_placement(
+fn compute_placement(
   static_importees: &IndexVec<ChunkIdx, FxHashSet<ChunkIdx>>,
   dynamic_importees: &IndexVec<ChunkIdx, FxIndexSet<ChunkIdx>>,
   is_live: impl Fn(ChunkIdx) -> bool,

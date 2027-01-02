@@ -355,9 +355,9 @@ impl GenerateStage<'_> {
               .filter(|module_idx| !imports_from_external_modules.contains_key(module_idx)),
           )
           .collect_vec();
-        sort_importees_by(
+        self.sort_modules_by_exec_order(&mut static_imports);
+        apply_import_ranks(
           &mut static_imports,
-          |module_idx| self.link_output.module_table[module_idx].exec_order(),
           index_import_ranks[chunk_idx.index()].as_ref().map(|ranks| &ranks.externals),
         );
         let sorted_imports = static_imports
@@ -3981,7 +3981,7 @@ fn is_empty_entry_facade_with_star(chunk: &rolldown_common::Chunk) -> bool {
 /// rank order in their original slots. Finally, move eligible owners toward their barrels
 /// without crossing stationary unranked imports.
 /// See internal-docs/code-splitting/implementation.md#chunk-import-order.
-fn sort_chunk_importees(
+pub(super) fn sort_chunk_importees(
   chunk_graph: &ChunkGraph,
   importees: &mut [ChunkIdx],
   ranks: Option<&ChunkImportRanks>,
@@ -4000,7 +4000,9 @@ pub(super) fn sort_chunk_importees_by<K: Ord>(
   key: impl Fn(ChunkIdx) -> K,
   ranks: Option<&ChunkImportRanks>,
 ) {
-  sort_importees_by(importees, key, ranks.map(|ranks| &ranks.chunks));
+  importees.sort_unstable_by_key(|importee| key(*importee));
+  apply_import_ranks(importees, ranks.map(|ranks| &ranks.chunks));
+
   if let Some(ranks) = ranks
     && !ranks.barrel_by_owner.is_empty()
   {
@@ -4045,22 +4047,23 @@ fn move_barrel_owners(importees: &mut [ChunkIdx], ranks: &ChunkImportRanks) {
   importees.copy_from_slice(&sorted);
 }
 
-fn sort_importees_by<T: Copy + Eq + Hash, K: Ord>(
-  importees: &mut [T],
-  key: impl Fn(T) -> K,
-  ranks: Option<&FxHashMap<T, u32>>,
-) {
-  importees.sort_unstable_by_key(|importee| key(*importee));
+fn apply_import_ranks<T: Copy + Eq + Hash>(importees: &mut [T], ranks: Option<&FxHashMap<T, u32>>) {
   let Some(ranks) = ranks else {
     return;
   };
-  let mut ranked =
-    importees.iter().copied().filter(|importee| ranks.contains_key(importee)).collect::<Vec<_>>();
+
+  let mut ranked = importees
+    .iter()
+    .filter_map(|&importee| ranks.get(&importee).map(|&rank| (rank, importee)))
+    .collect::<Vec<_>>();
+
   if ranked.len() < 2 {
     return;
   }
-  ranked.sort_unstable_by_key(|importee| ranks[importee]);
-  for (slot, importee) in
+
+  ranked.sort_unstable_by_key(|&(rank, _)| rank);
+
+  for (slot, (_, importee)) in
     importees.iter_mut().filter(|importee| ranks.contains_key(*importee)).zip(ranked)
   {
     *slot = importee;

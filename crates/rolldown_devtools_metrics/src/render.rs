@@ -96,7 +96,7 @@ impl MetricsAggregator {
       .map(|chunk| {
         let labels = |imports: &[String]| {
           let mut files = imports.to_vec();
-          files.sort();
+          files.sort_unstable();
           files.dedup();
           files
         };
@@ -327,7 +327,7 @@ pub(crate) fn render_timing(report: &Report) -> String {
     .iter()
     .flat_map(|p| p.hooks.iter().map(|(hook, row)| (p.name.as_str(), hook.as_str(), row)))
     .collect();
-  rows.sort_by(|a, b| {
+  rows.sort_unstable_by(|a, b| {
     b.2
       .ms
       .partial_cmp(&a.2.ms)
@@ -432,7 +432,7 @@ pub(crate) fn render_chunks(report: &Report) -> String {
 
   out.push_str("## Chunk reasons\n\n| Reason | Count |\n| --- | --- |\n");
   let mut reasons: Vec<(&String, &usize)> = report.chunks.reasons.iter().collect();
-  reasons.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+  reasons.sort_unstable_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
   for (reason, count) in reasons {
     writeln!(out, "| {reason} | {count} |").unwrap();
   }
@@ -497,7 +497,7 @@ pub(crate) fn render_modules(report: &Report) -> String {
 
   out.push_str("## Import kinds\n\n| Kind | Count |\n| --- | --- |\n");
   let mut kinds: Vec<(&String, &usize)> = report.modules.import_kinds.iter().collect();
-  kinds.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+  kinds.sort_unstable_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
   for (kind, count) in kinds {
     writeln!(out, "| {kind} | {count} |").unwrap();
   }

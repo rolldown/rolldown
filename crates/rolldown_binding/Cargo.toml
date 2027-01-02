@@ -70,6 +70,7 @@ rolldown_watcher = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 rustc-hash = { workspace = true }
+simd-utf16-len = { workspace = true }
 string_wizard = { workspace = true }
 sugar_path = { workspace = true }
 tracing = { workspace = true }

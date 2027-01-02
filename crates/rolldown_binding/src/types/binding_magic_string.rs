@@ -1,5 +1,7 @@
 #![expect(clippy::inherent_to_string)]
 
+use std::sync::{Arc, OnceLock};
+
 use napi::bindgen_prelude::{Array, Either, This, Undefined};
 use napi::{Env, JsString};
 use napi_derive::napi;
@@ -41,6 +43,7 @@ impl IndentExclusionRanges {
 fn normalize_exclude_ranges(
   ranges: &Either<Vec<Vec<i64>>, Vec<i64>>,
   mapper: &Utf16ToByteMapper,
+  source: &str,
   offset: i64,
 ) -> Vec<(u32, u32)> {
   let pairs: Vec<(i64, i64)> = match ranges {
@@ -61,8 +64,8 @@ fn normalize_exclude_ranges(
     .filter_map(|(s, e)| {
       let s_with_offset = u32::try_from(s + offset).ok()?;
       let e_with_offset = u32::try_from(e + offset).ok()?;
-      let start = mapper.utf16_to_byte(s_with_offset)?;
-      let end = mapper.utf16_to_byte(e_with_offset)?;
+      let start = mapper.utf16_to_byte(source, s_with_offset)?;
+      let end = mapper.utf16_to_byte(source, e_with_offset)?;
       Some((start, end))
     })
     .collect()
@@ -84,122 +87,298 @@ struct SerializableSourceMap<'a> {
   x_google_ignore_list: Option<&'a Vec<u32>>,
 }
 
-/// Per-UTF-16-index mapping entry: byte offset + surrogate code unit.
-#[derive(Clone, Copy)]
-struct Utf16Mapping {
-  /// UTF-8 byte offset at this UTF-16 position.
+/// Result of resolving a UTF-16 code unit index against a UTF-8 source string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ResolvedUtf16 {
+  /// UTF-8 byte offset at this UTF-16 position (for a low surrogate, the byte offset
+  /// immediately after the enclosing 4-byte supplementary character).
   byte_offset: u32,
-  /// Raw UTF-16 code unit value. 0 for BMP characters and the end sentinel.
-  /// High surrogates (0xD800–0xDBFF) and low surrogates (0xDC00–0xDFFF)
-  /// store their actual code unit value, used to emit lone surrogates in `slice`.
-  surrogate: u16,
+  /// `true` when the UTF-16 index landed strictly inside a 4-byte supplementary character
+  /// (on its low surrogate). In that case, `byte_offset >= 4` and the character spans
+  /// `source[byte_offset - 4..byte_offset]`.
+  is_low_surrogate: bool,
 }
 
-impl Utf16Mapping {
-  #[inline]
-  fn is_low_surrogate(self) -> bool {
-    (0xDC00..=0xDFFF).contains(&self.surrogate)
+/// Character-boundary checkpoint that maps a UTF-16 code unit offset to a UTF-8 byte offset.
+#[derive(Clone, Copy)]
+struct Checkpoint {
+  utf16: u32,
+  byte: u32,
+}
+
+/// Backing representation initialized lazily on the first positional lookup.
+#[derive(Clone)]
+enum MapperInner {
+  /// Pure ASCII source: the UTF-16 index equals the UTF-8 byte offset for all `0..=len`.
+  /// Uses zero heap bytes.
+  Ascii(u32),
+  /// Non-ASCII source: strictly increasing character-boundary checkpoints covering
+  /// `[ascii_prefix..=byte_len]`, shared across `clone()` and `snip()` through `Arc`.
+  ///
+  /// Invariants:
+  /// - `checkpoints.len() >= 2`
+  /// - `checkpoints[0]` is `(ascii_prefix, ascii_prefix)` where `source[..ascii_prefix]` is ASCII
+  /// - `checkpoints.last()` is `(utf16_len, byte_len)`
+  /// - An interval `[c0, c1]` with `(c1.byte - c0.byte) == (c1.utf16 - c0.utf16)` is pure ASCII
+  ///   and resolves in O(1) without scanning `source`
+  /// - Any non-ASCII interval has byte length `<= BLOCK_BYTES`
+  NonAscii(Arc<[Checkpoint]>),
+}
+
+/// Returns the byte index of the first non-ASCII byte (`>= 0x80`), or `bytes.len()` if pure ASCII.
+#[inline]
+fn find_first_non_ascii(bytes: &[u8]) -> usize {
+  const CHUNK: usize = 32;
+  let mut i = 0;
+  while i + CHUNK <= bytes.len() {
+    if !bytes[i..i + CHUNK].is_ascii() {
+      return i + bytes[i..i + CHUNK].iter().position(|&b| b >= 0x80).unwrap();
+    }
+    i += CHUNK;
+  }
+  i + bytes[i..].iter().position(|&b| b >= 0x80).unwrap_or(bytes.len() - i)
+}
+
+/// Encodes the 4-byte supplementary UTF-8 character starting at `source[byte_pos..]`
+/// into its `[high, low]` UTF-16 surrogate pair.
+#[inline]
+fn decode_surrogate_pair(source: &str, byte_pos: usize) -> [u16; 2] {
+  let ch = source[byte_pos..byte_pos + 4]
+    .chars()
+    .next()
+    .expect("4-byte UTF-8 sequence must start a valid supplementary char");
+  let mut buf = [0u16; 2];
+  ch.encode_utf16(&mut buf);
+  buf
+}
+
+impl MapperInner {
+  /// Maximum byte span for a non-ASCII checkpoint block and minimum byte length for a skipped
+  /// ASCII run. Must be at least 4 so `str::floor_char_boundary` always advances past any UTF-8 char.
+  const BLOCK_BYTES: usize = 256;
+
+  #[expect(clippy::cast_possible_truncation, reason = "JS strings are < 4 GiB in UTF-8")]
+  fn build(source: &str) -> Self {
+    const {
+      assert!(Self::BLOCK_BYTES >= 4);
+    }
+
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    debug_assert!(u32::try_from(len).is_ok());
+
+    let ascii_prefix = find_first_non_ascii(bytes);
+    if ascii_prefix == len {
+      return Self::Ascii(len as u32);
+    }
+
+    let mut checkpoints =
+      vec![Checkpoint { utf16: ascii_prefix as u32, byte: ascii_prefix as u32 }];
+
+    let mut b = ascii_prefix;
+    let mut u = ascii_prefix as u32;
+
+    while b < len {
+      if len - b >= Self::BLOCK_BYTES && bytes[b..b + Self::BLOCK_BYTES].is_ascii() {
+        let ascii_run = Self::BLOCK_BYTES + find_first_non_ascii(&bytes[b + Self::BLOCK_BYTES..]);
+        b += ascii_run;
+        u += ascii_run as u32;
+      } else {
+        let next_b = source.floor_char_boundary(b.saturating_add(Self::BLOCK_BYTES));
+        u += simd_utf16_len::utf16_len_bytes(&bytes[b..next_b]) as u32;
+        b = next_b;
+      }
+      checkpoints.push(Checkpoint { utf16: u, byte: b as u32 });
+    }
+
+    Self::NonAscii(Arc::from(checkpoints))
   }
 }
 
+/// Lazy mapper between UTF-16 code unit positions (JS string indices) and UTF-8 byte offsets.
+///
+/// JavaScript strings are UTF-16 encoded, so all indices from JS are UTF-16 code unit positions.
+/// Characters outside the BMP (for example, emoji `🤷`) use 2 UTF-16 code units (a surrogate pair)
+/// but are a single 4-byte UTF-8 `char`.
+///
+/// Construction allocates nothing and does not scan `source`. Lookups within a small leading ASCII
+/// prefix (`<= 256` bytes) also resolve directly without initializing the index. On the first
+/// remaining positional query, pure ASCII sources resolve to an inline length (0 heap bytes), and
+/// non-ASCII sources build a compact `Arc<[Checkpoint]>` index that subsequent `clone()` and
+/// `snip()` calls share without copying.
 #[derive(Clone)]
 struct Utf16ToByteMapper {
-  /// One entry per UTF-16 code unit, plus a sentinel at the end.
-  /// Length = utf16_len + 1. Indexed directly by JS string index.
-  entries: Vec<Utf16Mapping>,
+  inner: OnceLock<MapperInner>,
+}
+
+enum FastLookup<'a> {
+  /// Offset resolves identically in UTF-16 and UTF-8 (pure ASCII prefix or pure ASCII source).
+  Identity,
+  /// Offset is past the end of `source`.
+  OutOfBounds,
+  /// Non-ASCII checkpoint table for full lookup.
+  NonAscii(&'a [Checkpoint]),
 }
 
 impl Utf16ToByteMapper {
-  /// Builds a mapping from UTF-16 code unit positions (JS string indices) to UTF-8 byte offsets.
-  ///
-  /// JavaScript strings are UTF-16 encoded, so all indices from JS are UTF-16 code unit positions.
-  /// Characters outside the BMP (e.g. emoji `🤷`) use 2 UTF-16 code units (a surrogate pair) but
-  /// are a single Rust `char`. This mapper accounts for that by pushing one entry per UTF-16 code
-  /// unit, so the array is indexed directly by JS string index.
-  #[expect(clippy::cast_possible_truncation)]
-  fn new(s: &str) -> Self {
-    // UTF-16 length <= UTF-8 byte length for all strings, so s.len() + 1
-    // is always a valid upper-bound capacity, avoiding a second pass over chars.
-    let mut entries = Vec::with_capacity(s.len() + 1);
+  /// Maximum leading ASCII prefix checked directly while uninitialized.
+  /// Handles common header insertions (for example `"use strict"` or license comments near the
+  /// start of a multi-MB chunk) in O(k) without scanning the rest of `source` or allocating
+  /// checkpoints.
+  const SMALL_ASCII_PREFIX_LIMIT: usize = MapperInner::BLOCK_BYTES;
 
-    let mut byte_offset = 0u32;
-    for ch in s.chars() {
-      if ch.len_utf16() == 2 {
-        let mut buf = [0u16; 2];
-        ch.encode_utf16(&mut buf);
-        // High surrogate: byte offset *before* the character.
-        entries.push(Utf16Mapping { byte_offset, surrogate: buf[0] });
-        byte_offset += ch.len_utf8() as u32;
-        // Low surrogate: byte offset *after* the character.
-        entries.push(Utf16Mapping { byte_offset, surrogate: buf[1] });
-      } else {
-        entries.push(Utf16Mapping { byte_offset, surrogate: 0 });
-        byte_offset += ch.len_utf8() as u32;
+  #[inline]
+  fn new() -> Self {
+    Self { inner: OnceLock::new() }
+  }
+
+  #[inline]
+  fn clear(&mut self) {
+    self.inner.take();
+  }
+
+  #[inline]
+  fn get_or_init(&self, source: &str) -> &MapperInner {
+    self.inner.get_or_init(|| MapperInner::build(source))
+  }
+
+  #[inline]
+  fn fast_lookup(&self, source: &str, offset: u32) -> FastLookup<'_> {
+    if offset == 0 {
+      return FastLookup::Identity;
+    }
+    let inner = match self.inner.get() {
+      Some(inner) => inner,
+      None => {
+        let idx = offset as usize;
+        if idx > source.len() {
+          return FastLookup::OutOfBounds;
+        }
+        if idx <= Self::SMALL_ASCII_PREFIX_LIMIT && source.as_bytes()[..idx].is_ascii() {
+          return FastLookup::Identity;
+        }
+        self.get_or_init(source)
+      }
+    };
+    match inner {
+      MapperInner::Ascii(len) => {
+        if offset <= *len {
+          FastLookup::Identity
+        } else {
+          FastLookup::OutOfBounds
+        }
+      }
+      MapperInner::NonAscii(checkpoints) => FastLookup::NonAscii(checkpoints),
+    }
+  }
+
+  /// Resolves a UTF-16 code unit index to its UTF-8 byte offset and whether it lands on a
+  /// low surrogate (strictly inside a 4-byte supplementary character).
+  fn resolve_utf16(&self, source: &str, utf16_offset: u32) -> Option<ResolvedUtf16> {
+    let checkpoints = match self.fast_lookup(source, utf16_offset) {
+      FastLookup::Identity => {
+        return Some(ResolvedUtf16 { byte_offset: utf16_offset, is_low_surrogate: false });
+      }
+      FastLookup::OutOfBounds => return None,
+      FastLookup::NonAscii(checkpoints) => checkpoints,
+    };
+
+    if utf16_offset <= checkpoints[0].utf16 {
+      return Some(ResolvedUtf16 { byte_offset: utf16_offset, is_low_surrogate: false });
+    }
+    let end = *checkpoints.last().unwrap();
+    if utf16_offset >= end.utf16 {
+      return (utf16_offset == end.utf16)
+        .then_some(ResolvedUtf16 { byte_offset: end.byte, is_low_surrogate: false });
+    }
+
+    let pos = checkpoints.partition_point(|c| c.utf16 <= utf16_offset) - 1;
+    let c0 = checkpoints[pos];
+    let c1 = checkpoints[pos + 1];
+    if c1.byte - c0.byte == c1.utf16 - c0.utf16 {
+      return Some(ResolvedUtf16 {
+        byte_offset: c0.byte + (utf16_offset - c0.utf16),
+        is_low_surrogate: false,
+      });
+    }
+
+    let bytes = source.as_bytes();
+    let mut b = c0.byte;
+    let mut u = c0.utf16;
+    loop {
+      if u == utf16_offset {
+        return Some(ResolvedUtf16 { byte_offset: b, is_low_surrogate: false });
+      }
+      let (db, du) = match bytes[b as usize] {
+        0x00..=0x7F => (1, 1),
+        0x80..=0xDF => (2, 1),
+        0xE0..=0xEF => (3, 1),
+        _ => (4, 2),
+      };
+      b += db;
+      u += du;
+      if u > utf16_offset {
+        // Only a 4-byte supplementary char (`du == 2`) can step past `utf16_offset`, meaning
+        // `utf16_offset` landed on its low surrogate and `b` is now the byte offset after it.
+        return Some(ResolvedUtf16 { byte_offset: b, is_low_surrogate: true });
       }
     }
-    // End sentinel.
-    entries.push(Utf16Mapping { byte_offset, surrogate: 0 });
-
-    Self { entries }
   }
 
   #[inline]
-  fn get(&self, utf16_index: u32) -> Option<Utf16Mapping> {
-    self.entries.get(utf16_index as usize).copied()
-  }
-
-  #[inline]
-  fn utf16_to_byte(&self, utf16_offset: u32) -> Option<u32> {
-    self.get(utf16_offset).map(|e| e.byte_offset)
-  }
-
-  /// For a UTF-16 index that lands on a low surrogate — i.e. strictly inside a surrogate
-  /// pair — returns the byte span of the supplementary character containing it.
-  /// Character-boundary indices return `None`.
-  fn surrogate_interior_char_span(&self, utf16_offset: u32) -> Option<(u32, u32)> {
-    let entry = self.get(utf16_offset)?;
-    if !entry.is_low_surrogate() {
-      return None;
-    }
-    // A low surrogate is always preceded by its high surrogate, whose byte offset is the
-    // character's start; the low surrogate's own byte offset is the character's end.
-    let start = self.entries[utf16_offset as usize - 1].byte_offset;
-    Some((start, entry.byte_offset))
+  fn utf16_to_byte(&self, source: &str, utf16_offset: u32) -> Option<u32> {
+    self.resolve_utf16(source, utf16_offset).map(|r| r.byte_offset)
   }
 
   /// Returns the UTF-16 code unit count of the original string.
   /// This matches JavaScript's `String.prototype.length`.
-  fn utf16_len(&self) -> i64 {
-    #[expect(clippy::cast_possible_wrap)]
-    let count = (self.entries.len() - 1) as i64;
-    count
+  #[inline]
+  fn utf16_len(&self, source: &str) -> i64 {
+    match self.get_or_init(source) {
+      MapperInner::Ascii(len) => i64::from(*len),
+      MapperInner::NonAscii(checkpoints) => i64::from(checkpoints.last().unwrap().utf16),
+    }
   }
 
   /// Converts a UTF-8 byte offset to a UTF-16 code unit offset.
-  /// Returns `None` if the byte offset is past the end of the mapping.
-  #[expect(clippy::cast_possible_truncation)]
-  fn byte_to_utf16(&self, byte_offset: u32) -> Option<u32> {
-    let mut idx = self.entries.partition_point(|e| e.byte_offset < byte_offset);
-    // If we landed on a low surrogate, the byte offset is "after" the
-    // supplementary character. The correct UTF-16 position is the next
-    // index (which shares the same byte_offset).
-    if idx < self.entries.len() && self.entries[idx].is_low_surrogate() {
-      idx += 1;
-    }
-    (idx < self.entries.len()).then_some(idx as u32)
-  }
+  /// Returns `None` if the byte offset is past the end of the string.
+  #[expect(clippy::cast_possible_truncation, reason = "JS strings are < 4 GiB in UTF-8")]
+  fn byte_to_utf16(&self, source: &str, byte_offset: u32) -> Option<u32> {
+    let checkpoints = match self.fast_lookup(source, byte_offset) {
+      FastLookup::Identity => return Some(byte_offset),
+      FastLookup::OutOfBounds => return None,
+      FastLookup::NonAscii(checkpoints) => checkpoints,
+    };
 
-  /// Returns the total UTF-8 byte length of the original string.
-  /// This is the correct sentinel for out-of-bounds index clamping in `slice`.
-  fn total_len(&self) -> u32 {
-    self.entries.last().map_or(0, |e| e.byte_offset)
+    if byte_offset <= checkpoints[0].byte {
+      return Some(byte_offset);
+    }
+    let end = *checkpoints.last().unwrap();
+    if byte_offset >= end.byte {
+      return (byte_offset == end.byte).then_some(end.utf16);
+    }
+
+    let pos = checkpoints.partition_point(|c| c.byte <= byte_offset) - 1;
+    let c0 = checkpoints[pos];
+    let c1 = checkpoints[pos + 1];
+    if c1.byte - c0.byte == c1.utf16 - c0.utf16 {
+      return Some(c0.utf16 + (byte_offset - c0.byte));
+    }
+
+    let target = source.ceil_char_boundary(byte_offset as usize);
+    Some(c0.utf16 + simd_utf16_len::utf16_len(&source[c0.byte as usize..target]) as u32)
   }
 
   /// Normalizes a potentially negative index to a positive index.
   /// Negative indices count from the end of the string (matching original magic-string behavior).
-  fn normalize_index(&self, index: i64) -> i64 {
-    let len = self.utf16_len();
-    if len > 0 && index < 0 { ((index % len) + len) % len } else { index }
+  #[inline]
+  fn normalize_index(&self, source: &str, index: i64) -> i64 {
+    if index < 0 {
+      let len = self.utf16_len(source);
+      if len > 0 { ((index % len) + len) % len } else { index }
+    } else {
+      index
+    }
   }
 }
 
@@ -436,10 +615,9 @@ impl<'a> BindingMagicString<'a> {
   pub(crate) fn take_inner(&mut self) -> napi::Result<MagicString<'a>> {
     self.ensure_live()?;
     self.consumed = true;
-    // Every method that reads the UTF-16 mapping table refuses a consumed instance, so free it
-    // now rather than when the JS wrapper is garbage collected: it holds 8 bytes per byte of the
-    // original source.
-    self.utf16_to_byte_mapper.entries = Vec::new();
+    // Every method that reads the UTF-16 mapper refuses a consumed instance, so release its
+    // `Arc<[Checkpoint]>` handle now rather than waiting for JS garbage collection.
+    self.utf16_to_byte_mapper.clear();
     Ok(std::mem::take(&mut self.inner))
   }
 
@@ -492,7 +670,12 @@ impl<'a> BindingMagicString<'a> {
 impl BindingMagicString<'_> {
   #[napi(constructor)]
   pub fn new(source: String, options: Option<BindingMagicStringOptions>) -> napi::Result<Self> {
-    let utf16_to_byte_mapper = Utf16ToByteMapper::new(&source);
+    if u32::try_from(source.len()).is_err() {
+      return Err(napi::Error::from_reason(
+        "Source string exceeds maximum supported size of 4 GiB",
+      ));
+    }
+    let utf16_to_byte_mapper = Utf16ToByteMapper::new();
     let opts = options.unwrap_or_default();
     let offset = opts.offset.unwrap_or(0);
     let indent_exclusion_ranges =
@@ -590,9 +773,9 @@ impl BindingMagicString<'_> {
 
     let is_sticky = js_regex.flags.contains('y');
 
-    // Track last match end (byte offset) for lastIndex writeback.
-    // This includes no-op matches (where replacement == matched text).
-    let mut last_match_end: Option<u32> = None;
+    // Only non-global sticky regexes update `lastIndex` from this return value; global regexes
+    // always reset `lastIndex` to 0 and non-sticky regexes leave `lastIndex` unchanged.
+    let mut last_match_end_utf16: Option<u32> = None;
 
     // Collect into Vec to release the borrow on `source` before mutating `self.inner`.
     #[expect(clippy::cast_possible_truncation)]
@@ -602,7 +785,6 @@ impl BindingMagicString<'_> {
         .find_first(source)
         .and_then(|m| {
           let range = m.range();
-          last_match_end = Some(range.end as u32);
           let matched = &source[range.clone()];
           let rep = apply_replacement_ecma(replacement, matched, &m, source);
           (rep != matched).then_some((range.start as u32, range.end as u32, rep))
@@ -621,7 +803,6 @@ impl BindingMagicString<'_> {
               let full = caps.get(0).unwrap();
               let matched = full.as_str();
               let group_count = caps.len();
-              last_match_end = Some(full.end() as u32);
               let rep = apply_replacement_regex(replacement, matched, &caps, group_count);
               (rep != matched).then(|| (full.start() as u32, full.end() as u32, rep))
             })
@@ -634,7 +815,7 @@ impl BindingMagicString<'_> {
           let start = if global || !is_sticky {
             0
           } else {
-            match self.utf16_to_byte_mapper.utf16_to_byte(js_regex.last_index) {
+            match self.utf16_to_byte_mapper.utf16_to_byte(source, js_regex.last_index) {
               Some(byte_offset) => byte_offset as usize,
               None => return Ok(None),
             }
@@ -654,13 +835,15 @@ impl BindingMagicString<'_> {
                 break; // non-contiguous — stop
               }
               pos = range.end;
-              last_match_end = Some(range.end as u32);
               let matched = &source[range.clone()];
               let rep = apply_replacement_ecma(replacement, matched, &m, source);
               if rep != matched {
                 results.push((range.start as u32, range.end as u32, rep));
               }
               if !global {
+                // Track match end even for no-op matches (replacement == matched text).
+                last_match_end_utf16 =
+                  self.utf16_to_byte_mapper.byte_to_utf16(source, range.end as u32);
                 break; // non-global: one match only
               }
             }
@@ -672,7 +855,6 @@ impl BindingMagicString<'_> {
               .expect("fallback regex should use the ECMAScript engine")
               .filter_map(|m| {
                 let range = m.range();
-                last_match_end = Some(range.end as u32);
                 let matched = &source[range.clone()];
                 let rep = apply_replacement_ecma(replacement, matched, &m, source);
                 (rep != matched).then_some((range.start as u32, range.end as u32, rep))
@@ -682,10 +864,6 @@ impl BindingMagicString<'_> {
         }
       }
     };
-
-    // Convert byte offset back to UTF-16 code units for JS lastIndex writeback.
-    let last_match_end_utf16 =
-      last_match_end.and_then(|b| self.utf16_to_byte_mapper.byte_to_utf16(b));
 
     for (start, end, rep) in overwrites {
       self
@@ -718,19 +896,25 @@ impl BindingMagicString<'_> {
     index.saturating_add(self.offset)
   }
 
+  /// Resolves a UTF-16 insertion index (with `self.offset` already applied) to a UTF-8 byte
+  /// offset and rejects splits inside a surrogate pair on an already-edited chunk.
+  ///
   /// A UTF-16 index inside a surrogate pair has no byte equivalent. `magic-string` splits
   /// the chunk there (into lone surrogates, which UTF-8 cannot hold), so on unedited content
   /// we round to the character boundary instead — but on an edited chunk `magic-string`
   /// throws, and rounding would swallow that error and place content at a boundary the
-  /// caller never named. `utf16_index` must already have `self.offset` applied.
-  fn reject_surrogate_split_of_edited_chunk(&self, utf16_index: u32) -> napi::Result<()> {
-    if let Some((start, end)) = self.utf16_to_byte_mapper.surrogate_interior_char_span(utf16_index)
+  /// caller never named.
+  fn resolve_insert_byte_index(&self, utf16_index: u32) -> napi::Result<Option<u32>> {
+    let Some(resolved) = self.utf16_to_byte_mapper.resolve_utf16(self.inner.source(), utf16_index)
+    else {
+      return Ok(None);
+    };
+    if resolved.is_low_surrogate
+      && self.inner.is_range_within_edited_chunk(resolved.byte_offset - 4, resolved.byte_offset)
     {
-      if self.inner.is_range_within_edited_chunk(start, end) {
-        return Err(napi::Error::from_reason("Cannot split a chunk that has already been edited"));
-      }
+      return Err(napi::Error::from_reason("Cannot split a chunk that has already been edited"));
     }
-    Ok(())
+    Ok(Some(resolved.byte_offset))
   }
 
   #[napi]
@@ -757,7 +941,8 @@ impl BindingMagicString<'_> {
     Ok(this)
   }
 
-  /// Returns the UTF-16 offset past the last match, or -1 if no match was found.
+  /// Returns the UTF-16 offset past the match for non-global sticky regexes, or -1 otherwise
+  /// (including when no match was found).
   /// The JS wrapper uses this to update `lastIndex` on the caller's RegExp.
   /// Global/sticky behavior is derived from the regex's own flags.
   /// @internal
@@ -800,8 +985,7 @@ impl BindingMagicString<'_> {
     self.ensure_live()?;
     // Match original magic-string: out-of-bound indices fall through to prepend_intro
     let index = self.apply_offset_u32(index)?;
-    self.reject_surrogate_split_of_edited_chunk(index)?;
-    match self.utf16_to_byte_mapper.utf16_to_byte(index) {
+    match self.resolve_insert_byte_index(index)? {
       Some(byte_index) => {
         self.inner.prepend_left(byte_index, content).map_err(napi::Error::from_reason)?;
       }
@@ -823,8 +1007,7 @@ impl BindingMagicString<'_> {
     self.ensure_live()?;
     // Match original magic-string: out-of-bound indices fall through to prepend_outro
     let index = self.apply_offset_u32(index)?;
-    self.reject_surrogate_split_of_edited_chunk(index)?;
-    match self.utf16_to_byte_mapper.utf16_to_byte(index) {
+    match self.resolve_insert_byte_index(index)? {
       Some(byte_index) => {
         self.inner.prepend_right(byte_index, content).map_err(napi::Error::from_reason)?;
       }
@@ -848,8 +1031,7 @@ impl BindingMagicString<'_> {
     self.ensure_live()?;
     // Match original magic-string: out-of-bound indices fall through to append_intro
     let index = self.apply_offset_u32(index)?;
-    self.reject_surrogate_split_of_edited_chunk(index)?;
-    match self.utf16_to_byte_mapper.utf16_to_byte(index) {
+    match self.resolve_insert_byte_index(index)? {
       Some(byte_index) => {
         self.inner.append_left(byte_index, content).map_err(napi::Error::from_reason)?;
       }
@@ -873,8 +1055,7 @@ impl BindingMagicString<'_> {
     self.ensure_live()?;
     // Match original magic-string: out-of-bound indices fall through to append_outro
     let index = self.apply_offset_u32(index)?;
-    self.reject_surrogate_split_of_edited_chunk(index)?;
-    match self.utf16_to_byte_mapper.utf16_to_byte(index) {
+    match self.resolve_insert_byte_index(index)? {
       Some(byte_index) => {
         self.inner.append_right(byte_index, content).map_err(napi::Error::from_reason)?;
       }
@@ -900,13 +1081,14 @@ impl BindingMagicString<'_> {
     options: Option<BindingOverwriteOptions>,
   ) -> napi::Result<This<'s>> {
     self.ensure_live()?;
+    let source = self.inner.source();
     let start_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(self.apply_offset_u32(start)?)
+      .utf16_to_byte(source, self.apply_offset_u32(start)?)
       .ok_or_else(|| napi::Error::from_reason("Invalid start character index"))?;
     let end_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(self.apply_offset_u32(end)?)
+      .utf16_to_byte(source, self.apply_offset_u32(end)?)
       .ok_or_else(|| napi::Error::from_reason("Invalid end character index"))?;
     let (content_only, store_name) = options
       .map_or((false, false), |o| (o.content_only.unwrap_or(false), o.store_name.unwrap_or(false)));
@@ -964,9 +1146,10 @@ impl BindingMagicString<'_> {
   #[napi]
   pub fn remove<'s>(&'s mut self, this: This<'s>, start: i64, end: i64) -> napi::Result<This<'s>> {
     self.ensure_live()?;
+    let source = self.inner.source();
     // Apply offset, then handle negative indices (matching reset/slice pattern)
-    let start = self.utf16_to_byte_mapper.normalize_index(self.apply_offset_i64(start));
-    let end = self.utf16_to_byte_mapper.normalize_index(self.apply_offset_i64(end));
+    let start = self.utf16_to_byte_mapper.normalize_index(source, self.apply_offset_i64(start));
+    let end = self.utf16_to_byte_mapper.normalize_index(source, self.apply_offset_i64(end));
 
     if start == end {
       return Ok(this);
@@ -977,13 +1160,13 @@ impl BindingMagicString<'_> {
     #[expect(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
     let start_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(start as u32)
+      .utf16_to_byte(source, start as u32)
       .ok_or_else(|| napi::Error::from_reason("Character is out of bounds"))?;
 
     #[expect(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
     let end_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(end as u32)
+      .utf16_to_byte(source, end as u32)
       .ok_or_else(|| napi::Error::from_reason("Character is out of bounds"))?;
 
     self.inner.remove(start_byte, end_byte).map_err(napi::Error::from_reason)?;
@@ -1007,13 +1190,14 @@ impl BindingMagicString<'_> {
     options: Option<BindingUpdateOptions>,
   ) -> napi::Result<This<'s>> {
     self.ensure_live()?;
+    let source = self.inner.source();
     let start_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(self.apply_offset_u32(start)?)
+      .utf16_to_byte(source, self.apply_offset_u32(start)?)
       .ok_or_else(|| napi::Error::from_reason("Invalid start character index"))?;
     let end_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(self.apply_offset_u32(end)?)
+      .utf16_to_byte(source, self.apply_offset_u32(end)?)
       .ok_or_else(|| napi::Error::from_reason("Invalid end character index"))?;
     let (overwrite, store_name) = options
       .map_or((false, false), |o| (o.overwrite.unwrap_or(false), o.store_name.unwrap_or(false)));
@@ -1039,17 +1223,18 @@ impl BindingMagicString<'_> {
     to: u32,
   ) -> napi::Result<This<'s>> {
     self.ensure_live()?;
+    let source = self.inner.source();
     let start_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(self.apply_offset_u32(start)?)
+      .utf16_to_byte(source, self.apply_offset_u32(start)?)
       .ok_or_else(|| napi::Error::from_reason("Invalid start character index"))?;
     let end_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(self.apply_offset_u32(end)?)
+      .utf16_to_byte(source, self.apply_offset_u32(end)?)
       .ok_or_else(|| napi::Error::from_reason("Invalid end character index"))?;
     let to_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(self.apply_offset_u32(to)?)
+      .utf16_to_byte(source, self.apply_offset_u32(to)?)
       .ok_or_else(|| napi::Error::from_reason("Invalid to character index"))?;
     self.inner.relocate(start_byte, end_byte, to_byte).map_err(napi::Error::from_reason)?;
     Ok(this)
@@ -1079,12 +1264,13 @@ impl BindingMagicString<'_> {
     options: Option<BindingIndentOptions>,
   ) -> napi::Result<This<'s>> {
     self.ensure_live()?;
+    let source = self.inner.source();
     // Per-call exclude takes priority; fall back to constructor's indentExclusionRanges.
     let explicit_exclude = options.and_then(|opts| opts.exclude);
     let exclude_ranges = if let Some(ref e) = explicit_exclude {
-      normalize_exclude_ranges(e, &self.utf16_to_byte_mapper, self.offset)
+      normalize_exclude_ranges(e, &self.utf16_to_byte_mapper, source, self.offset)
     } else if let Some(ref stored) = self.indent_exclusion_ranges {
-      normalize_exclude_ranges(&stored.to_either(), &self.utf16_to_byte_mapper, self.offset)
+      normalize_exclude_ranges(&stored.to_either(), &self.utf16_to_byte_mapper, source, self.offset)
     } else {
       vec![]
     };
@@ -1203,13 +1389,14 @@ impl BindingMagicString<'_> {
   #[napi]
   pub fn snip(&self, start: u32, end: u32) -> napi::Result<Self> {
     self.ensure_live()?;
+    let source = self.inner.source();
     let start_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(self.apply_offset_u32(start)?)
+      .utf16_to_byte(source, self.apply_offset_u32(start)?)
       .ok_or_else(|| napi::Error::from_reason("Invalid start character index"))?;
     let end_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(self.apply_offset_u32(end)?)
+      .utf16_to_byte(source, self.apply_offset_u32(end)?)
       .ok_or_else(|| napi::Error::from_reason("Invalid end character index"))?;
     Ok(Self {
       inner: self.inner.snip(start_byte, end_byte).map_err(napi::Error::from_reason)?,
@@ -1228,22 +1415,23 @@ impl BindingMagicString<'_> {
   #[napi]
   pub fn reset<'s>(&'s mut self, this: This<'s>, start: i64, end: i64) -> napi::Result<This<'s>> {
     self.ensure_live()?;
+    let source = self.inner.source();
     // Apply offset, then handle negative indices (matching original magic-string behavior)
-    let start = self.utf16_to_byte_mapper.normalize_index(self.apply_offset_i64(start));
-    let end = self.utf16_to_byte_mapper.normalize_index(self.apply_offset_i64(end));
+    let start = self.utf16_to_byte_mapper.normalize_index(source, self.apply_offset_i64(start));
+    let end = self.utf16_to_byte_mapper.normalize_index(source, self.apply_offset_i64(end));
 
     // Convert character indices to byte indices
     // indices are non-negative after normalize_index and files are < 4GB
     #[expect(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
     let start_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(start as u32)
+      .utf16_to_byte(source, start as u32)
       .ok_or_else(|| napi::Error::from_reason("Character is out of bounds"))?;
 
     #[expect(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
     let end_byte = self
       .utf16_to_byte_mapper
-      .utf16_to_byte(end as u32)
+      .utf16_to_byte(source, end as u32)
       .ok_or_else(|| napi::Error::from_reason("Character is out of bounds"))?;
 
     self.inner.reset(start_byte, end_byte).map_err(napi::Error::from_reason)?;
@@ -1265,6 +1453,7 @@ impl BindingMagicString<'_> {
     end: Option<i64>,
   ) -> napi::Result<JsString<'env>> {
     self.ensure_live()?;
+    let source = self.inner.source();
     // Apply offset to both start and end (including defaults), then normalize negatives
     let start = self.apply_offset_i64(start.unwrap_or(0));
 
@@ -1273,57 +1462,48 @@ impl BindingMagicString<'_> {
     // left for negative offsets, collapsing the range to empty.
     let end = match end {
       Some(e) => self.apply_offset_i64(e),
-      None => self.utf16_to_byte_mapper.utf16_len(),
+      None => self.utf16_to_byte_mapper.utf16_len(source),
     };
 
     // Handle negative indices (matching original magic-string behavior)
-    let start = self.utf16_to_byte_mapper.normalize_index(start);
-    let end = self.utf16_to_byte_mapper.normalize_index(end);
+    let start = self.utf16_to_byte_mapper.normalize_index(source, start);
+    let end = self.utf16_to_byte_mapper.normalize_index(source, end);
 
     #[expect(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
     let start_u32 = start as u32;
     #[expect(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
     let end_u32 = end as u32;
 
-    // Fetch the mapping entries once. If start/end fall on a low surrogate (middle
+    // Resolve both endpoints once. If start/end fall on a low surrogate (middle
     // of a surrogate pair), we need special handling:
     // - start at LOW: prepend the lone low surrogate, UTF-8 slice starts after the char.
-    // - end at LOW: use the previous entry's byte offset (before the char) and append
-    //   the lone high surrogate.
+    // - end at LOW (forward range): exclude the char (`raw_end_byte - 4`) and append its
+    //   lone high surrogate.
     // - HIGH surrogate positions already have the correct byte offset (before the char).
-    let total_len = self.utf16_to_byte_mapper.total_len();
-    let start_entry = self.utf16_to_byte_mapper.get(start_u32);
-    let end_entry = self.utf16_to_byte_mapper.get(end_u32);
+    #[expect(clippy::cast_possible_truncation, reason = "JS strings are < 4 GiB in UTF-8")]
+    let total_len = source.len() as u32;
+    let start_resolved = self.utf16_to_byte_mapper.resolve_utf16(source, start_u32);
+    let end_resolved = self.utf16_to_byte_mapper.resolve_utf16(source, end_u32);
 
     // When start == end, the result is always empty regardless of surrogate position.
-    // Only check surrogates when the range is non-empty.
-    let (start_is_low, end_is_low, end_prev_entry) = if start_u32 == end_u32 {
-      (false, false, None)
+    let (start_is_low, end_is_low) = if start_u32 == end_u32 {
+      (false, false)
     } else {
-      let start_is_low = start_entry.is_some_and(Utf16Mapping::is_low_surrogate);
-      let end_is_low = end_entry.is_some_and(Utf16Mapping::is_low_surrogate);
-      // For forward ranges (start < end), when end is a low surrogate we adjust the
-      // byte offset to exclude the character entirely and later append the high surrogate.
-      // For reversed/moved ranges (start > end) this byte-offset trick does not work
-      // because the inner slice sees the end chunk before the start chunk, so we
-      // post-process instead (see below).
-      let end_prev = if end_is_low && start_u32 < end_u32 {
-        debug_assert!(end_u32 > 0, "low surrogate cannot appear at index 0");
-        self.utf16_to_byte_mapper.get(end_u32 - 1)
-      } else {
-        None
-      };
-      (start_is_low, end_is_low, end_prev)
+      (
+        start_resolved.is_some_and(|r| r.is_low_surrogate),
+        end_resolved.is_some_and(|r| r.is_low_surrogate),
+      )
     };
 
-    let start_byte = start_entry.map_or(total_len, |e| e.byte_offset);
-    let end_byte = if let Some(prev) = end_prev_entry {
-      // End falls on a low surrogate (forward range) — use the high surrogate's byte_offset
-      // (before the character) so the UTF-8 slice excludes it.
-      prev.byte_offset
-    } else {
-      end_entry.map_or(total_len, |e| e.byte_offset)
-    };
+    let start_byte = start_resolved.map_or(total_len, |r| r.byte_offset);
+    let raw_end_byte = end_resolved.map_or(total_len, |r| r.byte_offset);
+    // For forward ranges (start < end), when end is a low surrogate we step back 4 bytes
+    // (before the supplementary character) so the UTF-8 slice excludes it and we append
+    // its lone high surrogate below. For reversed/moved ranges (start > end) this trick
+    // does not work because the inner slice sees the end chunk before the start chunk, so
+    // we post-process instead.
+    let forward_end_split = end_is_low && start_u32 < end_u32;
+    let end_byte = if forward_end_split { raw_end_byte - 4 } else { raw_end_byte };
     let utf8_result =
       self.inner.slice(start_byte, Some(end_byte)).map_err(napi::Error::from_reason)?;
 
@@ -1338,19 +1518,17 @@ impl BindingMagicString<'_> {
 
     // Only prepend the start's low surrogate for forward ranges. For reversed ranges
     // without moves the inner slice returns "" and we should return "" unchanged.
-    if start_u32 < end_u32 {
-      if let Some(entry) = start_entry.filter(|e| e.is_low_surrogate()) {
-        utf16_buf.push(entry.surrogate);
-      }
+    if start_is_low && start_u32 < end_u32 {
+      utf16_buf.push(decode_surrogate_pair(source, (start_byte - 4) as usize)[1]);
     }
 
     utf16_buf.extend(utf8_result.encode_utf16());
 
-    if let Some(high_entry) = end_prev_entry {
-      // Forward range: emoji was excluded by byte-offset adjustment, append the high surrogate.
-      utf16_buf.push(high_entry.surrogate);
+    if forward_end_split {
+      // Forward range: supplementary char was excluded by stepping back 4 bytes; append its high surrogate.
+      utf16_buf.push(decode_surrogate_pair(source, end_byte as usize)[0]);
     } else if end_is_low && !utf8_result.is_empty() {
-      // Reversed/moved range: the inner slice included the full emoji character.
+      // Reversed/moved range: the inner slice included the full supplementary character.
       // Remove the trailing low surrogate to leave only the high surrogate,
       // matching JS String.prototype.slice behavior at surrogate boundaries.
       if let Some(&last) = utf16_buf.last() {
@@ -1516,4 +1694,275 @@ fn apply_replacement_ecma(
 ) -> String {
   let group_count = m.group_count();
   apply_replacement(replacement, matched, group_count, |n| m.group(n).map(|range| &source[range]))
+}
+
+#[cfg(test)]
+mod tests {
+  use std::sync::Arc;
+
+  use super::{MapperInner, ResolvedUtf16, Utf16ToByteMapper};
+
+  /// Reference oracle matching the original eager `Vec` mapping semantics.
+  #[expect(clippy::cast_possible_truncation)]
+  fn oracle_table(s: &str) -> Vec<ResolvedUtf16> {
+    let mut table = Vec::with_capacity(s.len() + 1);
+    for (byte_idx, ch) in s.char_indices() {
+      table.push(ResolvedUtf16 { byte_offset: byte_idx as u32, is_low_surrogate: false });
+      if ch.len_utf16() == 2 {
+        table.push(ResolvedUtf16 { byte_offset: (byte_idx + 4) as u32, is_low_surrogate: true });
+      }
+    }
+    table.push(ResolvedUtf16 { byte_offset: s.len() as u32, is_low_surrogate: false });
+    table
+  }
+
+  #[expect(clippy::cast_possible_truncation)]
+  fn oracle_byte_to_utf16(table: &[ResolvedUtf16], byte_offset: u32) -> Option<u32> {
+    let mut idx = table.partition_point(|e| e.byte_offset < byte_offset);
+    if idx < table.len() && table[idx].is_low_surrogate {
+      idx += 1;
+    }
+    (idx < table.len()).then_some(idx as u32)
+  }
+
+  #[expect(clippy::cast_possible_truncation)]
+  fn assert_matches_oracle(source: &str) {
+    let table = oracle_table(source);
+    let utf16_len = (table.len() - 1) as u32;
+    let byte_len = source.len() as u32;
+
+    // Exercise uninitialized fast-path (small ASCII prefix + past-EOF OOB) before initializing.
+    for i in (0..=utf16_len.min(260)).chain(byte_len..=byte_len + 2) {
+      let fresh = Utf16ToByteMapper::new();
+      assert_eq!(
+        fresh.resolve_utf16(source, i),
+        table.get(i as usize).copied(),
+        "fresh resolve_utf16({i}) mismatch for {source:?}"
+      );
+    }
+    for b in (0..=byte_len.min(260)).chain(byte_len..=byte_len + 2) {
+      let fresh = Utf16ToByteMapper::new();
+      assert_eq!(
+        fresh.byte_to_utf16(source, b),
+        oracle_byte_to_utf16(&table, b),
+        "fresh byte_to_utf16({b}) mismatch for {source:?}"
+      );
+    }
+
+    let mapper = Utf16ToByteMapper::new();
+    assert_eq!(mapper.utf16_len(source), i64::from(utf16_len), "utf16_len mismatch for {source:?}");
+
+    for i in 0..=utf16_len + 3 {
+      assert_eq!(
+        mapper.resolve_utf16(source, i),
+        table.get(i as usize).copied(),
+        "resolve_utf16({i}) mismatch for {source:?}"
+      );
+    }
+    for b in 0..=byte_len + 3 {
+      assert_eq!(
+        mapper.byte_to_utf16(source, b),
+        oracle_byte_to_utf16(&table, b),
+        "byte_to_utf16({b}) mismatch for {source:?}"
+      );
+    }
+
+    if let Some(MapperInner::NonAscii(checkpoints)) = mapper.inner.get() {
+      assert!(checkpoints.len() >= 2);
+      assert_eq!(checkpoints[0].utf16, checkpoints[0].byte);
+      let last = checkpoints.last().unwrap();
+      assert_eq!((last.utf16, last.byte), (utf16_len, byte_len));
+      for pair in checkpoints.windows(2) {
+        assert!(pair[0].utf16 < pair[1].utf16 && pair[0].byte < pair[1].byte);
+        assert!(source.is_char_boundary(pair[0].byte as usize));
+        assert!(source.is_char_boundary(pair[1].byte as usize));
+        let byte_delta = pair[1].byte - pair[0].byte;
+        let utf16_delta = pair[1].utf16 - pair[0].utf16;
+        if byte_delta != utf16_delta {
+          assert!(
+            byte_delta <= MapperInner::BLOCK_BYTES as u32,
+            "non-ASCII interval exceeded BLOCK_BYTES: {byte_delta}"
+          );
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn differential_against_oracle() {
+    let mut cases: Vec<String> = vec![
+      String::new(),
+      "a".into(),
+      "a".repeat(31),
+      "a".repeat(32),
+      "a".repeat(33),
+      "a".repeat(256),
+      "a".repeat(257),
+      "é".into(),
+      "你".into(),
+      "🤷".into(),
+      "a🤷b".into(),
+      "🤷hello".into(),
+      "🤷🌍😀🎉".into(),
+      "some 🤷\u{200d}♂\u{fe0f} string".into(),
+      "a\u{FFFD}b\u{FFFD}".into(),
+      format!("{}©", "x".repeat(300)),
+      format!("©{}", "x".repeat(300)),
+      "你好世界🌍éàü".repeat(40),
+      "🤷".repeat(130),
+      "你".repeat(200),
+      "é".repeat(300),
+      format!("é{}你{}🤷{}é", "a".repeat(600), "b".repeat(1000), "c".repeat(255)),
+      format!("🤷{}🤷", "a".repeat(2000)),
+    ];
+
+    for run in [1, 31, 32, 33, 64, 128, 252, 253, 254, 255, 256, 257] {
+      cases.push(format!(
+        "{}é{}你{}🤷{}",
+        "a".repeat(run),
+        "b".repeat(run),
+        "c".repeat(run),
+        "d".repeat(run)
+      ));
+      cases.push(format!("🤷{}é{}你{}", "a".repeat(run), "b".repeat(run), "c".repeat(run)));
+    }
+
+    for case in &cases {
+      assert_matches_oracle(case);
+    }
+
+    // Confirm mid-source ASCII-run compression creates an O(1) interval before EOF.
+    let mid_ascii_case = format!("🤷{}🤷", "a".repeat(2000));
+    let mid_mapper = Utf16ToByteMapper::new();
+    let _ = mid_mapper.utf16_len(&mid_ascii_case);
+    let Some(MapperInner::NonAscii(checkpoints)) = mid_mapper.inner.get() else {
+      panic!("expected NonAscii mapper");
+    };
+    #[expect(clippy::cast_possible_truncation)]
+    let byte_len = mid_ascii_case.len() as u32;
+    assert!(checkpoints.windows(2).any(|w| {
+      let d_byte = w[1].byte - w[0].byte;
+      d_byte == w[1].utf16 - w[0].utf16 && d_byte >= 256 && w[1].byte < byte_len
+    }));
+  }
+
+  #[test]
+  fn differential_against_oracle_seeded_random() {
+    const NON_ASCII_POOL: &[char] = &[
+      '\u{0080}',
+      'é',
+      '©',
+      '\u{07FF}',
+      '\u{0800}',
+      '你',
+      '\u{FFFD}',
+      '\u{FFFF}',
+      '\u{10000}',
+      '🤷',
+      '\u{10FFFF}',
+    ];
+    const BOUNDARY_RUNS: &[usize] =
+      &[0, 1, 2, 31, 32, 33, 64, 128, 252, 253, 254, 255, 256, 257, 300, 520];
+
+    let mut state = 0x1234_5678_u32;
+    let mut next_usize = |upper: usize| -> usize {
+      state ^= state << 13;
+      state ^= state >> 17;
+      state ^= state << 5;
+      (state as usize) % upper
+    };
+
+    for _ in 0..90 {
+      let mut src = String::new();
+      let segments = 1 + next_usize(8);
+      for _ in 0..segments {
+        let run = if next_usize(3) != 0 {
+          BOUNDARY_RUNS[next_usize(BOUNDARY_RUNS.len())]
+        } else {
+          next_usize(320)
+        };
+        for _ in 0..run {
+          src.push('a');
+        }
+        let count = 1 + next_usize(64);
+        for _ in 0..count {
+          src.push(NON_ASCII_POOL[next_usize(NON_ASCII_POOL.len())]);
+        }
+      }
+      assert_matches_oracle(&src);
+    }
+  }
+
+  #[test]
+  fn lazy_ascii_prefix_and_arc_sharing_invariants() {
+    assert!(std::mem::size_of::<Utf16ToByteMapper>() <= 24);
+
+    // 1. Index 0 and non-negative normalize stay lazy even on non-ASCII sources.
+    let mut mapper = Utf16ToByteMapper::new();
+    let non_ascii = format!("/* © */ {}", "a".repeat(4096));
+    assert!(mapper.inner.get().is_none());
+    assert_eq!(mapper.utf16_to_byte(&non_ascii, 0), Some(0));
+    assert_eq!(mapper.byte_to_utf16(&non_ascii, 0), Some(0));
+    assert_eq!(mapper.normalize_index(&non_ascii, 10), 10);
+    assert!(mapper.inner.get().is_none());
+
+    // 2. Small leading ASCII prefix (<= 256 B), exact EOF, and past-EOF OOB stay lazy.
+    let prefix = "a".repeat(256);
+    let prefixed = format!("{prefix}🤷{}", "b".repeat(4096));
+    for k in [0_u32, 1, 48, 255, 256] {
+      let m = Utf16ToByteMapper::new();
+      assert_eq!(
+        m.resolve_utf16(&prefixed, k),
+        Some(ResolvedUtf16 { byte_offset: k, is_low_surrogate: false })
+      );
+      assert_eq!(m.byte_to_utf16(&prefixed, k), Some(k));
+      assert!(m.inner.get().is_none(), "offset {k} should stay lazy");
+    }
+    let exact_eof = Utf16ToByteMapper::new();
+    assert_eq!(exact_eof.utf16_to_byte(&prefix, 256), Some(256));
+    assert_eq!(exact_eof.utf16_to_byte(&prefix, 257), None);
+    assert_eq!(exact_eof.byte_to_utf16(&prefix, 257), None);
+    assert!(exact_eof.inner.get().is_none());
+
+    #[expect(clippy::cast_possible_truncation)]
+    let past_end = (prefixed.len() + 1) as u32;
+    let oob = Utf16ToByteMapper::new();
+    assert_eq!(oob.resolve_utf16(&prefixed, past_end), None);
+    assert_eq!(oob.byte_to_utf16(&prefixed, past_end), None);
+    assert!(oob.inner.get().is_none());
+
+    // 3. Past the 256-byte prefix or past a non-ASCII byte initializes the mapper.
+    let beyond = Utf16ToByteMapper::new();
+    assert_eq!(
+      beyond.resolve_utf16(&prefixed, 257),
+      Some(ResolvedUtf16 { byte_offset: 260, is_low_surrogate: true })
+    );
+    assert!(beyond.inner.get().is_some());
+
+    // 4. Sparse non-ASCII compresses long ASCII runs; clone shares Arc; clear releases it.
+    assert_eq!(mapper.utf16_to_byte(&non_ascii, 100), Some(101));
+    let Some(MapperInner::NonAscii(arc1)) = mapper.inner.get() else {
+      panic!("expected NonAscii mapper");
+    };
+    assert!(arc1.len() <= 4);
+
+    let cloned = mapper.clone();
+    let Some(MapperInner::NonAscii(arc2)) = cloned.inner.get() else {
+      panic!("expected cloned NonAscii mapper");
+    };
+    assert!(Arc::ptr_eq(arc1, arc2));
+    assert_eq!(Arc::strong_count(arc1), 2);
+
+    mapper.clear();
+    assert!(mapper.inner.get().is_none());
+    assert_eq!(Arc::strong_count(arc2), 1);
+
+    // 5. Pure ASCII stays lazy within 256 B and uses zero-heap `Ascii` past it.
+    let ascii = "const x = 1;\n".repeat(100);
+    let ascii_mapper = Utf16ToByteMapper::new();
+    assert_eq!(ascii_mapper.utf16_to_byte(&ascii, 50), Some(50));
+    assert!(ascii_mapper.inner.get().is_none());
+    assert_eq!(ascii_mapper.utf16_to_byte(&ascii, 500), Some(500));
+    assert!(matches!(ascii_mapper.inner.get(), Some(MapperInner::Ascii(_))));
+  }
 }

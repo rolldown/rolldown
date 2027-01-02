@@ -76,19 +76,19 @@ impl PackageJson {
 mod tests {
   use super::*;
 
-  fn package_with_side_effects(side_effects: oxc_resolver::SideEffects<'_>) -> PackageJson {
+  fn package_with_side_effects(side_effects: &oxc_resolver::SideEffects<'_>) -> PackageJson {
     PackageJson {
       name: None,
       version: None,
       r#type: None,
-      side_effects: Some(SideEffects::from_resolver(&side_effects)),
+      side_effects: Some(SideEffects::from_resolver(side_effects)),
       realpath: PathBuf::from("/package/package.json"),
     }
   }
 
   #[test]
   fn path_is_only_computed_for_glob_matching() {
-    let mut package = package_with_side_effects(oxc_resolver::SideEffects::Bool(true));
+    let mut package = package_with_side_effects(&oxc_resolver::SideEffects::Bool(true));
     assert_eq!(package.check_side_effects_for(|| panic!("boolean needs no path")), Some(true));
     package.side_effects = Some(SideEffects::Bool(false));
     assert_eq!(package.check_side_effects_for(|| panic!("boolean needs no path")), Some(false));
@@ -97,7 +97,7 @@ mod tests {
     package.side_effects = None;
     assert_eq!(package.check_side_effects_for(|| panic!("absent field needs no path")), None);
 
-    let package = package_with_side_effects(oxc_resolver::SideEffects::Array(vec![
+    let package = package_with_side_effects(&oxc_resolver::SideEffects::Array(vec![
       "styles.css",
       "./tokens/colors.js",
     ]));
@@ -119,7 +119,7 @@ mod tests {
 
   #[test]
   fn negative_side_effect_patterns_do_not_include_unrelated_modules() {
-    let package = package_with_side_effects(oxc_resolver::SideEffects::Array(vec![
+    let package = package_with_side_effects(&oxc_resolver::SideEffects::Array(vec![
       "**/*.css",
       "**/tokens/*.{js,ts,ts.esnext}",
       "!**/@scope/excluded/**/tokens/*.{js,ts,ts.esnext}",
@@ -144,14 +144,14 @@ mod tests {
     );
 
     let only_negative =
-      package_with_side_effects(oxc_resolver::SideEffects::Array(vec!["!**/excluded/**"]));
+      package_with_side_effects(&oxc_resolver::SideEffects::Array(vec!["!**/excluded/**"]));
     assert_eq!(
       only_negative.check_side_effects_for(|| Some(Cow::Borrowed("src/index.mjs"))),
       Some(false)
     );
 
     let negative_string =
-      package_with_side_effects(oxc_resolver::SideEffects::String("!**/excluded/**"));
+      package_with_side_effects(&oxc_resolver::SideEffects::String("!**/excluded/**"));
     assert_eq!(
       negative_string.check_side_effects_for(|| Some(Cow::Borrowed("src/index.mjs"))),
       Some(false)
@@ -161,7 +161,7 @@ mod tests {
   #[test]
   fn leading_bang_patterns_match_literally() {
     let package =
-      package_with_side_effects(oxc_resolver::SideEffects::Array(vec!["!weird/dir/effect.js"]));
+      package_with_side_effects(&oxc_resolver::SideEffects::Array(vec!["!weird/dir/effect.js"]));
 
     assert_eq!(
       package.check_side_effects_for(|| Some(Cow::Borrowed("!weird/dir/effect.js"))),

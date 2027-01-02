@@ -18,5 +18,5 @@ import{i,n,r,t}from"./rolldown-runtime.js";n(`shared-ZmCA4nrZ`,(i=>{function n()
 ## rolldown-runtime.js
 
 ```js
-var e=Object.create,t=Object.defineProperty,n=(e,t,n)=>()=>{if(n)throw n[0];try{return e&&(t=e(e=0)),t}catch(e){throw n=[e],e}},r=/* @__PURE__ */ e(null),i=/* @__PURE__ */ e(null),a=(e,t)=>{e in r||(r[e]=t)},o=e=>{var t=i[e];if(t){if(t.failed)throw t.error;return t.exports}var n=r[e];if(!n)throw Error(`Shared chunk "`+e+`" was not registered before it was required.`);t=i[e]={exports:{},failed:!1,error:void 0};try{n(t.exports)}catch(e){throw t.failed=!0,t.error=e,e}return t.exports},s=(e,n)=>{for(var r in n)t(e,r,{get:n[r],enumerable:!0})};export{o as i,a as n,s as r,n as t};
+var e=Object.create,a=Object.defineProperty,t=(e,a,t)=>()=>{if(t)throw t[0];try{return e&&(a=e(e=0)),a}catch(e){throw t=[e],e}},s=/* @__PURE__ */ e(null),o=/* @__PURE__ */ e(null),n=(e,a)=>{e in s||(s[e]=a)},i=e=>{var a=o[e];if(a){if(a.failed)throw a.error;return a.exports}var t=s[e];if(!t)throw Error(`Shared chunk "`+e+`" was not registered before it was required.`);a=o[e]={exports:{},failed:!1,error:void 0};try{t(a.exports)}catch(e){throw a.failed=!0,a.error=e,e}return a.exports},r=(e,t)=>{for(var s in t)a(e,s,{get:t[s],enumerable:!0})};export{i,n,r,t};
 ```

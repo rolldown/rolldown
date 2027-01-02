@@ -73,8 +73,8 @@ const unusedArguments = () => import("./unused.js").then(function() {
 	}
 	return inner("expected");
 });
-const unusedRest = () => import("./unused-rest.js").then((...args) => "expected");
-const trailingRest = () => import("./trailing-rest.js").then((ns, ...args) => ns.value);
+const unusedRest = () => import("./unused-rest.js").then(() => "expected");
+const trailingRest = () => import("./trailing-rest.js").then((ns) => ns.value);
 const destructuredRest = () => import("./destructured-rest.js").then((...[ns]) => ns.value);
 function inheritedArguments(value) {
 	return import("./inherited-arguments.js").then(() => arguments[0]);

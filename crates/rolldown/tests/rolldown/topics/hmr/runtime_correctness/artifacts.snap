@@ -135,15 +135,11 @@ var require_cjs_lib = /* @__PURE__ */ __commonJSMin(((exports, module, this$2) =
 }));
 // cases/require/umd-lib.js
 var require_umd_lib = /* @__PURE__ */ __commonJSMin(((exports, module, this$1) => {
-	var define;
 	init_trigger_dep();
 	__rolldown_runtime__.createModuleHotContext("cases/require/umd-lib.js");
 	__rolldown_runtime__.registerModule("cases/require/umd-lib.js", module, 1);
 	(function(root, umdLib) {
 		if (typeof __require === "function" && typeof exports === "object" && typeof module === "object") module.exports = umdLib();
-		else if (typeof define === "function" && define.amd) define(function() {
-			return umdLib();
-		});
 		else root.umdLib = umdLib();
 	})(this$1, function() {
 		const exports = function() {
@@ -256,7 +252,7 @@ init_trigger_dep();
 __rolldown_runtime__.createModuleHotContext("cases/imported_callee_this/index.js");
 __rolldown_runtime__.registerModule("cases/imported_callee_this/index.js", { exports: imported_callee_this_exports });
 assert.strictEqual(getThis(), void 0);
-assert.strictEqual(getThis?.(), void 0);
+assert.strictEqual(getThis(), void 0);
 assert.strictEqual(getThis`x`, void 0);
 assert.strictEqual(getThisDefault(), void 0);
 assert.strictEqual(getThis(), void 0);

@@ -15,9 +15,7 @@ var require_common = /* @__PURE__ */ __commonJSMin(((exports) => {
 		monthBeforeYear: true
 	};
 }));
-// vendor/rc-picker/locale/ar_EG.js
-var import_common = require_common();
-var locale$1 = Object.assign({}, import_common.commonLocale, {
+var locale$1 = Object.assign({}, require_common().commonLocale, {
 	locale: "ar",
 	today: "اليوم"
 });
@@ -34,9 +32,7 @@ export { require_common as n, ar_EG_exports as t };
 
 ```js
 import { n as require_common } from "./i18n-ar.js";
-// vendor/rc-picker/locale/en_US.js
-var import_common = require_common();
-var locale = Object.assign({}, import_common.commonLocale, {
+var locale = Object.assign({}, require_common().commonLocale, {
 	locale: "en_US",
 	today: "Today"
 });

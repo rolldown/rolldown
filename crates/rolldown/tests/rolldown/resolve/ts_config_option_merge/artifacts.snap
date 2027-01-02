@@ -15,7 +15,7 @@ function add(a, b) {
 // HIDDEN [\0@oxc-project+runtime@0.0.0/file.js]
 // main.tsx
 function first() {
-	return function(...args) {};
+	return function() {};
 }
 var Foo = class {
 	method(test) {

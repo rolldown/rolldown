@@ -37,7 +37,13 @@ impl Plugin for ViteAliasPlugin {
         if importee.len() < p.len() {
           return None;
         }
-        if importee == p || (importee.starts_with(p) && importee.as_bytes()[p.len()] == b'/') {
+        // A query suffix (e.g. `pkg/css/sub?url`) is not part of the aliased
+        // path, so it also counts as a boundary: without it, a shorter
+        // parent alias (`pkg/css`) would match first and rewrite the
+        // specifier to `<parent replacement>/sub?url`.
+        if importee == p
+          || (importee.starts_with(p) && matches!(importee.as_bytes()[p.len()], b'/' | b'?'))
+        {
           Some(importee.cow_replacen(p, &alias.replacement, 1))
         } else {
           None

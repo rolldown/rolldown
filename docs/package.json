@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vitepress dev",
-    "build": "vitepress build",
+    "build": "vitepress build && node .vitepress/scripts/check-inbound-links.ts",
     "build:cloudflare": "pnpm generate && pnpm build",
     "preview": "vitepress preview",
     "generate": "node .vitepress/scripts/generate-reference.ts",

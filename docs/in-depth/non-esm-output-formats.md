@@ -1,82 +1,62 @@
-# Non ESM Output Formats
+# <span id="output-formats">Non-ESM Output Formats</span> {#non-esm-output-formats}
 
-Rolldown supports non-ESM output formats. Some features in ESM are not supported in non-ESM formats and Rolldown will emit messages or provide polyfills for them.
+Use ES modules when the consumer can load `import` and `export`. Choose CommonJS for a Node `require()` entry, IIFE for a classic browser script, or UMD for a library that also needs CommonJS or AMD consumers.
 
-## Top Level Await
+## Expose a browser global
 
-Top level await is not supported in non-ESM formats. Rolldown outputs an error if it encounters top level await when the output format is not ESM.
+Turn the [word counter](/guide/getting-started) into a script that a page can load without a module loader.
 
-## `import.meta`
-
-`import.meta` is a syntax error in non-ESM formats. To avoid that from happening, Rolldown replaces `import.meta` with other values.
-
-### Well-known `import.meta` properties
-
-Rolldown supports the following well-known `import.meta` properties:
-
-- `import.meta.url`
-- `import.meta.dirname`
-- `import.meta.filename`
-
-These properties are polyfilled when the output format is CJS. In other formats, it will be handled as same as the other properties.
-
-:::: tip Polyfilling `import.meta.url` in IIFE and UMD
-
-Rollup supports polyfilling `import.meta.url` in IIFE and UMD formats. However, Rolldown does not support this feature. If you need to polyfill it, you can use the following config:
-
-::: code-group
-
-```ts [rolldown.config.ts (IIFE)]
+```ts [rolldown.config.ts]
 import { defineConfig } from 'rolldown';
 
-const importMetaUrlPolyfillVariableName = '__import_meta_url__';
-
 export default defineConfig({
-  transform: {
-    define: {
-      'import.meta.url': importMetaUrlPolyfillVariableName,
-    },
-  },
+  input: 'src/words.ts',
   output: {
+    file: 'dist/words.js',
     format: 'iife',
-    intro:
-      "var _documentCurrentScript = typeof document !== 'undefined' ? document.currentScript : null;" +
-      `var ${importMetaUrlPolyfillVariableName} = (_documentCurrentScript && _documentCurrentScript.tagName.toUpperCase() === 'SCRIPT' && _documentCurrentScript.src || new URL('main.js', document.baseURI).href)`,
+    name: 'NoteWords',
   },
 });
 ```
 
-```ts [rolldown.config.ts (UMD)]
-import { defineConfig } from 'rolldown';
+```html
+<script src="./dist/words.js"></script>
+<script>
+  console.log(NoteWords.countWords('A short note'));
+</script>
+```
 
-const importMetaUrlPolyfillVariableName = '__import_meta_url__';
+[`output.name`](/reference/OutputOptions.name) gives the entry’s exports a global name. For IIFE or UMD output with external dependencies, [`output.globals`](/reference/OutputOptions.globals) maps package names to the globals supplied by the page. Load those dependencies first. IIFE and UMD builds require a single input and inline bundled dynamic imports. Use separate configurations for independent classic scripts.
 
-export default defineConfig({
+## Top-level await {#top-level-await}
+
+A bundled module that uses top-level `await` requires ES module output. If you need a CommonJS entry, move the async work into a function the caller can await. [Top-Level Await](./tla-in-rolldown)
+
+## `import.meta` {#import-meta}
+
+<span id="well-known-import-meta-properties"></span>
+
+CommonJS output supplies equivalents for `import.meta.url`, `import.meta.dirname`, and `import.meta.filename`. In other non-ESM formats those properties have no built-in equivalent. Other uses of `import.meta` can become an empty object with a warning.
+
+For an IIFE loaded through a classic browser script tag, capture `document.currentScript.src` while the script runs.
+Replace `import.meta.url` with the captured URL in the bundle.
+
+```ts [rolldown.config.ts]
+export default {
+  input: 'src/main.ts',
   transform: {
-    define: {
-      'import.meta.url': importMetaUrlPolyfillVariableName,
-    },
+    define: { 'import.meta.url': 'scriptUrl' },
   },
   output: {
-    format: 'umd',
-    intro:
-      "var _documentCurrentScript = typeof document !== 'undefined' ? document.currentScript : null;" +
-      `var ${importMetaUrlPolyfillVariableName} = (typeof document === 'undefined' && typeof location === 'undefined' ? require('u' + 'rl').pathToFileURL(__filename).href : typeof document === 'undefined' ? location.href : (_documentCurrentScript && _documentCurrentScript.tagName.toUpperCase() === 'SCRIPT' && _documentCurrentScript.src || new URL('main.js', document.baseURI).href))`,
+    file: 'dist/main.js',
+    format: 'iife',
+    intro: 'const scriptUrl = document.currentScript.src;',
   },
-});
+};
 ```
 
-:::
+For assets emitted by a plugin, customize [`resolveFileUrl`](/apis/plugin-api/file-urls).
 
-::::
+## Import attributes
 
-### Other properties and `import.meta` object itself
-
-Other properties and `import.meta` object itself are replaced with `{}`. Since this does not keep the original value, Rolldown emits a warning in this case.
-
-## Import Attributes
-
-An import of an [external module](/in-depth/external-modules) can have [import attributes](/in-depth/import-attributes), such as `with { type: 'json' }`. In non-ESM formats:
-
-- A static import becomes `require()` or a global variable. Neither can carry attributes, so Rolldown drops them and emits a warning. `with { type: 'json' }` is dropped without a warning, because `require()` can load JSON.
-- A dynamic `import()` with options stays an `import()` and keeps its options. Rolldown does not turn it into `require()`, even with [`dynamicImportInCjs: false`](/reference/OutputOptions.dynamicImportInCjs), because `require()` cannot carry attributes.
+A static external import converted to `require()` or a global cannot carry attributes. Rolldown warns when it drops them, except for `type: 'json'`, which `require()` can load directly. A dynamic external import with options stays an `import()` so it can pass those options through.

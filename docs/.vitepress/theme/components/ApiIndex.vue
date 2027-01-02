@@ -103,8 +103,8 @@ const filtered = computed(() => {
     </div>
 
     <p>
-      These are the automatically generated references for Rolldown's options and APIs. Use the
-      sidebar navigation to browse specific options and APIs.
+      Search for a build option, plugin hook, or exported function. For a working configuration,
+      start with <a href="/guide/configuration">Configuring a Build</a>.
     </p>
 
     <div v-for="section of filtered" :key="section.text" class="api-section">

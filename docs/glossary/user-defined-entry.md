@@ -1,3 +1,3 @@
-# User-defined Entry
+# User-Defined Entry
 
-A user-defined entry is an [entry](./entry.md) that's explicitly defined by the user via the [`input`](/reference/InputOptions.input) option.
+An entry explicitly listed in [`input`](/reference/InputOptions.input) is a user-defined entry. In `input: ['src/app.ts', 'src/server.ts']`, both files are user-defined entries. A module reached only through `import()` can become a dynamic entry.

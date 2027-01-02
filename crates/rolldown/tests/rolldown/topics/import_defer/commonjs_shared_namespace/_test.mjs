@@ -13,7 +13,6 @@ assert.deepStrictEqual(results, {
 });
 assert.deepStrictEqual(after, ['x']);
 const other = await loadOther();
-// Another chunk imports two of the shared objects, and the first object of the group (`b.js`)
-// stays in its chunk. The `cjs` variant reads each object through its export name.
+// Both cross-chunk bindings should resolve to the original proxy.
 assert.strictEqual(other.getOne(), getB());
 assert.strictEqual(other.getTwo(), other.getOne());

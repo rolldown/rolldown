@@ -9,7 +9,7 @@ export const before = [...log];
 export const results = {
   bIsC1: getB() === getC1(),
   c1IsC2: getC1() === getC2(),
-  sameReceiver: selfA() === selfB(),
+  sameReceiver: selfA() === selfB() && selfA() === getB(),
   foo: fooA(),
   defaultTypes: [typeof getB().default, typeof getM().default],
   wrappedFoo: wrapped.getW().foo,

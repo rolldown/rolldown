@@ -6,4 +6,4 @@ assert.deepStrictEqual(afterSet, []);
 assert.strictEqual(deleteThrows, true);
 assert.deepStrictEqual(afterDelete, ['t']);
 assert.strictEqual(objValue, 2);
-assert.deepStrictEqual(calls, [true, true, true, true, true]);
+assert.deepStrictEqual(calls, [true, true, true, true, true, true]);

@@ -32,7 +32,7 @@ export { name };
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 // x.cjs
-var require_x = /* @__PURE__ */ __commonJSMin(((exports) => {
+var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 	globalThis.__events.push("x");
 }));
 
@@ -74,7 +74,7 @@ exports.name = name;
 ```js
 // HIDDEN [\0rolldown/runtime.js]
 // x.cjs
-var require_x = /* @__PURE__ */ __commonJSMin(((exports) => {
+var require_x = /* @__PURE__ */ __commonJSShared(((exports) => {
 	globalThis.__events.push("x");
 }));
 

@@ -1,5 +1,4 @@
-// `import defer` wraps this module, so the declaration of its deferred namespace object is inside
-// the wrapper.
+// The wrapper returns the proxy declared alongside the CommonJS factory.
 import defer * as ns from './cjs.js';
 
 export const get = () => ns;

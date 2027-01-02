@@ -108,6 +108,49 @@ test('an eager reader in a cycle binds to a preserved CommonJS facade', async ()
 });
 
 test.each([
+  { format: 'esm' },
+  { format: 'cjs', preserveModules: true, generatedCode: { profilerNames: true } },
+  { format: 'esm', strictExecutionOrder: true, minify: true },
+] satisfies OutputOptions[])(
+  'a failed CommonJS factory never publishes partial exports, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'main.mjs': `import defer * as ns from './target.cjs';
+      const proxy = ns;
+      globalThis.failure = globalThis.falsy ? undefined : {};
+      globalThis.inspect = () => console.log('partial', ns.default.value, proxy.default.value);
+      for (const read of [() => ns.default, () => proxy.value, () => 'value' in ns, () => Object.keys(proxy)]) {
+        try { console.log('unexpected', read()); }
+        catch (error) { console.log('cached', error === globalThis.failure); }
+      }`,
+        'target.cjs': `console.log('factory');
+      exports.value = 1;
+      globalThis.inspect();
+      throw globalThis.failure;`,
+      },
+      output,
+    );
+    const expected = ['factory', 'partial 1 1', ...Array(4).fill('cached true')];
+    expect(run()).toEqual(expected);
+    expect(run('main', ['--import', 'data:text/javascript,globalThis.falsy=true'])).toEqual(
+      expected,
+    );
+  },
+);
+
+test('a single deferred CommonJS reader sees replaced exports after a recursive read', async () => {
+  const run = await bundle({
+    'main.mjs': `import defer * as ns from './target.cjs';
+      const proxy = ns;
+      globalThis.inspect = () => console.log('partial', ns.default.early, Object.keys(proxy).join(','));
+      console.log('done', ns.default.value, Object.keys(proxy).join(','));`,
+    'target.cjs': 'exports.early = 1; globalThis.inspect(); module.exports = { value: 2 };',
+  });
+  expect(run()).toEqual(['partial 1 default,early', 'done 2 default,value']);
+});
+
+test.each([
   { format: 'esm', strictExecutionOrder: true },
   { format: 'cjs', preserveModules: true, generatedCode: { profilerNames: true } },
 ] satisfies OutputOptions[])('reentrant reads of shared CommonJS exports, %j', async (output) => {
@@ -668,6 +711,31 @@ test('a later deferred request can reject while an earlier request is pending', 
   expect(run()).toEqual(['waiting', 'rejecting', 'failed']);
 });
 
+test.each([{}, { format: 'cjs', strictExecutionOrder: true }] satisfies OutputOptions[])(
+  'a cyclic reader sees the CommonJS proxy before its importer runs, %j',
+  async (output) => {
+    const run = await bundle(
+      {
+        'main.mjs': `
+        import './reader.mjs';
+        import defer * as ns from './target.cjs';
+        export { ns };
+        export function get() { return ns; }
+        console.log('main', ns.value);
+      `,
+        'reader.mjs': `
+        import { get, ns } from './main.mjs';
+        const early = get();
+        console.log('reader', typeof early, early === ns);
+        console.log('keys', Object.keys(early).join(','));
+      `,
+        'target.cjs': "console.log('factory'); exports.value = 42; exports.extra = 1;",
+      },
+      output,
+    );
+    expect(run()).toEqual(['reader object true', 'factory', 'keys default,extra,value', 'main 42']);
+  },
+);
 test('a cyclic reader sees the deferred namespace before its importer evaluates', async () => {
   const run = await bundle({
     'main.mjs':
@@ -1412,6 +1480,31 @@ test.each([
     );
     expect(run('idle')).toEqual(['loaded object']);
     expect(run('main')).toEqual(['before', 'ext evaluated', 'read ext', 'again ext']);
+  },
+);
+
+test.each([false, true])(
+  'a cyclic external method call has the deferred namespace as its receiver, strict %s',
+  async (strictExecutionOrder) => {
+    const run = await bundle(
+      {
+        'node_modules/ext/index.js':
+          "console.log('ext'); exports.self = function () { return this; };",
+        'main.mjs': `import './reader.mjs';
+          import defer * as ns from 'ext';
+          export function call() { return ns.self(); }
+          console.log('main', globalThis.early === ns);`,
+        'reader.mjs': `import { call } from './main.mjs';
+          console.log('reader');
+          globalThis.early = call();`,
+      },
+      { format: 'cjs', strictExecutionOrder },
+      ['main'],
+      false,
+      undefined,
+      ['ext'],
+    );
+    expect(run()).toEqual(['reader', 'ext', 'main true']);
   },
 );
 

@@ -1,4 +1,4 @@
-// Two deferred imports of one module in one file. Another chunk imports both objects.
+// Another chunk imports both bindings of the same deferred namespace.
 import defer * as one from './x.cjs';
 import defer * as two from './x.cjs';
 

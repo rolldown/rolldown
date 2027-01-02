@@ -6,7 +6,8 @@ use itertools::{Either, Itertools};
 use oxc_index::{IndexVec, index_vec};
 use rolldown_common::{
   Asset, HashCharacters, InsChunkIdx, InstantiatedChunk, InstantiationKind,
-  NormalizedBundlerOptions, PathsOutputOption, SourceMapType, StaticImport, StrOrBytes,
+  NormalizedBundlerOptions, PathsOutputOption, PreliminaryFilename, SourceMapType, StaticImport,
+  StrOrBytes,
 };
 use rolldown_error::BuildResult;
 #[cfg(not(target_family = "wasm"))]
@@ -68,22 +69,6 @@ pub async fn finalize_assets(
     })
     .flatten()
     .collect::<FxHashMap<_, _>>();
-
-  // Finalization also validates UTF-8 and converts byte content to strings.
-  let index_sourcemap_hash_placeholders = (has_sourcemaps
-    || index_instantiated_chunks.iter().any(|chunk| matches!(chunk.content, StrOrBytes::Bytes(_))))
-  .then(|| {
-    index_instantiated_chunks
-      .iter()
-      .map(|chunk| {
-        chunk
-          .preliminary_sourcemap_filename
-          .as_ref()
-          .and_then(|filename| filename.hash_placeholder())
-          .map(<[String]>::to_vec)
-      })
-      .collect::<IndexVec<InsChunkIdx, _>>()
-  });
 
   let hash_base = hash_characters.base();
   let mut index_direct_dependencies = index_vec![Vec::new(); index_instantiated_chunks.len()];
@@ -157,6 +142,21 @@ pub async fn finalize_assets(
     })
     .flatten()
     .collect::<FxHashMap<_, _>>();
+
+  // Finalization also validates UTF-8 and converts byte content to strings.
+  let index_sourcemap_hash_placeholders = (has_sourcemaps
+    || index_instantiated_chunks.iter().any(|chunk| matches!(chunk.content, StrOrBytes::Bytes(_))))
+  .then(|| {
+    index_instantiated_chunks
+      .iter_mut()
+      .map(|chunk| {
+        chunk
+          .preliminary_sourcemap_filename
+          .as_mut()
+          .and_then(PreliminaryFilename::take_hash_placeholder)
+      })
+      .collect::<IndexVec<InsChunkIdx, _>>()
+  });
 
   let mut assets: AssetVec = index_instantiated_chunks
     .into_par_iter()
